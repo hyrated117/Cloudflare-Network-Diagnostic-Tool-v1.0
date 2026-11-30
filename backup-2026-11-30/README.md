@@ -1,6 +1,6 @@
 # Hand-off backup — ciphertext copies (2026-11-30)
 
-Ciphertext only: the 53,088-byte plaintext archive stays in the workspace, because this repository
+Ciphertext only: the 53,320-byte plaintext archive stays in the workspace, because this repository
 is public and `handoff/` is gitignored.
 
 | file | bytes | sha256 |

@@ -7,9 +7,9 @@ Ciphertext only: the plaintext archive stays in the workspace, because this repo
 
 | file | bytes | sha256 |
 | --- | --- | --- |
-| `handoff-2026-11-30.tar.xz` (plaintext, not stored here) | 54,940 | `d96b1a81e96109094b1b17f4d5da04d42c2232aa4a51b294fa94242a02cb2d5d` |
-| `handoff-2026-11-30.tar.xz.enc` | 54,960 | `ed9a3bc5d16d48a57925e79008523c089b50267904dc91e88daeb78b367e79ff` |
-| `handoff-2026-11-30.tar.xz.enc4` | 54,960 | `057a170206abccf86e14f2801e2f871666f9ee36878687e78378d51d0e07de3c` |
+| `handoff-2026-11-30.tar.xz` (plaintext, not stored here) | 54,928 | `d101d824242fc67da6fb5e2fd9bb2615f4d69d9bb3022275dc8afb945474a875` |
+| `handoff-2026-11-30.tar.xz.enc` | 54,960 | `187622eb2a36c275d95dc11135a8f659b7764cfdad4cfe7df700b21cacf02bbb` |
+| `handoff-2026-11-30.tar.xz.enc4` | 54,960 | `623785d67dbffe692f834904c9fe7038d6dd6f410fac68412afa283bd78809ba` |
 
 Those hold one tree: 14 files with `MANIFEST.sha256` at the archive root, the ciphertexts under
 AES-256-CBC with PBKDF2 at 600,000 iterations and salt.

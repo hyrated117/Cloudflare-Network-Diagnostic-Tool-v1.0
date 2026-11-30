@@ -7,8 +7,12 @@ Ciphertext only: the plaintext archive stays in the workspace, because this repo
 
 | file | bytes | sha256 |
 | --- | --- | --- |
-| `handoff-2026-11-30.tar.xz` (plaintext, not stored here) | 58,864 | `2c1d0d168be0d8f3f5144a1b6cc4522949e0010a537f866f194a86ef3fb2ac8b` |
-| `handoff-2026-11-30.tar.xz.enc4` (the only ciphertext, stored here) | 58,896 | `1f2351f70c290a856bee96f7c4477884a77acd2dc323a668207f4c19ca051573` |
+| `handoff-2026-11-30.tar.xz` (plaintext, not stored here) | 60,200 | `04991c98b54e1c0c13e4a996e1bdc042fea9bb056240b4857b329ea1140000a2` |
+| `handoff-2026-11-30.tar.xz.enc4` (the only ciphertext, stored here) | 60,224 | `2be8b2600f8c5d87b5abb629d6a28fcc0865c682c7d63738da8a7be34b53593e` |
+
+Built from repository commit `028eeae288ce254fee1518384c882de987201a85` — `Guard the three cd calls in the ish GitHub CLI installer.`, committed 2026-11-30T03:28:27+00:00 — recorded in
+`BUILD.txt` at the archive root. The hand-off files are gitignored, so the commit says which
+repository state they were written against; `MANIFEST.sha256` is what pins their bytes.
 
 That holds one tree: 14 files with `MANIFEST.sha256` at the archive root, encrypted with
 AES-256-CBC under PBKDF2 at 600,000 iterations and salt. `handoff-2026-11-30.tar.xz.sha256` holds the plaintext

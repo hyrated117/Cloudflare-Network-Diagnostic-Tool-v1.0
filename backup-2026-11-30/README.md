@@ -7,8 +7,8 @@ Ciphertext only: the plaintext archive stays in the workspace, because this repo
 
 | file | bytes | sha256 |
 | --- | --- | --- |
-| `handoff-2026-11-30.tar.xz` (plaintext, not stored here) | 57,788 | `35aa31da38cc5eecba5066cd5b78121211dc034735184da7d0bbe61348a51242` |
-| `handoff-2026-11-30.tar.xz.enc4` (the only ciphertext, stored here) | 57,808 | `f36da26e4a9afbdd6c534039c306dadaa15df3d1ee72268637b29fddc02d104e` |
+| `handoff-2026-11-30.tar.xz` (plaintext, not stored here) | 58,864 | `56cd44d2cdf2e09d036e52cf6583d8bc7c6d3cb18f369a1a3c7c8dad043a1621` |
+| `handoff-2026-11-30.tar.xz.enc4` (the only ciphertext, stored here) | 58,896 | `27aeeddfbc637a1be0e6c1586263fbd2a2a5420682f0730812ca62ec9477dab4` |
 
 That holds one tree: 14 files with `MANIFEST.sha256` at the archive root, encrypted with
 AES-256-CBC under PBKDF2 at 600,000 iterations and salt. `handoff-2026-11-30.tar.xz.sha256` holds the plaintext
@@ -24,6 +24,8 @@ tar -xJf handoff-2026-11-30.tar.xz
 cd handoff && sha256sum -c ../MANIFEST.sha256        # 14 files, all OK
 ```
 
-Passphrase: the one that exists only in the owner's mode-600 file and in no commit or message. The
-earlier `handoff-2026-11-30.tar.xz.enc` is gone from this branch, because its passphrase was exchanged in a chat:
-that made it disclosed, not a second way in.
+Passphrase: the one that exists only in the owner's mode-600 file and in no commit or message.
+Escrow it off this machine, in a password manager and in one independent copy, and test that copy
+by restoring here: a copy never used is not a backup. The earlier `handoff-2026-11-30.tar.xz.enc` is gone from
+this branch, because its passphrase was exchanged in a chat: that made it disclosed, not a second
+way in.

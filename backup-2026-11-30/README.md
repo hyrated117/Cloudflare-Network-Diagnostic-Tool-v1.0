@@ -7,12 +7,14 @@ Ciphertext only: the plaintext archive stays in the workspace, because this repo
 
 | file | bytes | sha256 |
 | --- | --- | --- |
-| `handoff-2026-11-30.tar.xz` (plaintext, not stored here) | 54,944 | `2b7ad63047ea2d8ef47516de448a74f0be2f84c48b92f8a376fa2af566016655` |
-| `handoff-2026-11-30.tar.xz.enc` | 54,976 | `0059d66ff927ec047ea7e08a987c7d389d4f978f5992dfbd468b4dd4564968b1` |
-| `handoff-2026-11-30.tar.xz.enc4` | 54,976 | `8da9bb31b1a373afb1511cda897c2bb43441b49ee0a420b1236a8aade0dcfa49` |
+| `handoff-2026-11-30.tar.xz` (plaintext, not stored here) | 55,280 | `fb9de63213883015c958d3f53a26653a66f122d899a7fbad7c36c40ba1ef3f30` |
+| `handoff-2026-11-30.tar.xz.enc` | 55,312 | `8730579ac172a31377d33fb1cf39b0189ed91c59f29d8bbaa493e34bb6fe456a` |
+| `handoff-2026-11-30.tar.xz.enc4` | 55,312 | `0a5114b402ebbfc0c67ff39d67e899e3835bcbf54fa976baf5ea3b37a59ce865` |
 
 Those hold one tree: 14 files with `MANIFEST.sha256` at the archive root, the ciphertexts under
-AES-256-CBC with PBKDF2 at 600,000 iterations and salt.
+AES-256-CBC with PBKDF2 at 600,000 iterations and salt. `handoff-2026-11-30.tar.xz.sha256` holds the plaintext
+digest beside them, so a rebuild can tell whether this branch already carries that archive:
+the salt is random, so the ciphertext digests differ on every build even when nothing changed.
 
 Restore either ciphertext:
 

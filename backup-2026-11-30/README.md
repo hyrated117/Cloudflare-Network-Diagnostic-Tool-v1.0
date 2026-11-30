@@ -7,8 +7,8 @@ Ciphertext only: the plaintext archive stays in the workspace, because this repo
 
 | file | bytes | sha256 |
 | --- | --- | --- |
-| `handoff-2026-11-30.tar.xz` (plaintext, not stored here) | 58,864 | `56cd44d2cdf2e09d036e52cf6583d8bc7c6d3cb18f369a1a3c7c8dad043a1621` |
-| `handoff-2026-11-30.tar.xz.enc4` (the only ciphertext, stored here) | 58,896 | `27aeeddfbc637a1be0e6c1586263fbd2a2a5420682f0730812ca62ec9477dab4` |
+| `handoff-2026-11-30.tar.xz` (plaintext, not stored here) | 58,864 | `2c1d0d168be0d8f3f5144a1b6cc4522949e0010a537f866f194a86ef3fb2ac8b` |
+| `handoff-2026-11-30.tar.xz.enc4` (the only ciphertext, stored here) | 58,896 | `1f2351f70c290a856bee96f7c4477884a77acd2dc323a668207f4c19ca051573` |
 
 That holds one tree: 14 files with `MANIFEST.sha256` at the archive root, encrypted with
 AES-256-CBC under PBKDF2 at 600,000 iterations and salt. `handoff-2026-11-30.tar.xz.sha256` holds the plaintext

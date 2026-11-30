@@ -7,16 +7,15 @@ Ciphertext only: the plaintext archive stays in the workspace, because this repo
 
 | file | bytes | sha256 |
 | --- | --- | --- |
-| `handoff-2026-11-30.tar.xz` (plaintext, not stored here) | 55,692 | `ea34dab4e9df8296e57e14b1dbf2230caa89db42548e123cec6621a32885883c` |
-| `handoff-2026-11-30.tar.xz.enc` | 55,712 | `20f675de3890764a7cdb8ec2448bb54fda2d4b57633fee06c8475437234a2ae2` |
-| `handoff-2026-11-30.tar.xz.enc4` | 55,712 | `cd34103c7cfa247da8757c25faa61cf332d9365b512c95f6ca51f6982342054b` |
+| `handoff-2026-11-30.tar.xz` (plaintext, not stored here) | 55,748 | `07b3eade3106ee3aa5a4ee829aaa965996d7ad0a3faaf0719ed700cb4efbdd33` |
+| `handoff-2026-11-30.tar.xz.enc4` (the only ciphertext, stored here) | 55,776 | `5663887b695fcbce0a61c4869c5552c90056e02e633ee040ed1642daafcf9697` |
 
-Those hold one tree: 14 files with `MANIFEST.sha256` at the archive root, the ciphertexts under
-AES-256-CBC with PBKDF2 at 600,000 iterations and salt. `handoff-2026-11-30.tar.xz.sha256` holds the plaintext
-digest beside them, so a rebuild can tell whether this branch already carries that archive:
-the salt is random, so the ciphertext digests differ on every build even when nothing changed.
+That holds one tree: 14 files with `MANIFEST.sha256` at the archive root, encrypted with
+AES-256-CBC under PBKDF2 at 600,000 iterations and salt. `handoff-2026-11-30.tar.xz.sha256` holds the plaintext
+digest beside it, so a rebuild can tell whether this branch already carries that archive:
+the salt is random, so the ciphertext digest differs on every build even when nothing changed.
 
-Restore either ciphertext:
+Restore it:
 
 ```
 sha256sum -c handoff-2026-11-30.tar.xz.enc4.sha256
@@ -25,6 +24,6 @@ tar -xJf handoff-2026-11-30.tar.xz
 cd handoff && sha256sum -c ../MANIFEST.sha256        # 14 files, all OK
 ```
 
-Passphrases: `handoff-2026-11-30.tar.xz.enc` uses the passphrase exchanged in the chat that created these copies, so treat
-it as disclosed; `handoff-2026-11-30.tar.xz.enc4` uses the one that exists only in the owner's mode-600 file and in no
-commit or message.
+Passphrase: the one that exists only in the owner's mode-600 file and in no commit or message. The
+earlier `handoff-2026-11-30.tar.xz.enc` is gone from this branch, because its passphrase was exchanged in a chat:
+that made it disclosed, not a second way in.

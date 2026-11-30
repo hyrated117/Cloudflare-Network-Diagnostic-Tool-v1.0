@@ -1,38 +1,27 @@
-# Encrypted backup — handoff/, 2026-11-30
+# Hand-off backup — ciphertext copies (2026-11-30)
 
-`handoff-2026-11-30.tar.xz.enc` and `handoff-2026-11-30.tar.xz.enc4` are two ciphertexts of the
-gitignored `handoff/` directory as rebuilt on 2026-11-30, after its backup policy was written: the
-five PR descriptions, the runbook, the rollback procedure, the tooling change log and the ten
-gate/stack scripts — 13 files, 51,732 bytes of xz.
+Ciphertext only: the 53,088-byte plaintext archive stays in the workspace, because this repository
+is public and `handoff/` is gitignored.
 
-They are encrypted because this repository is public and `handoff/` is gitignored exactly so that
-material never ships. AES-256-CBC, PBKDF2, 600,000 iterations, salted.
+| file | bytes | sha256 |
+| --- | --- | --- |
+| `handoff-2026-11-30.tar.xz.enc` | 53344 | `9ddafb97bc5dd3ff731cf608b7f6e9e8c36d3bea54832b21553bf103d7b54f20` |
+| `handoff-2026-11-30.tar.xz.enc4` | 53344 | `54d21f15a625ad9646c173bfb39e4dc85c1d3d6c50ee7a593947eb5fd0237c85` |
 
-- `…tar.xz.enc` — its passphrase **was exchanged in the chat that created this branch, so treat it
-  as disclosed**. It still protects against a leak of this repository alone.
-- `…tar.xz.enc4` — its passphrase was generated on the machine and never written into this
-  repository, a commit or the chat. Only the owner holds it.
+Both hold the same archive — 14 files with `MANIFEST.sha256` at the archive root — under
+AES-256-CBC with PBKDF2 at 600,000 iterations and salt. `handoff/make-backup.sh` rebuilds them
+locally and proves the restore before printing these values; publishing them here is manual, so
+this copy is current only until the archive is rebuilt again.
 
-| | sha256 |
-| --- | --- |
-| ciphertext `…tar.xz.enc` | `e83472747d23b716ef1853ef1f395bc8ec7912273dd9930f9fc9d0ec9cc7dcf0` |
-| ciphertext `…tar.xz.enc4` | `64bee651a9fdc3fea76d7dd197a56da608cc2ca22c046e4700ef1647a6213d6a` |
-| plaintext once decrypted | `cf76e00c08dc5b525972a2d13b93dbe5d4b6209c1df47bbe274944bff00046ff` |
-
-## Restore
+Restore either file:
 
 ```
+sha256sum -c handoff-2026-11-30.tar.xz.enc.sha256            # says OK
 openssl enc -d -aes-256-cbc -pbkdf2 -iter 600000 \
   -in handoff-2026-11-30.tar.xz.enc -out handoff-2026-11-30.tar.xz -pass stdin
-sha256sum handoff-2026-11-30.tar.xz          # cf76e00c…f00046ff
-tar -xJf handoff-2026-11-30.tar.xz           # writes handoff/ and MANIFEST.sha256
-cd handoff && sha256sum -c ../MANIFEST.sha256  # 13 files, all OK
+tar -xJf handoff-2026-11-30.tar.xz
+cd handoff && sha256sum -c ../MANIFEST.sha256                # 14 files, all OK
 ```
 
-Swap in `…tar.xz.enc4` and its passphrase for the other copy; the rest is identical.
-`MANIFEST.sha256` travels inside the archive, so the restored tree checks itself file by file.
-
-## Check without the passphrase
-
-The ciphertext digests above, and the `.sha256` file beside each one, are enough to know a copy is
-intact: `sha256sum -c handoff-2026-11-30.tar.xz.enc.sha256`.
+Passphrases: `enc`'s was exchanged in the chat that created these copies, so treat it as disclosed;
+`enc4`'s exists only in the owner's mode-600 file and in no commit or message.

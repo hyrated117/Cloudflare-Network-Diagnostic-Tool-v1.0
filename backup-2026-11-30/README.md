@@ -7,25 +7,33 @@ Ciphertext only: the plaintext archive stays in the workspace, because this repo
 
 | file | bytes | sha256 |
 | --- | --- | --- |
-| `handoff-2026-11-30.tar.xz` (plaintext, not stored here) | 60,200 | `04991c98b54e1c0c13e4a996e1bdc042fea9bb056240b4857b329ea1140000a2` |
-| `handoff-2026-11-30.tar.xz.enc4` (the only ciphertext, stored here) | 60,224 | `2be8b2600f8c5d87b5abb629d6a28fcc0865c682c7d63738da8a7be34b53593e` |
+| `handoff-2026-11-30.tar.xz` (plaintext, not stored here) | 63,200 | `c36488da7f59d209e6833e8ce5fc167ea9260b0a9cd7d330dc574176b086ad65` |
+| `handoff-2026-11-30.tar.xz.enc4` (the only ciphertext, stored here) | 63,232 | `b93bfc5e078bc0bf458697dcb52735c45520e5686a85d604669b812e635c4358` |
 
 Built from repository commit `028eeae288ce254fee1518384c882de987201a85` — `Guard the three cd calls in the ish GitHub CLI installer.`, committed 2026-11-30T03:28:27+00:00 — recorded in
 `BUILD.txt` at the archive root. The hand-off files are gitignored, so the commit says which
 repository state they were written against; `MANIFEST.sha256` is what pins their bytes.
 
-That holds one tree: 14 files with `MANIFEST.sha256` at the archive root, encrypted with
+That holds one tree: 15 files with `MANIFEST.sha256` at the archive root, encrypted with
 AES-256-CBC under PBKDF2 at 600,000 iterations and salt. `handoff-2026-11-30.tar.xz.sha256` holds the plaintext
 digest beside it, so a rebuild can tell whether this branch already carries that archive:
 the salt is random, so the ciphertext digest differs on every build even when nothing changed.
 
-Restore it:
+Restore it in an empty directory. A plain `git clone` checks out `main`, which has no
+`backup-2026-11-30/`, and the block below clones this branch into the directory it is run from. The
+passphrase is typed once with no echo and read from stdin, so it stays off the screen, out of the
+scrollback and out of the process list. A wrong passphrase exits non-zero and leaves a partial
+`handoff-2026-11-30.tar.xz` behind, so check the status, not the filename, before extracting.
 
 ```
+git clone --branch backup/handoff-2026-11-30 --single-branch https://github.com/hyrated117/Cloudflare-Network-Diagnostic-Tool-v1.0.git .
+cd backup-2026-11-30
 sha256sum -c handoff-2026-11-30.tar.xz.enc4.sha256
-openssl enc -d -aes-256-cbc -pbkdf2 -iter 600000 -in handoff-2026-11-30.tar.xz.enc4 -out handoff-2026-11-30.tar.xz -pass stdin
+read -rsp 'handoff passphrase: ' HANDOFF_PASS; echo
+printf '%s\n' "$HANDOFF_PASS" | openssl enc -d -aes-256-cbc -pbkdf2 -iter 600000 -in handoff-2026-11-30.tar.xz.enc4 -out handoff-2026-11-30.tar.xz -pass stdin
+unset HANDOFF_PASS
 tar -xJf handoff-2026-11-30.tar.xz
-cd handoff && sha256sum -c ../MANIFEST.sha256        # 14 files, all OK
+cd handoff && sha256sum -c ../MANIFEST.sha256        # 15 files, all OK
 ```
 
 Passphrase: the one that exists only in the owner's mode-600 file and in no commit or message.

@@ -7,10 +7,10 @@ Ciphertext only: the plaintext archive stays in the workspace, because this repo
 
 | file | bytes | sha256 |
 | --- | --- | --- |
-| `handoff-2026-11-30.tar.xz` (plaintext, not stored here) | 95,912 | `49503a6fb00b10d9dd534717035d0e241d9dffa7da454ca065a8343a98417894` |
-| `handoff-2026-11-30.tar.xz.enc4` (the only ciphertext, stored here) | 95,936 | `af4545874678dc0a3cff8e856f9f67d27cffb51513c2eabbad270568013bbf12` |
+| `handoff-2026-11-30.tar.xz` (plaintext, not stored here) | 95,880 | `859fad55f932d6855f60260205e0a0142bf5a31d887b8ddfdcbfa49974541206` |
+| `handoff-2026-11-30.tar.xz.enc4` (the only ciphertext, stored here) | 95,904 | `85b67e89711e05b6f34c0b708ac9a4799995a21026cc451477a832f7db967d5b` |
 
-Built from repository commit `1b566274f33e66ad7f12de17672fbd4a8240cd1a` — `Publish handoff backup: 986a47a708fe`, committed 2026-12-01T08:16:30+00:00 — recorded in
+Built from repository commit `028eeae288ce254fee1518384c882de987201a85` — `Guard the three cd calls in the ish GitHub CLI installer.`, committed 2026-11-30T03:28:27+00:00 — recorded in
 `BUILD.txt` at the archive root. The hand-off files are gitignored, so the commit says which
 repository state they were written against; `MANIFEST.sha256` is what pins their bytes.
 

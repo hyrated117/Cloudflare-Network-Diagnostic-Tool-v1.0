@@ -7,14 +7,14 @@ Ciphertext only: the plaintext archive stays in the workspace, because this repo
 
 | file | bytes | sha256 |
 | --- | --- | --- |
-| `handoff-2026-11-30.tar.xz` (plaintext, not stored here) | 75,872 | `f75aa4acb52d2feb7456349a7ef8301c931cb1547318f39e0090256384b96814` |
-| `handoff-2026-11-30.tar.xz.enc4` (the only ciphertext, stored here) | 75,904 | `62a644ab58f2b3da1629ca60b92c988e3a344c3459377838fba4139810bf8f9c` |
+| `handoff-2026-11-30.tar.xz` (plaintext, not stored here) | 77,736 | `65eaf20496386c1401d068bda1a6b62e7e9dd7340efc8daf8b7c51cc697cc271` |
+| `handoff-2026-11-30.tar.xz.enc4` (the only ciphertext, stored here) | 77,760 | `03c1b059cfc32653e0b8b06d2acb06cb00eb414dc6e29a12da51104f73308602` |
 
 Built from repository commit `028eeae288ce254fee1518384c882de987201a85` — `Guard the three cd calls in the ish GitHub CLI installer.`, committed 2026-11-30T03:28:27+00:00 — recorded in
 `BUILD.txt` at the archive root. The hand-off files are gitignored, so the commit says which
 repository state they were written against; `MANIFEST.sha256` is what pins their bytes.
 
-That holds one tree: 16 files with `MANIFEST.sha256` at the archive root, encrypted with
+That holds one tree: 17 files with `MANIFEST.sha256` at the archive root, encrypted with
 AES-256-CBC under PBKDF2 at 600,000 iterations and salt. `handoff-2026-11-30.tar.xz.sha256` holds the plaintext
 digest beside it, so a rebuild can tell whether this branch already carries that archive:
 the salt is random, so the ciphertext digest differs on every build even when nothing changed.
@@ -40,7 +40,7 @@ read -rsp 'handoff passphrase: ' HANDOFF_PASS; echo
 printf '%s\n' "$HANDOFF_PASS" | openssl enc -d -aes-256-cbc -pbkdf2 -iter 600000 -md sha256 -in handoff-2026-11-30.tar.xz.enc4 -out handoff-2026-11-30.tar.xz -pass stdin
 unset HANDOFF_PASS
 tar -xJf handoff-2026-11-30.tar.xz
-cd handoff && sha -c ../MANIFEST.sha256        # 16 files, all OK
+cd handoff && sha -c ../MANIFEST.sha256        # 17 files, all OK
 ```
 
 Passphrase: the one that exists only in the owner's mode-600 file and in no commit or message.

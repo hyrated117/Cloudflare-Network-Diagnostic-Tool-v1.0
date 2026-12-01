@@ -7,8 +7,8 @@ Ciphertext only: the plaintext archive stays in the workspace, because this repo
 
 | file | bytes | sha256 |
 | --- | --- | --- |
-| `handoff-2026-11-30.tar.xz` (plaintext, not stored here) | 69,684 | `cb553517afc7ba806e7fa22367d7babea64c2747c9b78d75750139dee6ac7690` |
-| `handoff-2026-11-30.tar.xz.enc4` (the only ciphertext, stored here) | 69,712 | `d29904af35ad2a8cb9130a81992d1f3996012759473332a8322a172035f51cda` |
+| `handoff-2026-11-30.tar.xz` (plaintext, not stored here) | 71,700 | `352dbc079ed40e5d99e3b5c743283d331af241cdc6c335ba8bd4fb1f9af9e756` |
+| `handoff-2026-11-30.tar.xz.enc4` (the only ciphertext, stored here) | 71,728 | `10d7e196d3dcffce6044a3409da95a9fb964987c70dd65b02815c670c16285cd` |
 
 Built from repository commit `028eeae288ce254fee1518384c882de987201a85` — `Guard the three cd calls in the ish GitHub CLI installer.`, committed 2026-11-30T03:28:27+00:00 — recorded in
 `BUILD.txt` at the archive root. The hand-off files are gitignored, so the commit says which
@@ -25,15 +25,22 @@ passphrase is typed once with no echo and read from stdin, so it stays off the s
 scrollback and out of the process list. A wrong passphrase exits non-zero and leaves a partial
 `handoff-2026-11-30.tar.xz` behind, so check the status, not the filename, before extracting.
 
+Nothing in the block is GNU-only: its first line asks for `sha256sum` and falls back to
+`shasum -a 256`, which every Mac has, and `-md sha256` is named because macOS's `openssl` is
+LibreSSL, which derives the key with a different digest by default and would refuse the right
+passphrase without it. Run it under `bash`: `read -rsp` is a bash spelling.
+
 ```
+# macOS has no sha256sum: ask for the digest tool this host has
+sha() { if command -v sha256sum >/dev/null 2>&1; then sha256sum "$@"; else shasum -a 256 "$@"; fi; }
 git clone --branch backup/handoff-2026-11-30 --single-branch https://github.com/hyrated117/Cloudflare-Network-Diagnostic-Tool-v1.0.git .
 cd backup-2026-11-30
-sha256sum -c handoff-2026-11-30.tar.xz.enc4.sha256
+sha -c handoff-2026-11-30.tar.xz.enc4.sha256
 read -rsp 'handoff passphrase: ' HANDOFF_PASS; echo
-printf '%s\n' "$HANDOFF_PASS" | openssl enc -d -aes-256-cbc -pbkdf2 -iter 600000 -in handoff-2026-11-30.tar.xz.enc4 -out handoff-2026-11-30.tar.xz -pass stdin
+printf '%s\n' "$HANDOFF_PASS" | openssl enc -d -aes-256-cbc -pbkdf2 -iter 600000 -md sha256 -in handoff-2026-11-30.tar.xz.enc4 -out handoff-2026-11-30.tar.xz -pass stdin
 unset HANDOFF_PASS
 tar -xJf handoff-2026-11-30.tar.xz
-cd handoff && sha256sum -c ../MANIFEST.sha256        # 15 files, all OK
+cd handoff && sha -c ../MANIFEST.sha256        # 15 files, all OK
 ```
 
 Passphrase: the one that exists only in the owner's mode-600 file and in no commit or message.

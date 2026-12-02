@@ -174,8 +174,9 @@ python Tools/check-archive.py dist/v0.0.0-ci/mcp-installer-pack.tar.gz --extract
 ```
 
 A job on `macos-latest` runs the checks that need no Linux tooling — the syntax checks,
-the Python smoke test, conformance, the differential test and the injection test — so
-the macOS support the README and installers promise is exercised instead of assumed. It
+the Python smoke test, conformance, the differential test, the injection test and the
+session-survival test — so the macOS support the README and installers promise is
+exercised instead of assumed. It
 does not run a live traceroute, so the `tracepath`/BSD `traceroute` choice is still only
 covered by the stubs on the other runners.
 

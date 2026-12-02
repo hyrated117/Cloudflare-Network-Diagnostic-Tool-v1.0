@@ -176,7 +176,8 @@ jobs:
   # The README and the installers promise macOS, and the server picks a traceroute
   # candidate per platform, but nothing else in this file runs on a Mac. These are the
   # checks that need no Linux tooling: syntax, the smoke test, conformance against the
-  # stubbed resolver/DoH/traceroute, the differential test and the injection test.
+  # stubbed resolver/DoH/traceroute, the differential test, the injection test and the
+  # session-survival test.
   macos:
     name: Validate on macOS
     runs-on: macos-latest
@@ -215,6 +216,9 @@ jobs:
 
       - name: Test hostile destinations and domains
         run: python Tools/test_injection.py
+
+      - name: Test session survival after a failed tool call
+        run: python Tools/test_session_survival.py
 
   package:
     name: Validate release package

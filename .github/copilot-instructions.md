@@ -65,7 +65,8 @@
   the resolver, but a malformed ASCII name the resolver rejects gets that same shared
   message instead of CPython's `UnicodeError` or c-ares's `EBADNAME`.
 - `ci.yml` runs `validate` on Linux, `package`, `lint`, `windows`, and a `macos` job with
-  the syntax checks, smoke test, conformance, differential test and injection test.
+  the syntax checks, smoke test, conformance, differential test, injection test and
+  session-survival test.
 - Use the standard library only. Do not add dependencies to either server.
 
 ## Installers

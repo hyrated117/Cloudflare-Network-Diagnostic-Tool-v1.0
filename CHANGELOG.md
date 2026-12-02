@@ -162,7 +162,8 @@ entries have been removed. The first version in this repository is `1.0.0`.
   `tools/list` and a real `export_results` call to be answered, a clean exit at EOF and
   nothing on stderr. It also injects a handler that raises `RuntimeError`/`Error` in
   each runtime and requires `-32602` for that call and a result for the next one, so the
-  dispatcher catch-all is pinned rather than only described
+  dispatcher catch-all is pinned rather than only described. `Validate` and the `macos`
+  job both run it
 
 ### Removed
 - `Tools/check-stack.py` and its self-test. Every branch in the stack is merged into

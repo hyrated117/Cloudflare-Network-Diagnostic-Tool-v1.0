@@ -23,6 +23,10 @@ MAX_DOH_BYTES = 65536
 # Non-JSON bodies are kept only this far, so a remote endpoint cannot stuff the result.
 MAX_RAW_CHARS = 4096
 DNS_INVALID = "domain is not a valid hostname"
+# The resolver's own wording is platform- and locale-specific: `getaddrinfo` says
+# "Name or service not known" where c-ares says `queryA ENOTFOUND …`. One message for
+# "no addresses" keeps the two servers' answers identical.
+DNS_NO_ANSWER = "domain does not resolve"
 logging.basicConfig(level=logging.INFO, stream=sys.stderr, format="%(asctime)s - %(name)s - %(levelname)s - %(message)s")
 logger = logging.getLogger(__name__)
 
@@ -157,10 +161,11 @@ class DiagnosticServer:
         try:
             addresses = sorted({entry[4][0] for entry in socket.getaddrinfo(domain, None)})
             return {"tool": "dns_check", "domain": domain, "status": "ok", "addresses": addresses, "timestamp": now()}
-        except OSError as exc:
+        except OSError:
             # Every resolver failure, not just `gaierror`: `herror` and the other
-            # `OSError` subclasses the resolver can raise must be a tool result too.
-            error = str(exc)
+            # `OSError` subclasses the resolver can raise must be a tool result too, and
+            # all of them report the message Node reports for the same outcome.
+            error = DNS_NO_ANSWER
         except UnicodeError:
             # CPython IDNA-encodes the name before asking the resolver, so a label it
             # rejects (empty, too long) raises here instead of a gaierror.
@@ -181,6 +186,19 @@ class DiagnosticServer:
         if parsed.scheme not in ("http", "https") or parsed.username or parsed.password:
             raise ValueError("url must use HTTP or HTTPS and must not contain credentials")
         if not parsed.netloc:
+            raise ValueError("url must be a valid HTTP(S) URL")
+        # A raw control character is refused rather than stripped or encoded. Node's URL
+        # parser drops tab and newline and percent-encodes the rest, so the same string
+        # reached the endpoint there and was rejected here.
+        if any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in url):
+            raise ValueError("url must be a valid HTTP(S) URL")
+        try:
+            port = parsed.port
+        except ValueError as exc:
+            # A non-numeric or out-of-range port. Node's URL parser refuses both, so
+            # neither server treats one as an address to dial.
+            raise ValueError("url must be a valid HTTP(S) URL") from exc
+        if port is not None and not 0 <= port <= 65535:
             raise ValueError("url must be a valid HTTP(S) URL")
         try:
             request = urllib.request.Request(url, headers={"Accept": "application/dns-json", "User-Agent": "Cloudflare-Diagnostic-Tool/1.0"})

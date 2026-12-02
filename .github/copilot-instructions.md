@@ -27,7 +27,9 @@
 ## Network diagnostics
 
 - Validate arguments before touching the network: types, required keys, no whitespace
-  in destinations, no credentials in URLs, `format` limited to `json`/`csv`.
+  in destinations, no credentials in URLs, `format` limited to `json`/`csv`. A DoH URL
+  with a raw control character, or a port that is not a number or is above 65535, is
+  `-32602` on both servers: refuse it rather than stripping, encoding or dialling it.
 - Every network or process operation needs a timeout (DoH 5 s, trace 20 s, TCP probe
   3 s today) and must return a status instead of raising.
 - Handle DNS failure, refused connections, offline hosts and missing utilities without
@@ -64,6 +66,10 @@
   with `domain is not a valid hostname` on both servers. Plain ASCII input still goes to
   the resolver, but a malformed ASCII name the resolver rejects gets that same shared
   message instead of CPython's `UnicodeError` or c-ares's `EBADNAME`.
+- A name that produced no addresses reports the shared `domain does not resolve` on both
+  servers, never the resolver's own wording, which differs by runtime and platform. A
+  literal IPv4/IPv6 address is its own answer on both — Node answers it before
+  `resolve4`/`resolve6`, because those only query DNS and reject an address as a name.
 - `ci.yml` runs `validate` on Linux, `package`, `lint`, `windows`, and a `macos` job with
   the syntax checks, smoke test, conformance, differential test, injection test and
   session-survival test.

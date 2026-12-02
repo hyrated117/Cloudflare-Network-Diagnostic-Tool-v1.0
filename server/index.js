@@ -15,6 +15,9 @@ const TRACE_TIMEOUT_MS = 20000;
 const MAX_DOH_BYTES = 65536;
 const timestamp = () => new Date().toISOString();
 const DNS_INVALID = 'domain is not a valid hostname';
+// c-ares words "no addresses" as `queryA ENOTFOUND …` where Python's getaddrinfo says
+// "Name or service not known", so both servers report this one message instead.
+const DNS_NO_ANSWER = 'domain does not resolve';
 // The same ASCII label rules the Python server applies, so both refuse the same names:
 // before resolution for a converted name, and on a resolver rejection for an ASCII one.
 const validHostname = (name) =>
@@ -97,6 +100,11 @@ class DiagnosticServer {
         return { tool: 'dns_check', domain: typed, status: 'error', addresses: [], error: DNS_INVALID, timestamp: timestamp() };
       }
     }
+    // A literal address is its own answer, the way Python's getaddrinfo returns it.
+    // `resolve4`/`resolve6` only ask DNS, so they reject an address as a name.
+    if (net.isIP(host)) {
+      return { tool: 'dns_check', domain: host, status: 'ok', addresses: [host], timestamp: timestamp() };
+    }
     const results = await Promise.allSettled([
       resolve(dns.promises.resolve4, host),
       resolve(dns.promises.resolve6, host),
@@ -108,8 +116,7 @@ class DiagnosticServer {
     if (!addresses.length && !validHostname(host)) {
       return { tool: 'dns_check', domain: host, status: 'error', addresses: [], error: DNS_INVALID, timestamp: timestamp() };
     }
-    const errors = [...new Set(results.filter((result) => result.status === 'rejected').map((result) => result.reason.message))];
-    return { tool: 'dns_check', domain: host, status: addresses.length ? 'ok' : 'error', addresses, ...(addresses.length ? {} : { error: errors.join('; ') || 'No addresses found' }), timestamp: timestamp() };
+    return { tool: 'dns_check', domain: host, status: addresses.length ? 'ok' : 'error', addresses, ...(addresses.length ? {} : { error: DNS_NO_ANSWER }), timestamp: timestamp() };
   }
 
   async dohTest(input) {
@@ -124,6 +131,13 @@ class DiagnosticServer {
     }
     if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) {
       throw new TypeError('url must use HTTP or HTTPS and must not contain credentials');
+    }
+    // A raw control character is refused rather than stripped or encoded: the URL parser
+    // drops tab and newline and percent-encodes the rest, so the same string reached an
+    // endpoint here while Python's http.client rejected it. `new URL` already refuses a
+    // non-numeric or out-of-range port, which Python now does too.
+    if (typeof input === 'string' && /[\x00-\x1F\x7F]/.test(input)) {
+      throw new TypeError('url must be a valid HTTP(S) URL');
     }
     try {
       const response = await fetch(url, {

@@ -56,6 +56,13 @@ BAD_URLS = [
     # `http.client` used to raise InvalidURL out of `doh_test` — not an OSError, so it
     # escaped the handler and ended the Python session mid-stream.
     "http://exa mple.com/", "http://exa%20mple.com/",
+    # A raw control character: Node's URL parser used to drop tab and newline and
+    # percent-encode the rest, so it fetched a URL that Python refused as invalid.
+    "http://127.0.0.1:1/\x00", "http://127.0.0.1:1/\x01", "http://127.0.0.1:1/\x7f",
+    "http://exa\tmple.com/", "http://127.0.0.1:1\n/",
+    # A port that is not a number, or is above 65535: Node refused these while Python
+    # dialled them (a wrapped port, or a hostname carrying the extra colon).
+    "http://127.0.0.1:99999/", "http://127.0.0.1:65536/", "http://127.0.0.1:1:2/",
     42, 1.5, True, None, [], {},
 ]
 
@@ -108,7 +115,10 @@ DOH_BODIES = {
     "/error": (503, '{"Status":2}'),
     "/over": (200, "x" * DOH_OVER_CAP),
 }
-DNS_VALUES = BAD_DOMAINS + list(DNS_TABLE) + ["münchen.test"]
+# A literal address never reaches the resolver: Python's getaddrinfo returns it and Node
+# answers it before `resolve4`/`resolve6`, which only query DNS and reject an address.
+LITERAL_HOSTS = ["0.0.0.0", "127.0.0.1", "::1", "255.255.255.255"]
+DNS_VALUES = BAD_DOMAINS + list(DNS_TABLE) + ["münchen.test"] + LITERAL_HOSTS
 URL_VALUES = BAD_URLS + [DOH_BASE + path for path in DOH_PATHS]
 
 # The last three are valid and reach the shim traceroute; the rest fail validation.
@@ -198,7 +208,7 @@ MALFORMED_LINES = ["{not json", "{", "[]", "null", "123", '"text"', "true", "[{}
 # Every stub outcome, so no seed can skip one.
 NETWORK_REQUESTS = [
     {"jsonrpc": "2.0", "id": f"dns:{host}", "method": "tools/call", "params": {"name": "dns_check", "arguments": {"domain": host}}}
-    for host in list(DNS_TABLE) + UNICODE_HOSTS + INVALID_ASCII_HOSTS + list(IDN_DIVERGENT)
+    for host in list(DNS_TABLE) + UNICODE_HOSTS + INVALID_ASCII_HOSTS + list(IDN_DIVERGENT) + LITERAL_HOSTS
 ] + [
     {"jsonrpc": "2.0", "id": f"doh:{path}", "method": "tools/call", "params": {"name": "doh_test", "arguments": {"url": DOH_BASE + path}}}
     for path in DOH_PATHS
@@ -389,7 +399,10 @@ def check_outcomes(label, normalized):
     expect("dns:a.parity.test", {"status": "ok", "addresses": ["192.0.2.1"]})
     expect("dns:aaaa.parity.test", {"status": "ok", "addresses": ["2001:db8::1"]})
     expect("dns:dual.parity.test", {"status": "ok", "addresses": ["192.0.2.2", "192.0.2.9", "2001:db8::9"]})
-    expect("dns:missing.parity.test", {"status": "error", "addresses": [], "error": "missing.parity.test not found"})
+    # The shared message, not the stub's (or a real resolver's) own wording.
+    expect("dns:missing.parity.test", {"status": "error", "addresses": [], "error": "domain does not resolve"})
+    for host in LITERAL_HOSTS:
+        expect(f"dns:{host}", {"status": "ok", "addresses": [host]})
     expect("trace:ok", {"status": "ok", "returnCode": 0})
     expect("trace:fail", {"status": "error", "returnCode": 1})
     for key, expected_output in (("trace:ok", "traceroute to trace-ok.parity.test, 1 hop"), ("trace:fail", "hop 1")):

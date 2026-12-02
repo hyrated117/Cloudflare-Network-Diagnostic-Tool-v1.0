@@ -63,15 +63,22 @@ Resolves a domain to IPv4 and IPv6 addresses.
  "addresses":["93.184.215.14"],"timestamp":"2026-11-24T23:10:02.578Z"}
 ```
 
-A domain that resolves nothing returns `"status": "error"` with an `error` string
-containing the resolver message. Only A/AAAA lookups are performed — MX, NS, SOA
-and TXT records are not queried.
+A domain that resolves nothing returns `"status": "error"` with the shared error
+`domain does not resolve`; the resolver's own wording (`queryA ENOTFOUND …` from c-ares,
+`Name or service not known` from `getaddrinfo`) depends on the runtime and platform, so it
+is not reported. A literal IPv4 or IPv6 address is its own answer on both servers, without
+a DNS query — `0.0.0.0`, `127.0.0.1` and `::1` all report `ok`. Node asks DNS directly, so
+a name only the hosts file knows — `localhost`, a local alias — resolves in Python only.
+Only A/AAAA lookups are performed — MX, NS, SOA and TXT records are not queried.
 
 ## doh_test
 
 Sends a GET request to a caller-supplied DNS-over-HTTPS endpoint.
 
 - Accepts `http` and `https` only; URLs containing credentials are rejected.
+- A URL containing a raw control character (NUL, tab, newline, any C0 control or DEL) is
+  rejected with `url must be a valid HTTP(S) URL` rather than stripped or percent-encoded,
+  and so is a port that is not a number or is above 65535.
 - Sends `Accept: application/dns-json` and `User-Agent: Cloudflare-Diagnostic-Tool/1.0`.
 - 5 second timeout. The body is parsed as JSON; a non-JSON body is returned as a
   `raw` string, and both servers keep at most the first 4096 characters of it.

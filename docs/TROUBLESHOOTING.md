@@ -57,8 +57,12 @@ A tool that completes but fails returns a normal result with
 
 ### dns_check
 
-- `status: "error"` with a resolver message means the name did not resolve
-  (typo, NXDOMAIN, or no connectivity). Only A/AAAA lookups are made.
+- `status: "error"` with `domain does not resolve` means the name did not resolve
+  (typo, NXDOMAIN, or no connectivity). The resolver's own wording is not reported,
+  because it differs by runtime and platform. Only A/AAAA lookups are made.
+- A literal address (`0.0.0.0`, `127.0.0.1`, `::1`) answers `ok` without a DNS query.
+  Node queries DNS directly, so a name only the hosts file knows (`localhost`) resolves
+  in Python only.
 - Node resolves IPv4 and IPv6 independently, so a host with only A records still
   reports `ok`. Both servers de-duplicate and sort the merged list.
 - There is no configurable timeout for resolution — it follows the system resolver.

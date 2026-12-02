@@ -216,6 +216,15 @@ entries have been removed. The first version in this repository is `1.0.0`.
   archive cannot be published under a stale version
 
 ### Fixed
+- The handler audit left four parity gaps that the corpus did not cover. `doh_test`
+  classified a raw NUL (and every other C0 control or DEL) in the URL and a non-numeric
+  or out-of-range port differently on the two servers: one refused the URL with -32602
+  while the other dialled it, and a tab in the host made Node fetch a URL Python rejected.
+  Both now refuse such a URL with `url must be a valid HTTP(S) URL`. A name that resolves
+  nothing reports the shared `domain does not resolve` instead of `getaddrinfo`'s or
+  c-ares's wording, and a literal IPv4/IPv6 address (`0.0.0.0`, `127.0.0.1`, `::1`) is its
+  own answer on both, where Node used to report ENOTFOUND. `Tools/test_parity.py` pins
+  every case
 - Two more handler-level leaks turned up in the same audit. Node's `dns_check` threw
   `ERR_INVALID_ARG_VALUE` synchronously out of `dns.promises.resolve4` for a domain with
   a NUL byte in it, so the call answered -32602 with a Node-internal message where Python

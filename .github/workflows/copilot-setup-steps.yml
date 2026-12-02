@@ -37,8 +37,8 @@ jobs:
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       # Both runtimes are supported and either one can serve the MCP server, but the
-      # checks compare them, so both are installed. The versions match the release leg
-      # of ci.yml's validate matrix.
+      # checks compare them, so both are installed. The versions must match one leg of
+      # ci.yml's validate matrix, which Tools/check-runtimes.py enforces.
       - name: Set up Node.js
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:

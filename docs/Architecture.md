@@ -106,8 +106,10 @@ The Node server needs no dependencies; the unified installers write a
 - `Tools/check-runtimes.py` and `Tools/test_check_runtimes.py` — the `validate` matrix is
   tied to the minimums `README.md` promises: a leg must run the exact Node minimum and a
   leg the exact Python minimum (the same leg may cover both), the setup steps must read the
-  versions from the matrix rather than hardcode them, and an unquoted `3.10` — which YAML
-  reads back as `3.1` — is refused.
+  versions from the matrix rather than hardcode them, an unquoted `3.10` — which YAML
+  reads back as `3.1` — is refused, and `.github/workflows/copilot-setup-steps.yml` must
+  install the Node and Python of one of those legs, so the runner the agent works on
+  cannot drift onto a runtime CI never tests.
 - `Tools/check-workflows.py` and `Tools/test_check_workflows.py` — every pull request
   triggers a run, every job sets a timeout, every `uses:` is pinned, no `run:` line
   hides a continuation character behind whitespace, the `concurrency.group` in `ci.yml`,

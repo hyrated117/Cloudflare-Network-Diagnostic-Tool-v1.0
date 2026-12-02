@@ -1,23 +1,26 @@
 #!/usr/bin/env python3
-"""Check that CI still runs on the Node and Python versions README.md promises.
+"""Check that CI and Copilot's setup run on the Node and Python versions README.md promises.
 
 `README.md` states "Node.js 18+ **or** Python 3.8+", and a matrix leg executes those
 versions. Nothing made the two agree: lowering a leg, deleting it, or editing the
 requirement would leave the promise untested while every workflow stayed green, because
 a matrix naming any versions at all is valid YAML. This check ties the two together.
 
-It asserts four things:
+It asserts five things:
 
 1. the README's `## Requirements` list still names a Node.js and a Python minimum;
 2. the `validate` job has a matrix whose legs each set `node` and `python`;
 3. at least one leg runs the exact Node minimum and at least one the exact Python
    minimum — the same leg may cover both;
 4. the setup steps read those values from the matrix, because a leg that names 18 and a
-   step that hardcodes 20 tests neither.
+   step that hardcodes 20 tests neither;
+5. `.github/workflows/copilot-setup-steps.yml` installs a Node and Python pair one leg
+   runs, because Copilot coding agent works on whatever that job installs and would
+   otherwise prepare a runtime none of the checks were ever run against.
 
 Every rule is pinned both ways by `Tools/test_check_runtimes.py`, which feeds mappings
-rather than files, so it needs no PyYAML; this tool imports PyYAML inside `main()`, the
-way `check-dependabot.py` does.
+rather than files, so it needs no PyYAML; this tool parses the workflows when it runs and
+reports a missing PyYAML the way `check-dependabot.py` does.
 """
 
 import re
@@ -27,6 +30,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 README = ROOT / "README.md"
 WORKFLOW = ROOT / ".github" / "workflows" / "ci.yml"
+COPILOT_WORKFLOW = ROOT / ".github" / "workflows" / "copilot-setup-steps.yml"
+COPILOT_JOB = "copilot-setup-steps"
 
 # `${{ matrix.node }}` and `${{ matrix.python }}`, spelled exactly as the workflows need.
 MATRIX_NODE = "${{ matrix.node }}"
@@ -70,6 +75,12 @@ def minimums(text):
 def validate_job(workflow):
     """The `validate` job, or {} when the workflow does not define one."""
     job = ((workflow or {}).get("jobs") or {}).get("validate")
+    return job if isinstance(job, dict) else {}
+
+
+def copilot_job(workflow):
+    """The `copilot-setup-steps` job, or {} when the workflow does not define one."""
+    job = ((workflow or {}).get("jobs") or {}).get(COPILOT_JOB)
     return job if isinstance(job, dict) else {}
 
 
@@ -139,6 +150,73 @@ def check(minimums_by_runtime, job):
             )
 
 
+def check_copilot(matrix_legs, workflow):
+    """Copilot's setup must install a runtime pair a validate leg actually runs.
+
+    The agent gets the runner this job prepares, so a version no leg runs is a runtime
+    every other check here refuses to accept from CI.
+    """
+    job = copilot_job(workflow)
+    if not job:
+        fail(
+            f"copilot-setup-steps.yml has no {COPILOT_JOB!r} job, so the runtimes it "
+            "installs cannot be read"
+        )
+        return
+
+    installed = {}
+    for kind, (action, key) in SETUP.items():
+        step = setup_step(job, kind)
+        if step is None:
+            fail(
+                f"copilot-setup-steps.yml: no step uses {action}, so the agent's "
+                f"runner has no {kind} installed"
+            )
+            return
+        value = (step.get("with") or {}).get(key)
+        # An unquoted 3.10 reads back as 3.1, so the type is part of the rule here for
+        # the same reason it is in a matrix leg.
+        if not isinstance(value, str) or not re.fullmatch(r"\d+(\.\d+)*", value.strip()):
+            fail(
+                f"copilot-setup-steps.yml: the {action} step sets {key} to {value!r}, "
+                "not a quoted version string"
+            )
+            return
+        installed[kind] = value.strip()
+
+    pairs = [
+        (str(leg.get("node")), str(leg.get("python")))
+        for leg in matrix_legs
+        if isinstance(leg, dict)
+    ]
+    wanted = (installed["node"], installed["python"])
+    if wanted not in pairs:
+        listed = ", ".join(f"{node}/{python}" for node, python in pairs) or "none"
+        fail(
+            f"copilot-setup-steps.yml installs Node {wanted[0]} and Python {wanted[1]}, "
+            f"which no validate leg runs (the matrix has {listed}); the agent would "
+            "prepare runtimes CI never tests"
+        )
+        return
+
+    print(
+        f"ok copilot-setup-steps.yml installs Node {wanted[0]} and Python {wanted[1]}, "
+        "a pair the validate matrix runs"
+    )
+
+
+def parse(path):
+    """(the parsed workflow, None), or (None, a message) when it will not read."""
+    import yaml
+
+    try:
+        return yaml.safe_load(path.read_text(encoding="utf-8")), None
+    except yaml.YAMLError as error:
+        mark = getattr(error, "problem_mark", None)
+        where = f" (line {mark.line + 1}, column {mark.column + 1})" if mark else ""
+        return None, f"{path.relative_to(ROOT)} is not valid YAML{where}: {error}"
+
+
 def main():
     try:
         import yaml
@@ -152,17 +230,23 @@ def main():
         return "README.md is missing, so the promised minimums cannot be read"
     if not WORKFLOW.is_file():
         return f"{WORKFLOW.relative_to(ROOT)} is missing, so no matrix can run"
+    if not COPILOT_WORKFLOW.is_file():
+        return (
+            f"{COPILOT_WORKFLOW.relative_to(ROOT)} is missing, so the Copilot setup "
+            "installs nothing"
+        )
 
     promised = minimums(README.read_text(encoding="utf-8"))
-    try:
-        workflow = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
-    except yaml.YAMLError as error:
-        mark = getattr(error, "problem_mark", None)
-        where = f" (line {mark.line + 1}, column {mark.column + 1})" if mark else ""
-        return f"{WORKFLOW.relative_to(ROOT)} is not valid YAML{where}: {error}"
+    workflow, error = parse(WORKFLOW)
+    if error:
+        return error
+    copilot, error = parse(COPILOT_WORKFLOW)
+    if error:
+        return error
 
     job = validate_job(workflow)
     check(promised, job)
+    check_copilot(legs(job), copilot)
 
     if problems:
         for message in problems:

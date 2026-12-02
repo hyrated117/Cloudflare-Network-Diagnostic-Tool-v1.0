@@ -116,7 +116,8 @@ jobs:
 
       # The matrix is the only thing that runs the floor README.md promises, and a leg
       # naming any versions at all is valid YAML: without this, dropping the 18/3.8 leg
-      # would leave the promise untested with every workflow still green.
+      # would leave the promise untested with every workflow still green. The Copilot
+      # setup installs one pair from the same matrix, so it is held to a leg too.
       - name: Check the runtime matrix covers the README minimums
         run: python Tools/check-runtimes.py
 

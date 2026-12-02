@@ -5,7 +5,9 @@ The matrix and the README's stated minimums have to stay in step, and neither br
 loudly on its own: a workflow naming any runtimes is valid YAML, and a README edit is
 just prose. Every rule is pinned here both ways — a matrix that drops the minimum, a
 setup step that hardcodes a version, an unquoted `3.10` or a README that stops stating
-a minimum must each fail, and a matrix that covers both minimums must stay quiet.
+a minimum must each fail, and a matrix that covers both minimums must stay quiet. The
+Copilot setup is held to the same choices: a pair no leg runs, a pair split across two
+legs, or a setup step that disappears must fail, and a pair one leg runs must stay quiet.
 
     python3 Tools/test_check_runtimes.py
 
@@ -38,6 +40,17 @@ def job(*legs, node=check_runtimes.MATRIX_NODE, python=check_runtimes.MATRIX_PYT
     if drop:
         steps = [step for step in steps if not step["uses"].startswith(drop)]
     return {"strategy": {"matrix": {"include": list(legs)}}, "steps": steps}
+
+
+def copilot(node="20", python="3.12", drop=None):
+    steps = [
+        {"uses": "actions/checkout@0d9bb1b1a5b0e5e0a0d0c0b0a090807060504030"},
+        {"uses": "actions/setup-node@0d9bb1b1a5b0e5e0a0d0c0b0a090807060504030", "with": {"node-version": node}},
+        {"uses": "actions/setup-python@0d9bb1b1a5b0e5e0a0d0c0b0a090807060504030", "with": {"python-version": python}},
+    ]
+    if drop:
+        steps = [step for step in steps if not step["uses"].startswith(drop)]
+    return {"jobs": {check_runtimes.COPILOT_JOB: {"runs-on": "ubuntu-latest", "steps": steps}}}
 
 
 class Base(unittest.TestCase):
@@ -137,6 +150,58 @@ class SetupWiring(Base):
 
     def test_missing_setup_python_step(self):
         self.assert_fails(PROMISED, job(leg("18", "3.8"), drop="actions/setup-python"), "no step using actions/setup-python")
+
+
+class CopilotSetup(Base):
+    """The Copilot setup job must install a pair a validate leg runs."""
+
+    LEGS = [leg("20", "3.12"), leg("18", "3.8")]
+
+    def copilot_failures(self, value, matrix_legs=None):
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output), contextlib.redirect_stderr(output):
+            check_runtimes.check_copilot(
+                self.LEGS if matrix_legs is None else matrix_legs, value
+            )
+        return check_runtimes.problems
+
+    def test_matching_pair_passes(self):
+        self.assertEqual(self.copilot_failures(copilot()), [])
+
+    def test_either_leg_passes(self):
+        self.assertEqual(self.copilot_failures(copilot(node="18", python="3.8")), [])
+
+    def test_version_no_leg_runs_fails(self):
+        problems = self.copilot_failures(copilot(node="22"))
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("which no validate leg runs", problems[0])
+        self.assertIn("Node 22 and Python 3.12", problems[0])
+
+    def test_pair_split_across_two_legs_fails(self):
+        problems = self.copilot_failures(copilot(node="18", python="3.12"))
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("which no validate leg runs", problems[0])
+        self.assertIn("20/3.12, 18/3.8", problems[0])
+
+    def test_missing_job_fails(self):
+        problems = self.copilot_failures({"jobs": {"setup": {}}})
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("has no 'copilot-setup-steps' job", problems[0])
+
+    def test_missing_workflow_fails(self):
+        problems = self.copilot_failures(None)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("has no 'copilot-setup-steps' job", problems[0])
+
+    def test_missing_setup_step_fails(self):
+        problems = self.copilot_failures(copilot(drop="actions/setup-python"))
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("no step uses actions/setup-python", problems[0])
+
+    def test_unquoted_float_version_fails(self):
+        problems = self.copilot_failures(copilot(python=3.12))
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("not a quoted version string", problems[0])
 
 
 if __name__ == "__main__":

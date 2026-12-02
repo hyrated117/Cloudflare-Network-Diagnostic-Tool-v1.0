@@ -39,6 +39,13 @@ entries have been removed. The first version in this repository is `1.0.0`.
   `${{ matrix.python }}`. The matrix is the only thing that executes the floor, and a
   workflow naming any runtimes at all is valid YAML, so without this check lowering a leg
   or editing the README requirement left the promise untested with everything green
+- `Tools/check-runtimes.py` now also holds
+  `.github/workflows/copilot-setup-steps.yml` to that matrix: the Node and Python it
+  installs must be a pair one `validate` leg runs, and a pair split across two legs, a
+  version no leg runs or a missing setup step fails. Copilot coding agent works on the
+  runner that job prepares and nothing tied those versions to the matrix, so the agent's
+  setup could quietly drift onto a runtime CI never tests. `Tools/test_check_runtimes.py`
+  pins every one of those failures
 - A `Validate` matrix: the job now runs on the runtimes the project promises as well as
   the one it releases from — Node 18 with Python 3.8 next to Node 20 and Python 3.12. The floor was a
   README claim with nothing executing it. PyYAML is pinned to `6.0.3` because `6.0.4`

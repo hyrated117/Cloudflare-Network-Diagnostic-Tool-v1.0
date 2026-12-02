@@ -5,12 +5,11 @@ Each rule is pinned against a failure GitHub reports as nothing: a trigger that 
 pull request based anywhere but `main`, a job that inherits the six-hour default, a
 `uses:` that can move under a commit that already passed, a continuation character
 followed by whitespace, a `concurrency.group` keyed on the ref, which the next push or
-dispatch replaces so a waiting run is cancelled unseen, and a `copilot-setup-steps` job
-renamed or left without steps, which Copilot reads and GitHub runs anyway. Both halves
-are asserted for
-every rule — a break that must fail and a sound workflow that must stay quiet — so a
-change that stops a rule firing, or makes it fire on a workflow GitHub would run fine,
-fails this test.
+dispatch replaces so a waiting run is cancelled unseen, and a `copilot-setup-steps` file,
+job or step list that disappeared, which Copilot reads and GitHub runs anyway. Both
+halves are asserted for every rule — a break that must fail and a sound workflow that
+must stay quiet — so a change that stops a rule firing, or makes it fire on a workflow
+GitHub would run fine, fails this test.
 
     python3 Tools/test_check_workflows.py
 
@@ -349,6 +348,13 @@ class CopilotSetupStepsRule(unittest.TestCase):
         problems = self.failures({})
         self.assertEqual(len(problems), 1, problems)
         self.assertIn("no jobs mapping", problems[0])
+
+    def test_deleted_or_renamed_file_fails(self):
+        quiet(check_workflows.check_copilot_setup_steps, "copilot-setup-steps.yml", None)
+        problems = check_workflows.problems
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("is missing", problems[0])
+        self.assertIn("deleting or renaming the file", problems[0])
 
 
 if __name__ == "__main__":

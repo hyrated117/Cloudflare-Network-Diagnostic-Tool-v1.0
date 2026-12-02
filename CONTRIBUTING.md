@@ -78,15 +78,16 @@ shell the block runs in. Only code counts, so quoted text, comments, here-docume
 here-strings are masked before a match is trusted. `ci.yml`'s `concurrency.group` must
 name `github.run_id`: a group shared by a ref keeps one pending run, and the next push or
 dispatch replaces it, so a run waiting for a runner is cancelled unseen. In
-`.github/workflows/copilot-setup-steps.yml`, the job must be named `copilot-setup-steps`
-and keep at least one step: Copilot coding agent reads that one job name and nothing else
-in the file, so a rename or an empty step list is a workflow GitHub runs happily while
-the agent starts every task in a bare runner. The remaining
+`.github/workflows/copilot-setup-steps.yml` must keep its path, its `copilot-setup-steps`
+job and at least one step: Copilot coding agent reads that one job name from that one
+file, so a deleted file, a renamed job or an empty step list is a repository GitHub
+accepts while the agent starts every task in a bare runner. The remaining
 rules are pinned the same way by `Tools/test_check_workflows.py`, both halves of every one
 — a filtered `pull_request`, a job without a timeout, a tag-pinned `uses:` and a
 ref-keyed concurrency group each fail while an unfiltered trigger, a positive timeout, a
 SHA- or digest-pinned `uses:` and a run-keyed group pass, a renamed or emptied Copilot
-setup job fails while the named job with a step passes, and a here-document body and a
+setup workflow — a missing file, a renamed job, an emptied step list — fails while the
+file, job and step in place pass, and a here-document body and a
 trailing comment stay quiet while a real continuation break in either shell still fails —
 and the `Validate` job runs it as `Self-test the workflow checks`; it is stdlib-only,
 so it runs before PyYAML is installed.

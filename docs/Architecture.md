@@ -112,9 +112,10 @@ The Node server needs no dependencies; the unified installers write a
   triggers a run, every job sets a timeout, every `uses:` is pinned, no `run:` line
   hides a continuation character behind whitespace, `ci.yml`'s `concurrency.group`
   names `github.run_id`, so a group is unique per run and the next push or dispatch
-  cannot replace a run that is waiting for a runner, and the `copilot-setup-steps` job
-  keeps its name and at least one step, because Copilot coding agent reads that one job
-  and would otherwise run every task on a bare runner.
+  cannot replace a run that is waiting for a runner, and
+  `.github/workflows/copilot-setup-steps.yml` keeps its path, its `copilot-setup-steps`
+  job name and at least one step, because Copilot coding agent reads that one job and
+  would otherwise run every task on a bare runner.
 - `Tools/check-counts.py` and `Tools/test_check_counts.py` — every count the prose states
   about the conformance cases, the version sites and literals, the tools, the workflow
   checks and the shell scripts is compared with the code that defines it, and a claim

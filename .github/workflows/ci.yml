@@ -137,9 +137,10 @@ jobs:
       # asserted: a `branches:` filter skips a pull request based anywhere but `main`, a
       # job without a timeout inherits six hours, a tag-pinned action can move under a
       # passing commit, and a concurrency group shared by a ref replaces its waiting run,
-      # so `ci.yml` keys its group on `github.run_id`. The `copilot-setup-steps` job is
-      # checked the same way: Copilot coding agent reads that one job name, so renaming it
-      # or emptying its steps would leave every task on a bare runner with nothing red.
+      # so `ci.yml` keys its group on `github.run_id`. The Copilot setup workflow is
+      # checked the same way: the agent reads one job name from one file, so deleting the
+      # file, renaming the job or emptying its steps would leave every task on a bare
+      # runner with nothing red.
       - name: Check workflow triggers, timeouts, pins, continuations, concurrency, Copilot setup
         run: python Tools/check-workflows.py
 

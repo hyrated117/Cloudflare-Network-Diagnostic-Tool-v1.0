@@ -20,11 +20,11 @@ entries have been removed. The first version in this repository is `1.0.0`.
   that defines it: the modules' constants, a `tools/list` from `server/index.py`, the rule
   functions in `Tools/check-workflows.py` and the paths on disk. A claim whose sentence
   was reworded fails too, so the guarantee cannot be retired by dropping the number
-- A sixth rule in `Tools/check-workflows.py`: the job in
-  `.github/workflows/copilot-setup-steps.yml` must stay named `copilot-setup-steps` and
-  keep at least one step. Copilot coding agent reads that one job name and ignores the
-  rest of the file, so a rename or an emptied step list left a workflow GitHub ran
-  happily while every task started on a bare runner with no red run to show it.
+- A sixth rule in `Tools/check-workflows.py`: `.github/workflows/copilot-setup-steps.yml`
+  must keep its path, its job must stay named `copilot-setup-steps` and keep at least one
+  step. Copilot coding agent reads that one job name from that one file and ignores the
+  rest, so a deleted file, a renamed job or an emptied step list left a repository GitHub
+  accepted while every task started on a bare runner with no red run to show it.
   `Tools/test_check_workflows.py` pins both halves, and `Tools/check-counts.py` follows
   the count from five to six
 - `Tools/check-runtimes.py`, run in `Validate` as `Check the runtime matrix covers the

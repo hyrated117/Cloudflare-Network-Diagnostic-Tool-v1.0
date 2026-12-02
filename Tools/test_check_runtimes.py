@@ -9,8 +9,9 @@ a minimum must each fail, and a matrix that covers both minimums must stay quiet
 Copilot setup is held to the same choices: a pair no leg runs, a pair split across two
 legs, or a setup step that disappears must fail, and a pair one leg runs must stay quiet.
 So is the PyYAML pin both workflows carry by hand, which its comment claims ci.yml owns,
-and every other hand-typed copy of it: the two prose commands and the three tools'
-"needs PyYAML" messages must each state the version ci.yml installs.
+and every other hand-typed copy of it: the commands in `README.md`, `CONTRIBUTING.md` and
+`.github/copilot-instructions.md`, and the three tools' "needs PyYAML" messages, must each
+state the version ci.yml installs.
 
     python3 Tools/test_check_runtimes.py
 
@@ -297,6 +298,7 @@ class PyYamlPin(Base):
             check_runtimes.PYYAML_COPIES,
             (
                 "README.md",
+                "CONTRIBUTING.md",
                 ".github/copilot-instructions.md",
                 "Tools/check-runtimes.py",
                 "Tools/check-dependabot.py",
@@ -312,6 +314,15 @@ class PyYamlPin(Base):
         problems = self.pin_failures(scripts(self.PIP), scripts(self.PIP), self.copies("README.md"))
         self.assertEqual(len(problems), 1, problems)
         self.assertIn("README.md states PyYAML 6.0.4, but ci.yml installs 6.0.3", problems[0])
+
+    def test_contributing_drift_fails(self):
+        problems = self.pin_failures(
+            scripts(self.PIP), scripts(self.PIP), self.copies("CONTRIBUTING.md")
+        )
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn(
+            "CONTRIBUTING.md states PyYAML 6.0.4, but ci.yml installs 6.0.3", problems[0]
+        )
 
     def test_agent_instructions_drift_fails(self):
         problems = self.pin_failures(

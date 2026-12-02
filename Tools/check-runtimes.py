@@ -18,7 +18,7 @@ It asserts six things:
    runs, because Copilot coding agent works on whatever that job installs and would
    otherwise prepare a runtime none of the checks were ever run against;
 6. that workflow installs the same PyYAML `ci.yml` does, which its own comment claims,
-   and so does every hand-typed copy of that pin — `README.md`,
+   and so does every hand-typed copy of that pin — `README.md`, `CONTRIBUTING.md`,
    `.github/copilot-instructions.md` and the three tools' own "needs PyYAML" messages:
    a bump landing in some files only leaves a command that installs a version no leg
    runs, or a parser the agent's checks cannot import.
@@ -48,6 +48,7 @@ PYYAML_PIN = re.compile(r"\bpyyaml\s*==\s*([0-9][0-9A-Za-z.+*!_-]*)", re.IGNOREC
 # PyYAML" messages. The workflows are parsed as YAML; these are read as text.
 PYYAML_COPIES = (
     "README.md",
+    "CONTRIBUTING.md",
     ".github/copilot-instructions.md",
     "Tools/check-runtimes.py",
     "Tools/check-dependabot.py",

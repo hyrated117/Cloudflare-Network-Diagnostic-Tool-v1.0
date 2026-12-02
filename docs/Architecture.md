@@ -110,7 +110,7 @@ The Node server needs no dependencies; the unified installers write a
   reads back as `3.1` — is refused, and `.github/workflows/copilot-setup-steps.yml` must
   install the Node and Python of one of those legs, so the runner the agent works on
   cannot drift onto a runtime CI never tests, and carry the same PyYAML pin as `ci.yml`,
-  which every file that restates it — both workflows, `README.md`,
+  which every file that restates it — both workflows, `README.md`, `CONTRIBUTING.md`,
   `.github/copilot-instructions.md` and the three tools' "needs PyYAML" messages —
   writes by hand.
 - `Tools/check-workflows.py` and `Tools/test_check_workflows.py` — every pull request

@@ -125,7 +125,7 @@ jobs:
       # a `branches:` filter skips a pull request based anywhere but `main`, a job
       # without a timeout inherits six hours, and a tag-pinned action can move under a
       # passing commit.
-      - name: Check workflow triggers, timeouts, pins and continuations
+      - name: Check workflow triggers, timeouts, pins, continuations and concurrency
         run: python Tools/check-workflows.py
 
       # Every rule has to fail the break GitHub would not report and stay quiet on a

@@ -121,10 +121,11 @@ jobs:
       - name: Self-test the Dependabot check
         run: python Tools/test_check_dependabot.py
 
-      # Triggers, timeouts and pins all fail silently on GitHub, so each is asserted:
-      # a `branches:` filter skips a pull request based anywhere but `main`, a job
-      # without a timeout inherits six hours, and a tag-pinned action can move under a
-      # passing commit.
+      # Triggers, timeouts, pins and concurrency all fail silently on GitHub, so each is
+      # asserted: a `branches:` filter skips a pull request based anywhere but `main`, a
+      # job without a timeout inherits six hours, a tag-pinned action can move under a
+      # passing commit, and a concurrency group shared by a ref replaces its waiting run,
+      # so `ci.yml` keys its group on `github.run_id`.
       - name: Check workflow triggers, timeouts, pins, continuations and concurrency
         run: python Tools/check-workflows.py
 

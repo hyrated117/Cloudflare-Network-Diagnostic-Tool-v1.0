@@ -125,7 +125,7 @@ python3 Tools/check-runtimes.py     # the validate matrix runs README's minimums
 python3 Tools/test_check_runtimes.py           # that check's rules, both ways
 python3 Tools/check-dependabot.py   # .github/dependabot.yml parses and is accepted
 python3 Tools/test_check_dependabot.py         # that check's rules, both ways
-python3 Tools/check-workflows.py    # triggers, timeouts, pins, broken continuations
+python3 Tools/check-workflows.py    # triggers, timeouts, pins, broken continuations, concurrency
 python3 Tools/test_check_workflows.py          # each rule, the break and the sound case
 python3 Tools/test_check_pins.py               # the pin audit's rules, offline
 python3 Tools/test_check_actionlint_image.py   # the image check's rules, offline

@@ -139,6 +139,23 @@ class RuleCounts(unittest.TestCase):
         )
 
 
+    def test_the_contributing_rule_count_is_claimed_and_checked(self):
+        claims = [
+            claim
+            for claim in check_counts.CLAIMS
+            if claim[0] == "CONTRIBUTING.md" and claim[2] == "workflow checks"
+        ]
+        self.assertEqual(len(claims), 1, claims)
+        problems = run(
+            claims,
+            {"workflow checks": 6},
+            {"CONTRIBUTING.md": "asserts five things that fail silently on GitHub"},
+        )
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("'asserts five things'", problems[0])
+        self.assertIn("6 workflow checks", problems[0])
+
+
 class Repository(unittest.TestCase):
     def test_measurements_cover_every_subject_in_the_claims(self):
         measured = check_counts.measure(check_counts.ROOT)

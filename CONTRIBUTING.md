@@ -97,6 +97,11 @@ trailing comment stay quiet while a real continuation break in either shell stil
 and the `Validate` job runs it as `Self-test the workflow checks`; it is stdlib-only,
 so it runs before PyYAML is installed.
 
+`Tools/check-counts.py` measures every hand-typed count in the prose from the code that
+defines it. A new prose count of the workflow rules needs its own entry in `CLAIMS`: today
+that count is claimed in the changelog, in the `Tools/check-workflows.py` docstring and in
+the sentence above that states it.
+
 `Tools/check-pins.py` is the one audit that needs the network, so it is not a
 `Validate` step: it asks the GitHub API whether every `owner/repo[/subpath]@SHA  # vX.Y.Z`
 resolves to that commit — subpaths such as `github/codeql-action/init` are not part of

@@ -67,7 +67,7 @@ entries have been removed. The first version in this repository is `1.0.0`.
   which are clean today so any finding fails the job. `shellcheck` is installed in the
   job from its pinned release tarball and checked against the asset's SHA-256, so the
   runner image cannot move it
-- `Tools/check-workflows.py` plus a `Validate` step, asserting the five rules that
+- `Tools/check-workflows.py` plus a `Validate` step, asserting the six rules that
   fail silently on GitHub. It fails when `ci.yml`, `codeql.yml`,
   `dependency-review.yml` or `security-scan.yml` puts a `branches`/`branches-ignore`
   filter back on `pull_request` or drops the trigger (a filter only matches a listed
@@ -82,16 +82,16 @@ entries have been removed. The first version in this repository is `1.0.0`.
   and when `ci.yml`, `release.yml` or `verify-release.yml` gives its runs a shared group
   instead of one keyed on `github.run_id` — a shared group keeps one pending run, and the
   next push or dispatch replaces it, so a run waiting for a runner is cancelled unseen.
-  Only code counts, so quoted text, comments,
-  here-documents and here-strings are masked first and a literal character inside them
-  is not reported. The rule and its masking are held in place by
-  `Tools/test_check_workflows.py`, which the `Validate` job runs as `Self-test the
+  Only code counts, so quoted text, comments, here-documents and here-strings are masked
+  first and a literal character inside them is not reported. The rules' masking is held in
+  place by `Tools/test_check_workflows.py`, which the `Validate` job runs as `Self-test the
   workflow checks`: a here-document body and a trailing comment must stay quiet while a
-  real break in either shell must still fail. The trigger,
-  timeout, pin and concurrency rules are pinned the same way — a filtered `pull_request`,
-  a missing or non-numeric `timeout-minutes`, a tag-pinned `uses:` and a ref-keyed
-  `concurrency.group` each fail while an unfiltered trigger, a positive timeout, a
-  SHA- or digest-pinned `uses:` and a run-id-keyed group pass
+  real break in either shell must still fail. The trigger, timeout, pin, concurrency and
+  Copilot setup rules are pinned the same way — a filtered `pull_request`, a missing or
+  non-numeric `timeout-minutes`, a tag-pinned `uses:`, a ref-keyed `concurrency.group` and
+  a renamed `copilot-setup-steps` job each fail while an unfiltered trigger, a positive
+  timeout, a SHA- or digest-pinned `uses:`, a run-id-keyed group and the named job with
+  steps pass
 - `Tools/test_check_version.py` and `Tools/test_stamp_version.py`, and a `Validate` step
   `Self-test the version checks` that runs both. The first pins every failure
   `check-version.py` promises — a drifted site, two sites that disagree, a `VERSION`

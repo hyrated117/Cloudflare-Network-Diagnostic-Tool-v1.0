@@ -81,9 +81,8 @@ rules are pinned the same way by `Tools/test_check_workflows.py`, both halves of
 ref-keyed concurrency group each fail while an unfiltered trigger, a positive timeout, a
 SHA- or digest-pinned `uses:` and a run-keyed group pass, and a here-document body and a
 trailing comment stay quiet while a real continuation break in either shell still fails —
-and the
-`Validate` job runs it as `Self-test the workflow checks`; it is stdlib-only, so it runs
-before PyYAML is installed.
+and the `Validate` job runs it as `Self-test the workflow checks`; it is stdlib-only,
+so it runs before PyYAML is installed.
 
 `Tools/check-pins.py` is the one audit that needs the network, so it is not a
 `Validate` step: it asks the GitHub API whether every `owner/repo[/subpath]@SHA  # vX.Y.Z`

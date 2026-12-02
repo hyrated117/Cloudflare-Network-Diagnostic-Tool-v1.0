@@ -187,6 +187,14 @@ covered by the stubs on the other runners.
 `release.yml` calls this workflow as its `checks` job and gates the publishing job on
 it, so a tag whose commit fails any of the above cannot release anything.
 
+A run's concurrency group stops duplicate work, so it must not become a way to cancel
+it: GitHub keeps one working and one pending run per group and replaces the pending one
+when another arrives, even with `cancel-in-progress` false. A pull request run shares the
+group of its ref, so a newer push to that pull request cancels the run it superseded.
+Every push, dispatch and tag (`workflow_call`) run instead gets a group of its own, keyed
+on `github.run_id`, so nothing can take its place while it waits — a redundant dispatch
+queues a second run rather than cancelling the one already queued.
+
 `verify-release.yml` covers what the publishing job cannot: it runs on
 `release: published` (or when dispatched for an existing tag), downloads
 `mcp-installer-pack.tar.gz` and `SHA256SUMS` from the release, and runs

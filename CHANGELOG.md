@@ -216,6 +216,13 @@ entries have been removed. The first version in this repository is `1.0.0`.
   archive cannot be published under a stale version
 
 ### Fixed
+- CI runs for `main` are no longer cancelled while they wait for a runner. `ci.yml` used
+  one concurrency group per ref, and GitHub keeps only one pending run in a group: each
+  new push or dispatch replaced the queued run, so the pushes on 2026-12-02 produced runs
+  that were all cancelled before starting (the one push run that did start was cancelled
+  by the dispatch that arrived twelve seconds later). A pull request run still cancels the
+  run it supersedes; push, dispatch and `workflow_call` runs now use a group per run
+  (`github.run_id`) that nothing else can join
 - `dns_check` consults the hosts file on both servers. Node used `dns.promises.resolve4`
   and `resolve6`, which only query DNS, so `localhost` and a hosts-file alias reported
   `domain does not resolve` there while Python resolved them; Node now uses

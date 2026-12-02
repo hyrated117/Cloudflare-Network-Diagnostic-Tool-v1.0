@@ -7,8 +7,8 @@ Ciphertext only: the plaintext archive stays in the workspace, because this repo
 
 | file | bytes | sha256 |
 | --- | --- | --- |
-| `handoff-2026-11-30.tar.xz` (plaintext, not stored here) | 111,884 | `27cf0047a9003f3111a17e5d9f5c477790c87273d6d4c7748df3b2f08a83f126` |
-| `handoff-2026-11-30.tar.xz.enc4` (the only ciphertext, stored here) | 111,904 | `6f8da8109682f9f68e588a70ce877fdc3555e6b45449e3902efe6baa0f75349f` |
+| `handoff-2026-11-30.tar.xz` (plaintext, not stored here) | 111,952 | `07eb7360d1920fb4d728f5771fe6ecb7c51606abbcbeee36e647e6c7ad2153bd` |
+| `handoff-2026-11-30.tar.xz.enc4` (the only ciphertext, stored here) | 111,984 | `fa153be7ab36b47da1aabdebbddc9852150dc1283b1b02dfb47f59d4071669db` |
 
 Built from repository commit `028eeae288ce254fee1518384c882de987201a85` — `Guard the three cd calls in the ish GitHub CLI installer.`, committed 2026-11-30T03:28:27+00:00 — recorded in
 `BUILD.txt` at the archive root. The hand-off files are gitignored, so the commit says which
@@ -22,10 +22,10 @@ the salt is random, so the ciphertext digest differs on every build even when no
 Restore it in an empty directory. A plain `git clone` checks out `main`, which has no
 `backup-2026-11-30/`, and the block below clones this branch into the directory it is run from. The
 passphrase is typed once with no echo and read from stdin, so it stays off the screen, out of the
-scrollback and out of the process list. A wrong passphrase writes bytes that are not the archive:
-it usually fails with `bad decrypt`, and about once in 256 it exits 0 with bytes that fail the
-digest, so run `sha -c handoff-2026-11-30.tar.xz.sha256` rather than trusting the status or the filename, before
-extracting the archive.
+scrollback and out of the process list. A wrong passphrase writes bytes that are not the
+archive: it usually fails with `bad decrypt`, and about once in 256 it exits 0 with bytes
+that fail the digest, so run `sha -c handoff-2026-11-30.tar.xz.sha256` before extracting,
+rather than trusting the status or the filename.
 
 Nothing in the block is GNU-only: its first line asks for `sha256sum` and falls back to
 `shasum -a 256`, which every Mac has, and `-md sha256` is named because macOS's `openssl` is

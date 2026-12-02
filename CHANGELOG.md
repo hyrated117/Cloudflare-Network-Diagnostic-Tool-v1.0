@@ -201,6 +201,13 @@ entries have been removed. The first version in this repository is `1.0.0`.
   archive cannot be published under a stale version
 
 ### Fixed
+- `trace_route` agrees between the two servers on Windows again: `server/index.py`
+  spawned `tracert` by bare name, and Windows' `CreateProcess` searches its own `System32`
+  even when `PATH` does not name it, so the Python server reported a real trace where the
+  Node server reported `unavailable` — which is what `docs/TROUBLESHOOTING.md` says an
+  empty `PATH` should produce. Both search `PATH` for the binary before running it
+  (`PATHEXT` decides the extension on Windows), which is the split the Windows job's
+  conformance comparison saw once its request path was fixed
 - `Validate Windows installers` failed in a step named after `tracert`, but the trace was
   fine: both servers printed `traced 127.0.0.1 in 5 lines`, and the comparison run of the
   same step failed with `server/index.js answered 0`. The harness preloads its probe stub

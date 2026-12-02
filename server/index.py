@@ -3,6 +3,7 @@
 
 import json
 import logging
+import os
 import socket
 import subprocess
 import sys
@@ -41,6 +42,33 @@ def trace_candidates():
         # -h/-w bound a full run well inside the 20 second timeout.
         return [("tracert", ["-d", "-h", "15", "-w", "300"])]
     return [("traceroute", []), ("tracepath", [])]
+
+
+def find_on_path(command):
+    """`command` as `PATH` finds it, or None when no directory on `PATH` can run it.
+
+    Resolving before spawning is what keeps the two servers in step: Windows'
+    `CreateProcess` also searches its own System32 when `PATH` does not name it, so
+    running the bare name traced a route where the Node server (whose spawn honours
+    `PATH`) reported `unavailable`.
+
+    `shutil.which` would be the obvious answer but it branches on the real
+    `sys.platform`, and Tools/test_windows_trace_route.py forces the Windows branch while
+    running on Linux; this searches `PATH`, plus `PATHEXT` when the platform is Windows,
+    so the forced branch is testable off Windows.
+    """
+    names = [command]
+    if sys.platform.startswith("win"):
+        extensions = os.environ.get("PATHEXT", ".EXE;.BAT;.CMD").split(os.pathsep)
+        names += [command + extension for extension in extensions if extension]
+    for directory in os.environ.get("PATH", "").split(os.pathsep):
+        if not directory:
+            continue
+        for name in names:
+            candidate = os.path.join(directory, name)
+            if os.path.isfile(candidate) and os.access(candidate, os.X_OK):
+                return candidate
+    return None
 
 
 
@@ -176,6 +204,11 @@ class DiagnosticServer:
             raise ValueError("destination must be a non-empty host or IP without whitespace and must not start with '-'")
         destination = destination.strip()
         for command, fixed_args in trace_candidates():
+            # Resolve first, so PATH alone decides what this server can run; see
+            # find_on_path(). The conformance comparison empties PATH to get
+            # `unavailable` from both servers, and is what caught them disagreeing.
+            if find_on_path(command) is None:
+                continue
             try:
                 completed = subprocess.run([command, *fixed_args, destination], capture_output=True, text=True, errors="replace", timeout=20, check=False)
             except FileNotFoundError:

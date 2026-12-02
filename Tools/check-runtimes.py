@@ -17,9 +17,11 @@ It asserts six things:
 5. `.github/workflows/copilot-setup-steps.yml` installs a Node and Python pair one leg
    runs, because Copilot coding agent works on whatever that job installs and would
    otherwise prepare a runtime none of the checks were ever run against;
-6. that workflow installs the same PyYAML `ci.yml` does, which its own comment claims:
-   a bump landing in one file only would leave the agent's checks importing a parser no
-   leg runs.
+6. that workflow installs the same PyYAML `ci.yml` does, which its own comment claims,
+   and so does every hand-typed copy of that pin — `README.md`,
+   `.github/copilot-instructions.md` and the three tools' own "needs PyYAML" messages:
+   a bump landing in some files only leaves a command that installs a version no leg
+   runs, or a parser the agent's checks cannot import.
 
 Every rule is pinned both ways by `Tools/test_check_runtimes.py`, which feeds mappings
 rather than files, so it needs no PyYAML; this tool parses the workflows when it runs and
@@ -41,7 +43,16 @@ MATRIX_NODE = "${{ matrix.node }}"
 MATRIX_PYTHON = "${{ matrix.python }}"
 SETUP = {"node": ("actions/setup-node", "node-version"), "python": ("actions/setup-python", "python-version")}
 # `pyyaml==6.0.3` in a pip line, quoted or not, with arbitrary spacing.
-PYYAML_PIN = re.compile(r"\bpyyaml\s*==\s*([^\s\"'&;|]+)", re.IGNORECASE)
+PYYAML_PIN = re.compile(r"\bpyyaml\s*==\s*([0-9][0-9A-Za-z.+*!_-]*)", re.IGNORECASE)
+# Files that restate that pin by hand: two prose commands and the tools' own "needs
+# PyYAML" messages. The workflows are parsed as YAML; these are read as text.
+PYYAML_COPIES = (
+    "README.md",
+    ".github/copilot-instructions.md",
+    "Tools/check-runtimes.py",
+    "Tools/check-dependabot.py",
+    "Tools/check-workflows.py",
+)
 
 problems = []
 
@@ -235,40 +246,55 @@ def pyyaml_pins(workflow):
     return pins
 
 
-def check_pyyaml(ci, copilot):
-    """Copilot's setup must install the PyYAML `ci.yml` does, as its comment claims.
+def check_pyyaml(ci, copilot, copies):
+    """Copilot's setup and every copied site must carry the PyYAML `ci.yml` installs.
 
-    Both workflows pin it by hand and `python -m pip install` accepts any version, so a
-    bump landing in one file only leaves the agent's checks importing a parser no leg
-    runs — or installing one that will not build on the 3.8 floor.
+    Every pin is typed by hand and `python -m pip install` accepts any version, so a bump
+    reaching only some files leaves the agent importing a parser no leg runs — or a
+    command in the docs that installs another version than the one CI checks against.
     """
     wanted = pyyaml_pins(ci)
-    installed = pyyaml_pins(copilot)
-
     if not wanted:
-        fail("ci.yml installs no PyYAML, so the pin copilot-setup-steps.yml mirrors is gone")
+        fail("ci.yml installs no PyYAML, so every pin that mirrors it is orphaned")
         return
     if len(wanted) > 1:
         fail(
             f"ci.yml installs more than one PyYAML ({', '.join(wanted)}), so which pin "
-            "copilot-setup-steps.yml should mirror is ambiguous"
+            "the other files should mirror is ambiguous"
         )
         return
+
+    before = len(problems)
+    installed = pyyaml_pins(copilot)
     if not installed:
         fail(
             "copilot-setup-steps.yml installs no PyYAML, so the checks in Tools/ fail at "
             "their first import when Copilot runs them"
         )
-        return
-    if installed != wanted:
+    elif installed != wanted:
         fail(
             f"copilot-setup-steps.yml installs PyYAML {', '.join(installed)}, but ci.yml "
             f"installs {wanted[0]}; the agent would run the checks on a version no leg "
             "runs"
         )
-        return
 
-    print(f"ok both workflows install PyYAML {wanted[0]}")
+    for path, text in copies:
+        found = sorted(set(PYYAML_PIN.findall(text)))
+        if not found:
+            fail(
+                f"{path} no longer states the PyYAML pin, so a reader or a tool prints "
+                "an install with no version"
+            )
+            continue
+        stale = [version for version in found if version != wanted[0]]
+        if stale:
+            fail(f"{path} states PyYAML {', '.join(stale)}, but ci.yml installs {wanted[0]}")
+
+    if len(problems) == before:
+        print(
+            f"ok PyYAML {wanted[0]}: ci.yml, copilot-setup-steps.yml and "
+            f"{len(copies)} copied site(s) agree"
+        )
 
 
 def parse(path):
@@ -310,10 +336,18 @@ def main():
     if error:
         return error
 
+    copies = []
+    for path in PYYAML_COPIES:
+        target = ROOT / path
+        if not target.is_file():
+            fail(f"{path} is missing, so the pin it restates cannot be checked")
+            continue
+        copies.append((path, target.read_text(encoding="utf-8")))
+
     job = validate_job(workflow)
     check(promised, job)
     check_copilot(legs(job), copilot)
-    check_pyyaml(workflow, copilot)
+    check_pyyaml(workflow, copilot, copies)
 
     if problems:
         for message in problems:

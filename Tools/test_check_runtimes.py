@@ -8,7 +8,9 @@ setup step that hardcodes a version, an unquoted `3.10` or a README that stops s
 a minimum must each fail, and a matrix that covers both minimums must stay quiet. The
 Copilot setup is held to the same choices: a pair no leg runs, a pair split across two
 legs, or a setup step that disappears must fail, and a pair one leg runs must stay quiet.
-So is the PyYAML pin both files carry by hand, which its comment claims ci.yml owns.
+So is the PyYAML pin both workflows carry by hand, which its comment claims ci.yml owns,
+and every other hand-typed copy of it: the two prose commands and the three tools'
+"needs PyYAML" messages must each state the version ci.yml installs.
 
     python3 Tools/test_check_runtimes.py
 
@@ -210,13 +212,22 @@ class CopilotSetup(Base):
 
 
 class PyYamlPin(Base):
-    """Both workflows must install the same PyYAML; only one of them is CI's pin."""
+    """Both workflows and every copied command must carry CI's PyYAML pin."""
 
-    def pin_failures(self, ci, copilot):
+    PIP = "python -m pip install --quiet pyyaml==6.0.3"
+
+    def pin_failures(self, ci, copilot, copies=()):
         output = io.StringIO()
         with contextlib.redirect_stdout(output), contextlib.redirect_stderr(output):
-            check_runtimes.check_pyyaml(ci, copilot)
+            check_runtimes.check_pyyaml(ci, copilot, copies)
         return check_runtimes.problems
+
+    def copies(self, stale=None, version="6.0.4", pin="6.0.3"):
+        """One text per hand-typed site, `stale` left at a version ci.yml does not pin."""
+        return [
+            (path, f"python3 -m pip install --quiet pyyaml=={version if path == stale else pin}")
+            for path in check_runtimes.PYYAML_COPIES
+        ]
 
     def test_same_pin_passes(self):
         pip = "python -m pip install --quiet pyyaml==6.0.3"
@@ -279,6 +290,81 @@ class PyYamlPin(Base):
         )
         self.assertEqual(len(problems), 1, problems)
         self.assertIn("more than one PyYAML", problems[0])
+
+
+    def test_copies_are_the_hand_typed_sites(self):
+        self.assertEqual(
+            check_runtimes.PYYAML_COPIES,
+            (
+                "README.md",
+                ".github/copilot-instructions.md",
+                "Tools/check-runtimes.py",
+                "Tools/check-dependabot.py",
+                "Tools/check-workflows.py",
+            ),
+        )
+
+    def test_every_copy_matching_passes(self):
+        pip = "python -m pip install --quiet pyyaml==6.0.3"
+        self.assertEqual(self.pin_failures(scripts(pip), scripts(pip), self.copies()), [])
+
+    def test_readme_drift_fails(self):
+        problems = self.pin_failures(scripts(self.PIP), scripts(self.PIP), self.copies("README.md"))
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("README.md states PyYAML 6.0.4, but ci.yml installs 6.0.3", problems[0])
+
+    def test_agent_instructions_drift_fails(self):
+        problems = self.pin_failures(
+            scripts(self.PIP), scripts(self.PIP), self.copies(".github/copilot-instructions.md")
+        )
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn(
+            ".github/copilot-instructions.md states PyYAML 6.0.4, but ci.yml installs 6.0.3",
+            problems[0],
+        )
+
+    def test_runtime_check_message_drift_fails(self):
+        problems = self.pin_failures(
+            scripts(self.PIP), scripts(self.PIP), self.copies("Tools/check-runtimes.py")
+        )
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn(
+            "Tools/check-runtimes.py states PyYAML 6.0.4, but ci.yml installs 6.0.3", problems[0]
+        )
+
+    def test_dependabot_check_message_drift_fails(self):
+        problems = self.pin_failures(
+            scripts(self.PIP), scripts(self.PIP), self.copies("Tools/check-dependabot.py")
+        )
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn(
+            "Tools/check-dependabot.py states PyYAML 6.0.4, but ci.yml installs 6.0.3",
+            problems[0],
+        )
+
+    def test_workflow_check_message_drift_fails(self):
+        problems = self.pin_failures(
+            scripts(self.PIP), scripts(self.PIP), self.copies("Tools/check-workflows.py")
+        )
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn(
+            "Tools/check-workflows.py states PyYAML 6.0.4, but ci.yml installs 6.0.3",
+            problems[0],
+        )
+
+    def test_copy_that_stops_stating_a_pin_fails(self):
+        copies = self.copies()
+        copies[0] = ("README.md", "python3 -m pip install --quiet pyyaml")
+        problems = self.pin_failures(scripts(self.PIP), scripts(self.PIP), copies)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("README.md no longer states the PyYAML pin", problems[0])
+
+    def test_two_versions_in_one_copy_fail(self):
+        copies = self.copies()
+        copies[0] = ("README.md", "pyyaml==6.0.3 or pyyaml==6.0.4")
+        problems = self.pin_failures(scripts(self.PIP), scripts(self.PIP), copies)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("README.md states PyYAML 6.0.4", problems[0])
 
 
 if __name__ == "__main__":

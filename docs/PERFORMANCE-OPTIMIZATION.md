@@ -14,7 +14,7 @@ faster. Objectives and the measurement approach live in
 | `health_score` | TCP connect to `1.1.1.1:443` | 3 s |
 | `export_results` | string building | none required |
 
-`trace_route` dominates a run. It spawns a child process (Node uses `execFileSync`, so
+`trace_route` dominates a run. It spawns a child process (Node uses `spawnSync`, so
 the event loop is blocked for the whole call) and waits for hop discovery to finish or
 for the 20 s timeout. On Windows the single `tracert` candidate is bounded by its own
 `-h 15 -w 300` flags, so the run ends by hop count or by the timeout, whichever comes
@@ -30,8 +30,9 @@ session each, rather than multiplexing through one connection.
 ## Payload and memory
 
 - There is no caching layer: every call repeats its network work.
-- DoH bodies: Python rejects a body over 64 KiB; Node reads the whole body and keeps only
-  the first 4096 characters when the response is not JSON.
+- DoH bodies: both servers stop reading at 64 KiB and return a `status: "error"` result
+  for a larger body, so neither buffers it. Both keep only the first 4096 characters when
+  the response is not JSON.
 - JSON and CSV exports are assembled as a single string in memory. Results are small, so
   there is no streaming path — and no cap on `export_results` output either.
 
@@ -50,5 +51,5 @@ session each, rather than multiplexing through one connection.
   `timestamp`, so a simple before/after diff is enough to spot slow calls.
 - `python3 server/smoke_test.py` exercises the protocol without touching the network, so
   it isolates startup and framing from network time.
-- Compare Node and Python on the same destination before picking one: the differences are
-  in argument handling and DoH limits, not in timeouts.
+- Compare Node and Python on the same destination before picking one: their timeouts
+  match, and neither implementation does more work than the other.

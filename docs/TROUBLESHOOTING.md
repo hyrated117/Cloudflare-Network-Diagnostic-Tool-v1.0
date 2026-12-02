@@ -60,16 +60,27 @@ A tool that completes but fails returns a normal result with
 - `status: "error"` with a resolver message means the name did not resolve
   (typo, NXDOMAIN, or no connectivity). Only A/AAAA lookups are made.
 - Node resolves IPv4 and IPv6 independently, so a host with only A records still
-  reports `ok`.
+  reports `ok`. Both servers de-duplicate and sort the merged list.
 - There is no configurable timeout for resolution — it follows the system resolver.
+- A Unicode domain is converted to ASCII and reported in that form
+  (`münchen.test` becomes `xn--mnchen-3ya.test`), not as the name you typed. Case and
+  composition do not change the result, but the two servers use different IDNA standards
+  for a few characters, so `faß.test` is `fass.test` in Python and `xn--fa-hia.test` in
+  Node — see the differences table below.
+- `domain is not a valid hostname` means a name that needed IDNA conversion has an empty
+  label, a label over 63 characters or a leading/trailing hyphen. It is refused before the
+  resolver is asked, and the result echoes the name as typed. A plain ASCII name is still
+  sent to the resolver, but if the resolver rejects a malformed one (an empty or over-long
+  label) both servers report this same message rather than the resolver's wording.
 
 ### doh_test
 
 - `403`/`429` usually means rate limiting or a provider that expects `POST`; this
   tool always sends `GET` with `Accept: application/dns-json`.
 - `status: "error"` also covers TLS failures and the 5 second timeout.
-- Non-JSON bodies come back as `{"raw": …}`; Node keeps the first 4096 characters,
-  while Python returns a JSON-RPC error if the body exceeds 64 KiB.
+- Non-JSON bodies come back as `{"raw": …}`, cut to the first 4096 characters on both
+  servers. Both stop reading at 64 KiB and return
+  `status: "error"` with the HTTP `statusCode` for a larger body.
 - URLs with embedded credentials are rejected before any request is made.
 
 ### trace_route
@@ -81,8 +92,10 @@ A tool that completes but fails returns a normal result with
 - Windows runs `tracert -d -h 15 -w 300`: no reverse DNS, at most 15 hops, 300 ms
   per probe, so a run fits inside the 20 second timeout.
 - The command is bounded at 20 seconds; a slow path returns `status: "error"` with
-  the timeout message. Because Node runs it synchronously, later requests in the
-  same session wait for it.
+  the timeout message and no `returnCode`. Because Node runs it synchronously, later
+  requests in the same session wait for it.
+- A run that completes returns `returnCode` and `output` on both servers, including a
+  non-zero exit, which is `status: "error"` with the captured output.
 
 ### health_score
 
@@ -119,16 +132,19 @@ A tool that completes but fails returns a normal result with
   the queue. Start a second server process if you need parallelism.
 - No results are cached or retained between calls, so repeated runs repeat the
   network work.
-- Node buffers a whole DoH response in memory; Python caps it at 64 KiB.
+- Both servers cap a DoH response at 64 KiB and do not buffer a larger body.
 
 ## Node and Python differences
 
 | Behaviour | Node | Python |
 |---|---|---|
-| DoH body limit | none; non-JSON text truncated to 4096 characters | 64 KiB, else JSON-RPC error |
-| Timestamps | `…Z` | `…+00:00` |
-| `doh_test` echoed `url` | normalised (`https://host` becomes `https://host/`) | as supplied |
-| `dns_check` address order | resolver order | sorted |
+| CSV cell holding a number | `JSON.stringify`, so `1.0` becomes `1` | `json.dumps`, so `1.0` stays `1.0` |
+| `dns_check` with `ß` or `ς` | UTS#46: `xn--fa-hia.test`, `xn--3xa.test` | IDNA2003: `fass.test`, `xn--4xa.test` |
+
+Timestamps are not a difference: both servers stamp results
+`YYYY-MM-DDTHH:MM:SS.mmmZ` (UTC, milliseconds), `doh_test` echoes the `url` exactly as
+supplied on both (`https://host` keeps no trailing slash), and `dns_check` addresses are
+de-duplicated and sorted on both.
 
 If a client validates result payloads strictly, run the same check against both
 servers before filing a bug.

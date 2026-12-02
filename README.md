@@ -17,6 +17,9 @@ those are tracked in [ROADMAP.md](./ROADMAP.md).
 Neither server uses third-party packages, so no `npm install` or `pip install` is
 involved.
 
+Both minimums run in CI: the `Validate` job also runs on Node 18 and Python 3.8, so a
+runtime that stops working at the floor fails before a release rather than after it.
+
 ## Installation
 
 ### macOS / Linux
@@ -89,7 +92,7 @@ printf '%s\n' \
 
 ```json
 {"jsonrpc":"2.0","id":2,"result":{"content":[{"type":"text","text":"{…}"}],
- "structuredContent":{"tool":"dns_check","domain":"example.com","status":"ok","addresses":["93.184.215.14"]},"isError":false}}
+ "structuredContent":{"tool":"dns_check","domain":"example.com","status":"ok","addresses":["93.184.215.14"],"timestamp":"2026-11-24T23:10:02.578Z"},"isError":false}}
 ```
 
 ## Tools
@@ -108,19 +111,58 @@ Arguments, result fields, statuses and timeouts are documented in
 ## Checks
 
 ```bash
+node --check server/index.js
+node --check installers/cli.js
+python3 -m compileall -q server installers Tools
+bash -n installers/*.sh Tools/*.sh
 python3 server/smoke_test.py        # protocol smoke test, no network access
 python3 Tools/check-conformance.py  # Python and Node answer identically
+python3 Tools/test_parity.py        # ...and on 300 seeded random requests too
+python3 Tools/check-version.py      # VERSION, the stamped sites and the changelog agree
 python3 Tools/validate-json.py .    # JSON syntax
-python3 Tools/check-installers.py   # shell and CLI installers write launchable configs
+python3 -m pip install --quiet pyyaml==6.0.3   # needed by the checks below
+python3 Tools/check-runtimes.py     # the validate matrix runs README's minimums
+python3 Tools/test_check_runtimes.py           # that check's rules, both ways
+python3 Tools/check-dependabot.py   # .github/dependabot.yml parses and is accepted
+python3 Tools/test_check_dependabot.py         # that check's rules, both ways
+python3 Tools/check-workflows.py    # triggers, timeouts, pins, broken continuations
+python3 Tools/test_check_workflows.py          # each rule, the break and the sound case
+python3 Tools/test_check_pins.py               # the pin audit's rules, offline
+python3 Tools/test_check_actionlint_image.py   # the image check's rules, offline
+python3 Tools/test_windows_trace_route.py      # the Windows tracert branch, forced
+python3 Tools/test_injection.py                # no flag or shell injection via trace/dns
+python3 Tools/test_check_stack.py              # the stack guard's rules, on temp repos
+python3 Tools/test_check_version.py            # every failure the checker promises
+python3 Tools/test_stamp_version.py            # a bump writes all sites or none
+python3 Tools/test_check_archive.py            # the release gate's rules, on built packs
 python3 Tools/check-links.py        # no broken relative links in the docs
-node --check server/index.js
+python3 Tools/check-installers.py   # shell, Python and CLI installers write launchable configs
 ```
 
-CI runs those on Linux together with `Tools/check-conformance.py`, which compares the
-two servers, plus a `package` job that builds the release archive and installs from
-the extracted copy. A Windows job parses the PowerShell installers, runs a real
-`trace_route` through `tracert`, and installs from the archive the Linux job built —
-see `.github/workflows/ci.yml`.
+The `Validate` job runs these on Linux in this order. A `package` job then builds the
+release archive and installs from the extracted copy, `lint` runs actionlint and the
+pinned shellcheck over the workflows and shell scripts, a Windows job parses the
+PowerShell installers, runs a real `trace_route` through `tracert`, and installs from
+the archive the Linux job built, and a macOS job runs the syntax checks, smoke test,
+conformance, differential test and injection test on `macos-latest` — see
+`.github/workflows/ci.yml`. `Tools/check-pins.py`
+re-runs the pin audit against the GitHub API and Docker Hub, which is why it needs
+network access and only its self-test is part of CI. `Tools/check-actionlint-image.py`
+does the same for the `lint` job's image: it pulls the pinned digest, checks every layer,
+extracts the actionlint and shellcheck binaries and runs them, so the lint step is
+reproduced without a Docker daemon. `Tools/test_windows_trace_route.py` forces the
+Windows `tracert` branch on Linux with a shim, so the command shape and the three
+outcomes are checked on every pull request rather than only in the Windows job.
+`Tools/check-stack.py --fetch` rehearses the five stacked pull requests before they are
+opened: bases, ancestry and a conflict-free merge into `main` in order.
+`Tools/test_injection.py` puts a logging fake `traceroute` first on `PATH` and stubs the
+resolver in both runtimes, then sends flag-shaped and shell-shaped destinations and
+domains: a value must be refused or arrive as one literal argument, and a marker file
+aimed at by every payload must never appear.
+`Tools/test_parity.py` widens the hand-written conformance cases into a seeded random
+corpus of odd arguments, malformed lines and hostile values, and fails on any response
+that differs between the two servers — including the success and error results of DNS and
+DoH, which it reaches through a stubbed resolver and a loopback DoH fixture.
 
 ## Documentation
 

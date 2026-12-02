@@ -12,7 +12,8 @@
 ## MCP protocol
 
 - `server/index.js` and `server/index.py` speak JSON-RPC 2.0, one message per line,
-  over stdio, and both report protocol version `2024-11-05`.
+  over stdio, and both speak protocol version `2024-11-05`: `initialize` echoes it when
+  asked for and answers `2024-11-05` for any other requested version.
 - Protocol frames go to stdout and nothing else: never write logs, diagnostics or
   warnings there. The servers make no logging calls, so stderr stays empty except
   for a fatal startup error.
@@ -33,7 +34,10 @@
   crashing; `trace_route` returns `"unavailable"` when the platform's tracer is
   missing: `traceroute` or `tracepath` on Linux/macOS, `tracert` on Windows. Windows
   ships `tracert`, so `unavailable` there means it is not on `PATH`.
-- Do not claim a check succeeded unless it completed.
+- A `trace_route` that ran to completion returns `returnCode` and `output` on both
+  servers, including a non-zero exit (`status: "error"` with the captured output); only
+  a utility that could not run gives `error` instead. Keep that field set identical, and
+  use `spawnSync` rather than `execFileSync` so a non-zero exit is an outcome.
 
 ## Node and Python parity
 
@@ -41,11 +45,27 @@
   statuses aligned.
 - Both servers reject unknown tools, missing required arguments and unexpected
   arguments with `-32602`; keep it that way on both sides.
-- Known differences, which must stay deliberate and documented: Python caps DoH
-  bodies at 64 KiB while Node buffers the whole body (truncating non-JSON text to
-  4096 characters); timestamps differ (`Z` vs `+00:00`); `doh_test` echoes the URL as
-  supplied in Python and normalised in Node; `dns_check` sorts addresses in Python
-  and keeps resolver order in Node.
+- Every tool result carries a `timestamp` in the same shape on both servers:
+  `YYYY-MM-DDTHH:MM:SS.mmmZ` (UTC, milliseconds). `Tools/check-conformance.py` and
+  `Tools/test_parity.py` assert that shape instead of ignoring the field, so any other
+  format fails the comparison.
+- Both servers cap DoH bodies at 64 KiB and return a tool-level `status: "error"` for a
+  larger body (both keep only the first 4096 characters of a non-JSON body within the
+  cap). Both servers echo the `doh_test` `url` exactly as supplied — do not normalise it,
+  which is what `new URL(...).toString()` did — so the parity diff compares the echo with
+  the string that was sent. Both servers de-duplicate and sort `dns_check` addresses;
+  keep the order identical, because the parity diff checks every list against a sorted
+  copy of itself rather than only against the other server.
+- `dns_check` lowercases and NFC-normalises a Unicode domain, then converts it with each
+  runtime's IDNA (Python: IDNA2003, Node: UTS#46) and reports the resolved ASCII name.
+  Keep the shared steps identical; `faß.test` and `ς.test` still encode differently by
+  standard, and `Tools/test_parity.py`'s `IDN_DIVERGENT` pins both answers. Only a name
+  that needed conversion is label-checked: one that is not a valid hostname is refused
+  with `domain is not a valid hostname` on both servers. Plain ASCII input still goes to
+  the resolver, but a malformed ASCII name the resolver rejects gets that same shared
+  message instead of CPython's `UnicodeError` or c-ares's `EBADNAME`.
+- `ci.yml` runs `validate` on Linux, `package`, `lint`, `windows`, and a `macos` job with
+  the syntax checks, smoke test, conformance, differential test and injection test.
 - Use the standard library only. Do not add dependencies to either server.
 
 ## Installers
@@ -79,13 +99,31 @@ Run the same checks as CI:
 node --check server/index.js
 node --check installers/cli.js
 python3 -m compileall -q server installers Tools
+bash -n installers/*.sh Tools/*.sh
 python3 server/smoke_test.py
 python3 Tools/check-conformance.py
+python3 Tools/test_parity.py
+python3 Tools/check-version.py
 python3 Tools/validate-json.py .
+python3 -m pip install --quiet pyyaml==6.0.3   # check-runtimes, check-dependabot, check-workflows
+python3 Tools/check-runtimes.py
+python3 Tools/test_check_runtimes.py
+python3 Tools/check-dependabot.py
+python3 Tools/test_check_dependabot.py
+python3 Tools/check-workflows.py
+python3 Tools/test_check_workflows.py
+python3 Tools/test_check_pins.py
+python3 Tools/test_check_actionlint_image.py
+python3 Tools/test_windows_trace_route.py
+python3 Tools/test_injection.py
+python3 Tools/test_check_stack.py
+python3 Tools/test_check_version.py
+python3 Tools/test_stamp_version.py
 python3 Tools/check-links.py
 python3 Tools/check-installers.py
 Tools/build-package.sh v0.0.0-ci
 python3 Tools/check-archive.py dist/v0.0.0-ci/mcp-installer-pack.tar.gz --extract-to dist/pack
+python3 Tools/test_check_archive.py
 python3 Tools/check-installers.py --installers-root dist/pack
 ./Tools/check-installers.ps1 -InstallersRoot dist/pack   # Windows installers
 ```

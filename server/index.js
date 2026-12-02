@@ -1,14 +1,25 @@
 #!/usr/bin/env node
 
 /** Cloudflare network diagnostics over newline-delimited JSON-RPC on stdio. */
-import { execFileSync } from 'node:child_process';
+import { spawnSync } from 'node:child_process';
 import dns from 'node:dns';
 import net from 'node:net';
-import { pathToFileURL } from 'node:url';
+import { domainToASCII, pathToFileURL } from 'node:url';
 
 const PROTOCOL_VERSION = '2024-11-05';
+// The only version this server speaks. `initialize` echoes it when a client asks for it
+// and answers with it for anything else, so a client is never told a version the server
+// cannot speak.
+const SUPPORTED_PROTOCOL_VERSIONS = new Set([PROTOCOL_VERSION]);
 const TRACE_TIMEOUT_MS = 20000;
+const MAX_DOH_BYTES = 65536;
 const timestamp = () => new Date().toISOString();
+const DNS_INVALID = 'domain is not a valid hostname';
+// The same ASCII label rules the Python server applies, so both refuse the same names:
+// before resolution for a converted name, and on a resolver rejection for an ASCII one.
+const validHostname = (name) =>
+  name.length <= 253 &&
+  /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*\.?$/.test(name);
 const log = (...args) => console.error(...args);
 
 // Windows ships tracert rather than traceroute. -d skips reverse DNS and -h/-w
@@ -29,7 +40,7 @@ const isDirectExecution = () => {
 
 class DiagnosticServer {
   constructor() {
-    this.version = '1.0.0';
+    this.version = '1.0.1';
     this.name = 'Cloudflare Network Diagnostic Tool';
     this.tools = {
       dns_check: {
@@ -62,17 +73,37 @@ class DiagnosticServer {
 
   async dnsCheck(domain) {
     if (typeof domain !== 'string' || !domain.trim()) throw new TypeError('domain must be a non-empty string');
-    const host = domain.trim();
+    const typed = domain.trim();
+    let host = typed;
+    if (/[^\x00-\x7F]/.test(host)) {
+      // domainToASCII is UTS#46 where Python's idna codec is IDNA2003: case and NFC are
+      // normalised here so both start from the same name, but a few characters still
+      // encode differently (ß, final sigma) — docs/Modules.md lists them.
+      const normalized = host.normalize('NFC').toLowerCase();
+      host = domainToASCII(normalized) || normalized;
+      if (!validHostname(host)) {
+        return { tool: 'dns_check', domain: typed, status: 'error', addresses: [], error: DNS_INVALID, timestamp: timestamp() };
+      }
+    }
     const results = await Promise.allSettled([
       dns.promises.resolve4(host),
       dns.promises.resolve6(host),
     ]);
-    const addresses = [...new Set(results.flatMap((result) => result.status === 'fulfilled' ? result.value : []))];
-    const errors = results.filter((result) => result.status === 'rejected').map((result) => result.reason.message);
+    // Sorted and de-duplicated like the Python server, so both report one order.
+    const addresses = [...new Set(results.flatMap((result) => result.status === 'fulfilled' ? result.value : []))].sort();
+    // c-ares rejects a malformed label with a code and message of its own; report the
+    // shared message instead, the same one Python gives for the same name.
+    if (!addresses.length && !validHostname(host)) {
+      return { tool: 'dns_check', domain: host, status: 'error', addresses: [], error: DNS_INVALID, timestamp: timestamp() };
+    }
+    const errors = [...new Set(results.filter((result) => result.status === 'rejected').map((result) => result.reason.message))];
     return { tool: 'dns_check', domain: host, status: addresses.length ? 'ok' : 'error', addresses, ...(addresses.length ? {} : { error: errors.join('; ') || 'No addresses found' }), timestamp: timestamp() };
   }
 
   async dohTest(input) {
+    // `url` is the parsed form used for the request only. Results echo `input` verbatim,
+    // as the Python server does: `url.toString()` adds a path slash and normalises the
+    // host, so the same request produced two different `url` values.
     let url;
     try {
       url = new URL(input);
@@ -87,12 +118,24 @@ class DiagnosticServer {
         headers: { Accept: 'application/dns-json', 'User-Agent': 'Cloudflare-Diagnostic-Tool/1.0' },
         signal: AbortSignal.timeout(5000),
       });
-      const body = await response.text();
+      // Stop reading at the cap so a remote endpoint cannot make this process
+      // buffer an unbounded body; the over-cap case is a tool result, not a
+      // protocol error, the same way a timeout is.
+      const chunks = [];
+      let size = 0;
+      for await (const chunk of response.body ?? []) {
+        size += chunk.length;
+        if (size > MAX_DOH_BYTES) {
+          return { tool: 'doh_test', url: input, status: 'error', statusCode: response.status, error: 'DoH response exceeded 64 KiB limit', timestamp: timestamp() };
+        }
+        chunks.push(chunk);
+      }
+      const body = Buffer.concat(chunks, size).toString('utf8');
       let data;
       try { data = JSON.parse(body); } catch { data = { raw: body.slice(0, 4096) }; }
-      return { tool: 'doh_test', url: url.toString(), status: response.ok ? 'ok' : 'error', statusCode: response.status, response: data, timestamp: timestamp() };
+      return { tool: 'doh_test', url: input, status: response.ok ? 'ok' : 'error', statusCode: response.status, response: data, timestamp: timestamp() };
     } catch (error) {
-      return { tool: 'doh_test', url: url.toString(), status: 'error', error: error.message, timestamp: timestamp() };
+      return { tool: 'doh_test', url: input, status: 'error', error: error.message, timestamp: timestamp() };
     }
   }
 
@@ -102,13 +145,17 @@ class DiagnosticServer {
     }
     const target = destination.trim();
     for (const [command, fixedArgs] of traceCandidates()) {
-      try {
-        const output = execFileSync(command, [...fixedArgs, target], { encoding: 'utf8', timeout: TRACE_TIMEOUT_MS, stdio: ['ignore', 'pipe', 'pipe'] });
-        return { tool: 'trace_route', destination: target, status: 'ok', output: output.trim(), timestamp: timestamp() };
-      } catch (error) {
-        if (error?.code === 'ENOENT') continue;
-        return { tool: 'trace_route', destination: target, status: 'error', error: error?.stderr?.toString().trim() || error?.message, timestamp: timestamp() };
+      // spawnSync, not execFileSync: a non-zero exit is an outcome rather than an
+      // exception, and both streams come back, so a completed trace carries the same
+      // `returnCode` and `output` fields as the Python server's.
+      const child = spawnSync(command, [...fixedArgs, target], { encoding: 'utf8', timeout: TRACE_TIMEOUT_MS, stdio: ['ignore', 'pipe', 'pipe'] });
+      if (child.error) {
+        if (child.error.code === 'ENOENT') continue;
+        // The utility exists but could not run (timeout, permissions): no exit code.
+        return { tool: 'trace_route', destination: target, status: 'error', error: child.error.message, timestamp: timestamp() };
       }
+      const output = (child.stdout || '').trim() || (child.stderr || '').trim() || 'No output captured';
+      return { tool: 'trace_route', destination: target, status: child.status === 0 ? 'ok' : 'error', returnCode: child.status, output, timestamp: timestamp() };
     }
     return { tool: 'trace_route', destination: target, status: 'unavailable', message: 'No traceroute, tracepath or tracert utility available on this system.', timestamp: timestamp() };
   }
@@ -125,7 +172,9 @@ class DiagnosticServer {
 
   async exportResults(format = 'json', results = {}) {
     if (!['json', 'csv'].includes(format)) throw new TypeError("format must be 'json' or 'csv'");
-    if (results === null || typeof results !== 'object' || Array.isArray(results)) throw new TypeError('results must be an object');
+    // `results: null` means "nothing to export", the same as omitting it.
+    if (results === null) results = {};
+    if (typeof results !== 'object' || Array.isArray(results)) throw new TypeError('results must be an object');
     let content;
     if (format === 'json') {
       content = JSON.stringify(results, null, 2);
@@ -133,7 +182,7 @@ class DiagnosticServer {
       // Strings verbatim, every other value as compact JSON, matching the Python server.
       const cell = (value) => {
         const text = typeof value === 'string' ? value : JSON.stringify(value);
-        return /[",\n]/.test(text) ? `"${text.replaceAll('"', '""')}"` : text;
+        return /[",\n\r]/.test(text) ? `"${text.replaceAll('"', '""')}"` : text;
       };
       content = ['name,value', ...Object.entries(results).map(([key, value]) => `${cell(key)},${cell(value)}`)].join('\n');
     }
@@ -141,6 +190,7 @@ class DiagnosticServer {
   }
 
   async callTool(name, args) {
+    if (typeof name !== 'string') throw new TypeError('tool name must be a string');
     const tool = this.tools[name];
     if (!tool) throw new Error(`Unknown tool '${name}'`);
     if (!args || typeof args !== 'object' || Array.isArray(args)) throw new TypeError('arguments must be a JSON object');
@@ -167,9 +217,12 @@ class DiagnosticServer {
     let result;
     try {
       switch (message.method) {
-        case 'initialize':
-          result = { protocolVersion: PROTOCOL_VERSION, capabilities: { tools: {} }, serverInfo: { name: this.name, version: this.version } };
+        case 'initialize': {
+          const requested = params.protocolVersion;
+          const version = typeof requested === 'string' && SUPPORTED_PROTOCOL_VERSIONS.has(requested) ? requested : PROTOCOL_VERSION;
+          result = { protocolVersion: version, capabilities: { tools: {} }, serverInfo: { name: this.name, version: this.version } };
           break;
+        }
         case 'notifications/initialized':
           return null;
         case 'ping':
@@ -179,7 +232,8 @@ class DiagnosticServer {
           result = { tools: Object.entries(this.tools).map(([name, tool]) => ({ name, description: tool.description, inputSchema: tool.inputSchema })) };
           break;
         case 'tools/call': {
-          const output = await this.callTool(params.name, params.arguments ?? {});
+          // Only an omitted `arguments` is empty; an explicit null is not an object.
+          const output = await this.callTool(params.name, params.arguments === undefined ? {} : params.arguments);
           result = { content: [{ type: 'text', text: JSON.stringify(output) }], structuredContent: output, isError: output.status === 'error' };
           break;
         }

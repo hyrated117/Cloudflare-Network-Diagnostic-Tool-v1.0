@@ -1,6 +1,6 @@
 # Cloudflare Network Diagnostic Tool — Release Notes v1.0.0
 
-**Release date:** 2026-06-19 (date of the first server commit in this repository; no git tag exists yet)
+**Release date:** 2026-06-19 (date of the first server commit in this repository; v1.0.0 itself was never tagged)
 **Status:** initial release
 
 ## Overview
@@ -93,7 +93,8 @@ Then point your MCP client at `config/mcp-server.json` inside the install direct
 ## Known issues
 
 1. DoH body handling differs: Python refuses bodies over 64 KiB, Node reads them in
-   full (truncating non-JSON bodies to 4096 characters).
+   full (truncating non-JSON bodies to 4096 characters). Fixed in v1.0.1: both
+   servers now cap the body at 64 KiB and return a tool result.
 2. Timestamps differ between implementations (`…Z` vs `…+00:00`), and `doh_test`
    echoes the URL as supplied in Python but normalised in Node.
 3. `dns_check` returns the same addresses in a different order: sorted in Python,
@@ -102,7 +103,7 @@ Then point your MCP client at `config/mcp-server.json` inside the install direct
 5. DoH providers may rate limit (`403`/`429`); the tool always sends `GET`.
 6. `health_score` is a single TCP probe and reports a fixed 95 or 64 — it is not a
    composite score.
-7. There is no git tag for v1.0.0 in this repository.
+7. v1.0.0 was never tagged in this repository.
 
 ## Not in this release
 

@@ -114,8 +114,9 @@ The Node server needs no dependencies; the unified installers write a
   `release.yml` and `verify-release.yml` names `github.run_id`, so each group is unique
   per run and the next push or dispatch cannot replace a run that is waiting for a
   runner, and `.github/workflows/copilot-setup-steps.yml` keeps its path, its
-  `copilot-setup-steps` job name and at least one step, because Copilot coding agent
-  reads that one job and would otherwise run every task on a bare runner.
+  `copilot-setup-steps` job name and at least one step that does real work, because
+  Copilot coding agent reads that one job and would otherwise run every task on a bare
+  runner.
 - `Tools/check-counts.py` and `Tools/test_check_counts.py` — every count the prose states
   about the conformance cases, the version sites and literals, the tools, the workflow
   checks and the shell scripts is compared with the code that defines it, and a claim

@@ -41,11 +41,11 @@ run, so no other run can join it.
 
 Copilot setup steps: Copilot coding agent reads exactly one job, named
 `copilot-setup-steps`, from `.github/workflows/copilot-setup-steps.yml`, and ignores the
-rest of the file. Deleting or renaming that file, renaming the job, or leaving it without
-steps all give a repository GitHub accepts as sound with no setup at all, so the only
-symptom is the agent starting every task in a bare runner: no Node, no Python, no PyYAML,
-and each check in `Tools/` failing for a reason that looks like a bug in the change it was
-asked to make.
+rest of the file. Deleting or renaming that file, renaming the job, leaving it without
+steps, or hollowing them out to an `echo` all give a repository GitHub accepts as sound
+with no setup at all, so the only symptom is the agent starting every task in a bare
+runner: no Node, no Python, no PyYAML, and each check in `Tools/` failing for a reason
+that looks like a bug in the change it was asked to make.
 """
 
 import re
@@ -330,13 +330,53 @@ def check_concurrency(label, data):
     print(f"ok {label}: concurrency group is unique per run")
 
 
+# A `run:` line built only from these prints, succeeds or exits 0, and installs nothing.
+NOOP_COMMANDS = {"echo", "true", ":", "exit"}
+SHELL_OPERATORS = (">", "<", "|", "&")
+
+
+def is_noop_run(script):
+    """True when a `run:` block only prints or does nothing at all.
+
+    Blank lines and comments never count as work in either direction. A redirect, pipe or
+    background operator does something with the output, so a line carrying one is work
+    even when it starts with `echo`.
+    """
+    for line in script.splitlines():
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        if any(operator in stripped for operator in SHELL_OPERATORS):
+            return False
+        words = stripped.split()
+        if words[0] not in NOOP_COMMANDS:
+            return False
+        if words[0] == "exit" and words[1:] not in ([], ["0"]):
+            return False
+    return True
+
+
+def step_does_something(step):
+    """True when a step runs an action, or a command that is not a no-op.
+
+    A step with only a name, or one whose `run:` is a lone `echo`, is a step the setup job
+    survives losing: Copilot runs it and starts the task with nothing installed.
+    """
+    if not isinstance(step, dict):
+        return False
+    if step.get("uses"):
+        return True
+    script = step.get("run")
+    return isinstance(script, str) and not is_noop_run(script)
+
+
 def check_copilot_setup_steps(label, data):
-    """The workflow, the job Copilot runs and its steps must all survive.
+    """The workflow, the job Copilot runs and the work its steps do must all survive.
 
     Copilot coding agent reads one job, by name, from one file. A deleted or renamed file,
-    a renamed job, or a job with no steps satisfies every other rule here and leaves a
-    repository GitHub runs happily; the only sign is the agent starting each task without
-    what the file exists to install.
+    a renamed job, or a job left with nothing but an `echo` satisfies every other rule
+    here and leaves a repository GitHub runs happily; the only sign is the agent starting
+    each task without what the file exists to install.
     """
     if data is None:
         return fail(
@@ -368,7 +408,15 @@ def check_copilot_setup_steps(label, data):
             f"{label}: job {COPILOT_JOB!r} has no steps; Copilot would run it and hand "
             "each task a runner without the runtimes the file exists to install"
         )
-    print(f"ok {label}: job {COPILOT_JOB!r} keeps its name and {len(steps)} step(s)")
+
+    working = sum(1 for step in steps if step_does_something(step))
+    if not working:
+        return fail(
+            f"{label}: job {COPILOT_JOB!r} has {len(steps)} step(s) and none of them does "
+            "any work: no `uses:` and only `echo`, `true` or `exit 0` runs, so Copilot "
+            "would hand each task a runner with nothing installed"
+        )
+    print(f"ok {label}: job {COPILOT_JOB!r} keeps its name and {working} working step(s)")
 
 
 def main():
@@ -410,14 +458,14 @@ def main():
         elif name in loaded:
             check_triggers(f".github/workflows/{name}", loaded[name])
 
-    if COPILOT_WORKFLOW in loaded:
+    # A file that is present but does not parse already failed above, so only an absent
+    # one is reported here; `present` answers that without a second look at the disk.
+    if COPILOT_WORKFLOW not in present:
+        check_copilot_setup_steps(f".github/workflows/{COPILOT_WORKFLOW}", None)
+    elif COPILOT_WORKFLOW in loaded:
         check_copilot_setup_steps(
             f".github/workflows/{COPILOT_WORKFLOW}", loaded[COPILOT_WORKFLOW]
         )
-    elif not (WORKFLOW_DIR / COPILOT_WORKFLOW).is_file():
-        # A file that is present but does not parse already failed above; this branch is
-        # for the one that is not there at all.
-        check_copilot_setup_steps(f".github/workflows/{COPILOT_WORKFLOW}", None)
 
     for name in CONCURRENCY_WORKFLOWS:
         if name not in present:

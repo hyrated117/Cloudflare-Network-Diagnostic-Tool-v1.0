@@ -6,10 +6,10 @@ pull request based anywhere but `main`, a job that inherits the six-hour default
 `uses:` that can move under a commit that already passed, a continuation character
 followed by whitespace, a `concurrency.group` keyed on the ref, which the next push or
 dispatch replaces so a waiting run is cancelled unseen, and a `copilot-setup-steps` file,
-job or step list that disappeared, which Copilot reads and GitHub runs anyway. Both
-halves are asserted for every rule — a break that must fail and a sound workflow that
-must stay quiet — so a change that stops a rule firing, or makes it fire on a workflow
-GitHub would run fine, fails this test.
+job or step list that disappeared or does nothing, which Copilot reads and GitHub runs
+anyway. Both halves are asserted for every rule — a break that must fail and a sound
+workflow that must stay quiet — so a change that stops a rule firing, or makes it fire
+on a workflow GitHub would run fine, fails this test.
 
     python3 Tools/test_check_workflows.py
 
@@ -314,7 +314,10 @@ class CopilotSetupStepsRule(unittest.TestCase):
         return check_workflows.problems
 
     def job(self, **fields):
-        base = {"runs-on": "ubuntu-latest", "steps": [{"run": "echo ok"}]}
+        base = {
+            "runs-on": "ubuntu-latest",
+            "steps": [{"run": "python -m pip install pyyaml==6.0.3"}],
+        }
         base.update(fields)
         return base
 
@@ -323,12 +326,57 @@ class CopilotSetupStepsRule(unittest.TestCase):
         self.assertEqual(len(problems), 1, problems)
         self.assertIn(expected, problems[0])
 
+    def steps_failures(self, *steps):
+        return self.failures({"copilot-setup-steps": self.job(steps=list(steps))})
+
     def test_named_job_with_steps_passes(self):
         self.assertEqual(self.failures({"copilot-setup-steps": self.job()}), [])
 
     def test_several_steps_pass(self):
-        job = self.job(steps=[{"uses": f"actions/checkout@{SHA}"}, {"run": "echo ok"}])
+        job = self.job(
+            steps=[
+                {"uses": f"actions/checkout@{SHA}"},
+                {"run": "python -m pip install pyyaml==6.0.3"},
+            ]
+        )
         self.assertEqual(self.failures({"copilot-setup-steps": job}), [])
+
+    def test_single_noop_step_fails(self):
+        problems = self.steps_failures({"run": "echo ok"})
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("none of them does any work", problems[0])
+
+    def test_comment_only_run_fails(self):
+        problems = self.steps_failures({"run": "# nothing yet\n\n"})
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("none of them does any work", problems[0])
+
+    def test_step_without_uses_or_run_does_not_count(self):
+        problems = self.steps_failures({"name": "Placeholder"})
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("none of them does any work", problems[0])
+
+    def test_action_step_passes(self):
+        self.assertEqual(self.steps_failures({"uses": f"actions/setup-python@{SHA}"}), [])
+
+    def test_real_command_passes(self):
+        self.assertEqual(self.steps_failures({"run": "npm ci"}), [])
+
+    def test_mixed_noop_and_real_passes(self):
+        self.assertEqual(
+            self.steps_failures({"run": "echo starting"}, {"run": "npm ci"}), []
+        )
+
+    def test_redirect_makes_echo_work(self):
+        self.assertEqual(self.steps_failures({"run": "echo pyyaml > requirements.txt"}), [])
+
+    def test_bare_exit_zero_is_a_noop(self):
+        problems = self.steps_failures({"run": "true\nexit 0"})
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("none of them does any work", problems[0])
+
+    def test_nonzero_exit_is_work(self):
+        self.assertEqual(self.steps_failures({"run": "exit 1"}), [])
 
     def test_renamed_job_fails(self):
         problems = self.failures({"setup": self.job()})

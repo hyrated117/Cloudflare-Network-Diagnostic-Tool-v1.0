@@ -201,6 +201,14 @@ entries have been removed. The first version in this repository is `1.0.0`.
   archive cannot be published under a stale version
 
 ### Fixed
+- `Validate Windows installers` failed in a step named after `tracert`, but the trace was
+  fine: both servers printed `traced 127.0.0.1 in 5 lines`, and the comparison run of the
+  same step failed with `server/index.js answered 0`. The harness preloads its probe stub
+  through `NODE_OPTIONS`, and a Windows path quoted there loses its backslashes to the
+  option parser (`Cannot find module 'D:aTemp...'`), so node exited before reading a
+  request. The stub path now goes in with forward slashes — in `check-conformance.py` and
+  in the two other harnesses that preload a stub the same way — and a server that answers
+  nothing fails with its exit code and stderr instead of only a response count
 - The Node 18 / Python 3.8 leg ran on `ubuntu-22.04` instead of `ubuntu-latest`: that
   image is Ubuntu 26.04 now and its `python-versions` manifest carries no 3.8 build, so
   the floor leg failed in `Set up Python` before it ran a check. The leg names its own

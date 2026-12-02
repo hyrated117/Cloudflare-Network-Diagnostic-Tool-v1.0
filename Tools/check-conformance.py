@@ -267,7 +267,12 @@ def build_env(workdir):
     # The DoH fixture is loopback; never let a proxy setting intercept it.
     env["NO_PROXY"] = env["no_proxy"] = "127.0.0.1"
     env["PYTHONPATH"] = os.pathsep.join(filter(None, (str(workdir / "python"), env.get("PYTHONPATH"))))
-    env["NODE_OPTIONS"] = " ".join(filter(None, (env.get("NODE_OPTIONS"), f'--require "{workdir / "node-probe-stub.cjs"}"')))
+    # A Windows path goes in with forward slashes: NODE_OPTIONS is split with shell-like
+    # quoting, so a backslash inside the quotes is an escape and node looks for
+    # `D:aTemp...stub.cjs` ("Cannot find module"), exiting before it reads a request.
+    # as_posix() leaves a path node resolves unchanged on every platform.
+    stub = (workdir / "node-probe-stub.cjs").as_posix()
+    env["NODE_OPTIONS"] = " ".join(filter(None, (env.get("NODE_OPTIONS"), f'--require "{stub}"')))
     return env
 
 
@@ -348,6 +353,12 @@ def check_doh_cap(label, normalized):
 def run_server(command, workdir, label, doh_port):
     completed = run(command, build_env(workdir), payload(doh_port))
     decoded = responses(completed)
+    if not decoded:
+        # A server that answered nothing is the failure that reads worst, because the
+        # only symptom is a response count; name the exit code and what it printed. This
+        # is what a mis-quoted preload path looks like.
+        fail(f"{label}: answered no responses (exit {completed.returncode}): {(completed.stderr or completed.stdout).strip()[:400]}")
+        return []
     for problem in timestamp_problems(label, decoded):
         fail(problem)
     normalized = normalize(decoded)

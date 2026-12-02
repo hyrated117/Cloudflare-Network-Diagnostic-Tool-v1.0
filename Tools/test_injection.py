@@ -214,7 +214,11 @@ def build_env(workdir, trace_log, dns_log):
     # create the marker; an empty PATH would hide that failure instead of catching it.
     env["PATH"] = os.pathsep.join((str(workdir / "bin"), "/usr/bin", "/bin"))
     env["PYTHONPATH"] = os.pathsep.join((str(workdir / "python"), env.get("PYTHONPATH", "")))
-    env["NODE_OPTIONS"] = " ".join(filter(None, (env.get("NODE_OPTIONS"), f'--require "{workdir / "node-resolver-stub.cjs"}"')))
+    # Forward slashes: a quoted backslash path in NODE_OPTIONS loses its separators to
+    # the option parser, so node would exit before reading a request (see build_env in
+    # check-conformance.py).
+    stub = (workdir / "node-resolver-stub.cjs").as_posix()
+    env["NODE_OPTIONS"] = " ".join(filter(None, (env.get("NODE_OPTIONS"), f'--require "{stub}"')))
     env["INJECTION_TRACE_LOG"] = str(trace_log)
     env["INJECTION_DNS_LOG"] = str(dns_log)
     return env

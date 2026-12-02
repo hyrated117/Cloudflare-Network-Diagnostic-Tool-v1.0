@@ -358,7 +358,11 @@ def build_env(workdir):
     env["PATH"] = str(workdir / "bin")
     env["NO_PROXY"] = env["no_proxy"] = "127.0.0.1"
     env["PYTHONPATH"] = os.pathsep.join(filter(None, (str(workdir / "python"), env.get("PYTHONPATH"))))
-    env["NODE_OPTIONS"] = " ".join(filter(None, (env.get("NODE_OPTIONS"), f'--require "{workdir / "node-dns-stub.cjs"}"')))
+    # Forward slashes: a quoted backslash path in NODE_OPTIONS loses its separators to
+    # the option parser, so node would exit before reading a request (see build_env in
+    # check-conformance.py).
+    stub = (workdir / "node-dns-stub.cjs").as_posix()
+    env["NODE_OPTIONS"] = " ".join(filter(None, (env.get("NODE_OPTIONS"), f'--require "{stub}"')))
     return env
 
 

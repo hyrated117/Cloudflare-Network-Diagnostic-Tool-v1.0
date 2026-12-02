@@ -42,10 +42,10 @@ run, so no other run can join it.
 Copilot setup steps: Copilot coding agent reads exactly one job, named
 `copilot-setup-steps`, from `.github/workflows/copilot-setup-steps.yml`, and ignores the
 rest of the file. Deleting or renaming that file, renaming the job, leaving it without
-steps, or hollowing them out to an `echo` all give a repository GitHub accepts as sound
-with no setup at all, so the only symptom is the agent starting every task in a bare
-runner: no Node, no Python, no PyYAML, and each check in `Tools/` failing for a reason
-that looks like a bug in the change it was asked to make.
+steps, hollowing them out to an `echo`, or keeping nothing but a checkout all give a
+repository GitHub accepts as sound with no setup at all, so the only symptom is the agent
+starting every task in a bare runner: no Node, no Python, no PyYAML, and each check in
+`Tools/` failing for a reason that looks like a bug in the change it was asked to make.
 """
 
 import re
@@ -333,6 +333,8 @@ def check_concurrency(label, data):
 # A `run:` line built only from these prints, succeeds or exits 0, and installs nothing.
 NOOP_COMMANDS = {"echo", "true", ":", "exit"}
 SHELL_OPERATORS = (">", "<", "|", "&")
+# Fetching the repository sets up the workspace, not the toolchain the checks need.
+CHECKOUT_ACTIONS = {"actions/checkout"}
 
 
 def is_noop_run(script):
@@ -356,16 +358,17 @@ def is_noop_run(script):
     return True
 
 
-def step_does_something(step):
-    """True when a step runs an action, or a command that is not a no-op.
+def step_prepares_environment(step):
+    """True when a step installs or configures something the task will use.
 
-    A step with only a name, or one whose `run:` is a lone `echo`, is a step the setup job
-    survives losing: Copilot runs it and starts the task with nothing installed.
+    A checkout only fetches the repository, and a step that just prints does nothing at
+    all; either can be the whole job and the agent still starts on a bare runner.
     """
     if not isinstance(step, dict):
         return False
-    if step.get("uses"):
-        return True
+    action = step.get("uses")
+    if isinstance(action, str) and action.strip():
+        return action.split("@", 1)[0].strip() not in CHECKOUT_ACTIONS
     script = step.get("run")
     return isinstance(script, str) and not is_noop_run(script)
 
@@ -374,9 +377,9 @@ def check_copilot_setup_steps(label, data):
     """The workflow, the job Copilot runs and the work its steps do must all survive.
 
     Copilot coding agent reads one job, by name, from one file. A deleted or renamed file,
-    a renamed job, or a job left with nothing but an `echo` satisfies every other rule
-    here and leaves a repository GitHub runs happily; the only sign is the agent starting
-    each task without what the file exists to install.
+    a renamed job, or a job left with nothing but an `echo` or a checkout satisfies every
+    other rule here and leaves a repository GitHub runs happily; the only sign is the
+    agent starting each task without what the file exists to install.
     """
     if data is None:
         return fail(
@@ -409,14 +412,17 @@ def check_copilot_setup_steps(label, data):
             "each task a runner without the runtimes the file exists to install"
         )
 
-    working = sum(1 for step in steps if step_does_something(step))
-    if not working:
+    preparing = sum(1 for step in steps if step_prepares_environment(step))
+    if not preparing:
         return fail(
-            f"{label}: job {COPILOT_JOB!r} has {len(steps)} step(s) and none of them does "
-            "any work: no `uses:` and only `echo`, `true` or `exit 0` runs, so Copilot "
-            "would hand each task a runner with nothing installed"
+            f"{label}: job {COPILOT_JOB!r} has {len(steps)} step(s) and none of them "
+            "prepares the environment: a checkout only fetches the repository, and "
+            "`echo`, `true` or `exit 0` do nothing, so Copilot would hand each task a "
+            "runner with nothing installed"
         )
-    print(f"ok {label}: job {COPILOT_JOB!r} keeps its name and {working} working step(s)")
+    print(
+        f"ok {label}: job {COPILOT_JOB!r} keeps its name and {preparing} preparing step(s)"
+    )
 
 
 def main():

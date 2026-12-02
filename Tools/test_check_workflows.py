@@ -6,23 +6,31 @@ pull request based anywhere but `main`, a job that inherits the six-hour default
 `uses:` that can move under a commit that already passed, a continuation character
 followed by whitespace, a `concurrency.group` keyed on the ref, which the next push or
 dispatch replaces so a waiting run is cancelled unseen, and a `copilot-setup-steps` file,
-job or step list that disappeared or does nothing, which Copilot reads and GitHub runs
-anyway. Both halves are asserted for every rule — a break that must fail and a sound
-workflow that must stay quiet — so a change that stops a rule firing, or makes it fire
-on a workflow GitHub would run fine, fails this test.
+job or step list that disappeared, or that only prints or checks out, which Copilot reads
+and GitHub runs anyway. Both halves are asserted for every rule — a break that must fail
+and a sound workflow that must stay quiet — so a change that stops a rule firing, or
+makes it fire on a workflow GitHub would run fine, fails this test.
 
     python3 Tools/test_check_workflows.py
 
-Stdlib only, and the tool imports PyYAML inside main(), so this runs without it.
+Stdlib only. The tool imports PyYAML inside main(), so every rule here runs without it;
+only the test that runs the script against a copy of the tree needs it, and skips without.
 """
 
 import contextlib
 import importlib.util
 import io
 import pathlib
+import shutil
+import subprocess
+import sys
+import tempfile
 import unittest
 
 TOOL = pathlib.Path(__file__).resolve().parent / "check-workflows.py"
+# The rules import nothing, but main() imports PyYAML, so the run-it-for-real test below
+# skips on a host that lacks it rather than failing for the wrong reason.
+HAVE_YAML = importlib.util.find_spec("yaml") is not None
 SPEC = importlib.util.spec_from_file_location("check_workflows", TOOL)
 check_workflows = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(check_workflows)
@@ -344,20 +352,47 @@ class CopilotSetupStepsRule(unittest.TestCase):
     def test_single_noop_step_fails(self):
         problems = self.steps_failures({"run": "echo ok"})
         self.assertEqual(len(problems), 1, problems)
-        self.assertIn("none of them does any work", problems[0])
+        self.assertIn("none of them prepares the environment", problems[0])
 
     def test_comment_only_run_fails(self):
         problems = self.steps_failures({"run": "# nothing yet\n\n"})
         self.assertEqual(len(problems), 1, problems)
-        self.assertIn("none of them does any work", problems[0])
+        self.assertIn("none of them prepares the environment", problems[0])
 
     def test_step_without_uses_or_run_does_not_count(self):
         problems = self.steps_failures({"name": "Placeholder"})
         self.assertEqual(len(problems), 1, problems)
-        self.assertIn("none of them does any work", problems[0])
+        self.assertIn("none of them prepares the environment", problems[0])
 
     def test_action_step_passes(self):
         self.assertEqual(self.steps_failures({"uses": f"actions/setup-python@{SHA}"}), [])
+
+    def test_checkout_only_job_fails(self):
+        problems = self.steps_failures({"uses": f"actions/checkout@{SHA}"})
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("none of them prepares the environment", problems[0])
+
+    def test_checkout_twice_still_fails(self):
+        problems = self.steps_failures(
+            {"uses": f"actions/checkout@{SHA}"}, {"uses": f"actions/checkout@{SHA}"}
+        )
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("none of them prepares the environment", problems[0])
+
+    def test_checkout_with_a_setup_action_passes(self):
+        self.assertEqual(
+            self.steps_failures(
+                {"uses": f"actions/checkout@{SHA}"}, {"uses": f"actions/setup-node@{SHA}"}
+            ),
+            [],
+        )
+
+    def test_checkout_step_with_a_name_is_still_a_checkout(self):
+        problems = self.steps_failures(
+            {"name": "Checkout repository", "uses": f"actions/checkout@{SHA}"}
+        )
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("none of them prepares the environment", problems[0])
 
     def test_real_command_passes(self):
         self.assertEqual(self.steps_failures({"run": "npm ci"}), [])
@@ -373,7 +408,7 @@ class CopilotSetupStepsRule(unittest.TestCase):
     def test_bare_exit_zero_is_a_noop(self):
         problems = self.steps_failures({"run": "true\nexit 0"})
         self.assertEqual(len(problems), 1, problems)
-        self.assertIn("none of them does any work", problems[0])
+        self.assertIn("none of them prepares the environment", problems[0])
 
     def test_nonzero_exit_is_work(self):
         self.assertEqual(self.steps_failures({"run": "exit 1"}), [])
@@ -409,6 +444,31 @@ class CopilotSetupStepsRule(unittest.TestCase):
         self.assertEqual(len(problems), 1, problems)
         self.assertIn("is missing", problems[0])
         self.assertIn("deleting or renaming the file", problems[0])
+
+
+class ScriptOnACopy(unittest.TestCase):
+    """Run the whole script against a copy of the tree, since main() decides on disk."""
+
+    @unittest.skipUnless(HAVE_YAML, "check-workflows.py imports PyYAML inside main()")
+    def test_deleted_setup_workflow_fails_the_run(self):
+        root = pathlib.Path(__file__).resolve().parent.parent
+        with tempfile.TemporaryDirectory() as directory:
+            copy = pathlib.Path(directory) / "tree"
+            shutil.copytree(
+                root,
+                copy,
+                ignore=shutil.ignore_patterns(".git", "dist", "node_modules", "__pycache__"),
+            )
+            (copy / ".github" / "workflows" / "copilot-setup-steps.yml").unlink()
+            run = subprocess.run(
+                [sys.executable, str(copy / "Tools" / "check-workflows.py")],
+                capture_output=True,
+                text=True,
+                timeout=120,
+                cwd=str(copy),
+            )
+        self.assertNotEqual(run.returncode, 0, run.stdout)
+        self.assertIn("copilot-setup-steps.yml is missing", run.stderr)
 
 
 class Wiring(unittest.TestCase):

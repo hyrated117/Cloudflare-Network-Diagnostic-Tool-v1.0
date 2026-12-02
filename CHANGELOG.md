@@ -24,11 +24,11 @@ entries have been removed. The first version in this repository is `1.0.0`.
   was reworded fails too, so the guarantee cannot be retired by dropping the number
 - A sixth rule in `Tools/check-workflows.py`: `.github/workflows/copilot-setup-steps.yml`
   must keep its path, its job must stay named `copilot-setup-steps` and it must keep at
-  least one step that does real work — a `uses:` action, or a `run:` that is not only
-  `echo`, `true` or `exit 0`. Copilot coding agent reads that one job name from that one
-  file and ignores the rest, so a deleted file, a renamed job, an emptied step list or a
-  lone `echo` left a repository GitHub accepted while every task started on a bare runner
-  with no red run to show it.
+  least one step that prepares the environment — an action other than a checkout, or a
+  `run:` that is not only `echo`, `true` or `exit 0`. Copilot coding agent reads that one
+  job name from that one file and ignores the rest, so a deleted file, a renamed job, an
+  emptied step list, a lone `echo` or nothing but `actions/checkout` left a repository
+  GitHub accepted while every task started on a bare runner with no red run to show it.
   `Tools/test_check_workflows.py` pins both halves, and `Tools/check-counts.py` follows
   the count from five to six
 - `Tools/check-runtimes.py`, run in `Validate` as `Check the runtime matrix covers the
@@ -93,9 +93,9 @@ entries have been removed. The first version in this repository is `1.0.0`.
   real break in either shell must still fail. The trigger, timeout, pin, concurrency and
   Copilot setup rules are pinned the same way — a filtered `pull_request`, a missing or
   non-numeric `timeout-minutes`, a tag-pinned `uses:`, a ref-keyed `concurrency.group`, a
-  renamed `copilot-setup-steps` job and one whose steps only `echo` each fail while an
-  unfiltered trigger, a positive timeout, a SHA- or digest-pinned `uses:`, a run-id-keyed
-  group and the named job with a real step pass
+  renamed `copilot-setup-steps` job, one whose steps only `echo` and one that keeps only a
+  checkout each fail while an unfiltered trigger, a positive timeout, a SHA- or
+  digest-pinned `uses:`, a run-id-keyed group and the named job with a preparing step pass
 - `Tools/test_check_version.py` and `Tools/test_stamp_version.py`, and a `Validate` step
   `Self-test the version checks` that runs both. The first pins every failure
   `check-version.py` promises — a drifted site, two sites that disagree, a `VERSION`

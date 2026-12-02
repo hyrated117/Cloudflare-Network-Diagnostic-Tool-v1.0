@@ -11,7 +11,7 @@ Each claim below is a file, a pattern with one capture group around the number, 
 subject it counts. Every subject is measured from the code instead of written down a
 second time: the conformance cases and version sites by importing their modules, the tool
 count from a `tools/list` request to `server/index.py`, the workflow-rule count from the
-rule functions in `Tools/check-workflows.py` — every prose statement of it, wherever it
+rule functions in `Tools/check-workflows.py` — every prose count of it, wherever it
 appears — and the shell-script count from the paths on disk. Release notes are deliberately not claims: they describe the version they
 shipped, not today's code.
 
@@ -79,6 +79,7 @@ CLAIMS = [
     (".github/copilot-instructions.md", r"the same (\w+) tools", "tools"),
     ("Tools/check-workflows.py", r"All (\w+) checks", "workflow checks"),
     ("CHANGELOG.md", r"asserting the (\w+) rules", "workflow checks"),
+    ("CHANGELOG.md", r"count from \w+ to (\w+)", "workflow checks"),
     ("CONTRIBUTING.md", r"asserts (\w+) things", "workflow checks"),
     (".github/workflows/ci.yml", r"The (\w+) scripts are clean", "shell scripts"),
     ("CONTRIBUTING.md", r"The (\w+) scripts are", "shell scripts"),

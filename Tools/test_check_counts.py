@@ -156,6 +156,19 @@ class RuleCounts(unittest.TestCase):
         self.assertIn("6 workflow checks", problems[0])
 
 
+    def test_the_changelog_transition_count_is_claimed_and_checked(self):
+        claim = ("CHANGELOG.md", r"count from \w+ to (\w+)", "workflow checks")
+        self.assertIn(claim, check_counts.CLAIMS)
+        text = "follows the count from five to six"
+        self.assertEqual(
+            run([claim], {"workflow checks": 6}, {"CHANGELOG.md": text}), []
+        )
+        problems = run([claim], {"workflow checks": 7}, {"CHANGELOG.md": text})
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("'count from five to six'", problems[0])
+        self.assertIn("7 workflow checks", problems[0])
+
+
 class Repository(unittest.TestCase):
     def test_measurements_cover_every_subject_in_the_claims(self):
         measured = check_counts.measure(check_counts.ROOT)

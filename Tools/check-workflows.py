@@ -4,10 +4,11 @@ unpinned code, or drop half of a command without saying so.
 
 All four checks are about failures GitHub reports as nothing at all.
 
-Triggers: these branches are stacked, so a pull request is opened against the branch
-below it rather than against main. A `branches:` filter on `pull_request` therefore
-skips exactly the pull requests under review: the file still parses, GitHub just never
-creates the run. The four pull-request workflows must trigger on all of them. The push
+Triggers: a `branches:` filter on `pull_request` only matches a pull request whose base
+branch is listed. `main` is the only long-lived branch, so the filter looks harmless,
+but a pull request from a fork targets the fork's own branch, and the filter skips
+exactly the review it should catch: the file still parses, GitHub just never creates the
+run. The four pull-request workflows must therefore carry no branch filter. The push
 trigger is not checked: it stays filtered so a branch is scanned once, when it lands.
 
 Timeouts: a job without `timeout-minutes` inherits GitHub's six-hour default, so a hung
@@ -97,8 +98,9 @@ def check_triggers(label, data):
     if filters:
         return fail(
             f"{label} filters pull_request by {', '.join(filters)} "
-            f"({config[filters[0]]!r}); a stacked pull request targets the branch "
-            "below it, so that filter skips it while the file still parses"
+            f"({config[filters[0]]!r}); `pull_request` filters only match a listed "
+            "base branch, so that filter skips a pull request based elsewhere while "
+            "the file still parses"
         )
     detail = f" ({', '.join(sorted(config))} set)" if config else ""
     print(f"ok {label}: pull_request runs for every branch{detail}")

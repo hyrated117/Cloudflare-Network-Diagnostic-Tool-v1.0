@@ -4,7 +4,7 @@ on:
   push:
     branches: [ main ]
   # Every pull request, whichever branch it targets, for the same reason as codeql.yml:
-  # a stacked pull request's base is the branch below it, not main.
+  # a `branches: [main]` filter would silently skip one based anywhere else.
   pull_request:
   schedule:
     - cron: '0 2 * * 0'

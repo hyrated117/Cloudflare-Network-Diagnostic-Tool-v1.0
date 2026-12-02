@@ -56,11 +56,12 @@ GitHub reads `dependabot.yml` only from the default branch and says nothing when
 file is malformed, so a typo would silently stop the action updates.
 
 `Tools/check-workflows.py` uses the same pinned PyYAML and asserts four things that
-fail silently on GitHub. These branches are stacked, so a pull request targets the
-branch below it, and a `branches:` filter on `pull_request` in `ci.yml`, `codeql.yml`,
-`dependency-review.yml` or `security-scan.yml` skips the review while the file still
-parses and GitHub simply never creates the run; the `push` trigger is left alone
-because it scans a branch once, when it lands. A job in any workflow with no
+fail silently on GitHub. A `branches:` filter on `pull_request` only matches a pull
+request whose base is listed, so with `main` as the one long-lived branch it still
+skips a pull request opened from a fork against its own branch; in `ci.yml`,
+`codeql.yml`, `dependency-review.yml` or `security-scan.yml` that filter drops the
+review while the file still parses and GitHub simply never creates the run. The `push`
+trigger is left alone because it scans a branch once, when it lands. A job in any workflow with no
 `timeout-minutes` (or a value that is not a positive whole number) fails the check,
 because it would inherit the six-hour default; a job that calls a reusable workflow is
 skipped, since its timeout belongs to the callee. A `uses:` that is not

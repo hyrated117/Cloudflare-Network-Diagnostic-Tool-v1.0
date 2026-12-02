@@ -56,9 +56,9 @@ entries have been removed. The first version in this repository is `1.0.0`.
 - `Tools/check-workflows.py` plus a `Validate` step, asserting the four rules that
   fail silently on GitHub. It fails when `ci.yml`, `codeql.yml`,
   `dependency-review.yml` or `security-scan.yml` puts a `branches`/`branches-ignore`
-  filter back on `pull_request` or drops the trigger (those branches are stacked, so
-  the filter skips the pull requests under review while the file still parses and no
-  run is created); when a job in any workflow has no `timeout-minutes`, or a value that
+  filter back on `pull_request` or drops the trigger (a filter only matches a listed
+  base branch, so it skips a pull request based elsewhere while the file still parses
+  and no run is created); when a job in any workflow has no `timeout-minutes`, or a value that
   is not a positive whole number, so the six-hour default cannot return unnoticed; and
   when a `uses:` is not pinned to a commit SHA or an image digest, so the pinning rule
   is enforced instead of maintained by hand; and when a `run:` block ends a line of
@@ -166,8 +166,8 @@ entries have been removed. The first version in this repository is `1.0.0`.
   covers a branch that has no pull request yet, which the narrower `push` trigger would
   otherwise leave unchecked
 - `codeql.yml`, `dependency-review.yml` and `security-scan.yml` run on every pull
-  request instead of only those targeting `main`: branches here are stacked, so a pull
-  request is opened against the branch below it, and the workflows used to skip it
+  request instead of only those targeting `main`: a `branches:` filter only matches a
+  listed base branch, so the workflows used to skip a pull request based elsewhere
   while it was in review
 - `security-scan.yml` installs from the committed lockfile with `npm ci
   --ignore-scripts` before `npm audit`, instead of generating a throwaway lockfile per

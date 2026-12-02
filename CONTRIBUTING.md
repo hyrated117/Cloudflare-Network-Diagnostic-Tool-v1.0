@@ -32,6 +32,7 @@ python3 Tools/test_check_pins.py                  # every pin-audit rule, offlin
 python3 Tools/test_check_actionlint_image.py      # every image-check rule, offline
 python3 Tools/test_windows_trace_route.py         # the Windows branch, its PATH lookup and preload quoting
 python3 Tools/test_injection.py                   # no flag or shell injection via trace/dns
+python3 Tools/test_session_survival.py            # a failed tools/call leaves the session serving
 python3 Tools/test_check_version.py               # every failure the version checker promises
 python3 Tools/test_stamp_version.py               # a bad VERSION writes nothing; a bump reads back consistent
 python3 Tools/check-links.py                      # no broken relative doc links
@@ -135,6 +136,16 @@ records its argv and resolver stubs record names, then flag-shaped and shell-sha
 destinations and domains are sent. Each value must be refused or arrive as one literal
 argument, no payload may add an argument, and a marker file every payload aims a `touch`
 at must never appear. `Validate` runs it as `Test hostile destinations and domains`.
+
+`Tools/test_session_survival.py` covers what one bad request may cost: nothing. It drives
+both servers through the DoH URLs `http.client` rejects or cannot encode, wrong-typed
+arguments and a deeply nested line, then requires `ping`, `tools/list` and a real
+`export_results` call to be answered, the process to exit 0 at EOF and stderr to stay
+empty. It also injects a handler that raises `RuntimeError`/`Error` in each runtime and
+requires `-32602` for that call and a result for the next one, which is the dispatcher
+catch-all the Python server was missing when `doh_test` raised `InvalidURL` past both
+its handler and `process_message`. `Validate` runs it as `Test session survival after a
+failed tool call`.
 
 `Tools/test_check_version.py` and `Tools/test_stamp_version.py` pin the version
 tooling the same way, and the `Validate` job runs them as `Self-test the version

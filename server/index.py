@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Cloudflare network diagnostics over newline-delimited JSON-RPC on stdio."""
 
+import http.client
 import json
 import logging
 import os
@@ -179,15 +180,25 @@ class DiagnosticServer:
             raise ValueError("url must use HTTP or HTTPS and must not contain credentials")
         if not parsed.netloc:
             raise ValueError("url must be a valid HTTP(S) URL")
-        request = urllib.request.Request(url, headers={"Accept": "application/dns-json", "User-Agent": "Cloudflare-Diagnostic-Tool/1.0"})
         try:
+            request = urllib.request.Request(url, headers={"Accept": "application/dns-json", "User-Agent": "Cloudflare-Diagnostic-Tool/1.0"})
             with urllib.request.urlopen(request, timeout=5) as response:
                 return self.doh_result(url, response.status, response.read(MAX_DOH_BYTES + 1))
+        except http.client.InvalidURL as exc:
+            # A host `http.client` refuses to put on the wire (a space or an empty label
+            # in it, a non-numeric port) is one the Node server's URL parser rejects too,
+            # so this is an invalid URL rather than a failed request. It is not an OSError,
+            # so before this it escaped the handler and ended the session.
+            raise ValueError("url must be a valid HTTP(S) URL") from exc
         except urllib.error.HTTPError as exc:
             # urllib raises on 4xx/5xx; a DoH endpoint answering with a status is a
             # tool result, body and status included, exactly like the Node server.
             return self.doh_result(url, exc.code, exc.read(MAX_DOH_BYTES + 1))
-        except (urllib.error.URLError, TimeoutError, OSError) as exc:
+        except (urllib.error.URLError, http.client.HTTPException, TimeoutError, OSError, ValueError) as exc:
+            # Everything else here is a request that never completed: a refused or timed
+            # out connection, a body that broke off mid-read (HTTPException), or a URL the
+            # stdlib cannot encode (ValueError, which covers UnicodeError). Node reports
+            # each of these as a tool result, so this must too rather than raise.
             return {"tool": "doh_test", "url": url, "status": "error", "error": str(exc), "timestamp": now()}
 
     def doh_result(self, url, status, payload):
@@ -293,7 +304,10 @@ class DiagnosticServer:
                     raise ValueError(f"Unexpected argument '{sorted(extra)[0]}'")
                 output = tool["handler"](**arguments)
                 result = {"content": [{"type": "text", "text": json.dumps(output)}], "structuredContent": output, "isError": output.get("status") == "error"}
-            except (TypeError, ValueError) as exc:
+            except Exception as exc:
+                # The Node server answers any handler failure with -32602, and a handler
+                # that raises something other than TypeError or ValueError would otherwise
+                # escape this loop and take the whole session with it.
                 return None if notification else {"jsonrpc": "2.0", "id": msg_id, "error": {"code": -32602, "message": str(exc)}}
         else:
             return None if notification else {"jsonrpc": "2.0", "id": msg_id, "error": {"code": -32601, "message": f"Method not found: {method}"}}
@@ -307,7 +321,9 @@ class DiagnosticServer:
                 continue
             try:
                 message = json.loads(line)
-            except json.JSONDecodeError:
+            except (json.JSONDecodeError, RecursionError):
+                # A deeply nested request is unparseable rather than fatal: json.loads
+                # recurses per level, and the Node server answers such a line too.
                 response = {"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "Parse error"}}
             else:
                 response = self.process_message(message)

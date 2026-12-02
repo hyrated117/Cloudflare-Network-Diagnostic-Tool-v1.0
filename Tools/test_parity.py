@@ -45,12 +45,17 @@ DEFAULT_COUNT = 300
 BAD_DOMAINS = ["", " ", "\t", "\n", "\r\n  ", 42, 1.5, True, None, [], {}, ["example.com"]]
 
 # URLs both servers reject before a request is made: no scheme, no host, a scheme
-# other than HTTP(S), credentials, or unparseable brackets. None of them can fetch.
+# other than HTTP(S), credentials, unparseable brackets, or a host neither parser will
+# accept (a space in it). None of them can fetch.
 BAD_URLS = [
     "", " ", ":", "http://", "https://", "http://[", "%%%",
     "ftp://example.com/dns-query", "file:///etc/passwd", "mailto:someone@example.com",
     "not a url", "data:text/plain,hi", "javascript:alert(1)", "//example.com/doh",
     "https://user:pw@example.com/", "https://user@example.com/",
+    # A space in the host, percent-encoded or not: Node's URL parser refuses it, and
+    # `http.client` used to raise InvalidURL out of `doh_test` — not an OSError, so it
+    # escaped the handler and ended the Python session mid-stream.
+    "http://exa mple.com/", "http://exa%20mple.com/",
     42, 1.5, True, None, [], {},
 ]
 

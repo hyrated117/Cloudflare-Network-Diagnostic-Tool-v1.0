@@ -148,6 +148,12 @@ jobs:
       - name: Test hostile destinations and domains
         run: python Tools/test_injection.py
 
+      # A failed tool call is an answer, not the end of the session: `doh_test` used to
+      # raise `http.client.InvalidURL` past the handler and kill the Python server, so
+      # every later request in that run went unanswered while Node answered them all.
+      - name: Test session survival after a failed tool call
+        run: python Tools/test_session_survival.py
+
       # A bump is one edit and one command only if the stamp is all-or-nothing and the
       # checker still fails a drift; both run against a temporary copy of the tree.
       - name: Self-test the version checks

@@ -131,6 +131,7 @@ python3 Tools/test_check_pins.py               # the pin audit's rules, offline
 python3 Tools/test_check_actionlint_image.py   # the image check's rules, offline
 python3 Tools/test_windows_trace_route.py      # the Windows tracert branch, forced
 python3 Tools/test_injection.py                # no flag or shell injection via trace/dns
+python3 Tools/test_session_survival.py         # a failed tools/call leaves the session serving
 python3 Tools/test_check_version.py            # every failure the checker promises
 python3 Tools/test_stamp_version.py            # a bump writes all sites or none
 python3 Tools/test_check_archive.py            # the release gate's rules, on built packs
@@ -155,7 +156,11 @@ outcomes are checked on every pull request rather than only in the Windows job.
 `Tools/test_injection.py` puts a logging fake `traceroute` first on `PATH` and stubs the
 resolver in both runtimes, then sends flag-shaped and shell-shaped destinations and
 domains: a value must be refused or arrive as one literal argument, and a marker file
-aimed at by every payload must never appear.
+aimed at by every payload must never appear. `Tools/test_session_survival.py` sends a
+DoH URL `http.client` refuses to put on the wire, wrong-typed arguments and a deeply
+nested line, then requires `ping`, `tools/list` and a real export to be answered, a clean
+exit and an empty stderr from both servers — and checks that a handler raising something
+other than `TypeError`/`ValueError` is answered with `-32602` instead of ending the run.
 `Tools/test_parity.py` widens the hand-written conformance cases into a seeded random
 corpus of odd arguments, malformed lines and hostile values, and fails on any response
 that differs between the two servers — including the success and error results of DNS and

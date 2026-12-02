@@ -156,6 +156,13 @@ entries have been removed. The first version in this repository is `1.0.0`.
   the differential test and the injection test on `macos-latest`. macOS is claimed
   support, but every other job runs on Linux or Windows, so the platform the README and
   installers promise was never executed; this job runs no live traceroute
+- `Tools/test_session_survival.py` plus a `Validate` step, `Test session survival after a
+  failed tool call`: it drives both servers through the DoH URLs `http.client` rejects or
+  cannot encode, wrong-typed arguments and a deeply nested line, then requires `ping`,
+  `tools/list` and a real `export_results` call to be answered, a clean exit at EOF and
+  nothing on stderr. It also injects a handler that raises `RuntimeError`/`Error` in
+  each runtime and requires `-32602` for that call and a result for the next one, so the
+  dispatcher catch-all is pinned rather than only described
 
 ### Removed
 - `Tools/check-stack.py` and its self-test. Every branch in the stack is merged into
@@ -208,6 +215,20 @@ entries have been removed. The first version in this repository is `1.0.0`.
   archive cannot be published under a stale version
 
 ### Fixed
+- A malformed `doh_test` URL no longer ends the Python server's session. `http.client`
+  raises `InvalidURL` — not an `OSError`, so the handler's `(URLError, TimeoutError,
+  OSError)` did not catch it — for a host with a space or an empty label in it or a
+  non-numeric port, and `ValueError`/`UnicodeError` for a URL it cannot encode (a
+  non-ASCII path, a newline in the port). Each escaped `process_message`'s `(TypeError,
+  ValueError)` and terminated the process mid-stream, so every later request in that
+  session got no answer, while the Node server returned a tool result for the same URL.
+  A host `http.client` will not put on the wire is now the shared `url must be a valid
+  HTTP(S) URL` error the Node parser gives, and the remaining send failures are tool
+  results. The handler no longer assumes its own exception types either: `tools/call`
+  answers any handler failure with -32602, as the Node dispatcher does, so one bad call
+  cannot take the session with it. `Tools/test_parity.py` sends both space-in-host URLs
+  to both servers, and a deeply nested line is a parse error rather than the
+  `RecursionError` that also killed the Python server
 - `trace_route` agrees between the two servers on Windows again: `server/index.py`
   spawned `tracert` by bare name, and Windows' `CreateProcess` searches its own `System32`
   even when `PATH` does not name it, so the Python server reported a real trace where the

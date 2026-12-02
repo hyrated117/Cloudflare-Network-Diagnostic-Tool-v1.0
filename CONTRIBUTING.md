@@ -50,9 +50,11 @@ floor `README.md` promises (Node 18, Python 3.8). A tool that quietly needs a ne
 runtime, a stdlib function that only exists from 3.9 or a runtime-specific output now
 fails `Validate` instead of the user. Both legs pin PyYAML `6.0.3`, the newest release
 that installs on 3.8 — `6.0.4` requires 3.10. `copilot-setup-steps.yml` mirrors that pin,
-and so do `README.md`, `.github/copilot-instructions.md`, this file and the "needs
-PyYAML" message in each of the three tools; `Tools/check-runtimes.py` fails when any of
-them states another version, so a bump cannot land in some files only.
+and so does every other file in the tree that states the pin — this file, `README.md`,
+`.github/copilot-instructions.md` and the "needs PyYAML" message in each of the three
+tools. `Tools/check-runtimes.py` finds them by scanning for `pyyaml==` instead of listing
+them, and fails when any states another version, so a bump cannot land in some files only
+and a doc written later cannot escape the check.
 
 `check-dependabot.py` is the one check that needs a package: `python3 -m pip install
 pyyaml==6.0.3`. CI installs that pinned version before running it, and every other tool

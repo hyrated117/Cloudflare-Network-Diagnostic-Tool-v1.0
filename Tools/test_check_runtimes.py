@@ -9,9 +9,9 @@ a minimum must each fail, and a matrix that covers both minimums must stay quiet
 Copilot setup is held to the same choices: a pair no leg runs, a pair split across two
 legs, or a setup step that disappears must fail, and a pair one leg runs must stay quiet.
 So is the PyYAML pin both workflows carry by hand, which its comment claims ci.yml owns,
-and every other hand-typed copy of it: the commands in `README.md`, `CONTRIBUTING.md` and
-`.github/copilot-instructions.md`, and the three tools' "needs PyYAML" messages, must each
-state the version ci.yml installs.
+and every other hand-typed copy of it, found by scanning the tree for `pyyaml==`:
+whatever a doc or a tool message states must be the version ci.yml installs, and a file
+written later is picked up without anything being added to a list.
 
     python3 Tools/test_check_runtimes.py
 
@@ -22,6 +22,8 @@ import contextlib
 import importlib.util
 import io
 import pathlib
+import shutil
+import tempfile
 import unittest
 
 TOOL = pathlib.Path(__file__).resolve().parent / "check-runtimes.py"
@@ -216,6 +218,14 @@ class PyYamlPin(Base):
     """Both workflows and every copied command must carry CI's PyYAML pin."""
 
     PIP = "python -m pip install --quiet pyyaml==6.0.3"
+    SITES = (
+        "README.md",
+        "CONTRIBUTING.md",
+        ".github/copilot-instructions.md",
+        "Tools/check-runtimes.py",
+        "Tools/check-dependabot.py",
+        "Tools/check-workflows.py",
+    )
 
     def pin_failures(self, ci, copilot, copies=()):
         output = io.StringIO()
@@ -227,7 +237,7 @@ class PyYamlPin(Base):
         """One text per hand-typed site, `stale` left at a version ci.yml does not pin."""
         return [
             (path, f"python3 -m pip install --quiet pyyaml=={version if path == stale else pin}")
-            for path in check_runtimes.PYYAML_COPIES
+            for path in self.SITES
         ]
 
     def test_same_pin_passes(self):
@@ -292,19 +302,6 @@ class PyYamlPin(Base):
         self.assertEqual(len(problems), 1, problems)
         self.assertIn("more than one PyYAML", problems[0])
 
-
-    def test_copies_are_the_hand_typed_sites(self):
-        self.assertEqual(
-            check_runtimes.PYYAML_COPIES,
-            (
-                "README.md",
-                "CONTRIBUTING.md",
-                ".github/copilot-instructions.md",
-                "Tools/check-runtimes.py",
-                "Tools/check-dependabot.py",
-                "Tools/check-workflows.py",
-            ),
-        )
 
     def test_every_copy_matching_passes(self):
         pip = "python -m pip install --quiet pyyaml==6.0.3"
@@ -376,6 +373,70 @@ class PyYamlPin(Base):
         problems = self.pin_failures(scripts(self.PIP), scripts(self.PIP), copies)
         self.assertEqual(len(problems), 1, problems)
         self.assertIn("README.md states PyYAML 6.0.4", problems[0])
+
+
+class Scan(Base):
+    """The sites are found by scanning, so a file added later cannot escape the rule."""
+
+    def tree(self, *files):
+        """A temp tree holding the given (path, text) pairs, removed after the test."""
+        directory = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, directory)
+        root = pathlib.Path(directory)
+        for path, text in files:
+            target = root / path
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(text, encoding="utf-8")
+        return root
+
+    def found(self, root):
+        return [path for path, _ in check_runtimes.pyyaml_sites(root)]
+
+    def test_a_doc_added_later_is_found(self):
+        root = self.tree(("docs/NEW.md", "python3 -m pip install pyyaml==6.0.3"))
+        self.assertEqual(self.found(root), ["docs/NEW.md"])
+
+    def test_a_tool_message_added_later_is_found(self):
+        root = self.tree(("Tools/check-thing.py", 'print("pip install pyyaml==6.0.3")'))
+        self.assertEqual(self.found(root), ["Tools/check-thing.py"])
+
+    def test_self_tests_are_skipped(self):
+        root = self.tree(
+            ("Tools/test_check_runtimes.py", "pyyaml==6.0.4"),
+            ("README.md", "pyyaml==6.0.3"),
+        )
+        self.assertEqual(self.found(root), ["README.md"])
+
+    def test_build_output_and_git_are_skipped(self):
+        root = self.tree(
+            ("dist/notes.md", "pyyaml==6.0.3"),
+            (".git/config", "pyyaml==6.0.3"),
+            ("node_modules/x/index.js", "pyyaml==6.0.3"),
+            ("README.md", "pyyaml==6.0.3"),
+        )
+        self.assertEqual(self.found(root), ["README.md"])
+
+    def test_the_workflows_read_as_yaml_are_skipped(self):
+        root = self.tree(
+            (".github/workflows/ci.yml", "pyyaml==6.0.3"),
+            (".github/workflows/copilot-setup-steps.yml", "pyyaml==6.0.3"),
+            (".github/workflows/other.yml", "pyyaml==6.0.3"),
+        )
+        self.assertEqual(self.found(root), [".github/workflows/other.yml"])
+
+    def test_a_file_without_the_pin_is_not_a_site(self):
+        root = self.tree(("README.md", "PyYAML is installed before the checks run"))
+        self.assertEqual(self.found(root), [])
+
+    def test_a_binary_file_is_skipped(self):
+        root = self.tree(("data/blob.bin", "placeholder"))
+        (root / "data" / "blob.bin").write_bytes(b"\xff\xfepyyaml==6.0.3")
+        self.assertEqual(self.found(root), [])
+
+    def test_the_real_tree_still_finds_the_known_sites(self):
+        found = self.found(check_runtimes.ROOT)
+        for path in PyYamlPin.SITES:
+            self.assertIn(path, found)
 
 
 if __name__ == "__main__":

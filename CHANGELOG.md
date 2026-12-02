@@ -50,10 +50,11 @@ entries have been removed. The first version in this repository is `1.0.0`.
   installs a PyYAML other than the `ci.yml` pin, or installs none at all: both files
   carry `6.0.3` by hand and `copilot-setup-steps.yml` states it mirrors CI's, but nothing
   compared them, so a bump could land in one file and leave the agent's checks importing
-  a parser no leg runs. The same rule covers every hand-typed copy of the pin —
-  `README.md`, `CONTRIBUTING.md`, `.github/copilot-instructions.md` and the "needs PyYAML"
-  message in `check-runtimes.py`, `check-dependabot.py` and `check-workflows.py` — so a
-  bump has to reach all of them. `Tools/test_check_runtimes.py` pins the drift in each site, the case
+  a parser no leg runs. The same rule covers every hand-typed copy of the pin, found by
+  scanning the tree for `pyyaml==` rather than by listing files — `README.md`,
+  `CONTRIBUTING.md`, `.github/copilot-instructions.md` and the "needs PyYAML" message in
+  `check-runtimes.py`, `check-dependabot.py` and `check-workflows.py` today, and any doc
+  or message written later — so a bump has to reach all of them. `Tools/test_check_runtimes.py` pins the drift in each site, the case
   and spacing that must still match, a site that stops stating a version, and the
   two-pin ambiguity
 - A `Validate` matrix: the job now runs on the runtimes the project promises as well as

@@ -18,16 +18,18 @@ It asserts six things:
    runs, because Copilot coding agent works on whatever that job installs and would
    otherwise prepare a runtime none of the checks were ever run against;
 6. that workflow installs the same PyYAML `ci.yml` does, which its own comment claims,
-   and so does every hand-typed copy of that pin — `README.md`, `CONTRIBUTING.md`,
-   `.github/copilot-instructions.md` and the three tools' own "needs PyYAML" messages:
-   a bump landing in some files only leaves a command that installs a version no leg
-   runs, or a parser the agent's checks cannot import.
+   and so does every other file in the tree that states the pin. Those files are found
+   by scanning for `pyyaml==` rather than listed, so a doc or a tool message written
+   later cannot restate the pin without being compared: a bump landing in some files
+   only leaves a command that installs a version no leg runs, or a parser the agent's
+   checks cannot import.
 
 Every rule is pinned both ways by `Tools/test_check_runtimes.py`, which feeds mappings
 rather than files, so it needs no PyYAML; this tool parses the workflows when it runs and
 reports a missing PyYAML the way `check-dependabot.py` does.
 """
 
+import os
 import re
 import sys
 from pathlib import Path
@@ -44,16 +46,13 @@ MATRIX_PYTHON = "${{ matrix.python }}"
 SETUP = {"node": ("actions/setup-node", "node-version"), "python": ("actions/setup-python", "python-version")}
 # `pyyaml==6.0.3` in a pip line, quoted or not, with arbitrary spacing.
 PYYAML_PIN = re.compile(r"\bpyyaml\s*==\s*([0-9][0-9A-Za-z.+*!_-]*)", re.IGNORECASE)
-# Files that restate that pin by hand: two prose commands and the tools' own "needs
-# PyYAML" messages. The workflows are parsed as YAML; these are read as text.
-PYYAML_COPIES = (
-    "README.md",
-    "CONTRIBUTING.md",
-    ".github/copilot-instructions.md",
-    "Tools/check-runtimes.py",
-    "Tools/check-dependabot.py",
-    "Tools/check-workflows.py",
-)
+# Directories holding vendored, generated or cached files: never part of the repository's
+# own prose, and reading them would only slow the scan down.
+SKIP_DIRS = {".git", ".venv", "__pycache__", "dist", "node_modules", "venv"}
+# Self-tests pin other versions on purpose, to prove the rule above fires.
+TEST_FILE = re.compile(r"(^|/)test_[^/]*\.py$")
+# The workflows are read as YAML by the rules above, so the scan leaves them to them.
+YAML_SITES = {".github/workflows/ci.yml", ".github/workflows/copilot-setup-steps.yml"}
 
 problems = []
 
@@ -247,8 +246,33 @@ def pyyaml_pins(workflow):
     return pins
 
 
+def pyyaml_sites(root=None):
+    """(path, text) for every file in the tree that states a PyYAML pin.
+
+    Scanning rather than listing means a doc or a tool message added later cannot restate
+    the pin without being compared. The two workflows are read as YAML by the rules above
+    and the self-tests pin other versions on purpose, so both are skipped.
+    """
+    root = Path(ROOT if root is None else root)
+    sites = []
+    for directory, names, files in os.walk(root):
+        names[:] = sorted(name for name in names if name not in SKIP_DIRS)
+        for name in sorted(files):
+            path = Path(directory) / name
+            relative = path.relative_to(root).as_posix()
+            if relative in YAML_SITES or TEST_FILE.search(relative):
+                continue
+            try:
+                text = path.read_text(encoding="utf-8")
+            except (OSError, UnicodeDecodeError):
+                continue
+            if PYYAML_PIN.search(text):
+                sites.append((relative, text))
+    return sites
+
+
 def check_pyyaml(ci, copilot, copies):
-    """Copilot's setup and every copied site must carry the PyYAML `ci.yml` installs.
+    """Copilot's setup and every other site carrying a pin must match `ci.yml`'s.
 
     Every pin is typed by hand and `python -m pip install` accepts any version, so a bump
     reaching only some files leaves the agent importing a parser no leg runs — or a
@@ -337,18 +361,10 @@ def main():
     if error:
         return error
 
-    copies = []
-    for path in PYYAML_COPIES:
-        target = ROOT / path
-        if not target.is_file():
-            fail(f"{path} is missing, so the pin it restates cannot be checked")
-            continue
-        copies.append((path, target.read_text(encoding="utf-8")))
-
     job = validate_job(workflow)
     check(promised, job)
     check_copilot(legs(job), copilot)
-    check_pyyaml(workflow, copilot, copies)
+    check_pyyaml(workflow, copilot, pyyaml_sites())
 
     if problems:
         for message in problems:

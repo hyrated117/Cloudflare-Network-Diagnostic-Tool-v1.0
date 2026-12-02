@@ -7,8 +7,8 @@ Ciphertext only: the plaintext archive stays in the workspace, because this repo
 
 | file | bytes | sha256 |
 | --- | --- | --- |
-| `handoff-2026-11-30.tar.xz` (plaintext, not stored here) | 111,660 | `cffeec70741362c23dd9db6c6f05823a5237b2315db4580efa03046fc851581d` |
-| `handoff-2026-11-30.tar.xz.enc4` (the only ciphertext, stored here) | 111,680 | `ca0f0903c48eaa81f5095246c7a6925dff8fa2ae45757113f5eea7b01d02b738` |
+| `handoff-2026-11-30.tar.xz` (plaintext, not stored here) | 111,884 | `27cf0047a9003f3111a17e5d9f5c477790c87273d6d4c7748df3b2f08a83f126` |
+| `handoff-2026-11-30.tar.xz.enc4` (the only ciphertext, stored here) | 111,904 | `6f8da8109682f9f68e588a70ce877fdc3555e6b45449e3902efe6baa0f75349f` |
 
 Built from repository commit `028eeae288ce254fee1518384c882de987201a85` — `Guard the three cd calls in the ish GitHub CLI installer.`, committed 2026-11-30T03:28:27+00:00 — recorded in
 `BUILD.txt` at the archive root. The hand-off files are gitignored, so the commit says which
@@ -22,8 +22,10 @@ the salt is random, so the ciphertext digest differs on every build even when no
 Restore it in an empty directory. A plain `git clone` checks out `main`, which has no
 `backup-2026-11-30/`, and the block below clones this branch into the directory it is run from. The
 passphrase is typed once with no echo and read from stdin, so it stays off the screen, out of the
-scrollback and out of the process list. A wrong passphrase exits non-zero and leaves a partial
-`handoff-2026-11-30.tar.xz` behind, so check the status, not the filename, before extracting.
+scrollback and out of the process list. A wrong passphrase writes bytes that are not the archive:
+it usually fails with `bad decrypt`, and about once in 256 it exits 0 with bytes that fail the
+digest, so run `sha -c handoff-2026-11-30.tar.xz.sha256` rather than trusting the status or the filename, before
+extracting the archive.
 
 Nothing in the block is GNU-only: its first line asks for `sha256sum` and falls back to
 `shasum -a 256`, which every Mac has, and `-md sha256` is named because macOS's `openssl` is

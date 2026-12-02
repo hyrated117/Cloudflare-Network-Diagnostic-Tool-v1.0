@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Test the Windows branch of `trace_route` without Windows.
+"""Test the Windows branch of `trace_route`, and the quoting the harnesses hand node,
+without Windows.
 
 Both servers pick `tracert` only when the platform is Windows, so on Linux — which is
 where every pull request is validated — the command shape the Windows CI job runs is
@@ -13,11 +14,21 @@ never exercised until that job starts. This test forces the branch and puts a fa
   as `status: error` in both servers, with `returnCode: 1` and the text in `output`, so
   both outcomes carry the same keys;
 - with no `tracert` on `PATH` at all, both servers must say `unavailable` rather than
-  claim a trace.
+  claim a trace;
+- every harness that preloads a stub through `NODE_OPTIONS` must quote a Windows-shaped
+  path with forward slashes, because `NODE_OPTIONS` is split with shell-like quoting and
+  a backslash inside the quotes is an escape — node then looks for `D:a...stub.cjs`,
+  exits with `Cannot find module` and reads no request at all;
+- `trace_route` must run only a binary `PATH` names and can execute, so a `tracert` the
+  working directory holds, or a file on `PATH` that is not executable, is `unavailable`
+  rather than a trace or an error. Windows' `CreateProcess` searches the working
+  directory and its own `System32`, which is how the Python server traced where the Node
+  server reported `unavailable`.
 
 What it does not prove, and the Windows job still has to: a real `tracert` on a real
 Windows host, Windows PowerShell 5.1 parsing the installers, and the runner's own
-`pwsh`. `Validate` runs this as `Test the Windows tracert branch`.
+`pwsh`. The quoting and `PATH` cases run here against Windows-shaped paths rather than
+a Windows host. `Validate` runs this as `Test the Windows tracert branch`.
 
     python3 Tools/test_windows_trace_route.py
 
@@ -31,7 +42,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 
 ROOT = Path(__file__).resolve().parent.parent
 SERVER_PY = ROOT / "server" / "index.py"
@@ -44,6 +55,19 @@ GOOD_OUTPUT = (
     "Trace complete."
 )
 FAILURE_TEXT = "tracert: write error: The semaphore timeout period has expired."
+
+# A Windows temporary directory, which `str()` renders with backslashes and `as_posix()`
+# with forward slashes. The harnesses see a real one on the Windows job; PureWindowsPath
+# produces the same two renderings on Linux, so the quoting is pinned here.
+WINDOWS_WORKDIR = PureWindowsPath("D:/a/_temp/1a2b3c")
+
+# Each harness that hides node's surroundings behind a stubbed preload, and the stub it
+# names. The builder takes the workdir, plus the log paths test_injection.py records to.
+HARNESSES = (
+    ("Tools/check-conformance.py", "node-probe-stub.cjs", lambda module: module.build_env(WINDOWS_WORKDIR)),
+    ("Tools/test_parity.py", "node-dns-stub.cjs", lambda module: module.build_env(WINDOWS_WORKDIR)),
+    ("Tools/test_injection.py", "node-resolver-stub.cjs", lambda module: module.build_env(WINDOWS_WORKDIR, "trace.log", "dns.log")),
+)
 
 failures = []
 
@@ -101,6 +125,110 @@ def trace_with_node(directory):
             f"node harness exited {completed.returncode}: {completed.stderr.strip()[:400]}"
         )
     return json.loads(completed.stdout)
+
+
+def load_module(name, path):
+    spec = importlib.util.spec_from_file_location(name, str(path))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def node_options_checks():
+    """A preload quoted from a Windows path must survive node's `NODE_OPTIONS` parser.
+
+    `NODE_OPTIONS` is split with shell-like quoting, so a backslash inside the quotes is
+    an escape: `--require "D:\\a\\stub.cjs"` sends node after `D:astub.cjs`, which exits
+    with `Cannot find module` before it reads a single request. On the Windows job that
+    looked like a trace failure, in the step named after `tracert`.
+    """
+    for relative, stub, build in HARNESSES:
+        try:
+            module = load_module("harness_" + Path(relative).stem.replace("-", "_"), ROOT / relative)
+            options = build(module)["NODE_OPTIONS"]
+        except Exception as error:  # a harness that cannot build its environment is it
+            expect(False, f"{relative} builds NODE_OPTIONS", f"{type(error).__name__}: {error}")
+            continue
+        expected = f'--require "{WINDOWS_WORKDIR.as_posix()}/{stub}"'
+        expect(options.endswith(expected), f"{relative} preloads its stub with forward slashes", options)
+        expect("\\" not in options, f"{relative} leaves no backslash for NODE_OPTIONS to unescape", options)
+
+
+def path_resolution_checks():
+    """`trace_route` must run only what `PATH` names and can execute, as Node does.
+
+    Both cases are visible on Linux, so this fails here rather than on the next push:
+    spawning a file `PATH` names but cannot execute raises, while the resolver skips it,
+    and a bare name only the working directory holds is not found at all — which is
+    exactly where Windows' `CreateProcess` differs.
+    """
+    server = load_module("windows_trace_server", SERVER_PY)
+    if not hasattr(server, "find_on_path"):
+        expect(False, "trace_route resolves its binary through PATH", "server/index.py has no find_on_path")
+        return
+    original_path = os.environ["PATH"]
+    original_platform = sys.platform
+    original_cwd = os.getcwd()
+    with tempfile.TemporaryDirectory() as temporary:
+        root = Path(temporary)
+        named = root / "named"
+        elsewhere = root / "elsewhere"
+        named.mkdir()
+        elsewhere.mkdir()
+        shim(elsewhere, GOOD_OUTPUT)
+        sys.platform = "win32"
+        try:
+            os.environ["PATH"] = str(named)
+            os.chdir(elsewhere)
+            hidden = server.DiagnosticServer().trace_route(DESTINATION)
+            expect(
+                hidden.get("status") == "unavailable",
+                "a tracert PATH does not name is unavailable",
+                json.dumps(hidden),
+            )
+            expect(
+                server.find_on_path("tracert") is None,
+                "find_on_path ignores the working directory",
+                str(server.find_on_path("tracert")),
+            )
+            os.chdir(original_cwd)
+
+            # Named by PATH, but not runnable: spawning it would raise, so it is no candidate.
+            not_runnable = named / "tracert"
+            not_runnable.write_text("#!/bin/sh\necho should not have run\n", encoding="utf-8")
+            not_runnable.chmod(0o644)
+            expect(
+                server.find_on_path("tracert") is None,
+                "find_on_path skips a file it cannot execute",
+                str(server.find_on_path("tracert")),
+            )
+            unrunnable = server.DiagnosticServer().trace_route(DESTINATION)
+            expect(
+                unrunnable.get("status") == "unavailable",
+                "trace_route does not spawn a file it cannot execute",
+                json.dumps(unrunnable),
+            )
+
+            # PATHEXT: on Windows the binary is tracert.EXE, and the bare name is no file.
+            not_runnable.unlink()
+            executable = named / "tracert.EXE"
+            executable.write_text("#!/bin/sh\nprintf '%s\\n' '" + DESTINATION + "'\n", encoding="utf-8")
+            executable.chmod(0o755)
+            expect(
+                server.find_on_path("tracert") == str(executable),
+                "PATHEXT finds tracert.EXE",
+                str(server.find_on_path("tracert")),
+            )
+            traced = server.DiagnosticServer().trace_route(DESTINATION)
+            expect(
+                traced.get("status") == "ok" and traced.get("returnCode") == 0 and DESTINATION in traced.get("output", ""),
+                "the tracert.EXE on PATH is run",
+                json.dumps(traced),
+            )
+        finally:
+            os.environ["PATH"] = original_path
+            sys.platform = original_platform
+            os.chdir(original_cwd)
 
 
 def main():
@@ -198,10 +326,13 @@ def main():
             f"{json.dumps(python_missing)} / {json.dumps(node_missing)}",
         )
 
+    node_options_checks()
+    path_resolution_checks()
+
     if failures:
         print(f"{len(failures)} failure(s)", file=sys.stderr)
         return 1
-    print("Windows tracert branch: both servers build the flags and report all three outcomes")
+    print("Windows branch: flags, all three outcomes, preload quoting and PATH resolution agree")
     return 0
 
 

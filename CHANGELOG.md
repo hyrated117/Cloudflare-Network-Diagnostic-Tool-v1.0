@@ -145,6 +145,13 @@ entries have been removed. The first version in this repository is `1.0.0`.
   UTS#46 encode differently — are pinned per server in `IDN_DIVERGENT`, kept out of the
   strict diff and failed if they ever stop differing, so the remaining gap is deliberate
   rather than silent
+- `Tools/test_windows_trace_route.py` pins the two defects the Windows job found, on
+  Linux: every harness that preloads a stub through `NODE_OPTIONS` must quote a
+  Windows-shaped path with forward slashes, and `trace_route` must run only a binary
+  `PATH` names and can execute, so a `tracert` in the working directory or an
+  unexecutable one on `PATH` is `unavailable` rather than a trace or an error. Both cases
+  failed before the fix — the quoting one through `PureWindowsPath`, the lookup one
+  through an unexecutable file — so neither waits for a push to `main` again
 - a `macos` job in `ci.yml` runs the syntax checks, the Python smoke test, conformance,
   the differential test and the injection test on `macos-latest`. macOS is claimed
   support, but every other job runs on Linux or Windows, so the platform the README and

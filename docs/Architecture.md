@@ -122,7 +122,9 @@ The Node server needs no dependencies; the unified installers write a
   be refused or arrive as one literal argument, never as extra flags or shell code.
 - `Tools/test_windows_trace_route.py` — forces the `tracert` branch of `trace_route` in
   both servers with a shim on `PATH`, so its flags and its success, failure and missing
-  outcomes are validated on Linux instead of only by the Windows job.
+  outcomes are validated on Linux instead of only by the Windows job. It also pins what
+  only that job used to catch: each harness quotes the `NODE_OPTIONS` preload so node
+  reads the path back, and `trace_route` runs only a binary `PATH` names and can execute.
 - `Tools/check-links.py` — relative documentation links resolve.
 - `Tools/check-installers.py` / `Tools/check-installers.ps1` — run the shell,
   unified-shell, Python and Node CLI installers (or the two PowerShell installers) into

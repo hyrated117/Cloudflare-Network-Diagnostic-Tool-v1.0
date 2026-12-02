@@ -59,8 +59,10 @@ def find_on_path(command):
     """
     names = [command]
     if sys.platform.startswith("win"):
-        extensions = os.environ.get("PATHEXT", ".EXE;.BAT;.CMD").split(os.pathsep)
-        names += [command + extension for extension in extensions if extension]
+        # PATHEXT is semicolon-separated whatever os.pathsep says, so the Windows branch
+        # reads the same names when Tools/test_windows_trace_route.py forces it on Linux.
+        extensions = os.environ.get("PATHEXT", ".EXE;.BAT;.CMD").split(";")
+        names += [command + extension.strip() for extension in extensions if extension.strip()]
     for directory in os.environ.get("PATH", "").split(os.pathsep):
         if not directory:
             continue
@@ -204,13 +206,14 @@ class DiagnosticServer:
             raise ValueError("destination must be a non-empty host or IP without whitespace and must not start with '-'")
         destination = destination.strip()
         for command, fixed_args in trace_candidates():
-            # Resolve first, so PATH alone decides what this server can run; see
-            # find_on_path(). The conformance comparison empties PATH to get
-            # `unavailable` from both servers, and is what caught them disagreeing.
-            if find_on_path(command) is None:
+            # Resolve first and run what was resolved, so PATH alone decides what this
+            # server can run; see find_on_path(). The conformance comparison empties PATH
+            # to get `unavailable` from both servers, and is what caught them disagreeing.
+            resolved = find_on_path(command)
+            if resolved is None:
                 continue
             try:
-                completed = subprocess.run([command, *fixed_args, destination], capture_output=True, text=True, errors="replace", timeout=20, check=False)
+                completed = subprocess.run([resolved, *fixed_args, destination], capture_output=True, text=True, errors="replace", timeout=20, check=False)
             except FileNotFoundError:
                 continue
             except (subprocess.TimeoutExpired, OSError) as exc:

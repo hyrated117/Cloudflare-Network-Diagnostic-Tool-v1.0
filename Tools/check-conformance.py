@@ -367,7 +367,10 @@ def check_hosts_name(label, normalized):
     try:
         expected = sorted({entry[4][0] for entry in socket.getaddrinfo("localhost", None)})
     except OSError:
-        print(f"skip {label}: this host has no localhost entry, so the hosts-file answer was not asserted")
+        # A host with no entry for `localhost` cannot be compared: the two servers could
+        # agree on a failure and the hosts-file path would go untested, which is the gap
+        # this check exists to close. Fail instead of passing silently.
+        fail(f"{label}: this host has no localhost entry in its hosts file, so the hosts-file answer cannot be asserted")
         return
     actual = structured.get("addresses")
     if structured.get("status") != "ok" or actual != expected:

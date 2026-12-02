@@ -7,14 +7,14 @@ Ciphertext only: the plaintext archive stays in the workspace, because this repo
 
 | file | bytes | sha256 |
 | --- | --- | --- |
-| `handoff-2026-11-30.tar.xz` (plaintext, not stored here) | 145,904 | `b3691734399101a6c1103f305956905678b3239f1b0f78171937d009c0c611b4` |
-| `handoff-2026-11-30.tar.xz.enc4` (the only ciphertext, stored here) | 145,936 | `a9a7ec2de2bc2e63a26c514eef2e7e6d360679d4da14af8b688d15de60e006ea` |
+| `handoff-2026-11-30.tar.xz` (plaintext, not stored here) | 147,436 | `47ca44aadfdbc98ee35981ff516103522e47a7f3f375a27adb529136fed8995a` |
+| `handoff-2026-11-30.tar.xz.enc4` (the only ciphertext, stored here) | 147,456 | `d75ac07a341a6b508d58b28e5d4c241c650a50119ed5e537b12f34d9fa31712e` |
 
 Built from repository commit `028eeae288ce254fee1518384c882de987201a85` — `Guard the three cd calls in the ish GitHub CLI installer.`, committed 2026-11-30T03:28:27+00:00 — recorded in
 `BUILD.txt` at the archive root. The hand-off files are gitignored, so the commit says which
 repository state they were written against; `MANIFEST.sha256` is what pins their bytes.
 
-That holds one tree: 24 files with `MANIFEST.sha256` at the archive root, encrypted with
+That holds one tree: 25 files with `MANIFEST.sha256` at the archive root, encrypted with
 AES-256-CBC under PBKDF2 at 600,000 iterations and salt. `handoff-2026-11-30.tar.xz.sha256` holds the plaintext
 digest beside it, so a rebuild can tell whether this branch already carries that archive:
 the salt is random, so the ciphertext digest differs on every build even when nothing changed.
@@ -42,7 +42,7 @@ read -rsp 'handoff passphrase: ' HANDOFF_PASS; echo
 printf '%s\n' "$HANDOFF_PASS" | openssl enc -d -aes-256-cbc -pbkdf2 -iter 600000 -md sha256 -in handoff-2026-11-30.tar.xz.enc4 -out handoff-2026-11-30.tar.xz -pass stdin
 unset HANDOFF_PASS
 tar -xJf handoff-2026-11-30.tar.xz
-cd handoff && sha -c ../MANIFEST.sha256        # 24 files, all OK
+cd handoff && sha -c ../MANIFEST.sha256        # 25 files, all OK
 ```
 
 Passphrase: the one that exists only in the owner's mode-600 file and in no commit or message.

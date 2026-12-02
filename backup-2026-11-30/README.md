@@ -7,8 +7,8 @@ Ciphertext only: the plaintext archive stays in the workspace, because this repo
 
 | file | bytes | sha256 |
 | --- | --- | --- |
-| `handoff-2026-11-30.tar.xz` (plaintext, not stored here) | 162,292 | `86625d91292e7aa463b14b2f8c1d273cd46d35d6a1fa1b5c94ce577f1fdb1ad8` |
-| `handoff-2026-11-30.tar.xz.enc4` (the only ciphertext, stored here) | 162,320 | `fb8f3ba11b8cd4c7e1e6a74c94928340e53d32cba70635d85162ab77fb4a6ff7` |
+| `handoff-2026-11-30.tar.xz` (plaintext, not stored here) | 165,256 | `c66bf2ef5329444b5f8d2f37f8dc32d223f2a80da04e89ee77d22b2eac090ef9` |
+| `handoff-2026-11-30.tar.xz.enc4` (the only ciphertext, stored here) | 165,280 | `273fec2c5fa4b241b45c976dabcb968086b49c689fb6c0349a6e81480611f88d` |
 
 Built from repository commit `028eeae288ce254fee1518384c882de987201a85` — `Guard the three cd calls in the ish GitHub CLI installer.`, committed 2026-11-30T03:28:27+00:00 — recorded in
 `BUILD.txt` at the archive root. The hand-off files are gitignored, so the commit says which
@@ -16,7 +16,7 @@ repository state they were written against; `MANIFEST.sha256` is what pins their
 
 Page anchor at this publish: artifact revision 148, and the record digest be0b96c23b308b4c7befcb1d98d10f2db75f77dbc117768c2bdf38db2a21b9e2. A record rewritten in the workspace without a publish disagrees with this line, because the branch is append-only and this README is regenerated only by a build.
 
-That holds one tree: 27 files with `MANIFEST.sha256` at the archive root, encrypted with
+That holds one tree: 28 files with `MANIFEST.sha256` at the archive root, encrypted with
 AES-256-CBC under PBKDF2 at 600,000 iterations and salt. `handoff-2026-11-30.tar.xz.sha256` holds the plaintext
 digest beside it, so a rebuild can tell whether this branch already carries that archive:
 the salt is random, so the ciphertext digest differs on every build even when nothing changed.
@@ -44,7 +44,7 @@ read -rsp 'handoff passphrase: ' HANDOFF_PASS; echo
 printf '%s\n' "$HANDOFF_PASS" | openssl enc -d -aes-256-cbc -pbkdf2 -iter 600000 -md sha256 -in handoff-2026-11-30.tar.xz.enc4 -out handoff-2026-11-30.tar.xz -pass stdin
 unset HANDOFF_PASS
 tar -xJf handoff-2026-11-30.tar.xz
-cd handoff && sha -c ../MANIFEST.sha256        # 27 files, all OK
+cd handoff && sha -c ../MANIFEST.sha256        # 28 files, all OK
 ```
 
 Passphrase: the one that exists only in the owner's mode-600 file and in no commit or message.

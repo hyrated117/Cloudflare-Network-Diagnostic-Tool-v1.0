@@ -119,6 +119,8 @@ python3 Tools/check-runtimes.py
 python3 Tools/test_check_runtimes.py
 python3 Tools/check-dependabot.py
 python3 Tools/test_check_dependabot.py
+python3 Tools/check-counts.py
+python3 Tools/test_check_counts.py
 python3 Tools/check-workflows.py
 python3 Tools/test_check_workflows.py
 python3 Tools/test_check_pins.py

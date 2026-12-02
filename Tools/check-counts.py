@@ -1,0 +1,193 @@
+#!/usr/bin/env python3
+"""Fail when a count written in prose stops matching the code.
+
+The counts in the documentation are hand-typed: the parity docstring says how many cases
+`check-conformance.py` pins, the version tooling says how many sites and literals a bump
+rewrites, and the tool tables say how many tools the servers expose. Adding a case, a site
+or a tool leaves those numbers wrong, and nothing but a person ever reads them, so the
+drift stays invisible until someone counts by hand.
+
+Each claim below is a file, a pattern with one capture group around the number, and the
+subject it counts. Every subject is measured from the code instead of written down a
+second time: the conformance cases and version sites by importing their modules, the tool
+count from a `tools/list` request to `server/index.py`, the workflow-check count from the
+rule functions in `Tools/check-workflows.py`, and the shell-script count from the paths on
+disk. Release notes are deliberately not claims: they describe the version they shipped,
+not today's code.
+
+A claim whose pattern no longer matches fails too, so rewording a sentence cannot quietly
+retire the guarantee.
+
+Stdlib only, and nothing here reaches the network — the tool count comes from the server's
+own `tools/list`.
+
+    python3 Tools/check-counts.py
+"""
+
+import importlib.util
+import json
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+
+WORDS = {
+    "one": 1,
+    "two": 2,
+    "three": 3,
+    "four": 4,
+    "five": 5,
+    "six": 6,
+    "seven": 7,
+    "eight": 8,
+    "nine": 9,
+    "ten": 10,
+    "eleven": 11,
+    "twelve": 12,
+    "thirteen": 13,
+    "fourteen": 14,
+    "fifteen": 15,
+    "sixteen": 16,
+    "seventeen": 17,
+    "eighteen": 18,
+    "nineteen": 19,
+    "twenty": 20,
+}
+
+# (file, pattern with one group around the number, what the number counts)
+CLAIMS = [
+    ("Tools/test_parity.py", r"pins (\w+) hand-written cases", "conformance cases"),
+    ("Tools/check-version.py", r"each of the (\w+) sites", "version sites"),
+    ("Tools/stamp-version.py", r"all (\w+) sites", "version sites"),
+    ("Tools/stamp-version.py", r"carry (\w+) literals", "version literals"),
+    ("Tools/stamp-version.py", r"instead of (\w+) manual edits", "version literals"),
+    ("Tools/test_check_version.py", r"any of the (\w+) sites", "version sites"),
+    ("Tools/test_stamp_version.py", r"instead of (\w+),", "version sites"),
+    ("Tools/version_sites.py", r"read from the (\w+) sites", "version sites"),
+    ("CONTRIBUTING.md", r"rewrite all (\w+) files", "version sites"),
+    ("IMPLEMENTATION-CHECKLIST.md", r"all (\w+) sites", "version sites"),
+    ("IMPLEMENTATION-CHECKLIST.md", r"\((\w+) literals\)", "version literals"),
+    ("docs/Architecture.md", r"the (\w+) stamped sites", "version sites"),
+    ("CHANGELOG.md", r"into all (\w+) hand-maintained literals", "version literals"),
+    ("README.md", r"the same (\w+) tools", "tools"),
+    ("README.md", r"— the (\w+) tools", "tools"),
+    ("docs/Modules.md", r"\*\*same (\w+) tools\*\*", "tools"),
+    ("ROADMAP.md", r"\*\*(\w+) tools\*\*", "tools"),
+    ("docs/ROADMAP.md", r"(\w+) tools \(", "tools"),
+    (".github/copilot-instructions.md", r"the same (\w+) tools", "tools"),
+    ("Tools/check-workflows.py", r"All (\w+) checks", "workflow checks"),
+    (".github/workflows/ci.yml", r"The (\w+) scripts are clean", "shell scripts"),
+    ("CONTRIBUTING.md", r"The (\w+) scripts are", "shell scripts"),
+]
+
+
+def number(token):
+    """Read a documented count written as a word or as digits; None if it is neither."""
+    if token.isdigit():
+        return int(token)
+    return WORDS.get(token.lower())
+
+
+def load_module(path):
+    """Import a tool by path, so its constants can be read without running it."""
+    spec = importlib.util.spec_from_file_location(path.stem.replace("-", "_"), path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def tool_count(root):
+    """Ask the Python server for its tool list; `tools/list` touches nothing external."""
+    request = b'{"jsonrpc": "2.0", "id": 1, "method": "tools/list"}\n'
+    run = subprocess.run(
+        [sys.executable, str(root / "server" / "index.py")],
+        input=request,
+        capture_output=True,
+        timeout=60,
+        cwd=str(root),
+    )
+    for line in run.stdout.decode("utf-8", "replace").splitlines():
+        message = json.loads(line)
+        if message.get("id") == 1 and "result" in message:
+            return len(message["result"]["tools"])
+    raise LookupError(f"server/index.py answered no tools/list (exit {run.returncode})")
+
+
+def measure(root):
+    """Count every subject from the code that defines it."""
+    sites, problems = load_module(root / "Tools" / "version_sites.py").collect()
+    if problems:
+        raise LookupError("; ".join(problems))
+    workflows = (root / "Tools" / "check-workflows.py").read_text(encoding="utf-8")
+    scripts = list(root.glob("Tools/*.sh")) + list(root.glob("installers/*.sh"))
+    return {
+        "conformance cases": len(load_module(root / "Tools" / "check-conformance.py").REQUESTS),
+        "version sites": len(sites),
+        "version literals": sum(len(values) for values in sites.values()),
+        "tools": tool_count(root),
+        "workflow checks": len(re.findall(r"^def check_", workflows, re.MULTILINE)),
+        "shell scripts": len(scripts),
+    }
+
+
+def check(claims, measurements, read):
+    """Return one problem per claim that cannot be read or disagrees with its count."""
+    problems = []
+    for path, pattern, subject in claims:
+        try:
+            text = read(path)
+        except OSError as error:
+            problems.append(f"{path}: cannot be read ({error.strerror or error})")
+            continue
+        match = re.search(pattern, text, re.IGNORECASE)
+        if match is None:
+            problems.append(
+                f"{path}: no longer states {subject} in a form this check reads "
+                f"(/{pattern}/); update the pattern when the wording changes"
+            )
+            continue
+        value = number(match.group(1))
+        if value is None:
+            problems.append(f"{path}: {match.group(1)!r} is not a count")
+            continue
+        if subject not in measurements:
+            problems.append(f"{path}: nothing measures {subject}")
+            continue
+        if value != measurements[subject]:
+            problems.append(
+                f"{path}: says {match.group(0).strip()!r} but the code has "
+                f"{measurements[subject]} {subject}"
+            )
+    return problems
+
+
+def main():
+    try:
+        measurements = measure(ROOT)
+    except (LookupError, OSError, ValueError, subprocess.SubprocessError) as error:
+        return f"could not measure the counts: {error}"
+
+    problems = check(
+        CLAIMS,
+        measurements,
+        lambda path: (ROOT / path).read_text(encoding="utf-8"),
+    )
+    for problem in problems:
+        print(f"FAIL: {problem}", file=sys.stderr)
+    if problems:
+        return f"{len(problems)} documented count(s) disagree with the code"
+
+    for subject, value in measurements.items():
+        claims = sum(1 for _, _, name in CLAIMS if name == subject)
+        print(f"ok {claims} claim(s) about {subject}: the code has {value}")
+    return 0
+
+
+if __name__ == "__main__":
+    result = main()
+    if isinstance(result, str):
+        print(result, file=sys.stderr)
+        sys.exit(1)
+    sys.exit(result)

@@ -1,0 +1,127 @@
+#!/usr/bin/env python3
+"""Self-test for the rules in Tools/check-counts.py.
+
+Each rule is pinned both ways: a claim whose number matches the measurement stays quiet,
+and every way a claim can stop being true — a wrong count, a reworded sentence, a word
+that is not a number, a subject nothing measures, a file that cannot be read — fails with
+a message naming the file and both numbers. The number reader is pinned separately, since
+a claim written as "twelve" and one written as "12" must compare the same.
+
+    python3 Tools/test_check_counts.py
+
+Stdlib only, and nothing here touches the repository: claims, measurements and file
+contents are passed in.
+"""
+
+import importlib.util
+import pathlib
+import unittest
+
+TOOL = pathlib.Path(__file__).resolve().parent / "check-counts.py"
+SPEC = importlib.util.spec_from_file_location("check_counts", TOOL)
+check_counts = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(check_counts)
+
+
+def run(claims, measurements, files):
+    return check_counts.check(claims, measurements, lambda path: files[path])
+
+
+class Number(unittest.TestCase):
+    def test_words(self):
+        self.assertEqual(check_counts.number("twelve"), 12)
+        self.assertEqual(check_counts.number("Twelve"), 12)
+        self.assertEqual(check_counts.number("five"), 5)
+
+    def test_digits(self):
+        self.assertEqual(check_counts.number("29"), 29)
+        self.assertEqual(check_counts.number("0"), 0)
+
+    def test_not_a_count(self):
+        self.assertIsNone(check_counts.number("many"))
+        self.assertIsNone(check_counts.number("-"))
+        self.assertIsNone(check_counts.number("twenty-one"))
+
+
+class Rule(unittest.TestCase):
+    def test_matching_count_stays_quiet(self):
+        claims = [("a.md", r"the (\w+) tools", "tools")]
+        self.assertEqual(run(claims, {"tools": 5}, {"a.md": "the five tools"}), [])
+
+    def test_matching_digits_stay_quiet(self):
+        claims = [("a.md", r"pins (\w+) cases", "conformance cases")]
+        self.assertEqual(
+            run(claims, {"conformance cases": 29}, {"a.md": "pins 29 cases"}), []
+        )
+
+    def test_wrong_word_count_fails(self):
+        claims = [("a.md", r"the (\w+) tools", "tools")]
+        problems = run(claims, {"tools": 6}, {"a.md": "the five tools"})
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("a.md", problems[0])
+        self.assertIn("'the five tools'", problems[0])
+        self.assertIn("6 tools", problems[0])
+
+    def test_wrong_digit_count_fails(self):
+        claims = [("a.md", r"pins (\w+) cases", "conformance cases")]
+        problems = run(claims, {"conformance cases": 30}, {"a.md": "pins 29 cases"})
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("29", problems[0])
+        self.assertIn("30 conformance cases", problems[0])
+
+    def test_reworded_claim_fails(self):
+        claims = [("a.md", r"the (\w+) tools", "tools")]
+        problems = run(claims, {"tools": 5}, {"a.md": "the tools are listed below"})
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("no longer states tools", problems[0])
+
+    def test_unparsable_token_fails(self):
+        claims = [("a.md", r"the (\w+) tools", "tools")]
+        problems = run(claims, {"tools": 5}, {"a.md": "the many tools"})
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("is not a count", problems[0])
+
+    def test_unmeasured_subject_fails(self):
+        claims = [("a.md", r"the (\w+) tools", "tools")]
+        problems = run(claims, {}, {"a.md": "the five tools"})
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("nothing measures tools", problems[0])
+
+    def test_unreadable_file_fails(self):
+        claims = [("a.md", r"the (\w+) tools", "tools")]
+
+        def missing(path):
+            raise FileNotFoundError(2, "No such file or directory", path)
+
+        problems = check_counts.check(claims, {"tools": 5}, missing)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("cannot be read", problems[0])
+
+    def test_every_claim_is_reported(self):
+        claims = [
+            ("a.md", r"the (\w+) tools", "tools"),
+            ("b.md", r"the (\w+) sites", "version sites"),
+        ]
+        problems = run(claims, {"tools": 5, "version sites": 12},
+                       {"a.md": "the six tools", "b.md": "the eleven sites"})
+        self.assertEqual(len(problems), 2, problems)
+
+
+class Repository(unittest.TestCase):
+    def test_measurements_cover_every_subject_in_the_claims(self):
+        measured = check_counts.measure(check_counts.ROOT)
+        claimed = {subject for _, _, subject in check_counts.CLAIMS}
+        self.assertEqual(sorted(claimed - set(measured)), [])
+
+    def test_repository_claims_hold(self):
+        measured = check_counts.measure(check_counts.ROOT)
+        problems = check_counts.check(
+            check_counts.CLAIMS,
+            measured,
+            lambda path: (check_counts.ROOT / path).read_text(encoding="utf-8"),
+        )
+        self.assertEqual(problems, [])
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -13,6 +13,13 @@ entries have been removed. The first version in this repository is `1.0.0`.
 ## [Unreleased]
 
 ### Added
+- `Tools/check-counts.py`, run in `Validate` as `Check documented counts match the code`,
+  with `Tools/test_check_counts.py` as its self-test. Every hand-typed count in the prose
+  — the conformance cases the parity docstring names, the version sites and literals, the
+  tool count, the workflow-check count and the shell scripts — is compared with the code
+  that defines it: the modules' constants, a `tools/list` from `server/index.py`, the rule
+  functions in `Tools/check-workflows.py` and the paths on disk. A claim whose sentence
+  was reworded fails too, so the guarantee cannot be retired by dropping the number
 - `Tools/check-runtimes.py`, run in `Validate` as `Check the runtime matrix covers the
   README minimums`, with `Tools/test_check_runtimes.py` as its self-test. It reads the
   minimums out of `README.md`'s `## Requirements` list and fails when no `validate` leg

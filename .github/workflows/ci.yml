@@ -95,6 +95,18 @@ jobs:
       - name: Validate JSON files
         run: python Tools/validate-json.py .
 
+      # Counts in the docs are typed by hand, so an added conformance case, version site
+      # or tool leaves them saying the old number, and nothing but a person reads them.
+      # Each documented total is compared with the code that defines it, and a sentence
+      # that no longer matches its pattern fails instead of dropping the claim silently.
+      - name: Check documented counts match the code
+        run: python Tools/check-counts.py
+
+      # Every rule fails its drift and stays quiet on a matching count, so a later
+      # simplification cannot retire a claim.
+      - name: Self-test the count check
+        run: python Tools/test_check_counts.py
+
       # GitHub only reads dependabot.yml from the default branch and reports nothing
       # when it is wrong, so the config is parsed here instead of on the next update.
       # 6.0.4 requires Python 3.10, so the newest release that installs on the 3.8 floor

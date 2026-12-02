@@ -26,6 +26,8 @@ python3 Tools/check-runtimes.py                   # the validate matrix runs REA
 python3 Tools/test_check_runtimes.py              # each rule fails its break, passes a sound matrix
 python3 Tools/check-dependabot.py                 # .github/dependabot.yml parses and Dependabot would accept it
 python3 Tools/test_check_dependabot.py            # each rule fails a bad config, passes a sound one
+python3 Tools/check-counts.py                     # documented counts still match the code
+python3 Tools/test_check_counts.py                # a wrong count fails, a matching one stays quiet
 python3 Tools/check-workflows.py                  # triggers, timeouts, pins, broken continuations, concurrency
 python3 Tools/test_check_workflows.py             # each rule fails its break and passes a sound workflow
 python3 Tools/test_check_pins.py                  # every pin-audit rule, offline

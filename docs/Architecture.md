@@ -113,6 +113,10 @@ The Node server needs no dependencies; the unified installers write a
   hides a continuation character behind whitespace, and `ci.yml`'s `concurrency.group`
   names `github.run_id`, so a group is unique per run and the next push or dispatch
   cannot replace a run that is waiting for a runner.
+- `Tools/check-counts.py` and `Tools/test_check_counts.py` — every count the prose states
+  about the conformance cases, the version sites and literals, the tools, the workflow
+  checks and the shell scripts is compared with the code that defines it, and a claim
+  whose sentence no longer matches fails instead of being skipped.
 - `Tools/check-pins.py` and `Tools/test_check_pins.py` — every action's release comment
   resolves to its pinned commit through the GitHub API, and the actionlint image digest
   through Docker Hub. The audit needs network access, so `Validate` runs its self-test.

@@ -107,6 +107,38 @@ class Rule(unittest.TestCase):
         self.assertEqual(len(problems), 2, problems)
 
 
+class RuleCounts(unittest.TestCase):
+    """A prose count of the workflow rules is a claim like any other."""
+
+    def test_the_changelog_rule_count_is_a_claim(self):
+        self.assertIn(
+            ("CHANGELOG.md", r"asserting the (\w+) rules", "workflow checks"),
+            check_counts.CLAIMS,
+        )
+
+    def test_a_stale_rule_count_fails(self):
+        claims = [("CHANGELOG.md", r"asserting the (\w+) rules", "workflow checks")]
+        problems = run(
+            claims,
+            {"workflow checks": 6},
+            {"CHANGELOG.md": "asserting the five rules that fail silently"},
+        )
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("'asserting the five rules'", problems[0])
+        self.assertIn("6 workflow checks", problems[0])
+
+    def test_a_digit_rule_count_passes(self):
+        claims = [("CHANGELOG.md", r"asserting the (\w+) rules", "workflow checks")]
+        self.assertEqual(
+            run(
+                claims,
+                {"workflow checks": 7},
+                {"CHANGELOG.md": "asserting the 7 rules that fail silently"},
+            ),
+            [],
+        )
+
+
 class Repository(unittest.TestCase):
     def test_measurements_cover_every_subject_in_the_claims(self):
         measured = check_counts.measure(check_counts.ROOT)

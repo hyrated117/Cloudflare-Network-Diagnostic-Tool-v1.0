@@ -16,9 +16,11 @@ entries have been removed. The first version in this repository is `1.0.0`.
 - `Tools/check-counts.py`, run in `Validate` as `Check documented counts match the code`,
   with `Tools/test_check_counts.py` as its self-test. Every hand-typed count in the prose
   — the conformance cases the parity docstring names, the version sites and literals, the
-  tool count, the workflow-check count and the shell scripts — is compared with the code
+  tool count, the workflow-rule count and the shell scripts — is compared with the code
   that defines it: the modules' constants, a `tools/list` from `server/index.py`, the rule
-  functions in `Tools/check-workflows.py` and the paths on disk. A claim whose sentence
+  functions in `Tools/check-workflows.py` and the paths on disk. The workflow-rule count
+  is also read from the prose that names it, this file's own count included, so adding a
+  rule and updating only one statement fails instead of passing unread. A claim whose sentence
   was reworded fails too, so the guarantee cannot be retired by dropping the number
 - A sixth rule in `Tools/check-workflows.py`: `.github/workflows/copilot-setup-steps.yml`
   must keep its path, its job must stay named `copilot-setup-steps` and it must keep at

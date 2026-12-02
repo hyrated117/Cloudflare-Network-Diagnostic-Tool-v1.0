@@ -10,9 +10,9 @@ drift stays invisible until someone counts by hand.
 Each claim below is a file, a pattern with one capture group around the number, and the
 subject it counts. Every subject is measured from the code instead of written down a
 second time: the conformance cases and version sites by importing their modules, the tool
-count from a `tools/list` request to `server/index.py`, the workflow-check count from the
-rule functions in `Tools/check-workflows.py`, and the shell-script count from the paths on
-disk. Release notes are deliberately not claims: they describe the version they shipped,
+count from a `tools/list` request to `server/index.py`, the workflow-rule count from the
+rule functions in `Tools/check-workflows.py` — every prose statement of it, in the tool's
+docstring and in the changelog — and the shell-script count from the paths on disk. Release notes are deliberately not claims: they describe the version they shipped,
 not today's code.
 
 A claim whose pattern no longer matches fails too, so rewording a sentence cannot quietly
@@ -78,6 +78,7 @@ CLAIMS = [
     ("docs/ROADMAP.md", r"(\w+) tools \(", "tools"),
     (".github/copilot-instructions.md", r"the same (\w+) tools", "tools"),
     ("Tools/check-workflows.py", r"All (\w+) checks", "workflow checks"),
+    ("CHANGELOG.md", r"asserting the (\w+) rules", "workflow checks"),
     (".github/workflows/ci.yml", r"The (\w+) scripts are clean", "shell scripts"),
     ("CONTRIBUTING.md", r"The (\w+) scripts are", "shell scripts"),
 ]

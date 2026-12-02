@@ -14,9 +14,13 @@ on:
 permissions:
   contents: read
 
+# Every run gets a group of its own. A tag-keyed group is shared by the push of the tag
+# and by every dispatch for that tag, and GitHub keeps one working and one pending run
+# per group: a second dispatch would replace a queued publish instead of queueing behind
+# it. Keyed on the run id the group cannot be joined, so a redundant request waits its
+# turn rather than cancelling the run that is already waiting.
 concurrency:
-  group: release-${{ github.event.inputs.tag || github.ref_name }}
-  cancel-in-progress: false
+  group: release-${{ github.run_id }}
 
 jobs:
   # The jobs that gate every push, called rather than copied: a tag cannot publish a

@@ -282,6 +282,12 @@ class ConcurrencyRule(unittest.TestCase):
     def test_head_ref_keyed_group_fails(self):
         self.assert_fails({"group": "ci-${{ github.head_ref }}"}, "github.run_id")
 
+    def test_tag_keyed_group_fails(self):
+        self.assert_fails(
+            {"group": "release-${{ github.event.inputs.tag || github.ref_name }}"},
+            "github.run_id",
+        )
+
     def test_shorthand_ref_keyed_group_fails(self):
         self.assert_fails("ci-production", "github.run_id")
 
@@ -355,6 +361,20 @@ class CopilotSetupStepsRule(unittest.TestCase):
         self.assertEqual(len(problems), 1, problems)
         self.assertIn("is missing", problems[0])
         self.assertIn("deleting or renaming the file", problems[0])
+
+
+class Wiring(unittest.TestCase):
+    def test_guarded_workflows_are_the_three_that_can_repeat(self):
+        self.assertEqual(
+            check_workflows.CONCURRENCY_WORKFLOWS,
+            ("ci.yml", "release.yml", "verify-release.yml"),
+        )
+
+    def test_every_guarded_workflow_keys_on_the_run_id(self):
+        root = pathlib.Path(__file__).resolve().parent.parent / ".github" / "workflows"
+        for name in check_workflows.CONCURRENCY_WORKFLOWS:
+            text = (root / name).read_text(encoding="utf-8")
+            self.assertIn("github.run_id", text, name)
 
 
 if __name__ == "__main__":

@@ -33,10 +33,11 @@ here-string is literal text, so the line is masked before the match is trusted.
 
 Concurrency: a group holds one working run and one pending run, and the pending one is
 replaced by whatever arrives next, even with `cancel-in-progress: false`. A group keyed on
-the ref is therefore shared by every run of that ref, and a run can be cancelled while it
-waits for a runner: on 2026-12-02 every queued `ci.yml` run on `main` was replaced by the
-next push or dispatch and never started. `ci.yml` must key its group on `github.run_id`,
-which is unique per run, so no other run can join it.
+the ref — or on the tag, which `release.yml` and `verify-release.yml` used — is therefore
+shared by every run for it, and a run can be cancelled while it waits for a runner: on
+2026-12-02 every queued `ci.yml` run on `main` was replaced by the next push or dispatch
+and never started. All three must key their group on `github.run_id`, which is unique per
+run, so no other run can join it.
 
 Copilot setup steps: Copilot coding agent reads exactly one job, named
 `copilot-setup-steps`, from `.github/workflows/copilot-setup-steps.yml`, and ignores the
@@ -54,6 +55,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 WORKFLOW_DIR = ROOT / ".github" / "workflows"
 PR_WORKFLOWS = ("ci.yml", "codeql.yml", "dependency-review.yml", "security-scan.yml")
+# Workflows that can be triggered twice for one commit or tag, so a shared group loses runs.
+CONCURRENCY_WORKFLOWS = ("ci.yml", "release.yml", "verify-release.yml")
 COPILOT_WORKFLOW = "copilot-setup-steps.yml"
 COPILOT_JOB = "copilot-setup-steps"
 BRANCH_FILTERS = ("branches", "branches-ignore")
@@ -297,7 +300,7 @@ def check_pins(label, data):
 
 
 def check_concurrency(label, data):
-    """`ci.yml` must give every run a concurrency group of its own.
+    """Every workflow in `CONCURRENCY_WORKFLOWS` must give each run a group of its own.
 
     A shared group is how a queued run is lost: GitHub keeps one working and one pending
     run per group, and the next arrival replaces the pending one even with
@@ -321,8 +324,8 @@ def check_concurrency(label, data):
     if "github.run_id" not in group:
         return fail(
             f"{label}: concurrency.group {group!r} does not key on github.run_id; a group "
-            "shared by a ref keeps one pending run and the next push or dispatch replaces "
-            "it, so the waiting run is cancelled instead of starting"
+            "shared by a ref or tag keeps one pending run and the next push or dispatch "
+            "replaces it, so the waiting run is cancelled instead of starting"
         )
     print(f"ok {label}: concurrency group is unique per run")
 
@@ -416,8 +419,11 @@ def main():
         # for the one that is not there at all.
         check_copilot_setup_steps(f".github/workflows/{COPILOT_WORKFLOW}", None)
 
-    if "ci.yml" in loaded:
-        check_concurrency(".github/workflows/ci.yml", loaded["ci.yml"])
+    for name in CONCURRENCY_WORKFLOWS:
+        if name not in present:
+            fail(f".github/workflows/{name} is missing")
+        elif name in loaded:
+            check_concurrency(f".github/workflows/{name}", loaded[name])
 
     if problems:
         for message in problems:

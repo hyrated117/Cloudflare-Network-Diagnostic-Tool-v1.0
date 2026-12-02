@@ -200,11 +200,14 @@ it, so a tag whose commit fails any of the above cannot release anything.
 
 A concurrency group must never become a way to cancel a run. GitHub keeps one working
 and one pending run per group and replaces the pending one when another arrives, even
-with `cancel-in-progress` false, so a shared group cancels whatever is waiting. `ci.yml`
-keys its group on `github.run_id`, which makes it unique per run: nothing can join it, so
-no run is replaced — a redundant push or dispatch, a tag's `workflow_call` run and a
+with `cancel-in-progress` false, so a shared group cancels whatever is waiting. All three
+workflows that can be triggered twice for one commit or tag — `ci.yml`, `release.yml`
+and `verify-release.yml` — key their group on `github.run_id`, which makes it unique per
+run: nothing can join it, so no run is replaced — a redundant push or dispatch, a tag's
+`workflow_call` run, a repeated publish for one tag, a second verification of it and a
 superseded pull request run each run in full rather than taking another's place.
-`Tools/check-workflows.py` fails the file if the group stops naming `github.run_id`.
+`Tools/check-workflows.py` fails any of the three if its group stops naming
+`github.run_id`.
 
 `verify-release.yml` covers what the publishing job cannot: it runs on
 `release: published` (or when dispatched for an existing tag), downloads

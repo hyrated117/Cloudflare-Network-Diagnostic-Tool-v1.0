@@ -79,9 +79,10 @@ entries have been removed. The first version in this repository is `1.0.0`.
   code with a continuation character followed by whitespace — a backtick in pwsh, a
   backslash in bash — which ends the line instead of continuing it, so the rest of the
   command runs as its own statement: a break only the runner would report, at run time;
-  and when `ci.yml`'s `concurrency.group` does not name `github.run_id` — a group shared
-  by a ref keeps one pending run, and the next push or dispatch replaces it, so a run
-  waiting for a runner is cancelled unseen. Only code counts, so quoted text, comments,
+  and when `ci.yml`, `release.yml` or `verify-release.yml` gives its runs a shared group
+  instead of one keyed on `github.run_id` — a shared group keeps one pending run, and the
+  next push or dispatch replaces it, so a run waiting for a runner is cancelled unseen.
+  Only code counts, so quoted text, comments,
   here-documents and here-strings are masked first and a literal character inside them
   is not reported. The rule and its masking are held in place by
   `Tools/test_check_workflows.py`, which the `Validate` job runs as `Self-test the
@@ -240,7 +241,9 @@ entries have been removed. The first version in this repository is `1.0.0`.
   were all cancelled before starting (the one push run that did start was cancelled by the
   dispatch that arrived twelve seconds later). Every run now has a group keyed on
   `github.run_id` that nothing can join, including a superseded pull request run, which
-  runs in full beside the newer one, and `Tools/check-workflows.py` fails `ci.yml` if the
+  runs in full beside the newer one. `release.yml` and `verify-release.yml` had the same
+  shape for a tag — the tag push and every dispatch for it shared one group — so each now
+  has a run-keyed group too, and `Tools/check-workflows.py` fails any of the three if its
   group stops naming `github.run_id`
 - `dns_check` consults the hosts file on both servers. Node used `dns.promises.resolve4`
   and `resolve6`, which only query DNS, so `localhost` and a hosts-file alias reported

@@ -21,9 +21,12 @@ on:
 permissions:
   contents: read
 
+# `release: published` and a dispatch for the same tag are two runs for one tag, and a
+# tag-keyed group would let the second replace the first while it waits: GitHub keeps
+# one working and one pending run per group. The run id makes the group unique, so a
+# second verification queues behind the first and neither is cancelled.
 concurrency:
-  group: verify-release-${{ github.event.release.tag_name || inputs.tag }}
-  cancel-in-progress: false
+  group: verify-release-${{ github.run_id }}
 
 jobs:
   verify:

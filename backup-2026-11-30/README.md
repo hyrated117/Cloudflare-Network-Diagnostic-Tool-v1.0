@@ -7,16 +7,16 @@ Ciphertext only: the plaintext archive stays in the workspace, because this repo
 
 | file | bytes | sha256 |
 | --- | --- | --- |
-| `handoff-2026-11-30.tar.xz` (plaintext, not stored here) | 153,396 | `a49afda6a00b41d99a1f01f4e18874c00db27e91f838ae6c2096ed17d79cbfb0` |
-| `handoff-2026-11-30.tar.xz.enc4` (the only ciphertext, stored here) | 153,424 | `b1d7e50990eb6dc847c331cc03bacfc0725a3a38435083896e9f73aedce4ec7f` |
+| `handoff-2026-11-30.tar.xz` (plaintext, not stored here) | 154,736 | `08f8999b188c1730e4accdd3a5d239ca3ecce88ce1745441c5a5e67e9e894b93` |
+| `handoff-2026-11-30.tar.xz.enc4` (the only ciphertext, stored here) | 154,768 | `48afaa2e27c74c220e9b96b7a9864a00a8fcde354505ef69862aefea50761c55` |
 
 Built from repository commit `028eeae288ce254fee1518384c882de987201a85` — `Guard the three cd calls in the ish GitHub CLI installer.`, committed 2026-11-30T03:28:27+00:00 — recorded in
 `BUILD.txt` at the archive root. The hand-off files are gitignored, so the commit says which
 repository state they were written against; `MANIFEST.sha256` is what pins their bytes.
 
-Page anchor at this publish: artifact revision 134, and the record digest 4b59660c8a930708e48d95eed51a9d24922878e112e7b147e64b1ec173100fec. A record rewritten in the workspace without a publish disagrees with this line, because the branch is append-only and this README is regenerated only by a build.
+Page anchor at this publish: artifact revision 135, and the record digest 8cdbf4a681bcb07ab3a559b8df20034b414139d6a84843b1a249fc356ff4b9fa. A record rewritten in the workspace without a publish disagrees with this line, because the branch is append-only and this README is regenerated only by a build.
 
-That holds one tree: 25 files with `MANIFEST.sha256` at the archive root, encrypted with
+That holds one tree: 26 files with `MANIFEST.sha256` at the archive root, encrypted with
 AES-256-CBC under PBKDF2 at 600,000 iterations and salt. `handoff-2026-11-30.tar.xz.sha256` holds the plaintext
 digest beside it, so a rebuild can tell whether this branch already carries that archive:
 the salt is random, so the ciphertext digest differs on every build even when nothing changed.
@@ -44,7 +44,7 @@ read -rsp 'handoff passphrase: ' HANDOFF_PASS; echo
 printf '%s\n' "$HANDOFF_PASS" | openssl enc -d -aes-256-cbc -pbkdf2 -iter 600000 -md sha256 -in handoff-2026-11-30.tar.xz.enc4 -out handoff-2026-11-30.tar.xz -pass stdin
 unset HANDOFF_PASS
 tar -xJf handoff-2026-11-30.tar.xz
-cd handoff && sha -c ../MANIFEST.sha256        # 25 files, all OK
+cd handoff && sha -c ../MANIFEST.sha256        # 26 files, all OK
 ```
 
 Passphrase: the one that exists only in the owner's mode-600 file and in no commit or message.

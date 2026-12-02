@@ -110,7 +110,8 @@ jobs:
       # GitHub only reads dependabot.yml from the default branch and reports nothing
       # when it is wrong, so the config is parsed here instead of on the next update.
       # 6.0.4 requires Python 3.10, so the newest release that installs on the 3.8 floor
-      # above is pinned; both legs use it rather than carrying two pins.
+      # above is pinned; both legs use it rather than carrying two pins. The Copilot
+      # setup mirrors this pin by hand, and check-runtimes.py fails when they differ.
       - name: Install PyYAML
         run: python -m pip install --disable-pip-version-check --quiet pyyaml==6.0.3
 

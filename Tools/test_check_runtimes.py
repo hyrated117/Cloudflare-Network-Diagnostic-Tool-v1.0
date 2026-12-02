@@ -8,6 +8,7 @@ setup step that hardcodes a version, an unquoted `3.10` or a README that stops s
 a minimum must each fail, and a matrix that covers both minimums must stay quiet. The
 Copilot setup is held to the same choices: a pair no leg runs, a pair split across two
 legs, or a setup step that disappears must fail, and a pair one leg runs must stay quiet.
+So is the PyYAML pin both files carry by hand, which its comment claims ci.yml owns.
 
     python3 Tools/test_check_runtimes.py
 
@@ -51,6 +52,10 @@ def copilot(node="20", python="3.12", drop=None):
     if drop:
         steps = [step for step in steps if not step["uses"].startswith(drop)]
     return {"jobs": {check_runtimes.COPILOT_JOB: {"runs-on": "ubuntu-latest", "steps": steps}}}
+
+
+def scripts(*runs):
+    return {"jobs": {"validate": {"steps": [{"run": run} for run in runs]}}}
 
 
 class Base(unittest.TestCase):
@@ -202,6 +207,78 @@ class CopilotSetup(Base):
         problems = self.copilot_failures(copilot(python=3.12))
         self.assertEqual(len(problems), 1, problems)
         self.assertIn("not a quoted version string", problems[0])
+
+
+class PyYamlPin(Base):
+    """Both workflows must install the same PyYAML; only one of them is CI's pin."""
+
+    def pin_failures(self, ci, copilot):
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output), contextlib.redirect_stderr(output):
+            check_runtimes.check_pyyaml(ci, copilot)
+        return check_runtimes.problems
+
+    def test_same_pin_passes(self):
+        pip = "python -m pip install --quiet pyyaml==6.0.3"
+        self.assertEqual(self.pin_failures(scripts(pip), scripts(pip)), [])
+
+    def test_drift_fails(self):
+        problems = self.pin_failures(
+            scripts("python -m pip install pyyaml==6.0.3"),
+            scripts("python -m pip install pyyaml==6.0.4"),
+        )
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("installs PyYAML 6.0.4, but ci.yml installs 6.0.3", problems[0])
+
+    def test_spacing_and_case_still_match(self):
+        self.assertEqual(
+            self.pin_failures(
+                scripts("pip install pyyaml==6.0.3"),
+                scripts("python -m pip install PyYAML == 6.0.3"),
+            ),
+            [],
+        )
+
+    def test_quoted_pin_is_read(self):
+        self.assertEqual(
+            self.pin_failures(
+                scripts('python -m pip install "pyyaml==6.0.3"'),
+                scripts("python -m pip install pyyaml==6.0.3"),
+            ),
+            [],
+        )
+
+    def test_pin_inside_a_longer_script_is_found(self):
+        self.assertEqual(
+            self.pin_failures(
+                scripts("python -m pip install requests\npython -m pip install pyyaml==6.0.3"),
+                scripts("python -m pip install pyyaml==6.0.3"),
+            ),
+            [],
+        )
+
+    def test_copilot_without_pyyaml_fails(self):
+        problems = self.pin_failures(
+            scripts("python -m pip install pyyaml==6.0.3"), scripts("echo nothing")
+        )
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("copilot-setup-steps.yml installs no PyYAML", problems[0])
+
+    def test_ci_without_pyyaml_fails(self):
+        problems = self.pin_failures(scripts("echo nothing"), scripts("echo nothing"))
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("ci.yml installs no PyYAML", problems[0])
+
+    def test_two_pins_in_ci_fail(self):
+        problems = self.pin_failures(
+            scripts(
+                "python -m pip install pyyaml==6.0.3",
+                "python -m pip install pyyaml==6.0.4",
+            ),
+            scripts("python -m pip install pyyaml==6.0.3"),
+        )
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("more than one PyYAML", problems[0])
 
 
 if __name__ == "__main__":

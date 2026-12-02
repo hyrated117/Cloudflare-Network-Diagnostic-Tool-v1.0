@@ -6,7 +6,7 @@ versions. Nothing made the two agree: lowering a leg, deleting it, or editing th
 requirement would leave the promise untested while every workflow stayed green, because
 a matrix naming any versions at all is valid YAML. This check ties the two together.
 
-It asserts five things:
+It asserts six things:
 
 1. the README's `## Requirements` list still names a Node.js and a Python minimum;
 2. the `validate` job has a matrix whose legs each set `node` and `python`;
@@ -16,7 +16,10 @@ It asserts five things:
    step that hardcodes 20 tests neither;
 5. `.github/workflows/copilot-setup-steps.yml` installs a Node and Python pair one leg
    runs, because Copilot coding agent works on whatever that job installs and would
-   otherwise prepare a runtime none of the checks were ever run against.
+   otherwise prepare a runtime none of the checks were ever run against;
+6. that workflow installs the same PyYAML `ci.yml` does, which its own comment claims:
+   a bump landing in one file only would leave the agent's checks importing a parser no
+   leg runs.
 
 Every rule is pinned both ways by `Tools/test_check_runtimes.py`, which feeds mappings
 rather than files, so it needs no PyYAML; this tool parses the workflows when it runs and
@@ -37,6 +40,8 @@ COPILOT_JOB = "copilot-setup-steps"
 MATRIX_NODE = "${{ matrix.node }}"
 MATRIX_PYTHON = "${{ matrix.python }}"
 SETUP = {"node": ("actions/setup-node", "node-version"), "python": ("actions/setup-python", "python-version")}
+# `pyyaml==6.0.3` in a pip line, quoted or not, with arbitrary spacing.
+PYYAML_PIN = re.compile(r"\bpyyaml\s*==\s*([^\s\"'&;|]+)", re.IGNORECASE)
 
 problems = []
 
@@ -205,6 +210,67 @@ def check_copilot(matrix_legs, workflow):
     )
 
 
+def run_scripts(workflow):
+    """Every `run:` string in every step of every job, in file order."""
+    scripts = []
+    jobs = (workflow or {}).get("jobs")
+    if not isinstance(jobs, dict):
+        return scripts
+    for job in jobs.values():
+        steps = job.get("steps") if isinstance(job, dict) else None
+        for step in steps if isinstance(steps, list) else []:
+            if isinstance(step, dict) and isinstance(step.get("run"), str):
+                scripts.append(step["run"])
+    return scripts
+
+
+def pyyaml_pins(workflow):
+    """The PyYAML versions a workflow installs, in file order, without duplicates."""
+    pins = []
+    for script in run_scripts(workflow):
+        for match in PYYAML_PIN.finditer(script):
+            version = match.group(1).strip()
+            if version not in pins:
+                pins.append(version)
+    return pins
+
+
+def check_pyyaml(ci, copilot):
+    """Copilot's setup must install the PyYAML `ci.yml` does, as its comment claims.
+
+    Both workflows pin it by hand and `python -m pip install` accepts any version, so a
+    bump landing in one file only leaves the agent's checks importing a parser no leg
+    runs — or installing one that will not build on the 3.8 floor.
+    """
+    wanted = pyyaml_pins(ci)
+    installed = pyyaml_pins(copilot)
+
+    if not wanted:
+        fail("ci.yml installs no PyYAML, so the pin copilot-setup-steps.yml mirrors is gone")
+        return
+    if len(wanted) > 1:
+        fail(
+            f"ci.yml installs more than one PyYAML ({', '.join(wanted)}), so which pin "
+            "copilot-setup-steps.yml should mirror is ambiguous"
+        )
+        return
+    if not installed:
+        fail(
+            "copilot-setup-steps.yml installs no PyYAML, so the checks in Tools/ fail at "
+            "their first import when Copilot runs them"
+        )
+        return
+    if installed != wanted:
+        fail(
+            f"copilot-setup-steps.yml installs PyYAML {', '.join(installed)}, but ci.yml "
+            f"installs {wanted[0]}; the agent would run the checks on a version no leg "
+            "runs"
+        )
+        return
+
+    print(f"ok both workflows install PyYAML {wanted[0]}")
+
+
 def parse(path):
     """(the parsed workflow, None), or (None, a message) when it will not read."""
     import yaml
@@ -247,6 +313,7 @@ def main():
     job = validate_job(workflow)
     check(promised, job)
     check_copilot(legs(job), copilot)
+    check_pyyaml(workflow, copilot)
 
     if problems:
         for message in problems:

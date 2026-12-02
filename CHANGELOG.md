@@ -46,6 +46,12 @@ entries have been removed. The first version in this repository is `1.0.0`.
   runner that job prepares and nothing tied those versions to the matrix, so the agent's
   setup could quietly drift onto a runtime CI never tests. `Tools/test_check_runtimes.py`
   pins every one of those failures
+- `Tools/check-runtimes.py` also fails when `.github/workflows/copilot-setup-steps.yml`
+  installs a PyYAML other than the `ci.yml` pin, or installs none at all: both files
+  carry `6.0.3` by hand and `copilot-setup-steps.yml` states it mirrors CI's, but nothing
+  compared them, so a bump could land in one file and leave the agent's checks importing
+  a parser no leg runs. `Tools/test_check_runtimes.py` pins the drift, the case and
+  spacing that must still match, and the two-pin ambiguity
 - A `Validate` matrix: the job now runs on the runtimes the project promises as well as
   the one it releases from — Node 18 with Python 3.8 next to Node 20 and Python 3.12. The floor was a
   README claim with nothing executing it. PyYAML is pinned to `6.0.3` because `6.0.4`

@@ -109,7 +109,8 @@ The Node server needs no dependencies; the unified installers write a
   versions from the matrix rather than hardcode them, an unquoted `3.10` — which YAML
   reads back as `3.1` — is refused, and `.github/workflows/copilot-setup-steps.yml` must
   install the Node and Python of one of those legs, so the runner the agent works on
-  cannot drift onto a runtime CI never tests.
+  cannot drift onto a runtime CI never tests, and carry the same PyYAML pin as `ci.yml`,
+  which both files write by hand.
 - `Tools/check-workflows.py` and `Tools/test_check_workflows.py` — every pull request
   triggers a run, every job sets a timeout, every `uses:` is pinned, no `run:` line
   hides a continuation character behind whitespace, the `concurrency.group` in `ci.yml`,

@@ -49,7 +49,9 @@ CI runs that list twice: on the release environment (Node 20, Python 3.12) and o
 floor `README.md` promises (Node 18, Python 3.8). A tool that quietly needs a newer
 runtime, a stdlib function that only exists from 3.9 or a runtime-specific output now
 fails `Validate` instead of the user. Both legs pin PyYAML `6.0.3`, the newest release
-that installs on 3.8 — `6.0.4` requires 3.10.
+that installs on 3.8 — `6.0.4` requires 3.10. `copilot-setup-steps.yml` mirrors that pin,
+and `Tools/check-runtimes.py` fails when the two differ, so a bump cannot land in one file
+only.
 
 `check-dependabot.py` is the one check that needs a package: `python3 -m pip install
 pyyaml==6.0.3`. CI installs that pinned version before running it, and every other tool

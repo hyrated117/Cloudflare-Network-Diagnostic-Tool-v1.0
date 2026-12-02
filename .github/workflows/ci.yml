@@ -32,7 +32,7 @@ concurrency:
 jobs:
   validate:
     name: Validate (${{ matrix.name }})
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     strategy:
       # A red minimum-version leg is the one nobody expects, so a failure there must not
@@ -42,10 +42,14 @@ jobs:
         include:
           # The environment the release is built and published with.
           - name: Node 20, Python 3.12
+            os: ubuntu-latest
             node: '20'
             python: '3.12'
-          # The floor README.md promises; setup-python publishes 3.8 builds for this image.
+          # The floor README.md promises. `ubuntu-latest` is Ubuntu 26.04 now, and its
+          # `python-versions` manifest has no 3.8 build, so this leg stays on 22.04: the
+          # newest image `actions/setup-python` still installs 3.8 on.
           - name: Node 18, Python 3.8
+            os: ubuntu-22.04
             node: '18'
             python: '3.8'
     steps:

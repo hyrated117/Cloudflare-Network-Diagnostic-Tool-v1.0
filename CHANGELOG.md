@@ -201,6 +201,16 @@ entries have been removed. The first version in this repository is `1.0.0`.
   archive cannot be published under a stale version
 
 ### Fixed
+- The Node 18 / Python 3.8 leg ran on `ubuntu-22.04` instead of `ubuntu-latest`: that
+  image is Ubuntu 26.04 now and its `python-versions` manifest carries no 3.8 build, so
+  the floor leg failed in `Set up Python` before it ran a check. The leg names its own
+  `os` in the matrix and the job runs on `${{ matrix.os }}`, so the release leg stays on
+  `ubuntu-latest`
+- `CodeQL Advanced` no longer fails on every push: the repository's default code-scanning
+  setup was enabled while `.github/workflows/codeql.yml` (advanced configuration) also
+  uploaded SARIF, and GitHub refuses that combination with "CodeQL analyses from advanced
+  configurations cannot be processed when the default setup is enabled". Default setup is
+  off, so the pinned workflow is the one scanning
 - `dns_check` now converts a Unicode domain on both servers instead of leaving it to the
   resolver. Node's `dns` module rejected the raw UTF-8 label (`münchen.test not found`)
   while Python's `getaddrinfo` encoded and resolved it, so one server returned addresses

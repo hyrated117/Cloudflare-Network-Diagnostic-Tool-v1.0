@@ -16,21 +16,18 @@ on:
 permissions:
   contents: read
 
-# A newer push to the same pull request cancels the run it superseded instead of paying
-# for both. Every other run — a push, a dispatch, release.yml's `checks` job on a tag —
-# gets a group of its own, keyed on the run id, and no later event can touch it.
-#
-# A group keeps one run working and one pending, and a group's *pending* run is replaced
-# by whichever run arrives next, even with cancel-in-progress false. That is how every
-# queued run on main was cancelled on 2026-12-02 while runners were scarce: `ci-<ref>`
-# put each push behind the last, and each dispatch took the waiting run's place, so the
-# pushes completed as cancelled runs without ever starting. A per-run group cannot be
+# Every run gets a group of its own, keyed on the run id, so nothing can join it. A group
+# keeps one run working and one pending, and the next arrival replaces the *pending* run
+# even with cancel-in-progress false: with the old shared `ci-<ref>` group, every queued
+# run on main was cancelled that way on 2026-12-02 while runners were scarce, and each
+# push ended up as a cancelled run that never started. A per-run group cannot be
 # replaced, so a redundant push or dispatch queues another full run instead of silently
-# cancelling the one already waiting. Every job below also has a timeout: without one a
-# hung download or network trace holds a runner for the six-hour default.
+# taking the waiting one's place. Nothing cancels a superseded run either, a pull
+# request's own included: it runs in full beside the newer one rather than being cut
+# short. Every job below also has a timeout: without one a hung download or network
+# trace holds a runner for the six-hour default.
 concurrency:
-  group: ci-${{ github.event_name == 'pull_request' && github.ref || format('run-{0}', github.run_id) }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: ci-${{ github.run_id }}
 
 # Actions are pinned to commit SHAs with their release in a trailing comment, so a
 # moved or re-tagged action cannot change what runs here. .github/dependabot.yml opens

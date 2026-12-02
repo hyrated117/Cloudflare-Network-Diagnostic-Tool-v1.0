@@ -247,5 +247,50 @@ class PinRule(unittest.TestCase):
         self.assertIn("job 'call'", problems[0])
 
 
+class ConcurrencyRule(unittest.TestCase):
+    def setUp(self):
+        check_workflows.problems.clear()
+
+    def failures(self, block):
+        data = {} if block is None else {"concurrency": block}
+        quiet(check_workflows.check_concurrency, "probe.yml", data)
+        return check_workflows.problems
+
+    def assert_sound(self, block):
+        self.assertEqual(self.failures(block), [])
+
+    def assert_fails(self, block, expected):
+        problems = self.failures(block)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn(expected, problems[0])
+
+    def test_run_id_group_passes(self):
+        self.assert_sound({"group": "ci-${{ github.run_id }}"})
+
+    def test_ref_and_run_id_group_passes(self):
+        self.assert_sound({"group": "ci-${{ github.ref }}-${{ github.run_id }}"})
+
+    def test_group_shorthand_passes(self):
+        self.assert_sound("ci-${{ github.run_id }}")
+
+    def test_ref_keyed_group_fails(self):
+        self.assert_fails({"group": "ci-${{ github.ref }}"}, "github.run_id")
+
+    def test_head_ref_keyed_group_fails(self):
+        self.assert_fails({"group": "ci-${{ github.head_ref }}"}, "github.run_id")
+
+    def test_shorthand_ref_keyed_group_fails(self):
+        self.assert_fails("ci-production", "github.run_id")
+
+    def test_missing_concurrency_fails(self):
+        self.assert_fails(None, "no concurrency group")
+
+    def test_group_must_be_a_string(self):
+        self.assert_fails({"group": 42}, "must be an expression")
+
+    def test_empty_group_fails(self):
+        self.assert_fails({"group": "  "}, "must be an expression")
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -56,7 +56,7 @@ as warnings rather than failures (GitHub keeps adding keys), and it exists becau
 GitHub reads `dependabot.yml` only from the default branch and says nothing when the
 file is malformed, so a typo would silently stop the action updates.
 
-`Tools/check-workflows.py` uses the same pinned PyYAML and asserts four things that
+`Tools/check-workflows.py` uses the same pinned PyYAML and asserts five things that
 fail silently on GitHub. A `branches:` filter on `pull_request` only matches a pull
 request whose base is listed, so with `main` as the one long-lived branch it still
 skips a pull request opened from a fork against its own branch; in `ci.yml`,
@@ -73,11 +73,15 @@ whitespace fails too — a backtick in pwsh, a backslash in bash — because the
 the line there and runs the rest of the command as its own statement, which only a
 runner would report, and only at run time; which character to look for comes from the
 shell the block runs in. Only code counts, so quoted text, comments, here-documents and
-here-strings are masked before a match is trusted. `Tools/test_check_workflows.py`
-pins both halves of every rule — a filtered `pull_request`, a job without a timeout and
-a tag-pinned `uses:` each fail while an unfiltered trigger, a positive timeout and a
-SHA- or digest-pinned `uses:` pass, and a here-document body and a trailing comment
-stay quiet while a real continuation break in either shell still fails — and the
+here-strings are masked before a match is trusted. `ci.yml`'s `concurrency.group` must
+name `github.run_id`: a group shared by a ref keeps one pending run, and the next push or
+dispatch replaces it, so a run waiting for a runner is cancelled unseen. The remaining
+rules are pinned the same way by `Tools/test_check_workflows.py`, both halves of every one
+— a filtered `pull_request`, a job without a timeout, a tag-pinned `uses:` and a
+ref-keyed concurrency group each fail while an unfiltered trigger, a positive timeout, a
+SHA- or digest-pinned `uses:` and a run-keyed group pass, and a here-document body and a
+trailing comment stay quiet while a real continuation break in either shell still fails —
+and the
 `Validate` job runs it as `Self-test the workflow checks`; it is stdlib-only, so it runs
 before PyYAML is installed.
 
@@ -187,13 +191,13 @@ covered by the stubs on the other runners.
 `release.yml` calls this workflow as its `checks` job and gates the publishing job on
 it, so a tag whose commit fails any of the above cannot release anything.
 
-A run's concurrency group stops duplicate work, so it must not become a way to cancel
-it: GitHub keeps one working and one pending run per group and replaces the pending one
-when another arrives, even with `cancel-in-progress` false. A pull request run shares the
-group of its ref, so a newer push to that pull request cancels the run it superseded.
-Every push, dispatch and tag (`workflow_call`) run instead gets a group of its own, keyed
-on `github.run_id`, so nothing can take its place while it waits — a redundant dispatch
-queues a second run rather than cancelling the one already queued.
+A concurrency group must never become a way to cancel a run. GitHub keeps one working
+and one pending run per group and replaces the pending one when another arrives, even
+with `cancel-in-progress` false, so a shared group cancels whatever is waiting. `ci.yml`
+keys its group on `github.run_id`, which makes it unique per run: nothing can join it, so
+no run is replaced — a redundant push or dispatch, a tag's `workflow_call` run and a
+superseded pull request run each run in full rather than taking another's place.
+`Tools/check-workflows.py` fails the file if the group stops naming `github.run_id`.
 
 `verify-release.yml` covers what the publishing job cannot: it runs on
 `release: published` (or when dispatched for an existing tag), downloads

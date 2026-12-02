@@ -190,9 +190,9 @@ entries have been removed. The first version in this repository is `1.0.0`.
   audit time, and a dependency edit without its lockfile fails the job
 - `.github/dependabot.yml` also tracks `npm` for `/installers` and `/server`, weekly,
   beside the `github-actions` entry; it stays quiet until a dependency exists
-- `ci.yml` cancels a superseded pull request run (a `concurrency` group per ref, with
-  `cancel-in-progress` limited to pull requests so `release.yml`'s `checks` job and a
-  `main` push are never interrupted), and every CI job now has a `timeout-minutes`
+- `ci.yml` gives every run a `concurrency` group of its own, keyed on `github.run_id`, so
+  no run is cancelled or replaced while it waits for a runner, and every CI job now has a
+  `timeout-minutes`
   instead of the six-hour default — 15 for `validate`, `package` and `lint`, and 30 for
   the Windows job, which runs the live trace; `release.yml`'s release job has one too
 - `release.yml` refuses a tag that disagrees with `VERSION`, and both must be a bare
@@ -216,13 +216,14 @@ entries have been removed. The first version in this repository is `1.0.0`.
   archive cannot be published under a stale version
 
 ### Fixed
-- CI runs for `main` are no longer cancelled while they wait for a runner. `ci.yml` used
-  one concurrency group per ref, and GitHub keeps only one pending run in a group: each
-  new push or dispatch replaced the queued run, so the pushes on 2026-12-02 produced runs
-  that were all cancelled before starting (the one push run that did start was cancelled
-  by the dispatch that arrived twelve seconds later). A pull request run still cancels the
-  run it supersedes; push, dispatch and `workflow_call` runs now use a group per run
-  (`github.run_id`) that nothing else can join
+- CI runs are no longer cancelled while they wait for a runner. `ci.yml` shared one
+  concurrency group per ref, and GitHub keeps only one pending run in a group: each new
+  push or dispatch replaced the queued run, so the pushes on 2026-12-02 produced runs that
+  were all cancelled before starting (the one push run that did start was cancelled by the
+  dispatch that arrived twelve seconds later). Every run now has a group keyed on
+  `github.run_id` that nothing can join, including a superseded pull request run, which
+  runs in full beside the newer one, and `Tools/check-workflows.py` fails `ci.yml` if the
+  group stops naming `github.run_id`
 - `dns_check` consults the hosts file on both servers. Node used `dns.promises.resolve4`
   and `resolve6`, which only query DNS, so `localhost` and a hosts-file alias reported
   `domain does not resolve` there while Python resolved them; Node now uses

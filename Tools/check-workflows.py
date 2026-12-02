@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Fail when a workflow could silently skip a pull request, run unbounded, run
-unpinned code, or drop half of a command without saying so.
+unpinned code, drop half of a command without saying so, or cancel a run that is waiting
+for a runner.
 
-All four checks are about failures GitHub reports as nothing at all.
+All five checks are about failures GitHub reports as nothing at all.
 
 Triggers: a `branches:` filter on `pull_request` only matches a pull request whose base
 branch is listed. `main` is the only long-lived branch, so the filter looks harmless,
@@ -29,6 +30,13 @@ follows the shell the block runs in: the step's `shell:`, then the job's and the
 workflow's `defaults.run.shell`, then the runner (pwsh on Windows, bash elsewhere).
 Only code counts: a character inside a quoted string, a comment, a here-document or a
 here-string is literal text, so the line is masked before the match is trusted.
+
+Concurrency: a group holds one working run and one pending run, and the pending one is
+replaced by whatever arrives next, even with `cancel-in-progress: false`. A group keyed on
+the ref is therefore shared by every run of that ref, and a run can be cancelled while it
+waits for a runner: on 2026-12-02 every queued `ci.yml` run on `main` was replaced by the
+next push or dispatch and never started. `ci.yml` must key its group on `github.run_id`,
+which is unique per run, so no other run can join it.
 """
 
 import re
@@ -278,6 +286,37 @@ def check_pins(label, data):
     print(f"ok {label}: {pinned} action/image reference(s) pinned")
 
 
+def check_concurrency(label, data):
+    """`ci.yml` must give every run a concurrency group of its own.
+
+    A shared group is how a queued run is lost: GitHub keeps one working and one pending
+    run per group, and the next arrival replaces the pending one even with
+    `cancel-in-progress: false`. Keying on the run id makes the group unique, so nothing
+    can join it and no run can be replaced while it waits.
+    """
+    block = data.get("concurrency")
+    if block is None:
+        return fail(
+            f"{label} has no concurrency group; every run must get a group of its own "
+            "keyed on github.run_id"
+        )
+    if isinstance(block, str):
+        group = block
+    elif isinstance(block, dict):
+        group = block.get("group")
+    else:
+        group = None
+    if not isinstance(group, str) or not group.strip():
+        return fail(f"{label}: concurrency.group must be an expression, got {block!r}")
+    if "github.run_id" not in group:
+        return fail(
+            f"{label}: concurrency.group {group!r} does not key on github.run_id; a group "
+            "shared by a ref keeps one pending run and the next push or dispatch replaces "
+            "it, so the waiting run is cancelled instead of starting"
+        )
+    print(f"ok {label}: concurrency group is unique per run")
+
+
 def main():
     try:
         import yaml
@@ -317,12 +356,15 @@ def main():
         elif name in loaded:
             check_triggers(f".github/workflows/{name}", loaded[name])
 
+    if "ci.yml" in loaded:
+        check_concurrency(".github/workflows/ci.yml", loaded["ci.yml"])
+
     if problems:
         for message in problems:
             print(f"FAIL: {message}", file=sys.stderr)
         return (
-            f"{len(problems)} problem(s) in the workflows' triggers, timeouts, pins "
-            "or continuations"
+            f"{len(problems)} problem(s) in the workflows' triggers, timeouts, pins, "
+            "continuations or concurrency"
         )
 
     print(f"ok {len(PR_WORKFLOWS)} pull-request workflows: trigger not filtered by branch")

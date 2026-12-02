@@ -109,8 +109,10 @@ The Node server needs no dependencies; the unified installers write a
   versions from the matrix rather than hardcode them, and an unquoted `3.10` — which YAML
   reads back as `3.1` — is refused.
 - `Tools/check-workflows.py` and `Tools/test_check_workflows.py` — every pull request
-  triggers a run, every job sets a timeout, every `uses:` is pinned, and no `run:` line
-  hides a continuation character behind whitespace.
+  triggers a run, every job sets a timeout, every `uses:` is pinned, no `run:` line
+  hides a continuation character behind whitespace, and `ci.yml`'s `concurrency.group`
+  names `github.run_id`, so a group is unique per run and the next push or dispatch
+  cannot replace a run that is waiting for a runner.
 - `Tools/check-pins.py` and `Tools/test_check_pins.py` — every action's release comment
   resolves to its pinned commit through the GitHub API, and the actionlint image digest
   through Docker Hub. The audit needs network access, so `Validate` runs its self-test.

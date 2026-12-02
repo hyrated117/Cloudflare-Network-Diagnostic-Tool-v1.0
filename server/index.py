@@ -1,32 +1,82 @@
 #!/usr/bin/env python3
 """Cloudflare network diagnostics over newline-delimited JSON-RPC on stdio."""
 
-import csv
-import io
 import json
 import logging
 import socket
 import subprocess
 import sys
+import unicodedata
 import urllib.error
 import urllib.parse
 import urllib.request
 from datetime import datetime, timezone
 
 PROTOCOL_VERSION = "2024-11-05"
+# The only version this server speaks. `initialize` echoes it when a client asks for
+# it and answers with it for anything else, so a client is never told a version the
+# server cannot speak.
+SUPPORTED_PROTOCOL_VERSIONS = (PROTOCOL_VERSION,)
+MAX_DOH_BYTES = 65536
+# Non-JSON bodies are kept only this far, so a remote endpoint cannot stuff the result.
+MAX_RAW_CHARS = 4096
+DNS_INVALID = "domain is not a valid hostname"
 logging.basicConfig(level=logging.INFO, stream=sys.stderr, format="%(asctime)s - %(name)s - %(levelname)s - %(message)s")
 logger = logging.getLogger(__name__)
 
 
 def now():
-    return datetime.now(timezone.utc).isoformat()
+    """UTC with milliseconds and a `Z`, the exact shape `new Date().toISOString()` gives.
+
+    `isoformat()` defaults to microseconds and `+00:00`, which made the two servers'
+    timestamps incomparable and forced the parity checks to ignore the field.
+    """
+    return datetime.now(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+
+
+def trace_candidates():
+    """Commands to try, in order, as (executable, fixed arguments) pairs."""
+    if sys.platform.startswith("win"):
+        # Windows ships tracert rather than traceroute. -d skips reverse DNS and
+        # -h/-w bound a full run well inside the 20 second timeout.
+        return [("tracert", ["-d", "-h", "15", "-w", "300"])]
+    return [("traceroute", []), ("tracepath", [])]
+
+
+
+def valid_hostname(name):
+    """The ASCII label rules the Node server applies, shared so both refuse the same
+    converted names before resolution, and a plain ASCII name only after the resolver
+    rejected it — a valid ASCII name is never held back by this check."""
+    if not name.isascii() or len(name) > 253:
+        return False
+    labels = (name[:-1] if name.endswith(".") else name).split(".")
+    return all(
+        label
+        and len(label) <= 63
+        and not label.startswith("-")
+        and not label.endswith("-")
+        and all(ch.isalnum() or ch == "-" for ch in label)
+        for label in labels
+    )
+
+
+def csv_cell(text):
+    """A CSV cell quoted exactly as the Node server quotes it, on every Python version.
+
+    `csv.writer` quotes a bare carriage return on 3.10+ and leaves it bare on 3.8, so the
+    same result object produced two different documents depending on the runtime.
+    """
+    if any(ch in text for ch in (",", '"', "\n", "\r")):
+        return '"' + text.replace('"', '""') + '"'
+    return text
 
 
 class DiagnosticServer:
     """MCP-style JSON-RPC stdio server with network diagnostic tools."""
 
     def __init__(self):
-        self.version = "1.0.0"
+        self.version = "1.0.1"
         self.name = "Cloudflare Network Diagnostic Tool"
         self.tools = {
             "dns_check": {
@@ -59,48 +109,84 @@ class DiagnosticServer:
     def dns_check(self, domain):
         if not isinstance(domain, str) or not domain.strip():
             raise ValueError("domain must be a non-empty string")
-        domain = domain.strip()
+        typed = domain.strip()
+        domain = typed
+        if not domain.isascii():
+            # CPython's getaddrinfo encodes a Unicode name before resolving, but with
+            # IDNA2003 where Node's domainToASCII uses UTS#46. Case and composition are
+            # normalised here so both start from the same name; the encodings still
+            # differ for a few characters (ß, final sigma) — docs/Modules.md lists them.
+            domain = unicodedata.normalize("NFC", domain).lower()
+            try:
+                domain = domain.encode("idna").decode("ascii")
+            except UnicodeError:
+                pass  # the label check below refuses it, the same on both servers
+            if not valid_hostname(domain):
+                return {"tool": "dns_check", "domain": typed, "status": "error", "addresses": [], "error": DNS_INVALID, "timestamp": now()}
         try:
             addresses = sorted({entry[4][0] for entry in socket.getaddrinfo(domain, None)})
             return {"tool": "dns_check", "domain": domain, "status": "ok", "addresses": addresses, "timestamp": now()}
         except socket.gaierror as exc:
-            return {"tool": "dns_check", "domain": domain, "status": "error", "addresses": [], "error": str(exc), "timestamp": now()}
+            error = str(exc)
+        except UnicodeError:
+            # CPython IDNA-encodes the name before asking the resolver, so a label it
+            # rejects (empty, too long) raises here instead of a gaierror.
+            error = DNS_INVALID
+        if error != DNS_INVALID and not valid_hostname(domain):
+            error = DNS_INVALID
+        return {"tool": "dns_check", "domain": domain, "status": "error", "addresses": [], "error": error, "timestamp": now()}
 
     def doh_test(self, url):
         if not isinstance(url, str):
             raise ValueError("url must be a valid HTTP(S) URL")
-        parsed = urllib.parse.urlsplit(url)
-        if parsed.scheme not in ("http", "https") or not parsed.hostname or parsed.username or parsed.password:
+        try:
+            parsed = urllib.parse.urlsplit(url)
+        except ValueError as exc:
+            raise ValueError("url must be a valid HTTP(S) URL") from exc
+        if not parsed.scheme:
+            raise ValueError("url must be a valid HTTP(S) URL")
+        if parsed.scheme not in ("http", "https") or parsed.username or parsed.password:
             raise ValueError("url must use HTTP or HTTPS and must not contain credentials")
+        if not parsed.netloc:
+            raise ValueError("url must be a valid HTTP(S) URL")
         request = urllib.request.Request(url, headers={"Accept": "application/dns-json", "User-Agent": "Cloudflare-Diagnostic-Tool/1.0"})
         try:
             with urllib.request.urlopen(request, timeout=5) as response:
-                payload = response.read(65537)
-                if len(payload) > 65536:
-                    raise ValueError("DoH response exceeded 64 KiB limit")
-                text = payload.decode("utf-8", errors="replace")
-                try:
-                    data = json.loads(text)
-                except json.JSONDecodeError:
-                    data = {"raw": text}
-                return {"tool": "doh_test", "url": url, "status": "ok" if 200 <= response.status < 300 else "error", "statusCode": response.status, "response": data, "timestamp": now()}
+                return self.doh_result(url, response.status, response.read(MAX_DOH_BYTES + 1))
+        except urllib.error.HTTPError as exc:
+            # urllib raises on 4xx/5xx; a DoH endpoint answering with a status is a
+            # tool result, body and status included, exactly like the Node server.
+            return self.doh_result(url, exc.code, exc.read(MAX_DOH_BYTES + 1))
         except (urllib.error.URLError, TimeoutError, OSError) as exc:
             return {"tool": "doh_test", "url": url, "status": "error", "error": str(exc), "timestamp": now()}
 
+    def doh_result(self, url, status, payload):
+        """The tool result for a DoH response body; over-cap is an outcome, not -32602."""
+        if len(payload) > MAX_DOH_BYTES:
+            return {"tool": "doh_test", "url": url, "status": "error", "statusCode": status, "error": "DoH response exceeded 64 KiB limit", "timestamp": now()}
+        text = payload.decode("utf-8", errors="replace")
+        try:
+            data = json.loads(text)
+        except json.JSONDecodeError:
+            data = {"raw": text[:MAX_RAW_CHARS]}
+        return {"tool": "doh_test", "url": url, "status": "ok" if 200 <= status < 300 else "error", "statusCode": status, "response": data, "timestamp": now()}
+
     def trace_route(self, destination):
-        if not isinstance(destination, str) or not destination.strip() or any(ch.isspace() for ch in destination):
-            raise ValueError("destination must be a non-empty host or IP without whitespace")
+        if not isinstance(destination, str) or not destination.strip() or any(ch.isspace() or ch == "\0" for ch in destination) or destination.strip().startswith("-"):
+            raise ValueError("destination must be a non-empty host or IP without whitespace and must not start with '-'")
         destination = destination.strip()
-        for command in ("traceroute", "tracepath"):
+        for command, fixed_args in trace_candidates():
             try:
-                completed = subprocess.run([command, destination], capture_output=True, text=True, timeout=20, check=False)
+                completed = subprocess.run([command, *fixed_args, destination], capture_output=True, text=True, errors="replace", timeout=20, check=False)
             except FileNotFoundError:
                 continue
-            except subprocess.TimeoutExpired as exc:
+            except (subprocess.TimeoutExpired, OSError) as exc:
+                # A binary that exists but cannot run (wrong format, permissions) is a
+                # failed trace, not a reason to lose the rest of the session.
                 return {"tool": "trace_route", "destination": destination, "status": "error", "error": str(exc), "timestamp": now()}
             output = completed.stdout.strip() or completed.stderr.strip() or "No output captured"
             return {"tool": "trace_route", "destination": destination, "status": "ok" if completed.returncode == 0 else "error", "returnCode": completed.returncode, "output": output, "timestamp": now()}
-        return {"tool": "trace_route", "destination": destination, "status": "unavailable", "message": "No traceroute or tracepath utility available on this system.", "timestamp": now()}
+        return {"tool": "trace_route", "destination": destination, "status": "unavailable", "message": "No traceroute, tracepath or tracert utility available on this system.", "timestamp": now()}
 
     def health_score(self):
         try:
@@ -118,14 +204,14 @@ class DiagnosticServer:
         if not isinstance(results, dict):
             raise ValueError("results must be an object")
         if format == "json":
-            content = json.dumps(results, indent=2)
+            content = json.dumps(results, indent=2, ensure_ascii=False)
         else:
-            output = io.StringIO(newline="")
-            writer = csv.writer(output)
-            writer.writerow(["name", "value"])
+            rows = ["name,value"]
             for key, value in results.items():
-                writer.writerow([key, json.dumps(value, ensure_ascii=False) if isinstance(value, (dict, list)) else value])
-            content = output.getvalue().rstrip("\r\n")
+                # Strings verbatim, every other value as compact JSON, matching the Node server.
+                cell = value if isinstance(value, str) else json.dumps(value, ensure_ascii=False, separators=(",", ":"))
+                rows.append(f"{csv_cell(key)},{csv_cell(cell)}")
+            content = "\n".join(rows)
         return {"tool": "export_results", "format": format, "status": "ok", "content": content, "timestamp": now()}
 
     def list_tools(self):
@@ -144,7 +230,9 @@ class DiagnosticServer:
         if method == "notifications/initialized":
             return None
         if method == "initialize":
-            result = {"protocolVersion": PROTOCOL_VERSION, "capabilities": {"tools": {}}, "serverInfo": {"name": self.name, "version": self.version}}
+            requested = params.get("protocolVersion")
+            version = requested if isinstance(requested, str) and requested in SUPPORTED_PROTOCOL_VERSIONS else PROTOCOL_VERSION
+            result = {"protocolVersion": version, "capabilities": {"tools": {}}, "serverInfo": {"name": self.name, "version": self.version}}
         elif method == "ping":
             result = {}
         elif method == "tools/list":
@@ -152,6 +240,8 @@ class DiagnosticServer:
         elif method == "tools/call":
             try:
                 name = params.get("name")
+                if not isinstance(name, str):
+                    raise ValueError("tool name must be a string")
                 tool = self.tools.get(name)
                 if tool is None:
                     raise ValueError(f"Unknown tool '{name}'")

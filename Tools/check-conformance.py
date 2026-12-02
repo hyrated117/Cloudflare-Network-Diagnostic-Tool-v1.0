@@ -1,0 +1,421 @@
+#!/usr/bin/env python3
+"""Conformance check: the Python and Node servers must answer identically.
+
+Both entry points in server/ implement the same MCP stdio surface, and they had
+drifted: one accepted arguments its own input schema forbade, exported CSV in a
+different dialect, described tools differently, and rejected URLs with another
+message. This script feeds the same requests to both servers and fails on any
+difference except the instant inside a timestamp (its shape is asserted and compared;
+the value cannot match because the servers run at different moments) and the text copy
+of a tool result, which the runtimes serialize with different whitespace; its payload
+is compared instead.
+
+No request reaches the internet. Everything except `health_score` and the two
+`doh_test` cases is answered without any network access at all: the arguments are
+rejected before a lookup, or PATH is emptied so trace_route reports that no
+traceroute tool exists. The `doh_test` cases talk only to the loopback fixture this
+script starts for itself (see below). `health_score` probes 1.1.1.1:443, so the check
+replaces that connect() in both runtimes (a sitecustomize stub for Python, a
+--require stub for Node) and asks twice. The stubs answer the first probe as
+reachable and the second as blocked, so the documented mapping is asserted in both
+directions - 95/healthy then 64/degraded - instead of accepting whichever way a
+real network happened to go. Each stub names the outcome it handed back on stderr,
+and the check counts those markers, so a changed probe target fails instead of
+silently falling back to the network.
+`--live-trace DEST` adds one real trace and asserts it succeeds on both servers,
+which is how Windows CI exercises the tracert path.
+
+The DoH cases are served by a loopback HTTP fixture listening on 127.0.0.1:0: it
+returns JSON bodies of exactly 64 KiB and one byte more, so the shared body cap is
+asserted at and just over the limit without contacting a DoH provider.
+"""
+
+import argparse
+import difflib
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+PYTHON_SERVER = [sys.executable, str(REPO_ROOT / "server" / "index.py")]
+NODE = shutil.which("node")
+NODE_SERVER = [NODE, str(REPO_ROOT / "server" / "index.js")] if NODE else None
+
+# Sizes served by the loopback DoH fixture: exactly the cap, and one byte over it.
+DOH_CAP = 65536
+DOH_BODIES = (DOH_CAP, DOH_CAP + 1)
+DOH_PORT_PLACEHOLDER = "DOH_PORT"
+DOH_AT_CAP_ID = 26
+DOH_OVER_CAP_ID = 27
+EXPECTED_DOH_OVER_CAP = {"status": "error", "statusCode": 200, "error": "DoH response exceeded 64 KiB limit"}
+
+# Both servers stamp results the same way: UTC, milliseconds, `Z`. The value differs on
+# every call and between the servers; the shape must not, so it is compared.
+TIMESTAMP_FORMAT = re.compile(r"\A\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z\Z")
+TIMESTAMP_PLACEHOLDER = "<timestamp>"
+
+REQUESTS = [
+    {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}},
+    {"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}},
+    {"jsonrpc": "2.0", "id": 3, "method": "ping", "params": {}},
+    {"jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": {"name": "export_results", "arguments": {"format": "json", "results": {"ok": True, "count": 2, "nested": {"hosts": ["1.1.1.1", "8.8.8.8"]}}}}},
+    {"jsonrpc": "2.0", "id": 5, "method": "tools/call", "params": {"name": "export_results", "arguments": {"format": "csv", "results": {"ok": True, "count": 2, "nested": {"hosts": ["1.1.1.1", "8.8.8.8"]}, "note": "a, b"}}}},
+    {"jsonrpc": "2.0", "id": 6, "method": "tools/call", "params": {"name": "export_results", "arguments": {"format": "xml", "results": {}}}},
+    {"jsonrpc": "2.0", "id": 7, "method": "tools/call", "params": {"name": "export_results", "arguments": {"format": "json", "results": [1, 2]}}},
+    {"jsonrpc": "2.0", "id": 8, "method": "tools/call", "params": {"name": "dns_check", "arguments": {"domain": ""}}},
+    {"jsonrpc": "2.0", "id": 9, "method": "tools/call", "params": {"name": "dns_check", "arguments": {}}},
+    {"jsonrpc": "2.0", "id": 10, "method": "tools/call", "params": {"name": "dns_check", "arguments": {"domain": "example.com", "verbose": True}}},
+    {"jsonrpc": "2.0", "id": 11, "method": "tools/call", "params": {"name": "doh_test", "arguments": {"url": ":"}}},
+    {"jsonrpc": "2.0", "id": 12, "method": "tools/call", "params": {"name": "doh_test", "arguments": {"url": "http://"}}},
+    {"jsonrpc": "2.0", "id": 13, "method": "tools/call", "params": {"name": "doh_test", "arguments": {"url": "ftp://example.com/dns-query"}}},
+    {"jsonrpc": "2.0", "id": 14, "method": "tools/call", "params": {"name": "doh_test", "arguments": {"url": 42}}},
+    {"jsonrpc": "2.0", "id": 15, "method": "tools/call", "params": {"name": "trace_route", "arguments": {"destination": "-oops"}}},
+    {"jsonrpc": "2.0", "id": 16, "method": "tools/call", "params": {"name": "trace_route", "arguments": {"destination": "two words"}}},
+    {"jsonrpc": "2.0", "id": 17, "method": "tools/call", "params": {"name": "trace_route", "arguments": {"destination": 42}}},
+    # Empty PATH: both servers must report the same "no traceroute tool" result.
+    {"jsonrpc": "2.0", "id": 18, "method": "tools/call", "params": {"name": "trace_route", "arguments": {"destination": "127.0.0.1"}}},
+    {"jsonrpc": "2.0", "id": 19, "method": "tools/call", "params": {"name": "nope", "arguments": {}}},
+    {"jsonrpc": "2.0", "id": 20, "method": "tools/call", "params": {"name": "export_results", "arguments": "not an object"}},
+    {"jsonrpc": "2.0", "id": 21, "method": "does/not/exist", "params": {}},
+    {"jsonrpc": "2.0", "id": 22, "method": "ping", "params": None},
+    # The only network calls, stubbed: the first probe succeeds, the second fails,
+    # so both documented score/status pairs are asserted.
+    {"jsonrpc": "2.0", "id": 23, "method": "tools/call", "params": {"name": "health_score", "arguments": {}}},
+    {"jsonrpc": "2.0", "id": 24, "method": "tools/call", "params": {"name": "health_score", "arguments": {}}},
+    # Carriage returns must be quoted like every other CSV special, or the row
+    # splits when the export is read back.
+    {"jsonrpc": "2.0", "id": 25, "method": "tools/call", "params": {"name": "export_results", "arguments": {"format": "csv", "results": {"note": "a\rb", "crlf": "a\r\nb", "comma": "a, b", "quote": "a \"b\"", "count": 2}}}},
+    # Served by the loopback fixture in main(); the port is filled in by payload().
+    {"jsonrpc": "2.0", "id": 26, "method": "tools/call", "params": {"name": "doh_test", "arguments": {"url": f"http://127.0.0.1:{DOH_PORT_PLACEHOLDER}/doh/{DOH_CAP}"}}},
+    {"jsonrpc": "2.0", "id": 27, "method": "tools/call", "params": {"name": "doh_test", "arguments": {"url": f"http://127.0.0.1:{DOH_PORT_PLACEHOLDER}/doh/{DOH_CAP + 1}"}}},
+    {"jsonrpc": "2.0", "method": "notifications/initialized", "params": {}},
+]
+MALFORMED_LINE = "{not json"
+# The stubs answer the probes in this order, so the results are asserted exactly.
+HEALTH_SCORE_EXPECTED = (
+    {"reachable": True, "score": 95, "status": "healthy"},
+    {"reachable": False, "score": 64, "status": "degraded"},
+)
+# Printed to stderr by both stubs; the count proves the probe really was stubbed.
+PROBE_MARKER = "conformance-probe:"
+LIVE_TRACE_REQUESTS = [
+    {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}},
+]
+
+# Prepended to PYTHONPATH; `site` imports it before the server does anything.
+PYTHON_PROBE_STUB = '''\
+"""Stub the health_score probe for Tools/check-conformance.py."""
+
+import socket
+import sys
+
+_calls = 0
+_original = socket.create_connection
+
+
+def create_connection(address, *args, **kwargs):
+    global _calls
+    if tuple(address[:2]) != ("1.1.1.1", 443):
+        return _original(address, *args, **kwargs)
+    _calls += 1
+    print("conformance-probe: " + ("reachable" if _calls == 1 else "blocked"), file=sys.stderr)
+    if _calls == 1:
+        return socket.socketpair()[0]
+    raise OSError("conformance check: probe blocked")
+
+
+socket.create_connection = create_connection
+'''
+
+# Loaded with `node --require`; patches the connect the server makes.
+NODE_PROBE_STUB = """\
+'use strict';
+// Stub the health_score probe for Tools/check-conformance.py.
+const net = require('node:net');
+const { EventEmitter } = require('node:events');
+
+let calls = 0;
+const original = net.createConnection;
+
+net.createConnection = function createConnection(options, ...rest) {
+  if (!options || options.host !== '1.1.1.1' || options.port !== 443) {
+    return original.apply(net, [options, ...rest]);
+  }
+  calls += 1;
+  const reachable = calls === 1;
+  process.stderr.write(`conformance-probe: ${reachable ? 'reachable' : 'blocked'}\\n`);
+  const socket = new EventEmitter();
+  socket.destroy = () => {};
+  process.nextTick(() => {
+    if (reachable) socket.emit('connect');
+    else socket.emit('error', new Error('conformance check: probe blocked'));
+  });
+  return socket;
+};
+"""
+
+failures = []
+
+
+def fail(message):
+    if message in failures:
+        return
+    print(f"FAIL: {message}", file=sys.stderr)
+    failures.append(message)
+
+
+def payload(doh_port):
+    """The stdin every server gets; the fixture's ephemeral port is filled in here."""
+    lines = [json.dumps(request) for request in REQUESTS] + [MALFORMED_LINE]
+    return "\n".join(lines).replace(DOH_PORT_PLACEHOLDER, str(doh_port)) + "\n"
+
+
+def run(command, env, stdin):
+    return subprocess.run(command, input=stdin, capture_output=True, text=True, env=env, timeout=180)
+
+
+def responses(completed):
+    return [json.loads(line) for line in completed.stdout.splitlines() if line.strip()]
+
+
+def normalize(value):
+    if isinstance(value, dict):
+        normalized = {}
+        for key, item in value.items():
+            if key == "timestamp":
+                # The value is the instant the call ran, which can never match between two
+                # servers. The shape must: a timestamp in any other format is kept verbatim,
+                # so the diff fails, and timestamp_problems() names the reason.
+                normalized[key] = TIMESTAMP_PLACEHOLDER if isinstance(item, str) and TIMESTAMP_FORMAT.match(item) else item
+                continue
+            normalized[key] = [normalize_content(entry) for entry in item] if key == "content" and isinstance(item, list) else normalize(item)
+        return normalized
+    if isinstance(value, list):
+        return [normalize(item) for item in value]
+    return value
+
+
+def normalize_content(entry):
+    """The text entry duplicates structuredContent; compare its payload, not its spacing."""
+    if isinstance(entry, dict) and isinstance(entry.get("text"), str):
+        try:
+            return {"type": entry.get("type"), "payload": normalize(json.loads(entry["text"]))}
+        except json.JSONDecodeError:
+            return normalize(entry)
+    return normalize(entry)
+
+
+def timestamps(value):
+    """Every timestamp value in a decoded response, including nested payloads."""
+    if isinstance(value, dict):
+        for key, item in value.items():
+            if key == "timestamp":
+                yield item
+            else:
+                yield from timestamps(item)
+    elif isinstance(value, list):
+        for item in value:
+            yield from timestamps(item)
+
+
+def timestamp_problems(label, responses):
+    """Every timestamp must use the shared format, and there must be some to check.
+
+    Comparing the value would be wrong — the servers run at different instants — but
+    comparing only the shape is right, and a server that silently changes format while
+    the other matches it must still fail.
+    """
+    problems = []
+    seen = 0
+    for response in responses:
+        for stamp in timestamps(response):
+            seen += 1
+            if not isinstance(stamp, str) or not TIMESTAMP_FORMAT.match(stamp):
+                problems.append(f"{label}: timestamp {stamp!r} is not the shared format YYYY-MM-DDTHH:MM:SS.mmmZ")
+    if not seen:
+        problems.append(f"{label}: answered no timestamps, so the shared format was not exercised")
+    return problems
+
+
+def diff_text(expected, actual):
+    left = json.dumps(expected, indent=1, sort_keys=True).splitlines()
+    right = json.dumps(actual, indent=1, sort_keys=True).splitlines()
+    return "\n".join(list(difflib.unified_diff(left, right, "server/index.py", "server/index.js", lineterm="", n=1))[:60])
+
+
+def compare(expected, actual):
+    if len(expected) != len(actual):
+        return fail(f"response count: server/index.py answered {len(expected)}, server/index.js answered {len(actual)}")
+    for index, (left, right) in enumerate(zip(expected, actual)):
+        if left != right:
+            return fail(f"response {index + 1} (id {left.get('id')}) differs\n{diff_text(left, right)}")
+    if not failures:
+        print(f"ok {len(expected)} responses match")
+
+
+def build_env(workdir):
+    """Empty PATH (so trace_route finds no tool) plus the probe stubs."""
+    env = {**os.environ}
+    env["PATH"] = str(workdir / "empty")
+    # The DoH fixture is loopback; never let a proxy setting intercept it.
+    env["NO_PROXY"] = env["no_proxy"] = "127.0.0.1"
+    env["PYTHONPATH"] = os.pathsep.join(filter(None, (str(workdir / "python"), env.get("PYTHONPATH"))))
+    env["NODE_OPTIONS"] = " ".join(filter(None, (env.get("NODE_OPTIONS"), f'--require "{workdir / "node-probe-stub.cjs"}"')))
+    return env
+
+
+def check_probe_stub(label, stderr):
+    """Both probes must have been answered by the stub, not by the network."""
+    answered = stderr.count(PROBE_MARKER)
+    if answered != len(HEALTH_SCORE_EXPECTED):
+        fail(f"{label}: the health_score probe stub answered {answered} of {len(HEALTH_SCORE_EXPECTED)} probes (probe target or stubbing changed)")
+
+
+def check_health_scores(label, normalized):
+    """Both documented outcomes must come back exactly, in request order."""
+    results = []
+    for response in normalized:
+        result = response.get("result")
+        structured = result.get("structuredContent") if isinstance(result, dict) else None
+        if isinstance(structured, dict) and structured.get("tool") == "health_score":
+            results.append(structured)
+    if len(results) != len(HEALTH_SCORE_EXPECTED):
+        return fail(f"{label}: answered {len(results)} health_score results, expected {len(HEALTH_SCORE_EXPECTED)}")
+    for index, (result, expected) in enumerate(zip(results, HEALTH_SCORE_EXPECTED), start=1):
+        actual = {key: result.get(key) for key in expected}
+        if actual != expected:
+            fail(f"{label}: health_score probe {index} returned {actual}, expected {expected}")
+
+
+class DohFixtureHandler(BaseHTTPRequestHandler):
+    """Answer `/doh/<bytes>` with a JSON body of exactly that many bytes."""
+
+    def do_GET(self):
+        try:
+            size = int(self.path.rsplit("/", 1)[-1])
+        except ValueError:
+            return self.send_error(404)
+        if size not in DOH_BODIES:
+            return self.send_error(404)
+        prefix, suffix = b'{"pad":"', b'"}'
+        body = prefix + b"a" * (size - len(prefix) - len(suffix)) + suffix
+        self.send_response(200)
+        self.send_header("Content-Type", "application/dns-json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, *args):
+        pass
+
+
+def start_doh_fixture():
+    server = ThreadingHTTPServer(("127.0.0.1", 0), DohFixtureHandler)
+    server.daemon_threads = True
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    return server
+
+
+def check_doh_cap(label, normalized):
+    """Both sizes must be handled as documented, not merely identically."""
+    results = {response.get("id"): response for response in normalized}
+    at_cap = (results.get(DOH_AT_CAP_ID) or {}).get("result") or {}
+    structured = at_cap.get("structuredContent") or {}
+    pad = (structured.get("response") or {}).get("pad")
+    expected_pad = DOH_CAP - len(b'{"pad":""}')
+    if structured.get("status") != "ok" or not isinstance(pad, str) or len(pad) != expected_pad:
+        size = len(pad) if isinstance(pad, str) else "no"
+        fail(f"{label}: the {DOH_CAP} byte DoH body was not accepted (status {structured.get('status')!r}, {size} pad characters, expected {expected_pad})")
+    over_cap = results.get(DOH_OVER_CAP_ID) or {}
+    result = over_cap.get("result")
+    if not isinstance(result, dict):
+        return fail(f"{label}: the {DOH_CAP + 1} byte DoH body returned a JSON-RPC error, not a tool result: {over_cap.get('error')}")
+    structured = result.get("structuredContent") or {}
+    actual = {key: structured.get(key) for key in EXPECTED_DOH_OVER_CAP}
+    if actual != EXPECTED_DOH_OVER_CAP:
+        fail(f"{label}: the {DOH_CAP + 1} byte DoH body returned {actual}, expected {EXPECTED_DOH_OVER_CAP}")
+    elif not result.get("isError"):
+        fail(f"{label}: the {DOH_CAP + 1} byte DoH body is not marked isError")
+
+
+def run_server(command, workdir, label, doh_port):
+    completed = run(command, build_env(workdir), payload(doh_port))
+    decoded = responses(completed)
+    for problem in timestamp_problems(label, decoded):
+        fail(problem)
+    normalized = normalize(decoded)
+    check_probe_stub(label, completed.stderr)
+    check_health_scores(label, normalized)
+    check_doh_cap(label, normalized)
+    return normalized
+
+
+def live_trace(destination):
+    requests = LIVE_TRACE_REQUESTS + [{"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "trace_route", "arguments": {"destination": destination}}}]
+    stdin = "\n".join(json.dumps(request) for request in requests) + "\n"
+    for label, command in (("server/index.py", PYTHON_SERVER), ("server/index.js", NODE_SERVER)):
+        if command is None:
+            fail(f"{label}: node was not found on PATH")
+            continue
+        completed = run(command, dict(os.environ), stdin)
+        try:
+            result = responses(completed)[-1]["result"]["structuredContent"]
+        except (IndexError, KeyError, json.JSONDecodeError):
+            fail(f"{label}: no trace_route result for {destination} (exit {completed.returncode}): {completed.stderr.strip()[:300]}")
+            continue
+        output = result.get("output") or ""
+        if result.get("status") != "ok":
+            detail = result.get("error") or result.get("message") or (output.splitlines()[0] if output else "no output")
+            fail(f"{label}: trace_route {destination} returned {result.get('status')}: {detail}")
+        elif result.get("returnCode") not in (None, 0):
+            fail(f"{label}: trace_route {destination} exited {result['returnCode']}")
+        elif not output.strip():
+            fail(f"{label}: trace_route {destination} produced no trace")
+        elif destination not in output:
+            fail(f"{label}: trace_route {destination} output does not mention the destination: {output[:300]}")
+        else:
+            print(f"ok {label}: traced {destination} in {len(output.splitlines())} lines")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--live-trace", metavar="DESTINATION", help="also assert a real trace succeeds on both servers (Windows CI uses 127.0.0.1)")
+    args = parser.parse_args()
+
+    doh_fixture = start_doh_fixture()
+    try:
+        with tempfile.TemporaryDirectory() as temporary:
+            workdir = Path(temporary)
+            (workdir / "empty").mkdir()
+            (workdir / "python").mkdir()
+            (workdir / "python" / "sitecustomize.py").write_text(PYTHON_PROBE_STUB, encoding="utf-8")
+            (workdir / "node-probe-stub.cjs").write_text(NODE_PROBE_STUB, encoding="utf-8")
+            doh_port = doh_fixture.server_address[1]
+
+            expected = run_server(PYTHON_SERVER, workdir, "server/index.py", doh_port)
+            if NODE_SERVER is None:
+                fail("node was not found on PATH")
+            else:
+                compare(expected, run_server(NODE_SERVER, workdir, "server/index.js", doh_port))
+    finally:
+        doh_fixture.shutdown()
+        doh_fixture.server_close()
+
+    if args.live_trace:
+        live_trace(args.live_trace)
+
+    if failures:
+        sys.exit(f"{len(failures)} conformance check(s) failed")
+
+    print("Python and Node servers answer identically")
+
+
+if __name__ == "__main__":
+    main()

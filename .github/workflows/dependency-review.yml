@@ -9,8 +9,9 @@
 # Public documentation: https://docs.github.com/en/code-security/supply-chain-security/understanding-your-software-supply-chain/about-dependency-review#dependency-review-enforcement
 name: 'Dependency review'
 on:
+  # Every pull request, whichever branch it targets, for the same reason as codeql.yml:
+  # a stacked pull request's base is the branch below it, not main.
   pull_request:
-    branches: [ "main" ]
 
 # If using a dependency submission action in this workflow this permission will need to be set to:
 #
@@ -26,11 +27,16 @@ permissions:
 jobs:
   dependency-review:
     runs-on: ubuntu-latest
+    # The review is a single API call and a diff walk; a hung fetch should fail the job
+    # rather than hold a runner for the six-hour default.
+    timeout-minutes: 15
     steps:
+      # Actions are pinned to commit SHAs with their release in a trailing comment, so a
+      # moved tag cannot change what runs. .github/dependabot.yml moves both together.
       - name: 'Checkout repository'
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - name: 'Dependency Review'
-        uses: actions/dependency-review-action@v4
+        uses: actions/dependency-review-action@2031cfc080254a8a887f58cffee85186f0e49e48 # v4.9.0
         # Commonly enabled options, see https://github.com/actions/dependency-review-action#configuration-options for all available options.
         with:
           comment-summary-in-pr: always

@@ -19,28 +19,43 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # The jobs that gate every push, called rather than copied: a tag cannot publish a
+  # commit that fails the smoke test, the conformance comparison, lint, or packaging.
+  checks:
+    name: CI checks for the release commit
+    uses: ./.github/workflows/ci.yml
+
   release:
     name: Build and publish release
+    needs: checks
     runs-on: ubuntu-latest
+    # The CI jobs have timeouts of their own; without one here a stalled upload or
+    # archive build would hold the runner for the six-hour default on tag day.
+    timeout-minutes: 20
     permissions:
       contents: write
     env:
       RELEASE_TAG: ${{ github.event.inputs.tag || github.ref_name }}
     steps:
-      - name: Validate release tag
-        shell: bash
-        run: |
-          if [[ ! "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([+-][0-9A-Za-z.-]+)?$ ]]; then
-            echo "Invalid release tag: $RELEASE_TAG (expected vMAJOR.MINOR.PATCH)" >&2
-            exit 1
-          fi
-
+      # Every action here is pinned to a commit SHA, with the release it came from in
+      # a comment: a re-tagged or moved action would otherwise change what an already
+      # cut tag does on its next run. Dependabot (.github/dependabot.yml) moves the SHA
+      # and the comment together, so review its PRs rather than editing a pin by hand.
       - name: Checkout release tag
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           ref: ${{ env.RELEASE_TAG }}
           fetch-depth: 0
           persist-credentials: false
+
+      # Tag day used whatever python3 the runner image shipped. The version check, the
+      # archive builder and check-archive.py all depend on that interpreter's tarfile
+      # and argparse behaviour, so it is pinned here the way ci.yml pins Node and
+      # Python, and the way the lint job pins actionlint and shellcheck.
+      - name: Set up Python
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: '3.12'
 
       - name: Verify tag exists and points to checked-out commit
         shell: bash
@@ -52,36 +67,86 @@ jobs:
             exit 1
           fi
 
+      # VERSION, not the tag, names the archive: this refuses to publish a pack
+      # whose directory says one thing and whose files say another. The tag is checked
+      # here, not in a step of its own, because VERSION only exists after checkout.
+      - name: Check the tag against VERSION
+        shell: bash
+        run: |
+          if [[ ! "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Invalid release tag: ${RELEASE_TAG} (expected vMAJOR.MINOR.PATCH with no suffix)" >&2
+            exit 1
+          fi
+          if [[ ! -s VERSION ]]; then
+            echo "::error::VERSION is missing or empty; it names the release archive" >&2
+            exit 1
+          fi
+          version="$(tr -d '[:space:]' < VERSION)"
+          if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::VERSION (${version}) is not MAJOR.MINOR.PATCH" >&2
+            exit 1
+          fi
+          if [[ "${RELEASE_TAG#v}" != "$version" ]]; then
+            echo "::error::tag ${RELEASE_TAG} disagrees with VERSION (${version}); bump VERSION or re-tag" >&2
+            exit 1
+          fi
+          echo "VERSION=${version}" >> "$GITHUB_ENV"
+          echo "Tag and VERSION agree on ${version}"
+
+      # The stamping guard: the tag and VERSION can agree while a site was missed. This
+      # also requires the changelog section and the curated release notes, because the
+      # notes are the release body the next step publishes.
+      - name: Check the version everywhere
+        shell: bash
+        run: python3 Tools/check-version.py
+
       - name: Generate release notes
         id: notes
         shell: bash
         run: |
           previous_tag="$(git tag --merged "$RELEASE_TAG" --sort=-version:refname | grep -Fxv -- "$RELEASE_TAG" | head -n 1 || true)"
+
+          # Hand-written notes live beside the tag (release/v1.0.1/release-notes.md).
+          # They are the release body. The generated commit list follows them, but only
+          # when an earlier tag exists: `git log` on the first tag would list the whole
+          # history instead of a release's commits. The step above requires the notes.
+          curated="release/v${VERSION}/release-notes.md"
+          # One redirect for the whole body: appending piece by piece trips SC2129.
+          {
+            cat "$curated"
+            if [[ -n "$previous_tag" ]]; then
+              printf '\n## Commits\n\n'
+              git log --pretty=format:'- %s' "${previous_tag}..${RELEASE_TAG}"
+              printf '\n'
+            fi
+          } > release_notes.md
           if [[ -n "$previous_tag" ]]; then
-            git log --pretty=format:'- %s' "${previous_tag}..${RELEASE_TAG}" > release_notes.md
+            echo "Release body: $curated, followed by commits since $previous_tag"
           else
-            git log --pretty=format:'- %s' "${RELEASE_TAG}" > release_notes.md
+            echo "::notice::No earlier tag, so the body is $curated with no generated commit list"
           fi
-          printf '\n' >> release_notes.md
 
       - name: Build distribution archive
         shell: bash
         run: |
-          version="${RELEASE_TAG#v}"
-          mkdir -p "dist/v${version}"
-          tar -czf "dist/v${version}/mcp-installer-pack.tar.gz" installers server docs
-          tar -tzf "dist/v${version}/mcp-installer-pack.tar.gz" >/dev/null
-          (
-            cd "dist/v${version}"
-            sha256sum mcp-installer-pack.tar.gz > SHA256SUMS
-          )
+          # Shared with the packaging CI job so both build the same archive. The
+          # version comes from VERSION, which the previous step matched to the tag.
+          Tools/build-package.sh "${VERSION}" "${PWD}/dist"
+          cat "dist/v${VERSION}/SHA256SUMS"
+
+      # The same contract CI's package job applies to the same script's output, so a
+      # release cannot publish a pack CI would reject.
+      - name: Check the archive before publishing
+        shell: bash
+        run: |
+          python3 Tools/check-archive.py "dist/v${VERSION}/mcp-installer-pack.tar.gz" --expect-checksum
 
       - name: Create GitHub release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
         with:
           tag_name: ${{ env.RELEASE_TAG }}
           name: ${{ env.RELEASE_TAG }}
           body_path: release_notes.md
           files: |
-            dist/v${{ env.RELEASE_TAG }}/mcp-installer-pack.tar.gz
-            dist/v${{ env.RELEASE_TAG }}/SHA256SUMS
+            dist/v${{ env.VERSION }}/mcp-installer-pack.tar.gz
+            dist/v${{ env.VERSION }}/SHA256SUMS

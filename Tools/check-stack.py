@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
 """Pre-flight the stacked pull requests: bases are the previous tips, merges are clean.
 
-The five branches are stacked, so a mistake in the chain — a branch based on the wrong
+The branches are stacked, so a mistake in the chain — a branch based on the wrong
 tip, a base that moved under it, a conflict that only appears when the branches are
 merged into `main` in order — is invisible until review, and then every later pull
 request's diff is wrong. This guard rehearses the whole sequence with git alone:
 
 1. every branch resolves, and each pull request's base is the branch below it;
-2. for pull requests 2–5 that base tip is an ancestor of the head, so the diff can
-   only contain that pull request's own commits. Pull request 1's base is allowed to
+2. for every pull request after the first, that base tip is an ancestor of the head,
+   so the diff can only contain that pull request's own commits. Pull request 1's base is allowed to
    have moved, and its divergence is reported with how many commits it is ahead;
 3. the branches are merged into a simulated `main` in order with
    `git merge-tree --write-tree`, which reports conflicts without touching a worktree,
@@ -33,7 +33,7 @@ been deleted it reports that there is nothing to rehearse. Both exit 0, so a sta
 of running it is a no-op rather than a false alarm. That is the signal to retire it —
 delete this file, its self-test, the `Self-test the stack check` step in `Validate` and
 the entries that describe them (README, CONTRIBUTING, Architecture, CHANGELOG and the
-check list) once PR 5 is merged and its branches are gone.
+check list) once the last pull request is merged and the branches are gone.
 
 Usage:
     python3 Tools/check-stack.py [--fetch] [--remote NAME]
@@ -47,11 +47,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 STACK = [
     "main",
-    "pr/installer-ci",
-    "fix/windows-trace-route-v2",
-    "ci/packaging",
     "docs/rewrite",
-    "fix/doh-cap-csv-cr",
 ]
 IDENTITY = [
     "-c",

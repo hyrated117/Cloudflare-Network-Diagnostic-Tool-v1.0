@@ -153,7 +153,7 @@ extracts the actionlint and shellcheck binaries and runs them, so the lint step 
 reproduced without a Docker daemon. `Tools/test_windows_trace_route.py` forces the
 Windows `tracert` branch on Linux with a shim, so the command shape and the three
 outcomes are checked on every pull request rather than only in the Windows job.
-`Tools/check-stack.py --fetch` rehearses the five stacked pull requests before they are
+`Tools/check-stack.py --fetch` rehearses the stacked pull requests before they are
 opened: bases, ancestry and a conflict-free merge into `main` in order.
 `Tools/test_injection.py` puts a logging fake `traceroute` first on `PATH` and stubs the
 resolver in both runtimes, then sends flag-shaped and shell-shaped destinations and

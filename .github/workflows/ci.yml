@@ -143,7 +143,7 @@ jobs:
       - name: Test hostile destinations and domains
         run: python Tools/test_injection.py
 
-      # The guard itself needs the five branches' refs, so Validate pins its rules and the
+      # The guard itself needs the branches' refs, so Validate pins its rules and the
       # mapping chain is rehearsed with `python Tools/check-stack.py --fetch` before a PR.
       - name: Self-test the stack check
         run: python Tools/test_check_stack.py

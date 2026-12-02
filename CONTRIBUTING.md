@@ -135,8 +135,8 @@ at must never appear. `Validate` runs it as `Test hostile destinations and domai
 `Tools/check-stack.py --fetch` is the pre-flight for the stacked pull requests: it
 resolves each branch, refuses a pull request whose base is not the previous tip (its diff
 would carry someone else's commits), allows the first base to have moved but reports how
-far, and merges the five branches into a simulated `main` with `git merge-tree` to prove
-none conflicts. It needs git 2.38 or newer and the branches' refs, so `Validate` runs only
+far, and merges the branches into a simulated `main` with `git merge-tree` to prove none
+conflicts. It needs git 2.38 or newer and the branches' refs, so `Validate` runs only
 its self-test (`Self-test the stack check`); run it with `--fetch` before opening or
 retargeting a pull request. Once the pull requests are merged the guard reports "already
 merged", and once their branches are deleted it reports that there is nothing to

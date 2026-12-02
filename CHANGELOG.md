@@ -113,15 +113,6 @@ entries have been removed. The first version in this repository is `1.0.0`.
   fake `tracert` on `PATH`, so `Validate` asserts the exact flags
   (`-d -h 15 -w 300 <destination>`), a successful trace, a failed one (`error` with the
   message) and a missing binary (`unavailable`) on every pull request
-- `Tools/check-stack.py`, the pre-flight for the five stacked pull requests: it refuses a
-  branch whose base is not the previous tip, allows `main` to have moved past PR 1's
-  branch point but reports how far, and merges all five into a simulated `main` with
-  `git merge-tree --write-tree`, so a conflict or a wrong base is found before the pull
-  requests are opened instead of in review. It degrades cleanly once the stack is gone —
-  every branch merged reports "already merged", deleted branches report "nothing to
-  rehearse", both exit 0 — so it can be deleted with its self-test and `Validate` step
-  after PR 5 merges. `Tools/test_check_stack.py` pins its rules against throwaway
-  repositories and `Validate` runs it as `Self-test the stack check`
 - `Tools/check-installers.py` also runs `installers/install-mcp-server.py`, so the
   Python server installer's config is handshaked like the shell, unified-shell and Node
   CLI ones instead of only being described in the docs
@@ -158,6 +149,12 @@ entries have been removed. The first version in this repository is `1.0.0`.
   the differential test and the injection test on `macos-latest`. macOS is claimed
   support, but every other job runs on Linux or Windows, so the platform the README and
   installers promise was never executed; this job runs no live traceroute
+
+### Removed
+- `Tools/check-stack.py` and its self-test. Every branch in the stack is merged into
+  `main`, so the guard had nothing left to rehearse and printed its own retire signal;
+  the tool, `Tools/test_check_stack.py`, the `Self-test the stack check` step in
+  `Validate` and the entries that described them are gone
 
 ### Changed
 - `release.yml` calls the `ci.yml` workflow as a `checks` job and gates publishing on it,

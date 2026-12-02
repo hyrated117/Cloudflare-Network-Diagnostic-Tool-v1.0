@@ -32,7 +32,6 @@ python3 Tools/test_check_pins.py                  # every pin-audit rule, offlin
 python3 Tools/test_check_actionlint_image.py      # every image-check rule, offline
 python3 Tools/test_windows_trace_route.py         # the Windows tracert branch, forced
 python3 Tools/test_injection.py                   # no flag or shell injection via trace/dns
-python3 Tools/test_check_stack.py                 # every stack-guard rule, on temp repos
 python3 Tools/test_check_version.py               # every failure the version checker promises
 python3 Tools/test_stamp_version.py               # a bad VERSION writes nothing; a bump reads back consistent
 python3 Tools/check-links.py                      # no broken relative doc links
@@ -131,18 +130,6 @@ records its argv and resolver stubs record names, then flag-shaped and shell-sha
 destinations and domains are sent. Each value must be refused or arrive as one literal
 argument, no payload may add an argument, and a marker file every payload aims a `touch`
 at must never appear. `Validate` runs it as `Test hostile destinations and domains`.
-
-`Tools/check-stack.py --fetch` is the pre-flight for the stacked pull requests: it
-resolves each branch, refuses a pull request whose base is not the previous tip (its diff
-would carry someone else's commits), allows the first base to have moved but reports how
-far, and merges the branches into a simulated `main` with `git merge-tree` to prove none
-conflicts. It needs git 2.38 or newer and the branches' refs, so `Validate` runs only
-its self-test (`Self-test the stack check`); run it with `--fetch` before opening or
-retargeting a pull request. Once the pull requests are merged the guard reports "already
-merged", and once their branches are deleted it reports that there is nothing to
-rehearse; both exit 0, so it never fails as dead weight. That is the signal to retire it:
-delete the guard, its self-test, the `Self-test the stack check` step and the entries
-that list them.
 
 `Tools/test_check_version.py` and `Tools/test_stamp_version.py` pin the version
 tooling the same way, and the `Validate` job runs them as `Self-test the version

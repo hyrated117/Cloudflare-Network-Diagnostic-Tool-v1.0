@@ -54,7 +54,7 @@ The repository ships two MCP stdio servers, their installers and documentation â
   consistency, JSON, the pinned PyYAML install with the runtime-matrix check and its
   self-test, the Dependabot check and its self-test, the workflow checks and their
   self-test, the pin and image self-tests, the
-  Windows tracert test, the destination/domain injection test, the stack self-test, both
+  Windows tracert test, the destination/domain injection test, both
   version self-tests, the archive
   self-test, documentation links, installer configs **(automated)**
 - [x] The same `Validate` steps run on the documented floor â€” Node 18 with Python 3.8,

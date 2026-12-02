@@ -115,10 +115,17 @@ DOH_BODIES = {
     "/error": (503, '{"Status":2}'),
     "/over": (200, "x" * DOH_OVER_CAP),
 }
-# A literal address never reaches the resolver: Python's getaddrinfo returns it and Node
-# answers it before `resolve4`/`resolve6`, which only query DNS and reject an address.
-LITERAL_HOSTS = ["0.0.0.0", "127.0.0.1", "::1", "255.255.255.255"]
-DNS_VALUES = BAD_DOMAINS + list(DNS_TABLE) + ["münchen.test"] + LITERAL_HOSTS
+# A literal address never reaches the network: Python's getaddrinfo returns it and Node
+# answers it before any lookup. Both report it in canonical form, so an uppercase IPv6
+# literal is compared with its compressed lowercase spelling.
+LITERAL_HOSTS = {
+    "0.0.0.0": "0.0.0.0",
+    "127.0.0.1": "127.0.0.1",
+    "::1": "::1",
+    "255.255.255.255": "255.255.255.255",
+    "2001:DB8::1": "2001:db8::1",
+}
+DNS_VALUES = BAD_DOMAINS + list(DNS_TABLE) + ["münchen.test"] + list(LITERAL_HOSTS)
 URL_VALUES = BAD_URLS + [DOH_BASE + path for path in DOH_PATHS]
 
 # The last three are valid and reach the shim traceroute; the rest fail validation.
@@ -208,7 +215,7 @@ MALFORMED_LINES = ["{not json", "{", "[]", "null", "123", '"text"', "true", "[{}
 # Every stub outcome, so no seed can skip one.
 NETWORK_REQUESTS = [
     {"jsonrpc": "2.0", "id": f"dns:{host}", "method": "tools/call", "params": {"name": "dns_check", "arguments": {"domain": host}}}
-    for host in list(DNS_TABLE) + UNICODE_HOSTS + INVALID_ASCII_HOSTS + list(IDN_DIVERGENT) + LITERAL_HOSTS
+    for host in list(DNS_TABLE) + UNICODE_HOSTS + INVALID_ASCII_HOSTS + list(IDN_DIVERGENT) + list(LITERAL_HOSTS)
 ] + [
     {"jsonrpc": "2.0", "id": f"doh:{path}", "method": "tools/call", "params": {"name": "doh_test", "arguments": {"url": DOH_BASE + path}}}
     for path in DOH_PATHS
@@ -256,17 +263,17 @@ NODE_DNS_STUB = """\
 const dns = require('node:dns');
 const table = %s;
 
-const resolve = (family) => async (host) => {
-  // c-ares takes an ASCII name; the raw UTF-8 label is not one.
+// The server asks `lookup`, the same getaddrinfo call the Python stub intercepts.
+dns.promises.lookup = async (host, options) => {
+  // getaddrinfo takes an ASCII name; the raw UTF-8 label is not one.
   if (/[^\x00-\x7F]/.test(host)) throw new Error(`${host} not found`);
   const entry = table[host];
   if (!entry) throw new Error(`parity.test stub: unknown host ${host}`);
-  if (!entry[family].length) throw new Error(`${host} not found`);
-  return entry[family];
+  const answers = entry.v4.map((address) => ({ address, family: 4 }))
+    .concat(entry.v6.map((address) => ({ address, family: 6 })));
+  if (!answers.length) throw new Error(`${host} not found`);
+  return options && options.all ? answers : answers[0];
 };
-
-dns.promises.resolve4 = resolve('v4');
-dns.promises.resolve6 = resolve('v6');
 """ % json.dumps(DNS_TABLE)
 
 
@@ -401,8 +408,8 @@ def check_outcomes(label, normalized):
     expect("dns:dual.parity.test", {"status": "ok", "addresses": ["192.0.2.2", "192.0.2.9", "2001:db8::9"]})
     # The shared message, not the stub's (or a real resolver's) own wording.
     expect("dns:missing.parity.test", {"status": "error", "addresses": [], "error": "domain does not resolve"})
-    for host in LITERAL_HOSTS:
-        expect(f"dns:{host}", {"status": "ok", "addresses": [host]})
+    for host, address in LITERAL_HOSTS.items():
+        expect(f"dns:{host}", {"status": "ok", "addresses": [address]})
     expect("trace:ok", {"status": "ok", "returnCode": 0})
     expect("trace:fail", {"status": "error", "returnCode": 1})
     for key, expected_output in (("trace:ok", "traceroute to trace-ok.parity.test, 1 hop"), ("trace:fail", "hop 1")):

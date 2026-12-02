@@ -25,15 +25,15 @@ const validHostname = (name) =>
   /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*\.?$/.test(name);
 const log = (...args) => console.error(...args);
 
-// `dns.promises.resolve4` throws synchronously — `ERR_INVALID_ARG_VALUE` — for a name its
-// binding refuses, a NUL byte above all, instead of rejecting. That escaped `dnsCheck` and
-// answered -32602 where Python reports a result, so a synchronous throw becomes a
-// rejection and the name is judged like any other resolver failure.
-const resolve = (lookup, host) => {
+// `getaddrinfo` hands back an IPv6 literal in canonical form (`2001:db8::1` for
+// `2001:DB8::1`); `net.isIP` and `lookup` echo what was typed, so the URL host serialiser
+// applies the same compression and lowercasing.
+const canonicalAddress = (address) => {
+  if (net.isIP(address) !== 6) return address;
   try {
-    return lookup(host);
-  } catch (error) {
-    return Promise.reject(error);
+    return new URL(`http://[${address}]/`).hostname.slice(1, -1);
+  } catch {
+    return address;
   }
 };
 
@@ -101,16 +101,21 @@ class DiagnosticServer {
       }
     }
     // A literal address is its own answer, the way Python's getaddrinfo returns it.
-    // `resolve4`/`resolve6` only ask DNS, so they reject an address as a name.
     if (net.isIP(host)) {
-      return { tool: 'dns_check', domain: host, status: 'ok', addresses: [host], timestamp: timestamp() };
+      return { tool: 'dns_check', domain: host, status: 'ok', addresses: [canonicalAddress(host)], timestamp: timestamp() };
     }
-    const results = await Promise.allSettled([
-      resolve(dns.promises.resolve4, host),
-      resolve(dns.promises.resolve6, host),
-    ]);
-    // Sorted and de-duplicated like the Python server, so both report one order.
-    const addresses = [...new Set(results.flatMap((result) => result.status === 'fulfilled' ? result.value : []))].sort();
+    // `lookup` is the getaddrinfo call Python's `socket.getaddrinfo` makes: the hosts file
+    // first, then DNS, with both families in one answer. `resolve4`/`resolve6` only ask
+    // DNS, so they could not answer a hosts-file name such as `localhost`.
+    let addresses = [];
+    try {
+      const answers = await dns.promises.lookup(host, { all: true, verbatim: true });
+      // Sorted and de-duplicated like the Python server, so both report one order.
+      addresses = [...new Set(answers.map((answer) => canonicalAddress(answer.address)))].sort();
+    } catch {
+      // Not found, a name the resolver refuses — a synchronous throw for a NUL byte is
+      // caught here too — or a resolver failure: Python's `OSError` branch, same outcome.
+    }
     // c-ares rejects a malformed label with a code and message of its own; report the
     // shared message instead, the same one Python gives for the same name.
     if (!addresses.length && !validHostname(host)) {

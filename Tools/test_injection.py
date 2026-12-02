@@ -94,13 +94,9 @@ const log = process.env.INJECTION_DNS_LOG;
 
 const record = (host) => fs.appendFileSync(log, JSON.stringify(String(host)) + '\\n');
 
-dns.promises.resolve4 = async (host) => {
+dns.promises.lookup = async (host, options) => {
   record(host);
-  return ['192.0.2.55'];
-};
-dns.promises.resolve6 = async (host) => {
-  record(host);
-  return [];
+  return options && options.all ? [{ address: '192.0.2.55', family: 4 }] : { address: '192.0.2.55', family: 4 };
 };
 """
 

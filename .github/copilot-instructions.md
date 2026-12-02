@@ -67,9 +67,11 @@
   the resolver, but a malformed ASCII name the resolver rejects gets that same shared
   message instead of CPython's `UnicodeError` or c-ares's `EBADNAME`.
 - A name that produced no addresses reports the shared `domain does not resolve` on both
-  servers, never the resolver's own wording, which differs by runtime and platform. A
-  literal IPv4/IPv6 address is its own answer on both — Node answers it before
-  `resolve4`/`resolve6`, because those only query DNS and reject an address as a name.
+  servers, never the resolver's own wording, which differs by runtime and platform. Both
+  call the system resolver, so the hosts file is consulted before DNS: Node uses
+  `dns.promises.lookup` with `all`, not `resolve4`/`resolve6`, which only query DNS and so
+  could not answer `localhost` or a hosts-file alias. A literal IPv4/IPv6 address is its
+  own answer on both, in canonical form for IPv6 (`2001:db8::1` for `2001:DB8::1`).
 - `ci.yml` runs `validate` on Linux, `package`, `lint`, `windows`, and a `macos` job with
   the syntax checks, smoke test, conformance, differential test, injection test and
   session-survival test.

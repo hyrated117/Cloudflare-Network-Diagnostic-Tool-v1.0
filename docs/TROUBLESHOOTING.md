@@ -61,8 +61,8 @@ A tool that completes but fails returns a normal result with
   (typo, NXDOMAIN, or no connectivity). The resolver's own wording is not reported,
   because it differs by runtime and platform. Only A/AAAA lookups are made.
 - A literal address (`0.0.0.0`, `127.0.0.1`, `::1`) answers `ok` without a DNS query.
-  Node queries DNS directly, so a name only the hosts file knows (`localhost`) resolves
-  in Python only.
+  Both servers use the system resolver, which consults the hosts file first, so
+  `localhost` and a hosts-file alias resolve on both.
 - Node resolves IPv4 and IPv6 independently, so a host with only A records still
   reports `ok`. Both servers de-duplicate and sort the merged list.
 - There is no configurable timeout for resolution — it follows the system resolver.

@@ -216,6 +216,12 @@ entries have been removed. The first version in this repository is `1.0.0`.
   archive cannot be published under a stale version
 
 ### Fixed
+- `dns_check` consults the hosts file on both servers. Node used `dns.promises.resolve4`
+  and `resolve6`, which only query DNS, so `localhost` and a hosts-file alias reported
+  `domain does not resolve` there while Python resolved them; Node now uses
+  `dns.promises.lookup`, the same `getaddrinfo` call Python makes. An IPv6 literal is
+  reported in canonical form (`2001:db8::1` for `2001:DB8::1`), as `getaddrinfo` reports
+  it, and `Tools/check-conformance.py` asserts the hosts-file answer for `localhost`
 - The handler audit left four parity gaps that the corpus did not cover. `doh_test`
   classified a raw NUL (and every other C0 control or DEL) in the URL and a non-numeric
   or out-of-range port differently on the two servers: one refused the URL with -32602

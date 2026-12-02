@@ -35,8 +35,8 @@ ignoring the field.
 
 Resolves a domain to IPv4 and IPv6 addresses.
 
-- **Node:** `dns.promises.resolve4` and `resolve6` run concurrently; addresses are
-  de-duplicated and the results merged.
+- **Node:** `dns.promises.lookup` with `all` returns both families in one answer, the
+  same `getaddrinfo` call Python makes; addresses are de-duplicated and sorted.
 - **Python:** `socket.getaddrinfo` returns all address families.
 - **Both:** addresses are de-duplicated and sorted, so the two servers report the same
   order and `Tools/test_parity.py` checks every list against a sorted copy of itself.
@@ -67,8 +67,10 @@ A domain that resolves nothing returns `"status": "error"` with the shared error
 `domain does not resolve`; the resolver's own wording (`queryA ENOTFOUND …` from c-ares,
 `Name or service not known` from `getaddrinfo`) depends on the runtime and platform, so it
 is not reported. A literal IPv4 or IPv6 address is its own answer on both servers, without
-a DNS query — `0.0.0.0`, `127.0.0.1` and `::1` all report `ok`. Node asks DNS directly, so
-a name only the hosts file knows — `localhost`, a local alias — resolves in Python only.
+a DNS query — `0.0.0.0`, `127.0.0.1` and `::1` all report `ok`, an IPv6 literal in
+canonical form (`2001:DB8::1` is reported as `2001:db8::1`). Both servers consult the hosts
+file before DNS, as the system resolver does, so `localhost` and a hosts-file alias resolve
+on both.
 Only A/AAAA lookups are performed — MX, NS, SOA and TXT records are not queried.
 
 ## doh_test

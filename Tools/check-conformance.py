@@ -36,6 +36,7 @@ import json
 import os
 import re
 import shutil
+import socket
 import subprocess
 import sys
 import tempfile
@@ -54,6 +55,7 @@ DOH_BODIES = (DOH_CAP, DOH_CAP + 1)
 DOH_PORT_PLACEHOLDER = "DOH_PORT"
 DOH_AT_CAP_ID = 26
 DOH_OVER_CAP_ID = 27
+HOSTS_NAME_ID = 28
 EXPECTED_DOH_OVER_CAP = {"status": "error", "statusCode": 200, "error": "DoH response exceeded 64 KiB limit"}
 
 # Both servers stamp results the same way: UTC, milliseconds, `Z`. The value differs on
@@ -95,6 +97,9 @@ REQUESTS = [
     # Served by the loopback fixture in main(); the port is filled in by payload().
     {"jsonrpc": "2.0", "id": 26, "method": "tools/call", "params": {"name": "doh_test", "arguments": {"url": f"http://127.0.0.1:{DOH_PORT_PLACEHOLDER}/doh/{DOH_CAP}"}}},
     {"jsonrpc": "2.0", "id": 27, "method": "tools/call", "params": {"name": "doh_test", "arguments": {"url": f"http://127.0.0.1:{DOH_PORT_PLACEHOLDER}/doh/{DOH_CAP + 1}"}}},
+    # Answered from the hosts file by the system resolver, not by DNS: the one lookup both
+    # servers must make through getaddrinfo. `check_hosts_name` asserts the answer below.
+    {"jsonrpc": "2.0", "id": HOSTS_NAME_ID, "method": "tools/call", "params": {"name": "dns_check", "arguments": {"domain": "localhost"}}},
     {"jsonrpc": "2.0", "method": "notifications/initialized", "params": {}},
 ]
 MALFORMED_LINE = "{not json"
@@ -350,6 +355,25 @@ def check_doh_cap(label, normalized):
         fail(f"{label}: the {DOH_CAP + 1} byte DoH body is not marked isError")
 
 
+def check_hosts_name(label, normalized):
+    """Both servers must answer a hosts-file name the way `getaddrinfo` does.
+
+    Node asked DNS directly, so `localhost` was ENOTFOUND there while Python resolved it
+    from the hosts file; this asserts the hosts file is consulted, not merely that the two
+    servers agree with each other.
+    """
+    response = next((item for item in normalized if item.get("id") == HOSTS_NAME_ID), None)
+    structured = ((response or {}).get("result") or {}).get("structuredContent") or {}
+    try:
+        expected = sorted({entry[4][0] for entry in socket.getaddrinfo("localhost", None)})
+    except OSError:
+        print(f"skip {label}: this host has no localhost entry, so the hosts-file answer was not asserted")
+        return
+    actual = structured.get("addresses")
+    if structured.get("status") != "ok" or actual != expected:
+        fail(f"{label}: localhost returned {actual!r} with status {structured.get('status')!r}, expected the hosts-file answer {expected}")
+
+
 def run_server(command, workdir, label, doh_port):
     completed = run(command, build_env(workdir), payload(doh_port))
     decoded = responses(completed)
@@ -365,6 +389,7 @@ def run_server(command, workdir, label, doh_port):
     check_probe_stub(label, completed.stderr)
     check_health_scores(label, normalized)
     check_doh_cap(label, normalized)
+    check_hosts_name(label, normalized)
     return normalized
 
 

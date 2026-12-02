@@ -3,7 +3,7 @@
 unpinned code, drop half of a command without saying so, or cancel a run that is waiting
 for a runner.
 
-All five checks are about failures GitHub reports as nothing at all.
+All six checks are about failures GitHub reports as nothing at all.
 
 Triggers: a `branches:` filter on `pull_request` only matches a pull request whose base
 branch is listed. `main` is the only long-lived branch, so the filter looks harmless,
@@ -37,6 +37,13 @@ the ref is therefore shared by every run of that ref, and a run can be cancelled
 waits for a runner: on 2026-12-02 every queued `ci.yml` run on `main` was replaced by the
 next push or dispatch and never started. `ci.yml` must key its group on `github.run_id`,
 which is unique per run, so no other run can join it.
+
+Copilot setup steps: Copilot coding agent reads exactly one job, named
+`copilot-setup-steps`, from `.github/workflows/copilot-setup-steps.yml`, and ignores the
+rest of the file. Renaming that job, or leaving it without steps, still gives a workflow
+GitHub runs without complaint, so the only symptom is the agent starting every task in a
+bare runner: no Node, no Python, no PyYAML, and each check in `Tools/` failing for a
+reason that looks like a bug in the change it was asked to make.
 """
 
 import re
@@ -46,6 +53,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 WORKFLOW_DIR = ROOT / ".github" / "workflows"
 PR_WORKFLOWS = ("ci.yml", "codeql.yml", "dependency-review.yml", "security-scan.yml")
+COPILOT_WORKFLOW = "copilot-setup-steps.yml"
+COPILOT_JOB = "copilot-setup-steps"
 BRANCH_FILTERS = ("branches", "branches-ignore")
 ACTION_PIN = re.compile(r"^[\w.-]+/[\w.-]+(?:/[\w./-]+)?@[0-9a-f]{40}$")
 IMAGE_PIN = re.compile(r"^docker://[\w.-]+(?:/[\w.-]+)*@sha256:[0-9a-f]{64}$")
@@ -317,6 +326,39 @@ def check_concurrency(label, data):
     print(f"ok {label}: concurrency group is unique per run")
 
 
+def check_copilot_setup_steps(label, data):
+    """The job Copilot runs must keep its name and at least one step.
+
+    Copilot coding agent reads one job, by name. A renamed job, or a job with no steps,
+    satisfies every other rule here and is a workflow GitHub runs happily; the only sign
+    is the agent starting each task without what the file exists to install.
+    """
+    jobs = data.get("jobs")
+    if not isinstance(jobs, dict) or not jobs:
+        return fail(f"{label} has no jobs mapping, so its setup job cannot be checked")
+
+    job = jobs.get(COPILOT_JOB)
+    if job is None:
+        present = ", ".join(repr(name) for name in jobs)
+        return fail(
+            f"{label} has no job named {COPILOT_JOB!r} (jobs: {present}); Copilot "
+            "coding agent runs that exact name and ignores every other, so the setup "
+            "silently stops happening"
+        )
+    if not isinstance(job, dict):
+        return fail(f"{label}: job {COPILOT_JOB!r} must be a mapping, got {job!r}")
+
+    steps = job.get("steps")
+    if steps is not None and not isinstance(steps, list):
+        return fail(f"{label}: job {COPILOT_JOB!r} steps must be a list, got {steps!r}")
+    if not steps:
+        return fail(
+            f"{label}: job {COPILOT_JOB!r} has no steps; Copilot would run it and hand "
+            "each task a runner without the runtimes the file exists to install"
+        )
+    print(f"ok {label}: job {COPILOT_JOB!r} keeps its name and {len(steps)} step(s)")
+
+
 def main():
     try:
         import yaml
@@ -356,6 +398,11 @@ def main():
         elif name in loaded:
             check_triggers(f".github/workflows/{name}", loaded[name])
 
+    if COPILOT_WORKFLOW in loaded:
+        check_copilot_setup_steps(
+            f".github/workflows/{COPILOT_WORKFLOW}", loaded[COPILOT_WORKFLOW]
+        )
+
     if "ci.yml" in loaded:
         check_concurrency(".github/workflows/ci.yml", loaded["ci.yml"])
 
@@ -364,7 +411,7 @@ def main():
             print(f"FAIL: {message}", file=sys.stderr)
         return (
             f"{len(problems)} problem(s) in the workflows' triggers, timeouts, pins, "
-            "continuations or concurrency"
+            "continuations, concurrency or Copilot setup steps"
         )
 
     print(f"ok {len(PR_WORKFLOWS)} pull-request workflows: trigger not filtered by branch")

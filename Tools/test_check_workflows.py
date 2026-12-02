@@ -4,8 +4,10 @@
 Each rule is pinned against a failure GitHub reports as nothing: a trigger that skips a
 pull request based anywhere but `main`, a job that inherits the six-hour default, a
 `uses:` that can move under a commit that already passed, a continuation character
-followed by whitespace, and a `concurrency.group` keyed on the ref, which the next push
-or dispatch replaces so a waiting run is cancelled unseen. Both halves are asserted for
+followed by whitespace, a `concurrency.group` keyed on the ref, which the next push or
+dispatch replaces so a waiting run is cancelled unseen, and a `copilot-setup-steps` job
+renamed or left without steps, which Copilot reads and GitHub runs anyway. Both halves
+are asserted for
 every rule — a break that must fail and a sound workflow that must stay quiet — so a
 change that stops a rule firing, or makes it fire on a workflow GitHub would run fine,
 fails this test.
@@ -292,6 +294,61 @@ class ConcurrencyRule(unittest.TestCase):
 
     def test_empty_group_fails(self):
         self.assert_fails({"group": "  "}, "must be an expression")
+
+
+class CopilotSetupStepsRule(unittest.TestCase):
+    def setUp(self):
+        check_workflows.problems.clear()
+
+    def failures(self, jobs):
+        quiet(
+            check_workflows.check_copilot_setup_steps,
+            "copilot-setup-steps.yml",
+            {"jobs": jobs},
+        )
+        return check_workflows.problems
+
+    def job(self, **fields):
+        base = {"runs-on": "ubuntu-latest", "steps": [{"run": "echo ok"}]}
+        base.update(fields)
+        return base
+
+    def assert_fails(self, jobs, expected):
+        problems = self.failures(jobs)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn(expected, problems[0])
+
+    def test_named_job_with_steps_passes(self):
+        self.assertEqual(self.failures({"copilot-setup-steps": self.job()}), [])
+
+    def test_several_steps_pass(self):
+        job = self.job(steps=[{"uses": f"actions/checkout@{SHA}"}, {"run": "echo ok"}])
+        self.assertEqual(self.failures({"copilot-setup-steps": job}), [])
+
+    def test_renamed_job_fails(self):
+        problems = self.failures({"setup": self.job()})
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("no job named 'copilot-setup-steps'", problems[0])
+        self.assertIn("'setup'", problems[0])
+
+    def test_empty_steps_fails(self):
+        self.assert_fails({"copilot-setup-steps": self.job(steps=[])}, "no steps")
+
+    def test_missing_steps_fails(self):
+        job = self.job()
+        del job["steps"]
+        self.assert_fails({"copilot-setup-steps": job}, "no steps")
+
+    def test_steps_must_be_a_list(self):
+        self.assert_fails({"copilot-setup-steps": self.job(steps="echo ok")}, "must be a list")
+
+    def test_job_must_be_a_mapping(self):
+        self.assert_fails({"copilot-setup-steps": "oops"}, "must be a mapping")
+
+    def test_no_jobs_fails(self):
+        problems = self.failures({})
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("no jobs mapping", problems[0])
 
 
 if __name__ == "__main__":

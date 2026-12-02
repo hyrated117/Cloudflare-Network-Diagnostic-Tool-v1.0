@@ -138,10 +138,14 @@ argument, no payload may add an argument, and a marker file every payload aims a
 at must never appear. `Validate` runs it as `Test hostile destinations and domains`.
 
 `Tools/test_session_survival.py` covers what one bad request may cost: nothing. It drives
-both servers through the DoH URLs `http.client` rejects or cannot encode, wrong-typed
-arguments and a deeply nested line, then requires `ping`, `tools/list` and a real
-`export_results` call to be answered, the process to exit 0 at EOF and stderr to stay
-empty. It also injects a handler that raises `RuntimeError`/`Error` in each runtime and
+both servers through the DoH URLs `http.client` rejects or cannot encode, a NUL byte and a
+control character in a domain, a lone surrogate destination, wrong-typed arguments and a
+deeply nested line, then requires `ping`, `tools/list` and a real `export_results` call to
+be answered, the process to exit 0 at EOF and stderr to stay empty. A `traceroute` shim
+first on `PATH` reaches `trace_route`'s spawn path without a live trace, the calls that
+reach a handler must answer a tool result rather than a protocol error — that is how the
+Node `dns_check` NUL-byte leak and the Python `trace_route` argv leak were found — and the
+status each server reports for every failed call is compared between the two. It also injects a handler that raises `RuntimeError`/`Error` in each runtime and
 requires `-32602` for that call and a result for the next one, which is the dispatcher
 catch-all the Python server was missing when `doh_test` raised `InvalidURL` past both
 its handler and `process_message`. `Validate` runs it as `Test session survival after a

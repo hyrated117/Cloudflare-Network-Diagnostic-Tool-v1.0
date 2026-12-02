@@ -157,10 +157,13 @@ outcomes are checked on every pull request rather than only in the Windows job.
 resolver in both runtimes, then sends flag-shaped and shell-shaped destinations and
 domains: a value must be refused or arrive as one literal argument, and a marker file
 aimed at by every payload must never appear. `Tools/test_session_survival.py` sends a
-DoH URL `http.client` refuses to put on the wire, wrong-typed arguments and a deeply
-nested line, then requires `ping`, `tools/list` and a real export to be answered, a clean
-exit and an empty stderr from both servers — and checks that a handler raising something
-other than `TypeError`/`ValueError` is answered with `-32602` instead of ending the run.
+DoH URL `http.client` refuses to put on the wire, a NUL byte and a control character in a
+domain, a lone surrogate destination, wrong-typed arguments and a deeply nested line, with
+a `traceroute` shim first on `PATH`, then requires `ping`, `tools/list` and a real export
+to be answered, a clean exit and an empty stderr from both servers, and checks that the
+two servers report the same status for every failed call — a call that reaches a handler
+must answer a tool result, and a handler raising something other than
+`TypeError`/`ValueError` must be answered with `-32602` instead of ending the run.
 `Tools/test_parity.py` widens the hand-written conformance cases into a seeded random
 corpus of odd arguments, malformed lines and hostile values, and fails on any response
 that differs between the two servers — including the success and error results of DNS and

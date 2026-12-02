@@ -216,6 +216,18 @@ entries have been removed. The first version in this repository is `1.0.0`.
   archive cannot be published under a stale version
 
 ### Fixed
+- Two more handler-level leaks turned up in the same audit. Node's `dns_check` threw
+  `ERR_INVALID_ARG_VALUE` synchronously out of `dns.promises.resolve4` for a domain with
+  a NUL byte in it, so the call answered -32602 with a Node-internal message where Python
+  reported `domain is not a valid hostname`; a synchronous throw is now a rejection and
+  the name is judged like any other resolver failure. Python's `trace_route` raised
+  `UnicodeEncodeError` for a destination holding a lone surrogate once a traceroute was
+  on `PATH`, because `subprocess` cannot put one into an argv; the surrogate is now
+  substituted with U+FFFD exactly as Node's spawn does, and an encoding failure is a tool
+  result. Python's `dns_check` also treats every resolver `OSError` — `herror`, not only
+  `gaierror` — as a result. `Tools/test_session_survival.py` now runs with a `traceroute`
+  shim first on `PATH`, requires a tool result rather than a protocol error from these
+  calls, and compares the status each server reports for every failed call
 - A malformed `doh_test` URL no longer ends the Python server's session. `http.client`
   raises `InvalidURL` — not an `OSError`, so the handler's `(URLError, TimeoutError,
   OSError)` did not catch it — for a host with a space or an empty label in it or a

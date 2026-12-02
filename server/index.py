@@ -157,7 +157,9 @@ class DiagnosticServer:
         try:
             addresses = sorted({entry[4][0] for entry in socket.getaddrinfo(domain, None)})
             return {"tool": "dns_check", "domain": domain, "status": "ok", "addresses": addresses, "timestamp": now()}
-        except socket.gaierror as exc:
+        except OSError as exc:
+            # Every resolver failure, not just `gaierror`: `herror` and the other
+            # `OSError` subclasses the resolver can raise must be a tool result too.
             error = str(exc)
         except UnicodeError:
             # CPython IDNA-encodes the name before asking the resolver, so a label it
@@ -223,11 +225,17 @@ class DiagnosticServer:
             resolved = find_on_path(command)
             if resolved is None:
                 continue
+            # A lone surrogate has no encoding as an argv on any platform. Node's spawn
+            # substitutes U+FFFD for each one before the command line exists, so do the
+            # same here and keep `destination` in the result, which is the value Node
+            # echoes. (Encoding with "replace" would write `?`, and encoding the surrogate
+            # and decoding it back would write one U+FFFD per byte.)
+            argument = "".join("\ufffd" if 0xD800 <= ord(ch) <= 0xDFFF else ch for ch in destination)
             try:
-                completed = subprocess.run([resolved, *fixed_args, destination], capture_output=True, text=True, errors="replace", timeout=20, check=False)
+                completed = subprocess.run([resolved, *fixed_args, argument], capture_output=True, text=True, errors="replace", timeout=20, check=False)
             except FileNotFoundError:
                 continue
-            except (subprocess.TimeoutExpired, OSError) as exc:
+            except (subprocess.TimeoutExpired, OSError, ValueError) as exc:
                 # A binary that exists but cannot run (wrong format, permissions) is a
                 # failed trace, not a reason to lose the rest of the session.
                 return {"tool": "trace_route", "destination": destination, "status": "error", "error": str(exc), "timestamp": now()}

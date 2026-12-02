@@ -22,6 +22,18 @@ const validHostname = (name) =>
   /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*\.?$/.test(name);
 const log = (...args) => console.error(...args);
 
+// `dns.promises.resolve4` throws synchronously — `ERR_INVALID_ARG_VALUE` — for a name its
+// binding refuses, a NUL byte above all, instead of rejecting. That escaped `dnsCheck` and
+// answered -32602 where Python reports a result, so a synchronous throw becomes a
+// rejection and the name is judged like any other resolver failure.
+const resolve = (lookup, host) => {
+  try {
+    return lookup(host);
+  } catch (error) {
+    return Promise.reject(error);
+  }
+};
+
 // Windows ships tracert rather than traceroute. -d skips reverse DNS and -h/-w
 // bound a full run well inside the timeout.
 const traceCandidates = (platform = process.platform) => (platform === 'win32'
@@ -86,8 +98,8 @@ class DiagnosticServer {
       }
     }
     const results = await Promise.allSettled([
-      dns.promises.resolve4(host),
-      dns.promises.resolve6(host),
+      resolve(dns.promises.resolve4, host),
+      resolve(dns.promises.resolve6, host),
     ]);
     // Sorted and de-duplicated like the Python server, so both report one order.
     const addresses = [...new Set(results.flatMap((result) => result.status === 'fulfilled' ? result.value : []))].sort();

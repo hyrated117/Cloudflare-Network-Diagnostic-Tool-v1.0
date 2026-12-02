@@ -19,30 +19,46 @@ This pins both halves of the fix:
   injected in-process, because no shipped handler raises that way any more; the point is
   that one bad call cannot take the session with it on either side.
 
+A handler that fails must answer, not only fail to crash: the audit that added the
+resolver and argv cases below found Node's `dns_check` throwing `ERR_INVALID_ARG_VALUE`
+out of the handler for a NUL byte in a domain, and Python's `trace_route` raising
+`UnicodeEncodeError` for a lone surrogate destination as soon as a traceroute exists.
+Both now answer a tool result, so the calls that reach a handler are required to return
+one and the transcript runs with a `traceroute` shim first on `PATH`, which reaches the
+spawn path without a live trace.
+
 Nothing here needs a network: every request is rejected or fails before anything is
-sent. `Validate` runs this as `Test session survival after a failed tool call`.
+sent. `Validate` and the `macos` job run this as `Test session survival after a failed
+tool call`.
 
 Usage: python3 Tools/test_session_survival.py
 """
 
 import json
+import os
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 SERVER_PY = REPO_ROOT / "server" / "index.py"
 SERVER_JS = REPO_ROOT / "server" / "index.js"
 
-# (label, call params) for requests that fail inside a handler. The three URLs are the
-# ones `http.client` rejects or cannot encode; the rest are wrong-typed arguments.
+# (label, call params, outcome) for requests that fail. "result" means the handler itself
+# must answer with a tool result — a -32602 there would mean an exception escaped it, which
+# is what the audit looked for. "answer" means either is correct, because argument
+# validation refuses the call on purpose, as it does on both servers.
 HOSTILE_CALLS = [
-    ("a space in the DoH host", {"name": "doh_test", "arguments": {"url": "http://exa mple.com/"}}),
-    ("a percent-encoded space in the DoH host", {"name": "doh_test", "arguments": {"url": "http://exa%20mple.com/"}}),
-    ("a DoH path the stdlib cannot encode", {"name": "doh_test", "arguments": {"url": "http://127.0.0.1:1/\u00e9"}}),
-    ("a wrong-typed domain", {"name": "dns_check", "arguments": {"domain": 42}}),
-    ("results that are not an object", {"name": "export_results", "arguments": {"format": "csv", "results": [1, 2]}}),
-    ("a destination with a newline", {"name": "trace_route", "arguments": {"destination": "127.0.0.1\n"}}),
+    ("a space in the DoH host", {"name": "doh_test", "arguments": {"url": "http://exa mple.com/"}}, "answer"),
+    ("a percent-encoded space in the DoH host", {"name": "doh_test", "arguments": {"url": "http://exa%20mple.com/"}}, "answer"),
+    ("a DoH path the stdlib cannot encode", {"name": "doh_test", "arguments": {"url": "http://127.0.0.1:1/\u00e9"}}, "result"),
+    ("a NUL byte in the domain", {"name": "dns_check", "arguments": {"domain": "a\u0000b"}}, "result"),
+    ("a control character in the domain", {"name": "dns_check", "arguments": {"domain": "a\u0001b"}}, "result"),
+    ("a lone surrogate destination", {"name": "trace_route", "arguments": {"destination": "\ud800"}}, "result"),
+    ("a wrong-typed domain", {"name": "dns_check", "arguments": {"domain": 42}}, "answer"),
+    ("results that are not an object", {"name": "export_results", "arguments": {"format": "csv", "results": [1, 2]}}, "answer"),
+    ("a destination with a newline", {"name": "trace_route", "arguments": {"destination": "127.0.0.1\n"}}, "answer"),
 ]
 
 # Answered after all of the above: the session has to still be there.
@@ -58,6 +74,21 @@ FOLLOW_UPS = [
 # `json.loads` recurses per level, so this used to be a RecursionError rather than a
 # parse error, which also ended the run. 100k levels is well past the recursion limit.
 NESTED_LINE = "[" * 100000 + "]" * 100000
+
+# Calls both servers must answer identically, timestamp aside: the resolver and argv fixes
+# were not only about each server answering, but about them answering the same thing.
+MUST_MATCH = (
+    "a NUL byte in the domain",
+    "a control character in the domain",
+    "a lone surrogate destination",
+)
+
+# A traceroute that always succeeds, so `trace_route` reaches its spawn path (and the
+# argv encoding) without needing a live trace.
+TRACE_SHIM = '''#!/bin/sh
+echo "traceroute to $1, 1 hop"
+exit 0
+'''
 
 PYTHON_HANDLER = """
 import importlib.util
@@ -111,13 +142,14 @@ def expect(condition, description, detail):
         print(f"FAIL {description}: {detail}", file=sys.stderr)
 
 
-def run_server(command, payload):
+def run_server(command, payload, env):
     return subprocess.run(
         command,
         input=payload,
         capture_output=True,
         text=True,
         cwd=REPO_ROOT,
+        env=env,
         timeout=120,
     )
 
@@ -132,14 +164,19 @@ def responses_by_id(stdout):
     return found
 
 
-def session_survives(label, command):
-    """Drive one server through every hostile call, then require it to keep answering."""
+def session_survives(label, command, env):
+    """Drive one server through every hostile call, then require it to keep answering.
+
+    Returns the tool result each failed call was answered with, timestamp aside, so the two
+    servers can be compared: one of them answering a protocol error where the other reports
+    a result is exactly the leak this test exists to catch.
+    """
     messages = [
         {"jsonrpc": "2.0", "id": f"bad:{index}", "method": "tools/call", "params": params}
-        for index, (_, params) in enumerate(HOSTILE_CALLS)
+        for index, (_, params, _) in enumerate(HOSTILE_CALLS)
     ] + [message for _, message in FOLLOW_UPS]
     payload = "".join(json.dumps(message) + "\n" for message in messages) + NESTED_LINE + "\n"
-    completed = run_server(command, payload)
+    completed = run_server(command, payload, env)
     expect(completed.returncode == 0, f"{label} exits 0 at EOF", f"exit {completed.returncode}")
     expect(not completed.stderr.strip(), f"{label} writes nothing to stderr", completed.stderr.strip()[:400])
 
@@ -148,13 +185,24 @@ def session_survives(label, command):
     missing = answered - set(responses)
     expect(not missing, f"{label} answers every request in the transcript", f"no response for {sorted(missing)}")
 
-    for index, (description, _) in enumerate(HOSTILE_CALLS):
+    answers = {}
+    for index, (description, _, outcome) in enumerate(HOSTILE_CALLS):
         response = responses.get(f"bad:{index}") or {}
-        expect(
-            "error" in response or "result" in response,
-            f"{label} answers a failed call ({description})",
-            json.dumps(response)[:300],
-        )
+        structured = dict((response.get("result") or {}).get("structuredContent") or {})
+        structured.pop("timestamp", None)
+        answers[description] = structured or {"status": "protocol error"}
+        if outcome == "result":
+            expect(
+                "status" in structured,
+                f"{label} answers a failed call with a tool result ({description})",
+                json.dumps(response)[:300],
+            )
+        else:
+            expect(
+                "error" in response or "result" in response,
+                f"{label} answers a failed call ({description})",
+                json.dumps(response)[:300],
+            )
 
     expect(
         responses.get("ping", {}).get("result") == {},
@@ -183,6 +231,7 @@ def session_survives(label, command):
         f"{label} answers a deeply nested line with an error",
         json.dumps(nested)[:300],
     )
+    return answers
 
 
 def python_dispatcher():
@@ -234,8 +283,38 @@ def node_dispatcher():
 
 
 def main():
-    session_survives("python", [sys.executable, str(SERVER_PY)])
-    session_survives("node", ["node", str(SERVER_JS)])
+    with tempfile.TemporaryDirectory() as scratch:
+        shim = Path(scratch) / "traceroute"
+        shim.write_text(TRACE_SHIM, encoding="utf-8")
+        shim.chmod(0o755)
+        env = dict(os.environ, PATH=str(scratch) + os.pathsep + os.environ.get("PATH", ""))
+        python = session_survives("python", [sys.executable, str(SERVER_PY)], env)
+        node = session_survives("node", ["node", str(SERVER_JS)], env)
+
+    def status(answers, name):
+        return (answers.get(name) or {}).get("status", "protocol error")
+
+    differing = {name: (status(python, name), status(node, name)) for name in python if status(python, name) != status(node, name)}
+    expect(
+        not differing,
+        "both servers report the same status for every failed call",
+        json.dumps(differing)[:400],
+    )
+    # A generic transport message differs by runtime (Node's `fetch failed` against the
+    # stdlib's own wording), but the resolver and argv answers above are the same result
+    # with the same fields, so they are compared whole rather than by status.
+    mismatched = {name: (python.get(name), node.get(name)) for name in MUST_MATCH if node.get(name) != python.get(name)}
+    expect(
+        not mismatched,
+        "both servers answer the resolver and argv failures identically",
+        json.dumps(mismatched)[:400],
+    )
+    expect(
+        set(MUST_MATCH) <= set(python),
+        "every call both servers must agree on is in the transcript",
+        json.dumps(sorted(set(MUST_MATCH) - set(python))),
+    )
+
     python_dispatcher()
     node_dispatcher()
 

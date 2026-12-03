@@ -162,7 +162,15 @@ fails the rule rather than quietly leaving nothing to compare. The ruleset audit
 carries a drift drill, `simulate_drift`: it writes a failure shaped like a finding, so the
 branch that prints the real-failure wording is exercised on a real dispatch, and its guard
 has to sit after that wording — not ahead of it — with the honest sentence still printed,
-or the drill would pass while the branch it exists to reach went untested.
+or the drill would pass while the branch it exists to reach went untested. Two more drills
+reach the branches a `FAIL: ` line cannot: one leaves the log the reporter reads
+unwritten, so the branch for a run that printed nothing runs, and one leaves it written
+with no `FAIL: ` line, so the branch for an audit that stopped before naming a check runs.
+Neither fault can be staged — the first is a failure ahead of the audit, the second an
+interpreter that died — so each drill is the only way its branch runs on real GitHub, and
+each is held to the shape that reaches that branch and to printing the sentence saying the
+failure was asked for *inside* it: a sentence left in the claim branch still prints for a
+real failure, which is the accusation the drill exists to keep out of the issue.
 
 Pin review: `.github/workflows/pin-review.yml` runs the same audit on pull requests that
 change a workflow, because the daily run answers at 06:43 and a pin merged before it would
@@ -363,6 +371,37 @@ SCHEDULED_AUDITS = (
                 "log": "ruleset-audit.log",
                 "honest": "was drilled with drift-shaped output",
             },
+            # The last two drills reach the reporter's remaining branches, and each is held
+            # to the shape that reaches its own: the first must leave no log, the second a
+            # log with no `FAIL: ` line. `branch` is the shell test that selects the branch
+            # the drill is for, so `honest` is required inside that branch rather than
+            # anywhere in the reporter. `never` names what goes unexercised without it, and
+            # `what` names the drill in a failure message.
+            "shapes": {
+                "silence": {
+                    "input": "simulate_silence",
+                    "marker": "canned ruleset-audit silence",
+                    "what": "silence drill",
+                    "never": "the branch for a run that left no log at all is never exercised",
+                    "honest": "was drilled with no audit log at all",
+                    "branch": '[ -z "$output" ]',
+                    "log": "ruleset-audit.log",
+                    "writes_log": False,
+                },
+                "traceback": {
+                    "input": "simulate_traceback",
+                    "marker": "canned ruleset-audit traceback",
+                    "what": "traceback drill",
+                    "never": (
+                        "the branch for a run whose output named no check is never "
+                        "exercised"
+                    ),
+                    "honest": "was drilled with traceback output",
+                    "branch": '"$count" = \'0\'',
+                    "log": "ruleset-audit.log",
+                    "writes_log": True,
+                },
+            },
         },
     },
 )
@@ -382,6 +421,29 @@ PIPEFAIL_SET = re.compile(r"^\s*set\s+[^\n]*\bpipefail\b", re.MULTILINE)
 # The `errexit` a `set` or a shell string asks for: `-e`, `-eu`, `-euo pipefail`,
 # `-o errexit` and `--errexit` all stop the script at a failed command.
 ERREXIT = re.compile(r"(?:^|\s)(?:-[A-Za-z]*e[A-Za-z]*|-o\s+errexit|--errexit)\b")
+
+
+def branch_body(script, marker):
+    """The lines of the reporter branch whose test contains `marker`, or None.
+
+    A branch of the reporter's `if`/`elif`/`else` chain ends at the next `elif`, `else` or
+    `fi` written at the same indentation, because anything inside the branch is indented
+    further — the guard a branch carries and its `fi` included. That is what lets a rule
+    require a sentence *inside* one branch rather than anywhere in the reporter: a sentence
+    in another branch prints for a run that reached it for another reason.
+    """
+    at = script.find(marker)
+    if at < 0:
+        return None
+    start = script.rfind("\n", 0, at) + 1
+    indent = script[start:at]
+    indent = indent[: len(indent) - len(indent.lstrip())]
+    ends = re.compile(
+        r"^" + re.escape(indent) + r"(?:elif\b|else\b|fi\b)", re.MULTILINE
+    ).search(script, at)
+    return script[start : ends.start() if ends else len(script)]
+
+
 # Each check the shared workflow performs, named for a failure message, with every command
 # whose disappearance retires it.
 MACOS_CHECKS = (
@@ -1412,6 +1474,13 @@ def check_scheduled_audit(label, data, audit):
     of its own ahead of the claim would leave the drill green while the wording it exists to
     exercise stopped running, so the rule holds the drift guard to sitting after the claim
     and the honest sentence to still being printed.
+
+    Two more drills reach the branches no `FAIL: ` line reaches: one leaves the reporter no
+    log at all, the other leaves a log whose output names no check. Each is held to the
+    shape that reaches its own branch — the first must not write the log, the second must
+    write it without a `FAIL: ` line, or it would land in the claim branch — and to the
+    sentence saying the failure was asked for *inside* that branch, since one in the claim
+    branch still reads as a fault on a real run.
     """
     if data is None:
         return fail(f"{label} is missing; {audit['missing']}")
@@ -1644,6 +1713,65 @@ def check_scheduled_audit(label, data, audit):
                         f"inputs.{drift_input}, so asking for the drift drill would skip "
                         "the audit instead of failing beside it"
                     )
+        # The last two drills reach the branches a fault-shaped failure cannot: one where the
+        # run left no log, one where it left output naming no check. Neither is reachable
+        # from a dispatch — the first is a failure ahead of the audit, the second an
+        # interpreter that died — so a canned step is the only way those branches run on
+        # real GitHub. Each is held to the shape that reaches its own branch: a silence
+        # drill that wrote the log would land in the claim branch, and a traceback carrying
+        # a `FAIL: ` line would too, leaving the branch it is for untested.
+        if drills:
+            for shape in (drill.get("shapes") or {}).values():
+                shape_input = shape["input"]
+                shape_guard = re.compile(r"\binputs\." + re.escape(shape_input) + r"\b")
+                shape_steps = [
+                    step
+                    for step in steps
+                    if shape["marker"] in str(step.get("run") or "")
+                ]
+                if not shape_steps:
+                    fail(
+                        f"{label}: no step writes the canned {shape['marker']!r} failure, "
+                        f"so {shape['never']}"
+                    )
+                for step in shape_steps:
+                    run = str(step.get("run") or "")
+                    name = step.get("name")
+                    where = f"the {shape['what']} step" + (f" {name!r}" if name else "")
+                    if not shape_guard.search(str(step.get("if") or "")):
+                        fail(
+                            f"{label}: {where} is not gated on inputs.{shape_input}, so "
+                            "every scheduled run would fail on the canned output and file "
+                            "and close an issue over nothing"
+                        )
+                    if shape["writes_log"]:
+                        if "FAIL: " in run:
+                            fail(
+                                f"{label}: {where} writes a `FAIL: ` line, so the reporter "
+                                "would take the branch that reports what failed and the "
+                                "branch for an audit that named no check would go untested"
+                            )
+                        if shape["log"] not in run:
+                            fail(
+                                f"{label}: {where} does not write {shape['log']}, the log "
+                                "the reporter reads, so the issue would say the audit "
+                                "printed nothing"
+                            )
+                    elif shape["log"] in run:
+                        fail(
+                            f"{label}: {where} writes {shape['log']}, the log the reporter "
+                            "reads, so the run would reach the branch that reports what "
+                            "failed instead of the one with no output at all"
+                        )
+                for step in steps:
+                    if invocation.search(str(step.get("run") or "")) and shape_guard.search(
+                        str(step.get("if") or "")
+                    ):
+                        fail(
+                            f"{label}: the step running {audit['script']} is gated on "
+                            f"inputs.{shape_input}, so asking for the {shape['what']} "
+                            "would skip the audit instead of failing beside it"
+                        )
         # The drill may fail a run; it may not stand in for the audit. A step that hands
         # the script to an interpreter and is also gated on the input would make a dispatch
         # skip the ruleset read while the run still reported a check-shaped failure.
@@ -1675,6 +1803,9 @@ def check_scheduled_audit(label, data, audit):
                     "the branch that reports a real drift is never exercised",
                 )
             )
+        if drills:
+            for shape in (drill.get("shapes") or {}).values():
+                asked_for.append((shape["input"], f"the {shape['what']}", shape["never"]))
         if isinstance(dispatch, dict):
             declared_inputs = dispatch.get("inputs")
             for name, what, never in asked_for:
@@ -1751,6 +1882,34 @@ def check_scheduled_audit(label, data, audit):
                     "sentence that says a drift-shaped failure was asked for; keep it and "
                     "update honest in SCHEDULED_AUDITS together with it"
                 )
+        # Each shape drill's sentence has to sit inside the branch that drill reaches, not
+        # merely somewhere in the reporter: a sentence moved into the claim branch prints for
+        # a run that reached it for another reason, and a branch that stopped printing it
+        # files the drilled run's issue as a real fault. A branch that no longer exists is
+        # the drill reaching nothing at all.
+        if drills:
+            for shape in (drill.get("shapes") or {}).values():
+                body = branch_body(reporter, shape["branch"])
+                if body is None:
+                    fail(
+                        f"{label}: the reporter no longer selects a branch by "
+                        f"{shape['branch']!r}, so {shape['never']}"
+                    )
+                elif not re.search(
+                    r"\binputs\." + re.escape(shape["input"]) + r"\b", body
+                ):
+                    fail(
+                        f"{label}: the branch that {shape['branch']!r} selects never reads "
+                        f"inputs.{shape['input']}, so it prints the sentence saying the "
+                        "failure was asked for on every run that reaches it"
+                    )
+                elif shape["honest"] not in body:
+                    fail(
+                        f"{label}: the reporter does not print {shape['honest']!r} inside "
+                        f"the branch {shape['branch']!r} selects, so a drilled run's issue "
+                        "reads as a real fault; keep the sentence and update honest in "
+                        "SCHEDULED_AUDITS together with it"
+                    )
 
     # Both steps find the issue by title and nothing else names it, so the title lives in
     # one job-level variable and each step must read it rather than keep a copy that a

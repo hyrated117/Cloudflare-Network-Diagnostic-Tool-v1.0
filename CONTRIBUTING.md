@@ -307,7 +307,17 @@ issue, but the honest sentence comes first: the reporter adds it along with the 
 without taking a branch of its own, since a branch of its own would leave the real wording
 untested. The rule holds the drift step to that input, its log and a `FAIL: ` line, the
 input to a boolean defaulting to false, the audit step ungated on it, and the reporter to
-reading the input after the claim and to still printing that sentence.
+reading the input after the claim and to still printing that sentence. The ruleset audit
+carries two more, and they are the last: `simulate_silence` and `simulate_traceback`, both
+booleans defaulting to false. They reach the reporter's two remaining branches — a run that
+left no log at all, and one whose output named no check — which no `FAIL: ` line can reach,
+since the first is a failure ahead of the audit and the second an interpreter that died,
+and neither is something a dispatch can stage otherwise. The silence step writes nothing
+the reporter reads; the traceback step writes a traceback holding no `FAIL: ` line. Each
+branch prefixes the sentence saying the failure was asked for to the wording it prints,
+and the rule holds that sentence *inside* the branch it belongs to rather than anywhere in
+the reporter: one moved into the claim branch would still file a drilled run's issue as a
+real fault, and a branch that stopped printing it would file one with no note at all.
 
 Neither audit can report that it stopped happening: GitHub disables a `schedule` in a
 public repository after sixty days without activity and drops scheduled runs when their

@@ -69,7 +69,11 @@ ruleset — which is how they are exercised against real GitHub without editing 
 the stored ruleset is not what that run tests. A second input, `simulate_drift`, writes a
 canned line shaped like one of the findings below, so the reporter's branch for a real
 drift runs too; its issue says first that the failure was asked for, so a drilled one is
-not read as a drift, and it reads nothing from the stored ruleset either.
+not read as a drift, and it reads nothing from the stored ruleset either. Two more inputs,
+`simulate_silence` and `simulate_traceback`, fail the job with no log at all and with a
+traceback naming no check, so the reporter's two remaining branches run against real GitHub
+too; each says first that the failure was asked for. No further drill inputs follow: those
+are the last branches the reporter can take.
 
 A flaky response is not a drifted ruleset, and that workflow files an issue when this
 fails, so every read goes through `with_retries`: a connection that does not open, a

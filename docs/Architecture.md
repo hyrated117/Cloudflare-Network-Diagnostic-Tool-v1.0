@@ -132,7 +132,8 @@ The Node server needs no dependencies; the unified installers write a
   every push green, and `ci.yml` and `release.yml` neither call it, wait on it through
   `on: workflow_run`, nor run a job that can land on a macOS runner — `runs-on` or a
   matrix value — so the capacity the schedule exists to keep out of the gate cannot come
-  back in unnoticed.
+  back in unnoticed, and every `run:` block there matches one in `ci.yml`, so the
+  scheduled copies cannot drift from the gated steps.
 - `Tools/check-counts.py` and `Tools/test_check_counts.py` — every count the prose states
   about the conformance cases, the version sites and literals, the tools, the workflow
   checks and the shell scripts is compared with the code that defines it, and a claim

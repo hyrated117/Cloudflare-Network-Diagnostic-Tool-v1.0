@@ -12,7 +12,9 @@ or one of its six checks, which no push would report because the workflow gates 
 and a `ci.yml` or `release.yml` that calls the macOS workflow, runs a job on a macOS
 runner — directly, through a matrix value or through an expression nothing here can
 resolve — or waits on that workflow with `on: workflow_run`, any of which would put the
-capacity back in the gate it was moved out of. Both halves are asserted for every rule — a break that must fail
+capacity back in the gate it was moved out of, and a `run:` block in `macos.yml` that no
+block of `ci.yml` matches, which is how a command edited in one file leaves the other
+running the old one. Both halves are asserted for every rule — a break that must fail
 and a sound workflow that must stay quiet — so a change that stops a rule firing, or
 makes it fire on a workflow GitHub would run fine, fails this test.
 
@@ -653,6 +655,79 @@ class MacOSOutsideGateRule(unittest.TestCase):
         )
 
 
+class MacOSParityRule(unittest.TestCase):
+    def setUp(self):
+        check_workflows.problems.clear()
+
+    def failures(self, mac_scripts, ci_scripts):
+        macos = {
+            "jobs": {
+                "validate": {
+                    "runs-on": "macos-latest",
+                    "steps": [{"run": script} for script in mac_scripts],
+                }
+            }
+        }
+        ci = {
+            "jobs": {
+                "validate": {
+                    "runs-on": "ubuntu-latest",
+                    "steps": [{"run": script} for script in ci_scripts],
+                }
+            }
+        }
+        quiet(check_workflows.check_macos_matches_ci, "macos.yml", macos, "ci.yml", ci)
+        return check_workflows.problems
+
+    def test_same_command_passes(self):
+        self.assertEqual(
+            self.failures(
+                ["python Tools/test_injection.py"],
+                ["python Tools/test_injection.py", "npm ci"],
+            ),
+            [],
+        )
+
+    def test_trailing_whitespace_still_matches(self):
+        self.assertEqual(
+            self.failures(
+                ["python Tools/test_injection.py  \n"],
+                ["python Tools/test_injection.py"],
+            ),
+            [],
+        )
+
+    def test_a_changed_command_fails(self):
+        problems = self.failures(
+            ["python Tools/test_injection.py --strict"],
+            ["python Tools/test_injection.py"],
+        )
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("python Tools/test_injection.py --strict", problems[0])
+        self.assertIn("ci.yml", problems[0])
+
+    def test_a_command_ci_does_not_run_fails(self):
+        problems = self.failures(["node --check server/index.js"], ["npm test"])
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("node --check server/index.js", problems[0])
+
+    def test_only_the_drifted_block_is_reported(self):
+        problems = self.failures(
+            ["python Tools/test_injection.py", "python Tools/test_parity.py --fast"],
+            ["python Tools/test_injection.py", "python Tools/test_parity.py"],
+        )
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("python Tools/test_parity.py --fast", problems[0])
+
+    def test_a_multiline_block_that_gained_a_line_fails(self):
+        problems = self.failures(
+            ["python -m compileall -q server installers Tools\necho extra"],
+            ["python -m compileall -q server installers Tools"],
+        )
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("python -m compileall -q server installers Tools", problems[0])
+
+
 class ScriptOnACopy(unittest.TestCase):
     """Run the whole script against a copy of the tree, since main() decides on disk."""
 
@@ -728,6 +803,36 @@ class ScriptOnACopy(unittest.TestCase):
             )
         self.assertNotEqual(run.returncode, 0, run.stdout)
         self.assertIn("uses './.github/workflows/macos.yml'", run.stderr)
+
+    @unittest.skipUnless(HAVE_YAML, "check-workflows.py imports PyYAML inside main()")
+    def test_a_command_edited_only_in_ci_fails_the_run(self):
+        root = pathlib.Path(__file__).resolve().parent.parent
+        with tempfile.TemporaryDirectory() as directory:
+            copy = pathlib.Path(directory) / "tree"
+            shutil.copytree(
+                root,
+                copy,
+                ignore=shutil.ignore_patterns(".git", "dist", "node_modules", "__pycache__"),
+            )
+            import yaml
+
+            path = copy / ".github" / "workflows" / "ci.yml"
+            data = yaml.safe_load(path.read_text(encoding="utf-8"))
+            for job in data["jobs"].values():
+                for step in job.get("steps") or []:
+                    if step.get("run") == "python Tools/test_injection.py":
+                        step["run"] = "python Tools/test_injection.py --strict"
+            path.write_text(yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
+            run = subprocess.run(
+                [sys.executable, str(copy / "Tools" / "check-workflows.py")],
+                capture_output=True,
+                text=True,
+                timeout=120,
+                cwd=str(copy),
+            )
+        self.assertNotEqual(run.returncode, 0, run.stdout)
+        self.assertIn("python Tools/test_injection.py", run.stderr)
+        self.assertIn("no run: block in .github/workflows/ci.yml", run.stderr)
 
 
 class Wiring(unittest.TestCase):

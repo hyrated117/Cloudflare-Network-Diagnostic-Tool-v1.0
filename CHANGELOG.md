@@ -93,7 +93,7 @@ entries have been removed. The first version in this repository is `1.0.0`.
   which are clean today so any finding fails the job. `shellcheck` is installed in the
   job from its pinned release tarball and checked against the asset's SHA-256, so the
   runner image cannot move it
-- `Tools/check-workflows.py` plus a `Validate` step, asserting the eight rules that
+- `Tools/check-workflows.py` plus a `Validate` step, asserting the nine rules that
   fail silently on GitHub. It fails when `ci.yml`, `codeql.yml`,
   `dependency-review.yml` or `security-scan.yml` puts a `branches`/`branches-ignore`
   filter back on `pull_request` or drops the trigger (a filter only matches a listed
@@ -216,8 +216,13 @@ entries have been removed. The first version in this repository is `1.0.0`.
   schedule only helps while the gate stays free of it, and re-adding any of those is a
   quiet edit that leaves every other rule and every push green until the next tag waits
   on a runner GitHub has not placed.
-  `Tools/test_check_workflows.py` pins both halves, and `Tools/check-counts.py` follows
-  the count from seven to eight
+  `Tools/test_check_workflows.py` pins both halves
+- A ninth rule in `Tools/check-workflows.py`: every `run:` block in
+  `.github/workflows/macos.yml` must match one in `ci.yml`, whitespace aside. The six
+  macOS checks are copies of gated steps, so editing a command in one file left the
+  other running the old one, and the drift showed only as a check that passed in one
+  place and not the other. `Tools/test_check_workflows.py` pins both halves, and
+  `Tools/check-counts.py` follows the count from eight to nine
 - `Tools/test_session_survival.py` plus a `Validate` step, `Test session survival after a
   failed tool call`: it drives both servers through the DoH URLs `http.client` rejects or
   cannot encode, wrong-typed arguments and a deeply nested line, then requires `ping`,

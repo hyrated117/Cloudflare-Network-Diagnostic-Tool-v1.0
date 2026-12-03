@@ -3,7 +3,7 @@
 unpinned code, drop half of a command without saying so, or cancel a run that is waiting
 for a runner.
 
-All eight checks are about failures GitHub reports as nothing at all.
+All nine checks are about failures GitHub reports as nothing at all.
 
 Triggers: a `branches:` filter on `pull_request` only matches a pull request whose base
 branch is listed. `main` is the only long-lived branch, so the filter looks harmless,
@@ -56,7 +56,10 @@ and each of the six checks must keep the command that performs it. The gate must
 stay clear of it: `ci.yml` and `release.yml` may not call `macos.yml`, run a job on a
 macOS runner — including a label only its matrix or another expression supplies — or wait
 on the macOS workflow through `on: workflow_run`, any of which would put the capacity
-back in front of every push and tag.
+back in front of every push and tag. The six steps there are copies of steps `ci.yml`
+runs, so every `run:` block must match one in `ci.yml`: a command edited in one file
+would otherwise leave the other running the old one, and the drift shows only as a check
+that passes in one place.
 """
 
 import re
@@ -634,6 +637,41 @@ def check_macos_outside_gate(label, data, macos_name=None):
         print(f"ok {label}: no job calls {MACOS_WORKFLOW} or runs on macOS")
 
 
+def normalized_run(script):
+    """A `run:` block with trailing spaces and blank edges removed, for comparison."""
+    lines = [line.rstrip() for line in script.splitlines()]
+    while lines and not lines[0]:
+        lines.pop(0)
+    while lines and not lines[-1]:
+        lines.pop()
+    return "\n".join(lines)
+
+
+def check_macos_matches_ci(macos_label, macos, ci_label, ci):
+    """Each command the scheduled macOS run performs must be one `ci.yml` runs too.
+
+    The macOS workflow carries its own copy of six gated steps, so a command edited in
+    one file leaves the other on the old one: the drift shows only as a check that
+    passes in one place and not the other, or nowhere at all once the edited command was
+    the one with teeth. Every `run:` block in `macos.yml` must match a `run:` block in
+    `ci.yml`, whitespace aside.
+    """
+    before = len(problems)
+    known = {normalized_run(script) for _, script, _ in run_blocks(ci)}
+    for where, script, _ in run_blocks(macos):
+        body = normalized_run(script)
+        if body in known:
+            continue
+        first = next((line.strip() for line in body.splitlines() if line.strip()), "")
+        fail(
+            f"{macos_label}: {where} runs {first!r}, which no run: block in {ci_label} "
+            "runs; the scheduled checks must be the same commands as the gated ones, or "
+            "a fix in one file silently misses the other"
+        )
+    if len(problems) == before:
+        print(f"ok {macos_label}: every check matches a run: block in {ci_label}")
+
+
 def main():
     try:
         import yaml
@@ -702,13 +740,21 @@ def main():
                 macos.get("name") if isinstance(macos, dict) else None,
             )
 
+    if macos is not None and "ci.yml" in loaded:
+        check_macos_matches_ci(
+            f".github/workflows/{MACOS_WORKFLOW}",
+            macos,
+            ".github/workflows/ci.yml",
+            loaded["ci.yml"],
+        )
+
     if problems:
         for message in problems:
             print(f"FAIL: {message}", file=sys.stderr)
         return (
             f"{len(problems)} problem(s) in the workflows' triggers, timeouts, pins, "
-            "continuations, concurrency, Copilot setup steps, scheduled macOS checks or "
-            "macOS calls in a gate"
+            "continuations, concurrency, Copilot setup steps, scheduled macOS checks, "
+            "macOS calls in a gate or macOS steps that no longer match ci.yml"
         )
 
     print(f"ok {len(PR_WORKFLOWS)} pull-request workflows: trigger not filtered by branch")

@@ -63,8 +63,8 @@ workflow it names — every `.yml` it mentions must exist and must run that file
 `run:` block, and a reason that names no workflow fails, because a file some other
 workflow happens to mention backs no claim at all — unless it is in `NOT_IN_CI` with why
 nothing in CI can run it at all, which keeps an exception a visible line instead of a
-reason nobody can check. That table is empty: the image check needs the network and a
-25 MiB download, and the `lint` job pulls that image anyway, so it runs there.
+reason nobody can check. That table is empty: every skip's reason names a workflow that
+runs the file, so nothing in CI is excused from running it.
 
 Unrun tools: the runner discovers the suite by two filename families, so a script in
 `Tools/` under any other name is run by nothing and reported by nothing — the same gap,
@@ -2004,9 +2004,9 @@ RECHECKS = {
 }
 # A file no workflow can run: the skip is a decision rather than a claim about a step
 # somewhere else, so it is written here once, with what that decision costs. It is empty:
-# the last entry, the image check, now runs in the `lint` job that pulls that image, so
-# every file in Tools/ is run by a workflow. The table stays as the one place such an
-# exception can be written, and `check_skipped_are_run` fails when an entry outlives it.
+# every file in Tools/ is run by a workflow, the ones that need the network included. The
+# table stays as the one place such an exception can be written, and
+# `check_skipped_are_run` fails when an entry outlives it.
 NOT_IN_CI = {}
 # A file named in a `run:` block, after masking, so a comment beside a step does not count.
 SUITE_FILE_MENTION = re.compile(r"Tools/([A-Za-z0-9_.-]+\.py)")
@@ -2185,8 +2185,8 @@ def check_skipped_are_run(loaded, root=None):
     reason that names nothing cannot be checked at all. A file no workflow can run is
     named in `NOT_IN_CI` with why, which keeps the exception one visible line; a name that
     has since become a real step, or is not a skip at all, fails the other way, so the
-    exception cannot outlive its reason either — which is how the table emptied: the image
-    check became a step in the `lint` job.
+    exception cannot outlive its reason either — which is what keeps the table empty,
+    since a file that once needed an exception becomes a step like any other.
     """
     before = len(problems)
     written, table, shape = runner_skips((root or ROOT) / "Tools")

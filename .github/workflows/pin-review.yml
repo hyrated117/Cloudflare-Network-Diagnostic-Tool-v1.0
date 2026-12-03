@@ -30,8 +30,20 @@ name: Pin review
 # read-only token a fork's `pull_request` receives is enough is reasoned, not tested: the
 # audit only reads public git refs and spends the token on the rate limit, and a fork's
 # token is still a token.
+#
+# A pin can also land without a pull request. The ruleset requires one before `main`, but a
+# requirement is not a guarantee — an administrator or exempt push goes through, and so
+# does a workflow pushed straight to the branch — and the daily run would leave it
+# unjudged until 06:43 the next morning. So the same job also triggers on `push` to
+# `main`, and judges a workflow pushed there within seconds of landing. A push is not a
+# status check on anything, so this trigger can carry the `branches:` filter the
+# `pull_request` one must not: `main` is where a pin lands, and a branch is judged by the
+# pull request that merges it.
 on:
   pull_request:
+  push:
+    branches:
+      - main
 
 permissions:
   contents: read
@@ -51,19 +63,38 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      # The paths filter the trigger cannot carry. It only reads the diff, so the job
-      # reports a result on every pull request: when nothing under `.github/workflows/`
-      # changed, the audit steps are skipped and the check passes over pins that are
-      # already what `main` has.
-      - name: Check whether the pull request changes a workflow
+      # The paths filter the trigger cannot carry, over the range the event supplies: a
+      # pull request is judged from its merge base, a push from the tip it replaces. It
+      # only reads the diff, so the job reports a result either way: when nothing under
+      # `.github/workflows/` changed, the audit steps are skipped and the check passes over
+      # pins that are already what the tree has.
+      - name: Check whether the change touches a workflow
         id: changed
         env:
-          BASE: ${{ github.event.pull_request.base.sha }}
-          HEAD: ${{ github.event.pull_request.head.sha }}
+          EVENT: ${{ github.event_name }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+          PUSH_BASE: ${{ github.event.before }}
+          PUSH_HEAD: ${{ github.event.after }}
         run: |
           set -o errexit
-          set -o pipefail
-          if git diff --name-only --diff-filter=ACMR "$BASE...$HEAD" -- '.github/workflows/**' | grep -q .; then
+          if [ "$EVENT" = 'push' ]; then
+            # The tip this push replaces; a branch's first push has none, so every file
+            # in that commit is new and there is no range to diff.
+            if git cat-file -e "$PUSH_BASE^{commit}" 2>/dev/null; then
+              base="$PUSH_BASE"
+            else
+              base=''
+            fi
+            if [ -n "$base" ]; then
+              changed=$(git diff --name-only --diff-filter=ACMR "$base" "$PUSH_HEAD" -- '.github/workflows/**')
+            else
+              changed=$(git ls-tree -r --name-only "$PUSH_HEAD" -- '.github/workflows')
+            fi
+          else
+            changed=$(git diff --name-only --diff-filter=ACMR "$PR_BASE...$PR_HEAD" -- '.github/workflows/**')
+          fi
+          if [ -n "$changed" ]; then
             echo 'workflows=true' >> "$GITHUB_OUTPUT"
           else
             echo 'workflows=false' >> "$GITHUB_OUTPUT"

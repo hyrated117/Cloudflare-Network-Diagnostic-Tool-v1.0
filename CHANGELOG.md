@@ -13,6 +13,24 @@ entries have been removed. The first version in this repository is `1.0.0`.
 ## [Unreleased]
 
 ### Added
+- A `trace` job in `.github/workflows/macos.yml` that runs `Tools/check-conformance.py
+  --live-trace 127.0.0.1`, so both servers trace a route with the `traceroute` macOS ships
+  instead of only the stub every other runner puts first on PATH. The check requires a
+  completed, non-empty trace that names the destination on each server, and the step before
+  it writes the binary the runner has and what it prints to the log, so a failure says what
+  macOS did rather than only that no trace came back. The seventh rule in
+  `Tools/check-workflows.py` keeps the job on a macOS runner and keeps the `--live-trace`
+  argument, and its self-test pins a missing job, a job without the flag and a job on
+  another runner.
+- A `libressl` job in `.github/workflows/macos.yml`, with `Tools/check-libressl-vector.py`,
+  which checks that the system LibreSSL on `macos-latest` accepts `-aes-256-cbc -pbkdf2
+  -iter 600000 -md sha256` and derives the key OpenSSL 3 derives: a fixed passphrase, salt
+  and plaintext make the ciphertext a test vector. The job names `/usr/bin/openssl` and
+  passes `--expect-libressl`, because the image puts Homebrew's OpenSSL 4 first on PATH and
+  a bare `openssl` would test that instead; a runner whose system binary is no longer
+  LibreSSL fails rather than passing while the claim goes unchecked. `Tools/check-workflows.py`
+  keeps the job in place, on macOS, with the flag and with that path, and its self-test pins
+  each of those failures.
 - `lint` runs `Tools/check-actionlint-image.py`, the last file in `Tools/` no workflow
   ran. The script verifies the bytes behind the actionlint digest that job already pulls —
   the pinned index, each layer's sha256, the extracted `actionlint` and `shellcheck` run
@@ -26,8 +44,9 @@ entries have been removed. The first version in this repository is `1.0.0`.
   every check here green and the merge button back. The script compares the stored
   `required_status_checks` with the checks `main` pins (`REQUIRED_CONTEXTS` plus the pin
   review) and fails on a context the ruleset
-  drops, one it carries that nothing pins (it can wait forever), a missing rule and a
-  ruleset that is not `active`. The read needs no secret on a public repository; a private
+  drops, one it carries that nothing pins (it can wait forever), a missing rule, a ruleset
+  that is not `active`, a `bypass_actors` entry, and a `ref_name` condition that no longer
+  covers the default branch or excludes it. The read needs no secret on a public repository; a private
   one would need `Administration: read`, which a workflow cannot request and would have to
   come from a fine-grained token stored as `RULESET_TOKEN`. Its self-test pins each failure
   and each sound shape offline
@@ -330,7 +349,7 @@ entries have been removed. The first version in this repository is `1.0.0`.
   test on `macos-latest` through `core-checks.yml` (see Changed for why it is no longer a
   job in `ci.yml`). macOS
   is claimed support, but every other job runs on Linux or Windows, so the platform the
-  README and installers promise was never executed; this run does no live traceroute
+  README and installers promise was never executed
 - A seventh rule in `Tools/check-workflows.py`: `.github/workflows/macos.yml` must keep
   its `schedule` and `workflow_dispatch` triggers, a job on a macOS runner and a `run:`
   block for each of its six checks. Nothing else watched that file: it is scheduled and

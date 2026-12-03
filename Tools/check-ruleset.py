@@ -14,10 +14,21 @@ Two failures are reported for that reason, and they are opposites:
 - a context in `REQUIRED_CONTEXTS` that the ruleset no longer requires stops blocking a
   merge, which is the hand edit this exists to catch;
 - a context the ruleset requires that `REQUIRED_CONTEXTS` does not name has nothing held
-  to report it, so it can wait forever and block every merge instead.
+  to report it, so it can wait forever and block every merge instead;
+- an entry in `bypass_actors` can merge past the ruleset, and a `ref_name` condition that
+  no longer covers `~DEFAULT_BRANCH` applies the checks to some other branch, so both are
+  reported — as is a missing condition, which nothing else would confirm.
 
 A ruleset that is not `active` — `evaluate` or `disabled` — keeps every context and
 enforces none of them, so it is reported too.
+
+Two more changes unblock a merge without touching a context, so they are reported as
+well: an entry in `bypass_actors` can merge past the ruleset, and a `conditions.ref_name`
+that no longer covers `~DEFAULT_BRANCH` leaves the checks applying to some other branch.
+A condition that says nothing about the default branch at all is reported too, because
+this audit is what confirms the checks still apply to `main`. Both globs and the
+`refs/heads/...` spelling are read as GitHub reads them, so `refs/heads/*` still covers
+the default branch and is not a fault.
 
 The read needs no secret while this repository is public: the endpoint answers an
 unauthenticated request, which is how the daily run works, and `GITHUB_TOKEN` is only
@@ -37,6 +48,7 @@ Usage:
 """
 
 import argparse
+import fnmatch
 import importlib.util
 import json
 import os
@@ -69,6 +81,32 @@ def expected_contexts(tool=WORKFLOW_RULE):
     return tuple(dict.fromkeys((*module.REQUIRED_CONTEXTS, module.REVIEW_CHECK)))
 
 
+def bypasses(data):
+    """The actors the ruleset lets past it; the API's `null` and `[]` both mean none."""
+    return [
+        actor for actor in data.get("bypass_actors") or [] if isinstance(actor, dict)
+    ]
+
+
+def branch_conditions(data):
+    """(include, exclude) from the ruleset's `ref_name` condition, or (None, None)."""
+    conditions = data.get("conditions")
+    ref_name = conditions.get("ref_name") if isinstance(conditions, dict) else None
+    if not isinstance(ref_name, dict):
+        return None, None
+    return list(ref_name.get("include") or []), list(ref_name.get("exclude") or [])
+
+
+def covers_default_branch(patterns):
+    """Whether any `ref_name` pattern applies to this repository's default branch."""
+    for pattern in patterns:
+        if pattern in ("~DEFAULT_BRANCH", "~ALL"):
+            return True
+        if fnmatch.fnmatchcase("refs/heads/main", str(pattern)):
+            return True
+    return False
+
+
 def contexts_in(data):
     """The contexts a ruleset requires, or None when it carries no such rule."""
     for rule in data.get("rules") or []:
@@ -91,6 +129,32 @@ def compare(data, required):
             f"the ruleset is {enforcement!r}, not 'active', so it is not enforced and its "
             "required checks block nothing"
         )
+    for actor in bypasses(data):
+        who = str(actor.get("actor_type") or "unknown actor")
+        if actor.get("actor_id"):
+            who = f"{who} {actor['actor_id']}"
+        messages.append(
+            f"the ruleset lets {who} bypass it ({actor.get('bypass_mode') or 'always'}), "
+            "so a merge can land without the required checks; bypass_actors must be empty"
+        )
+    include, exclude = branch_conditions(data)
+    if include is None:
+        messages.append(
+            "the ruleset has no ref_name condition, so nothing shows it applies to the "
+            "default branch; include '~DEFAULT_BRANCH'"
+        )
+    else:
+        if not covers_default_branch(include):
+            messages.append(
+                f"the ruleset applies to {include!r}, which no longer covers the default "
+                "branch, so its required checks do not block merges into main; include "
+                "'~DEFAULT_BRANCH'"
+            )
+        if covers_default_branch(exclude):
+            messages.append(
+                f"the ruleset excludes the default branch ({exclude!r}), so its required "
+                "checks do not block merges into main"
+            )
     contexts = contexts_in(data)
     if contexts is None:
         messages.append(
@@ -183,7 +247,8 @@ def main(argv=None):
 
     print(
         f"ok ruleset {args.ruleset} on {args.repo} requires exactly the "
-        f"{len(expected_contexts())} check(s) main pins, and is enforced"
+        f"{len(expected_contexts())} check(s) main pins, is enforced, covers the default "
+        "branch and has no bypass actor"
     )
     return 0
 

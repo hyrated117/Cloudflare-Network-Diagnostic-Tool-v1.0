@@ -135,7 +135,11 @@ while the agent starts every task in a bare runner. `.github/workflows/macos.yml
 keep both its `schedule` and `workflow_dispatch` triggers and call
 `.github/workflows/core-checks.yml` with a macOS runner: it is the only macOS run and it
 sits outside every push gate, so a dropped call or a call moved onto another platform
-would leave every run green. `ci.yml` and
+would leave every run green. It must also keep a `libressl` job that runs
+`Tools/check-libressl-vector.py --openssl /usr/bin/openssl --expect-libressl` on a macOS
+runner: deleted, moved off macOS, run without the flag, or left to read `openssl` from a
+PATH where the image puts Homebrew's OpenSSL first, the daily run stays green while the
+claim about the system binary goes unchecked. `ci.yml` and
 `release.yml` must not call `macos.yml` or add a job on a macOS runner — directly, through
 a matrix value or through an expression nothing there can resolve — nor wait on it with
 `on: workflow_run`, any of which would put that capacity back in front of every push and
@@ -226,9 +230,11 @@ green and the merge button back. The script reads the checks `main` pins from
 review `REVIEW_CHECK`, which only `pin-review.yml` reports — and compares them with the
 ruleset the API returns, failing on a
 context the ruleset drops (it no longer blocks), a context it carries that nothing pins
-(it can wait forever and block every merge), a missing `required_status_checks` rule, and
-a ruleset whose `enforcement` is not `active`. `Tools/test_check_ruleset.py` pins those
-both ways without the network. The read needs no secret while this repository is public:
+(it can wait forever and block every merge), a missing `required_status_checks` rule, a
+ruleset whose `enforcement` is not `active`, a `bypass_actors` entry (that actor merges
+past the checks), and a `ref_name` condition that no longer covers the default branch or
+excludes it. `Tools/test_check_ruleset.py` pins those both ways without the network. The
+read needs no secret while this repository is public:
 the endpoint answers an unauthenticated request, and `GITHUB_TOKEN` is passed only to lift
 the unauthenticated quota. A private repository would need `Administration: read`, which a
 workflow cannot request — `administration` is not a `permissions:` key — so it would have
@@ -366,9 +372,10 @@ the injection test and the session-survival test — so the macOS support the RE
 installers promise is exercised instead of assumed. Those six are not written there: they
 live in `.github/workflows/core-checks.yml`, which `ci.yml` calls from a `core-checks` job
 once per matrix leg and `macos.yml` calls once on macOS, with the runner and runtime pair
-passed in, so neither caller keeps a copy that can drift. The macOS run does not trace
-live, so the `tracepath`/BSD `traceroute` choice is still only covered by the stubs on the
-other runners.
+passed in, so neither caller keeps a copy that can drift. A `trace` job in the same workflow runs a real
+`trace_route` through the `traceroute` macOS ships (`Tools/check-conformance.py --live-trace
+127.0.0.1`), so the BSD binary itself is exercised rather than only the stub every other
+runner puts ahead of it.
 
 It is a scheduled workflow rather than a job in `ci.yml` because macOS runners are the
 ones GitHub runs short of: the job has sat queued with no runner assigned while every

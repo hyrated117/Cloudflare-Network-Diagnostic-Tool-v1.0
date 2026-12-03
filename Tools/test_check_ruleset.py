@@ -21,18 +21,26 @@ failing) without a `Validate` run saying so:
 - the required list really comes from `Tools/check-workflows.py`, so the comparison cannot
   drift onto a copy of the names;
 - a refused read names `Administration: read` and `RULESET_TOKEN`, because a workflow's
-  `permissions:` cannot grant the permission a private repository would need.
+  `permissions:` cannot grant the permission a private repository would need;
+- a transient read failure is retried and a refusal is not: a 5xx, 429 or the shedding 400
+  is asked again, a 401, 403 or 404 is reported at once, the pause doubles, the attempts
+  are bounded and the last failure keeps its code, while a body that does not parse is
+  read once because asking again returns the same bytes.
 
     python3 Tools/test_check_ruleset.py
 
-Stdlib only, and no network: every case feeds `compare()` a mapping.
+Stdlib only, and no network: every case feeds `compare()` a mapping, and the retry cases
+fake `urlopen` the way the other audits' self-tests do.
 """
 
 import contextlib
 import importlib.util
 import io
+import json
 import pathlib
 import unittest
+import urllib.error
+from unittest import mock
 
 HERE = pathlib.Path(__file__).resolve().parent
 
@@ -46,6 +54,32 @@ def load(name, filename):
 
 check_ruleset = load("check_ruleset", "check-ruleset.py")
 check_workflows = load("check_workflows", "check-workflows.py")
+
+
+class Answer:
+    """A response shaped like the one `urlopen` returns, with a body that can be read."""
+
+    def __init__(self, payload=b"{}"):
+        self.payload = payload
+
+    def read(self):
+        return self.payload
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+
+def http_error(code, body=b'{"message": "error"}'):
+    return urllib.error.HTTPError(
+        "https://api.github.com/", code, "error", {}, io.BytesIO(body)
+    )
+
+
+def connection_error(reason="connection refused"):
+    return urllib.error.URLError(OSError(reason))
 
 
 def ruleset(
@@ -81,6 +115,134 @@ def ruleset(
     if conditions is not None:
         data["conditions"] = conditions
     return data
+
+
+class Retries(unittest.TestCase):
+    """A read that fails once is asked again; one that is refused is believed."""
+
+    def setUp(self):
+        self.calls = 0
+        self.slept = []
+
+    def then(self, errors, value=b"{}"):
+        """An action that raises each of `errors` in turn, then returns `value`."""
+        queue = list(errors)
+
+        def action():
+            self.calls += 1
+            if queue:
+                raise queue.pop(0)
+            return value
+
+        return action
+
+    def run_retries(self, action, **kwargs):
+        return check_ruleset.with_retries(action, sleep=self.slept.append, **kwargs)
+
+    def test_a_transient_status_is_retried(self):
+        self.assertEqual(self.run_retries(self.then([http_error(503)])), b"{}")
+        self.assertEqual(self.calls, 2)
+        self.assertEqual(self.slept, [check_ruleset.RETRY_DELAY])
+
+    def test_the_rate_limit_and_the_shedding_400_are_retried(self):
+        for code in (400, 429):
+            with self.subTest(code=code):
+                self.calls = 0
+                self.slept.clear()
+                self.assertEqual(self.run_retries(self.then([http_error(code)])), b"{}")
+                self.assertEqual(self.calls, 2)
+
+    def test_a_refusal_is_not_retried(self):
+        for code in (401, 403, 404):
+            with self.subTest(code=code):
+                self.calls = 0
+                self.slept.clear()
+                with self.assertRaises(urllib.error.HTTPError):
+                    self.run_retries(self.then([http_error(code)]))
+                self.assertEqual(self.calls, 1)
+                self.assertEqual(self.slept, [])
+
+    def test_a_connection_that_does_not_open_is_retried(self):
+        self.assertEqual(self.run_retries(self.then([connection_error()])), b"{}")
+        self.assertEqual(self.calls, 2)
+
+    def test_a_timeout_is_retried(self):
+        self.assertEqual(self.run_retries(self.then([TimeoutError("slow")])), b"{}")
+        self.assertEqual(self.calls, 2)
+
+    def test_attempts_are_bounded_and_the_pause_doubles(self):
+        with self.assertRaises(urllib.error.HTTPError):
+            self.run_retries(self.then([http_error(502)] * check_ruleset.ATTEMPTS))
+        self.assertEqual(self.calls, check_ruleset.ATTEMPTS)
+        self.assertEqual(
+            self.slept,
+            [check_ruleset.RETRY_DELAY, check_ruleset.RETRY_DELAY * 2],
+        )
+
+    def test_the_last_failure_is_raised_unchanged(self):
+        with self.assertRaises(urllib.error.HTTPError) as caught:
+            self.run_retries(self.then([http_error(503)] * check_ruleset.ATTEMPTS))
+        self.assertEqual(caught.exception.code, 503)
+
+    def test_one_attempt_means_one_call(self):
+        with self.assertRaises(urllib.error.HTTPError):
+            self.run_retries(self.then([http_error(503)]), attempts=1)
+        self.assertEqual(self.calls, 1)
+
+
+class ReadRuleset(unittest.TestCase):
+    """The read goes through the retry, and a body that does not parse is not asked again."""
+
+    def setUp(self):
+        self.asked = []
+        self.slept = []
+        self.addCleanup(mock.patch.stopall)
+
+    def patched(self, *answers):
+        """Point `urlopen` at `answers` in turn and record every URL asked for."""
+        queue = list(answers)
+
+        def urlopen(request, timeout=None):
+            self.asked.append(request.full_url)
+            answer = queue.pop(0)
+            if isinstance(answer, Exception):
+                raise answer
+            return answer
+
+        mock.patch.object(check_ruleset.urllib.request, "urlopen", urlopen).start()
+        mock.patch.object(check_ruleset.time, "sleep", self.slept.append).start()
+
+    def test_a_transient_failure_then_the_ruleset_is_read(self):
+        self.patched(
+            http_error(502), Answer(json.dumps({"id": 27486599}).encode())
+        )
+        data, problem = check_ruleset.read_ruleset("owner/name", 27486599)
+        self.assertIsNone(problem)
+        self.assertEqual(data["id"], 27486599)
+        self.assertEqual(len(self.asked), 2)
+        self.assertEqual(self.slept, [check_ruleset.RETRY_DELAY])
+
+    def test_a_refused_read_is_reported_at_once(self):
+        self.patched(http_error(404, b'{"message": "Not Found"}'))
+        data, problem = check_ruleset.read_ruleset("owner/name", 27486599)
+        self.assertIsNone(data)
+        self.assertIn("HTTP 404", problem)
+        self.assertIn("RULESET_TOKEN", problem)
+        self.assertEqual(len(self.asked), 1)
+
+    def test_a_status_that_never_clears_is_reported_by_its_code(self):
+        self.patched(*[http_error(503) for _ in range(check_ruleset.ATTEMPTS)])
+        data, problem = check_ruleset.read_ruleset("owner/name", 27486599)
+        self.assertIsNone(data)
+        self.assertIn("HTTP 503", problem)
+        self.assertEqual(len(self.asked), check_ruleset.ATTEMPTS)
+
+    def test_a_body_that_does_not_parse_is_not_retried(self):
+        self.patched(Answer(b"not json"))
+        data, problem = check_ruleset.read_ruleset("owner/name", 27486599)
+        self.assertIsNone(data)
+        self.assertIn("could not read", problem)
+        self.assertEqual(len(self.asked), 1)
 
 
 class Compare(unittest.TestCase):

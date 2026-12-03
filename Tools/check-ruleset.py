@@ -49,6 +49,16 @@ Those steps are the half a passing run never reaches, so a dispatch may set
 ruleset — which is how they are exercised against real GitHub without editing it, and why
 the stored ruleset is not what that run tests.
 
+A flaky response is not a drifted ruleset, and that workflow files an issue when this
+fails, so every read goes through `with_retries`: a connection that does not open, a
+timeout, and a status in `RETRY_STATUSES` — a 5xx, 408, 425, 429, and the bare 400
+GitHub answers while it sheds load — are asked again, up to three times with the pause
+doubling from two seconds. A 401, 403 or 404 is never retried: it is the whole answer,
+and the `Administration: read` message above would only be delayed. Neither is a body
+that does not parse, since a second attempt reads the same bytes; the read is repeated,
+the parse is not. The last failure is reported unchanged, so the `FAIL` line still names
+the status that never cleared.
+
 Usage:
     python Tools/check-ruleset.py [--repo owner/name] [--ruleset ID]
 """
@@ -59,6 +69,7 @@ import importlib.util
 import json
 import os
 import sys
+import time
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -70,6 +81,9 @@ WORKFLOW_RULE = HERE / "check-workflows.py"
 DEFAULT_RULESET = 27486599
 API = "https://api.github.com/repos/{repo}/rulesets/{ruleset}"
 TIMEOUT = 30
+ATTEMPTS = 3
+RETRY_DELAY = 2.0
+RETRY_STATUSES = frozenset({400, 408, 425, 429, 500, 502, 503, 504})
 
 
 def expected_contexts(tool=WORKFLOW_RULE):
@@ -195,6 +209,37 @@ def refused(code, detail=""):
     return f"HTTP {code} reading the ruleset: {body}"
 
 
+def with_retries(action, attempts=ATTEMPTS, delay=RETRY_DELAY, sleep=None):
+    """What `action` returns, retrying a failure a second attempt could survive.
+
+    A connection that does not open, a timeout and a status in `RETRY_STATUSES` are
+    retried, `delay` doubling between attempts, for at most `attempts` calls in all. The
+    last failure is raised unchanged, so the caller still reports the status that never
+    cleared rather than a wrapper around it.
+    """
+    for attempt in range(1, attempts + 1):
+        try:
+            return action()
+        except urllib.error.HTTPError as error:
+            if error.code not in RETRY_STATUSES or attempt == attempts:
+                raise
+        except (urllib.error.URLError, TimeoutError, ConnectionError):
+            if attempt == attempts:
+                raise
+        (sleep or time.sleep)(delay * 2 ** (attempt - 1))
+    raise AssertionError("attempts must be positive")  # pragma: no cover
+
+
+def retrieve(request, timeout=TIMEOUT):
+    """One response body, with a transient failure retried rather than fatal."""
+
+    def ask():
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            return response.read()
+
+    return with_retries(ask)
+
+
 def read_ruleset(repo, ruleset, token=None):
     """(the ruleset, None) as the API returns it, or (None, why it could not be read)."""
     request = urllib.request.Request(
@@ -208,8 +253,7 @@ def read_ruleset(repo, ruleset, token=None):
     if token:
         request.add_header("Authorization", f"Bearer {token}")
     try:
-        with urllib.request.urlopen(request, timeout=TIMEOUT) as response:
-            return json.load(response), None
+        return json.loads(retrieve(request).decode("utf-8")), None
     except urllib.error.HTTPError as error:
         return None, refused(error.code, error.read().decode("utf-8", "replace"))
     except (urllib.error.URLError, TimeoutError, json.JSONDecodeError) as error:

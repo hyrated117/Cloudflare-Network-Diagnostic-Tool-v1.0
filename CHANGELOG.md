@@ -425,6 +425,18 @@ entries have been removed. The first version in this repository is `1.0.0`.
   `Validate` and the entries that described them are gone
 
 ### Changed
+- `Tools/check-ruleset.py` now survives a transient failure from GitHub instead of
+  reporting a ruleset drift: `read_ruleset` goes through the same bounded retry the pin
+  audit and the image check use, so a connection that does not open, a timeout, or a
+  status in `RETRY_STATUSES` (5xx, 408, 425, 429 and the bare 400 GitHub answers while it
+  sheds load) is asked again, up to three times with a pause doubling from two seconds.
+  Before this, one flaky response failed the audit and, because a failed run files an
+  issue, opened an issue about a ruleset that was sound. A 401, 403 or 404 and a body
+  that does not parse are still not retried — a second attempt fails the same way — and
+  the last failure is reported unchanged so the line names the status that never cleared.
+  `Tools/test_check_ruleset.py` pins it: which statuses are and are not retried, a
+  dropped connection and a timeout, the three-attempt bound and its doubling pause, and
+  that the live read takes that path
 - `Tools/check-pins.py` now survives a transient failure from GitHub or Docker Hub
   instead of reporting a pin audit failure: `github_json` and `resolve_image_digest` go
   through the same bounded retry the image check uses, so a connection that does not

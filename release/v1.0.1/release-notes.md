@@ -101,10 +101,10 @@ the first commit. No tool was added or removed; the protocol surface is unchange
 
 ## Known issues
 
-1. A CSV cell holding a non-string value is rendered by each runtime's JSON writer,
-   so `1.0` stays `1.0` in Python and becomes `1` in Node; Node also parses request
-   numbers as doubles, so an integer above 2^53 loses precision before any tool sees
-   it.
+1. `export_results` with `format: json` renders a float as `1.0` in Python and as `1`
+   in Node; Node also parses request numbers as doubles, so an integer above 2^53
+   loses precision before any tool sees it. The CSV form matches on both servers after
+   the unreleased fix.
 2. Neither server caps incoming request-line size; `export_results` has no output cap.
 3. DoH providers may rate limit (`403`/`429`); `doh_test` always sends `GET`.
 4. `health_score` is a single TCP probe and reports a fixed 95 or 64 — it is not a

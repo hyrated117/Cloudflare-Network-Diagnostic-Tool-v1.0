@@ -57,6 +57,12 @@ DOH_AT_CAP_ID = 26
 DOH_OVER_CAP_ID = 27
 HOSTS_NAME_ID = 28
 EXPECTED_DOH_OVER_CAP = {"status": "error", "statusCode": 200, "error": "DoH response exceeded 64 KiB limit"}
+# The CSV cases with numbers and a lone surrogate in them: `compare()` proves both
+# servers' text is identical, and `check_csv_numbers` pins the direction a shared
+# mistake would hide. The ids are labels, not an order: `compare()` pairs the servers
+# by position in REQUESTS, and every check above selects its result by id.
+CSV_NUMBERS_ID = 25
+CSV_SURROGATE_ID = 29
 
 # Both servers stamp results the same way: UTC, milliseconds, `Z`. The value differs on
 # every call and between the servers; the shape must not, so it is compared.
@@ -93,7 +99,11 @@ REQUESTS = [
     {"jsonrpc": "2.0", "id": 24, "method": "tools/call", "params": {"name": "health_score", "arguments": {}}},
     # Carriage returns must be quoted like every other CSV special, or the row
     # splits when the export is read back.
-    {"jsonrpc": "2.0", "id": 25, "method": "tools/call", "params": {"name": "export_results", "arguments": {"format": "csv", "results": {"note": "a\rb", "crlf": "a\r\nb", "comma": "a, b", "quote": "a \"b\"", "count": 2}}}},
+    {"jsonrpc": "2.0", "id": CSV_NUMBERS_ID, "method": "tools/call", "params": {"name": "export_results", "arguments": {"format": "csv", "results": {"note": "a\rb", "crlf": "a\r\nb", "comma": "a, b", "quote": "a \"b\"", "count": 2, "trailing": 1230.0, "half": 0.5, "tenth": 0.1, "tiny": 1e-7, "e16": 1e16, "e21": 1e21, "negzero": -0.0, "nested": {"a": 1.0}}}}},
+    # A lone surrogate reaches a CSV cell through a nested value: at the top level both
+    # servers copy a string verbatim, while a nested one goes through each runtime's JSON
+    # writer, where Python needs `JSON.stringify`'s escape to match.
+    {"jsonrpc": "2.0", "id": CSV_SURROGATE_ID, "method": "tools/call", "params": {"name": "export_results", "arguments": {"format": "csv", "results": {"surrogate": {"lone": "\ud800"}}}}},
     # Served by the loopback fixture in main(); the port is filled in by payload().
     {"jsonrpc": "2.0", "id": 26, "method": "tools/call", "params": {"name": "doh_test", "arguments": {"url": f"http://127.0.0.1:{DOH_PORT_PLACEHOLDER}/doh/{DOH_CAP}"}}},
     {"jsonrpc": "2.0", "id": 27, "method": "tools/call", "params": {"name": "doh_test", "arguments": {"url": f"http://127.0.0.1:{DOH_PORT_PLACEHOLDER}/doh/{DOH_CAP + 1}"}}},
@@ -377,6 +387,16 @@ def check_hosts_name(label, normalized):
         fail(f"{label}: localhost returned {actual!r} with status {structured.get('status')!r}, expected the hosts-file answer {expected}")
 
 
+def check_csv_numbers(label, normalized):
+    """The CSV rows holding numbers must use `JSON.stringify`'s rendering, not Python's."""
+    response = next((item for item in normalized if item.get("id") == CSV_NUMBERS_ID), None)
+    structured = ((response or {}).get("result") or {}).get("structuredContent") or {}
+    rows = dict(line.partition(",")[::2] for line in (structured.get("content") or "").splitlines()[1:])
+    for key in ("count", "trailing", "half", "tenth", "tiny", "e16", "e21", "negzero", "nested"):
+        if re.search(r"\.0(?=$|[,}\]])", rows.get(key, "")):
+            fail(f"{label}: CSV row {key!r} kept a trailing .0: {rows.get(key)!r}")
+
+
 def run_server(command, workdir, label, doh_port):
     completed = run(command, build_env(workdir), payload(doh_port))
     decoded = responses(completed)
@@ -393,6 +413,7 @@ def run_server(command, workdir, label, doh_port):
     check_health_scores(label, normalized)
     check_doh_cap(label, normalized)
     check_hosts_name(label, normalized)
+    check_csv_numbers(label, normalized)
     return normalized
 
 

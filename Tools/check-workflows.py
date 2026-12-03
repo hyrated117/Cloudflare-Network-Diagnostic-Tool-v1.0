@@ -156,7 +156,9 @@ false drills a dispatch that asked for nothing, one that writes another file or 
 line exercises the branch that names nothing, a drill the audit step is gated on lets a
 dispatch skip the read altogether, and a reporter that never asks the input — or asks it
 after the wording it prints for a real failure — files a drilled run's issue as though a
-check had failed, which is a false accusation in the place people read.
+check had failed, which is a false accusation in the place people read. That wording is
+what the ordering is judged against, so it must still be printed: a reworded sentence
+fails the rule rather than quietly leaving nothing to compare.
 
 Pin review: `.github/workflows/pin-review.yml` runs the same audit on pull requests that
 change a workflow, because the daily run answers at 06:43 and a pin merged before it would
@@ -1334,7 +1336,10 @@ def check_scheduled_audit(label, data, audit):
     writes another file or no `FAIL: ` line exercises the branch that names nothing, one
     the audit step is gated on lets a dispatch skip the read, and a reporter that never
     asks the input, or asks it after the wording it prints for a real failure, files a
-    drilled run's issue as though a check had failed.
+    drilled run's issue as though a check had failed. That wording is the anchor the
+    ordering is judged against, so the reporter must still print it: a missing claim fails
+    the rule, since otherwise a reworded sentence would leave nothing to compare and the
+    check would pass by finding nothing rather than by finding the drill first.
     """
     if data is None:
         return fail(f"{label} is missing; {audit['missing']}")
@@ -1564,7 +1569,10 @@ def check_scheduled_audit(label, data, audit):
                     )
         # A drilled run is not a fault, so its issue must not open by claiming one. The
         # reporter has to ask the input, and it has to ask before it prints the wording a
-        # real failure uses, or the false accusation lands where people read it first.
+        # real failure uses, or the false accusation lands where people read it first. That
+        # wording is the anchor this ordering is judged against, so it has to still be
+        # there: a reworded sentence would leave nothing to compare, and the check would
+        # pass by finding nothing rather than by finding the drill first.
         reporter = guarded[0]["script"]
         asked = guard.search(reporter)
         claim = drill["claim"]
@@ -1574,7 +1582,13 @@ def check_scheduled_audit(label, data, audit):
                 f"files an issue opening with {claim!r}, which claims a check that was "
                 "never run had failed"
             )
-        elif claim in reporter and reporter.index(claim) < asked.start():
+        elif claim not in reporter:
+            fail(
+                f"{label}: the reporter no longer prints {claim!r}, the wording a real "
+                "failure uses, so nothing shows the drill branch comes before it; keep the "
+                "sentence and update the claim in SCHEDULED_AUDITS together with it"
+            )
+        elif reporter.index(claim) < asked.start():
             fail(
                 f"{label}: the reporter reads inputs.{input_name} only after the claim it "
                 f"prints for a real failure ({claim!r}), so a drilled run's issue still "

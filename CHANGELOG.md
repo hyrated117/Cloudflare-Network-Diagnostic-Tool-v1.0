@@ -243,11 +243,14 @@ entries have been removed. The first version in this repository is `1.0.0`.
 ### Changed
 - Every action still on a Node 20 release moved to the one that runs on Node 24:
   `actions/checkout` v7.0.1 (from v4.4.0), `actions/setup-node` v7.2.0 (v4.4.0),
-  `actions/setup-python` v7.1.0 (v5.6.0), `actions/upload-artifact` v7.0.2 (v4.6.2) and
-  `actions/download-artifact` v8.0.2 (v4.3.0). GitHub forced each of those onto Node 24
+  `actions/setup-python` v7.1.0 (v5.6.0), `actions/upload-artifact` v7.0.2 (v4.6.2),
+  `actions/download-artifact` v8.0.2 (v4.3.0),
+  `actions/dependency-review-action` v5.0.1 (v4.9.0) and
+  `softprops/action-gh-release` v3.0.5 (v2.6.2). GitHub forced each of those onto Node 24
   and annotated the job that ran it with a deprecation warning, so the pin named a
   runtime the action no longer ran on; every workflow, the CodeQL one included, now
-  carries the same release of each
+  carries the same release of each. `github/codeql-action` v4.39.5 was already on Node 24
+  and is the newest release, so it stayed put
 - `ci.yml` and `macos.yml` call `.github/workflows/core-checks.yml` instead of each
   carrying the six checks: `ci.yml` calls it from a `core-checks` job once per matrix leg,
   so the Node 18 / Python 3.8 floor still runs those checks, and `macos.yml` calls it on
@@ -302,8 +305,8 @@ entries have been removed. The first version in this repository is `1.0.0`.
   comment — `actions/checkout` v7.0.1, `actions/setup-node` v7.2.0,
   `actions/setup-python` v7.1.0, `actions/upload-artifact` v7.0.2,
   `actions/download-artifact` v8.0.2,
-  `actions/dependency-review-action` v4.9.0, `github/codeql-action` v4.39.5 and
-  `softprops/action-gh-release` v2.6.2 — and a new `.github/dependabot.yml` opens a
+  `actions/dependency-review-action` v5.0.1, `github/codeql-action` v4.39.5 and
+  `softprops/action-gh-release` v3.0.5 — and a new `.github/dependabot.yml` opens a
   weekly `github-actions` PR that moves the SHA and the comment together, so a
   re-tagged action cannot change what an already cut tag runs
 - The release archive ships `VERSION`, and `Tools/check-archive.py` fails when it

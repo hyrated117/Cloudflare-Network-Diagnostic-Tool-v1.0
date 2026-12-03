@@ -72,7 +72,9 @@ an `echo`, that step's `GITHUB_TOKEN` must be `${{ secrets.GITHUB_TOKEN }}` — 
 value authorises different lookups, or none — and a step guarded by `if: failure()` must
 both open and refresh the issue, so the first failure is filed and later ones are
 comments rather than a new issue each, and a step guarded by `if: success()` must close it
-again, or the issue outlives the fault it describes.
+again, or the issue outlives the fault it describes. Both steps find the issue by the
+title they assign to `title=`, so the rule reads both and holds them equal: a closer
+looking for a title the reporter never files never closes anything.
 
 Shared checks: `core-checks.yml` is the one copy of the six commands, called by the Linux
 legs of `ci.yml` and by the scheduled `macos.yml` run, with the runner and the runtime pair
@@ -698,6 +700,20 @@ def is_daily(cron):
     return len(fields) == 5 and all(field == "*" for field in fields[2:])
 
 
+TITLE_ASSIGNMENT = re.compile(
+    r"^[ \t]*(?:readonly[ \t]+|export[ \t]+)?title=(?:'([^']*)'|\"([^\"]*)\")[ \t]*$",
+    re.MULTILINE,
+)
+
+
+def title_of(script):
+    """The issue title a step assigns to `title=`, or None when it assigns none."""
+    match = TITLE_ASSIGNMENT.search(script)
+    if match is None:
+        return None
+    return match.group(1) if match.group(1) is not None else match.group(2)
+
+
 def check_pin_audit(label, data):
     """The pin audit must keep both triggers, a timeout, its token, its command and its
     issue.
@@ -709,9 +725,10 @@ def check_pin_audit(label, data):
     back to the unauthenticated quota and every pin reports `HTTP 403`, a message that
     reads like a stale pin rather than a missing token. Without a step that runs on
     failure and writes to an issue, a failed run is a red row in a tab nobody opens, so
-    the one check that can notice a moved tag is also the one that never gets read; and
-    without a step that closes the issue on a pass, the report of a fixed fault stays open
-    and is read as current.
+    the one check that can notice a moved tag is also the one that never gets read; without
+    a step that closes the issue on a pass, the report of a fixed fault stays open and is
+    read as current; and since both steps find the issue by title alone, a title that
+    differs by a character leaves the closer searching for an issue nobody filed.
     """
     if data is None:
         return fail(
@@ -814,18 +831,20 @@ def check_pin_audit(label, data):
             f"{label}: the step that reports a failed audit has no if: failure(), so it "
             "would file or refresh the issue on a run where every pin resolves"
         )
-    else:
-        script = guarded[0][0]
-        if "issue create" not in script:
-            fail(
-                f"{label}: the failure report cannot open an issue, since `gh issue create` "
-                "is gone; the first failure would be written nowhere"
-            )
-        if "issue comment" not in script:
-            fail(
-                f"{label}: the failure report cannot refresh the issue, since `gh issue "
-                "comment` is gone; every later failure would stack another issue"
-            )
+        return
+    script = guarded[0][0]
+    if "issue create" not in script:
+        fail(
+            f"{label}: the failure report cannot open an issue, since `gh issue create` "
+            "is gone; the first failure would be written nowhere"
+        )
+    if "issue comment" not in script:
+        fail(
+            f"{label}: the failure report cannot refresh the issue, since `gh issue "
+            "comment` is gone; every later failure would stack another issue"
+        )
+    if "issue create" not in script or "issue comment" not in script:
+        return
 
     # An issue that outlives its fault is worse than no issue: it reads as a current
     # failure every time someone looks at the list, so a passing run must close it.
@@ -835,10 +854,33 @@ def check_pin_audit(label, data):
             f"{label}: no step closes the issue when the audit passes, so an issue filed "
             "for a fixed fault stays open and reads as a current failure"
         )
-    elif not any("success" in condition for _, condition in closers):
+        return
+    on_pass = [(script, condition) for script, condition in closers if "success" in condition]
+    if not on_pass:
         fail(
             f"{label}: the step that closes the issue has no if: success(), so it can close "
             "the issue the same failed run just filed"
+        )
+        return
+
+    # Both steps find the issue by its title, since nothing else names it, so one character
+    # apart leaves the closer hunting an issue nobody filed and the report of a fixed fault
+    # open forever.
+    opened, closed = title_of(script), title_of(on_pass[0][0])
+    if opened is None:
+        fail(
+            f"{label}: the step that reports a failure assigns no `title=`, so nothing pairs "
+            "it with the close step and a typo there cannot be noticed"
+        )
+    elif closed is None:
+        fail(
+            f"{label}: the step that closes the issue on a pass assigns no `title=`, so it "
+            "searches for a name no other step is held to"
+        )
+    elif opened != closed:
+        fail(
+            f"{label}: the report step files {opened!r} while the close step looks for "
+            f"{closed!r}, so the closer cannot find the issue the report opened"
         )
     if len(problems) == before:
         print(

@@ -115,10 +115,12 @@ comments rather than one issue per run; a step that writes the issue without the
 guard would file it on a passing run, and `gh issue close` alone is a closer, not a
 report — and a step guarded by `if: success()` that runs `gh issue close`, so the issue
 filed for a fixed fault is closed instead of staying open and reading as current, while a
-closer with no such guard would close the issue the failing run just filed. That report
-step must survive a failure ahead of the audit too: a checkout or setup-python failure
-leaves no `pin-audit.log`, and reading a missing file under `set -o errexit` would kill
-the step before it filed anything. Nothing gates on that workflow, so every one of them can go
+closer with no such guard would close the issue the failing run just filed. Both steps
+must assign the same `title=`, because the title is all either one uses to find the issue:
+a typo in either leaves the closer searching for an issue nobody filed, and the rule reads
+both assignments and compares them. That report step must survive a failure ahead of the
+audit too: a checkout or setup-python failure leaves no `pin-audit.log`, and reading a
+missing file under `set -o errexit` would kill the step before it filed anything. Nothing gates on that workflow, so every one of them can go
 while the runs stay green, and without the token the lookups fall back to the
 unauthenticated quota, where each pin fails with `HTTP 403` and reads like a stale pin. The remaining
 rules are pinned the same way by `Tools/test_check_workflows.py`, both halves of every one

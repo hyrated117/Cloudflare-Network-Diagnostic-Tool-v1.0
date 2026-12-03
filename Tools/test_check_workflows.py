@@ -541,7 +541,8 @@ class PinAuditRule(unittest.TestCase):
         step = {
             "name": "Open or refresh the audit issue",
             "run": run
-            or "gh issue list --state open --json number,title\n"
+            or "title='Pin audit: a pin no longer matches its release'\n"
+            "gh issue list --state open --json number,title\n"
             "gh issue create --title audit --body-file body.md\n"
             "gh issue comment 7 --body-file body.md",
         }
@@ -549,11 +550,13 @@ class PinAuditRule(unittest.TestCase):
             step["if"] = guard
         return step
 
-    def closer(self):
+    def closer(self, run=None):
         return {
             "name": "Close the audit issue",
             "if": "success()",
-            "run": "gh issue close 7 --comment passing",
+            "run": run
+            or "title='Pin audit: a pin no longer matches its release'\n"
+            "gh issue close 7 --comment passing",
         }
 
     def workflow(
@@ -705,6 +708,53 @@ class PinAuditRule(unittest.TestCase):
                 closer={"name": "Close the audit issue", "if": "always()", "run": "gh issue close 7"},
             ),
             "has no if: success()",
+        )
+
+    def test_a_closer_with_a_different_title_fails(self):
+        self.assert_fails(
+            self.workflow(
+                env=self.token(),
+                closer=self.closer(
+                    run="title='Pin audit: a pin no longer matches its release '\n"
+                    "gh issue close 7 --comment passing"
+                ),
+            ),
+            "cannot find the issue the report opened",
+        )
+
+    def test_a_report_with_no_title_assignment_fails(self):
+        self.assert_fails(
+            self.workflow(
+                env=self.token(),
+                reporter=self.reporter(
+                    run="gh issue create --title audit --body x\ngh issue comment 7 --body x"
+                ),
+            ),
+            "the step that reports a failure assigns no `title=`",
+        )
+
+    def test_a_closer_with_no_title_assignment_fails(self):
+        self.assert_fails(
+            self.workflow(env=self.token(), closer=self.closer(run="gh issue close 7")),
+            "the step that closes the issue on a pass assigns no `title=`",
+        )
+
+    def test_a_readonly_double_quoted_title_counts(self):
+        self.assertEqual(
+            self.failures(
+                self.workflow(
+                    env=self.token(),
+                    reporter=self.reporter(
+                        run='readonly title="Pin audit: now fixed"\n'
+                        "gh issue create --title x --body y\n"
+                        "gh issue comment 7 --body y"
+                    ),
+                    closer=self.closer(
+                        run='title="Pin audit: now fixed"\ngh issue close 7 --comment done'
+                    ),
+                )
+            ),
+            [],
         )
 
     def test_the_reporter_and_the_closer_together_pass(self):

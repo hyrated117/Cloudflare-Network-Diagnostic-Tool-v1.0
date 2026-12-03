@@ -152,8 +152,10 @@ The Node server needs no dependencies; the unified installers write a
   `if: failure()` that both opens and refreshes the issue, and a step guarded by
   `if: success()` that closes it, because nothing gates on it: a lost or literal token
   would put every pin back on the unauthenticated quota's `HTTP 403`, a dropped issue step
-  would leave a failure as one red row in a tab nobody opens, and a dropped closer would
-  leave that row's issue open over a fault already fixed.
+  would leave a failure as one red row in a tab nobody opens, a dropped closer would leave
+  that row's issue open over a fault already fixed, and the two steps' `title=`
+  assignments must match, since the title is the only thing either uses to find the issue
+  and a typo in one would leave the closer with nothing to close.
 - `Tools/check-counts.py` and `Tools/test_check_counts.py` — every count the prose states
   about the conformance cases, the version sites and literals, the tools, the workflow
   checks and the shell scripts is compared with the code that defines it, and a claim

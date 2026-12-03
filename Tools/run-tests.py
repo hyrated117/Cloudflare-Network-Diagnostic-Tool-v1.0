@@ -43,6 +43,9 @@ NOT_HERE = {
         "compares the two servers; core-checks.yml runs it on both runtimes and on macOS"
     ),
     "check-pins.py": "asks GitHub and Docker Hub; the pin audit workflow runs it daily",
+    "check-ruleset.py": (
+        "asks the GitHub API for a ruleset; the ruleset audit workflow runs it daily"
+    ),
     "test_injection.py": (
         "drives the MCP servers; core-checks.yml runs it on both runtimes and on macOS"
     ),

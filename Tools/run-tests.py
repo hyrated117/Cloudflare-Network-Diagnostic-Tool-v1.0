@@ -36,7 +36,8 @@ TIMEOUT = 300
 # families runs below, so a new check or self-test needs no edit here to be run.
 NOT_HERE = {
     "check-actionlint-image.py": (
-        "downloads and runs a 25 MiB container image; its self-test holds the rules instead"
+        "pulls and runs the 25 MiB actionlint image; the lint job runs it where that "
+        "image is pulled anyway, and its self-test holds the rules offline"
     ),
     "check-archive.py": "checks a built archive, which the package and Windows jobs pass one",
     "check-conformance.py": (

@@ -60,8 +60,10 @@ Skips: a file named in `Tools/run-tests.py`'s `NOT_HERE` table is a check the on
 does not run, and the reason beside it is prose: "`core-checks.yml` runs it on both
 runtimes" reads the same after that job loses the step. So every skip must be named by
 a workflow's `run:` block — code, not a comment — unless it is in `NOT_IN_CI` with why
-nothing in CI can run it at all, which keeps the one exception a visible line instead of
-a reason nobody can check.
+nothing in CI can run it at all, which keeps an exception a visible line instead of a
+reason nobody can check. That table is empty: the image check needs the network and a
+25 MiB download, and the `lint` job pulls that image anyway, so it runs there and every
+file in `Tools/` is run by a workflow.
 
 One list: the runner discovers the suite from the directory listing, so nothing may keep
 a second one. A workflow step that names a suite file with nothing after it re-runs what
@@ -1516,13 +1518,11 @@ RECHECKS = {
     "release.yml": {"check-version.py": "re-checks the version on the tag it publishes"}
 }
 # A file no workflow can run: the skip is a decision rather than a claim about a step
-# somewhere else, so it is written here once, with what that decision costs.
-NOT_IN_CI = {
-    "check-actionlint-image.py": (
-        "needs the network and a 25 MiB image download; it is run by hand beside "
-        "check-pins.py when a pin changes, and its self-test holds the rules offline"
-    ),
-}
+# somewhere else, so it is written here once, with what that decision costs. It is empty:
+# the last entry, the image check, now runs in the `lint` job that pulls that image, so
+# every file in Tools/ is run by a workflow. The table stays as the one place such an
+# exception can be written, and `check_skipped_are_run` fails when an entry outlives it.
+NOT_IN_CI = {}
 # A file named in a `run:` block, after masking, so a comment beside a step does not count.
 SUITE_FILE_MENTION = re.compile(r"Tools/([A-Za-z0-9_.-]+\.py)")
 
@@ -1684,7 +1684,8 @@ def check_skipped_are_run(loaded, root=None):
     the tree instead — some workflow's `run:` block must name the file — and a file no
     workflow can run is named in `NOT_IN_CI` with why, which keeps the exception one
     visible line. A name that has since become a real step, or is not a skip at all, fails
-    the other way, so the exception cannot outlive its reason either.
+    the other way, so the exception cannot outlive its reason either — which is how the
+    table emptied: the image check became a step in the `lint` job.
     """
     before = len(problems)
     written, table, shape = runner_skips((root or ROOT) / "Tools")

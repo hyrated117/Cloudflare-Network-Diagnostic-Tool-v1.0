@@ -58,8 +58,9 @@ The repository ships two MCP stdio servers, their installers and documentation â
   executed rather than assumed **(automated: the `validate` job's matrix, kept in step with
   the README by `Tools/check-runtimes.py`)**
 - [x] `lint` job: actionlint pinned by image digest, with its bundled shellcheck over
-  every `run:` block, then shellcheck 0.11.0 from its checksum-verified tarball over
-  `installers/*.sh` and `Tools/*.sh` **(automated)**
+  every `run:` block, the same digest verified by `Tools/check-actionlint-image.py`, then
+  shellcheck 0.11.0 from its checksum-verified tarball over `installers/*.sh` and
+  `Tools/*.sh` **(automated)**
 - [x] Packaging job: build the release archive, check its contents with
   `Tools/check-archive.py`, then install from the extracted tarball and handshake with
   the packaged server â€” `Tools/check-installers.py` (four installers) on Linux and

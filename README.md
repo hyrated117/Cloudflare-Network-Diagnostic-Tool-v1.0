@@ -163,7 +163,8 @@ recomputes their names from the jobs, the matrix legs and `core-checks.yml`'s jo
 rename cannot leave a pull request waiting on a check nothing reports. `Tools/check-actionlint-image.py`
 does the same for the `lint` job's image: it pulls the pinned digest, checks every layer,
 extracts the actionlint and shellcheck binaries and runs them, so the lint step is
-reproduced without a Docker daemon. `Tools/test_windows_trace_route.py` forces the
+reproduced without a Docker daemon — and `lint` runs the script as a step of its own,
+which is why nothing in `Tools/` is left unrun. `Tools/test_windows_trace_route.py` forces the
 Windows `tracert` branch on Linux with a shim, so the command shape and the three
 outcomes are checked on every pull request rather than only in the Windows job.
 `Tools/test_injection.py` puts a logging fake `traceroute` first on `PATH` and stubs the

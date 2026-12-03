@@ -253,3 +253,11 @@ jobs:
         run: |
           shellcheck --version
           shellcheck installers/*.sh Tools/*.sh
+
+      # The bytes behind the digest the first step ran: the script fetches the pinned
+      # index, verifies every layer's sha256, extracts the actionlint and shellcheck
+      # binaries and runs them from the repository root. It needs the network and a
+      # 25 MiB download, which is why it is not part of Tools/run-tests.py — and why
+      # this job, which pulls that image anyway, is where it belongs.
+      - name: Check the actionlint image by digest
+        run: python3 Tools/check-actionlint-image.py

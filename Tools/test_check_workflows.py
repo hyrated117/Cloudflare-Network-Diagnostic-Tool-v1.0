@@ -252,6 +252,28 @@ class PipedStatusRule(unittest.TestCase):
     def test_another_status_command_fails(self):
         self.assert_fails("git log --oneline | head -1", "pipes git into head")
 
+    def test_a_script_run_by_path_fails(self):
+        # A script's failure is the step's own to report, whether or not its name is a
+        # command this repository drives.
+        self.assert_fails(
+            "./Tools/check-links.py | head -1",
+            "pipes ./Tools/check-links.py into head with no pipefail",
+        )
+
+    def test_a_script_handed_to_a_shell_fails(self):
+        self.assert_fails(
+            "bash Tools/check-links.py | head -1",
+            "pipes Tools/check-links.py into head with no pipefail",
+        )
+
+    def test_a_guarded_script_pipeline_passes(self):
+        self.assertEqual(
+            self.failures("set -o pipefail\nbash Tools/check-links.py | head -1"), []
+        )
+
+    def test_a_path_that_is_only_an_argument_passes(self):
+        self.assertEqual(self.failures("cat ./build/report.txt | head -1"), [])
+
     def test_pipefail_in_the_block_passes(self):
         self.assertEqual(
             self.failures("set -o pipefail\ngh issue list --json number | head -1"), []

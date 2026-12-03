@@ -23,9 +23,10 @@ entries have been removed. The first version in this repository is `1.0.0`.
   (`bash -e {0}`) and a template such as `bash {0}` do not count, and a `|` inside a quoted
   jq expression, a comment or a here-document is literal text rather than a pipeline. Its
   self-test pins both halves: `gh`, `git` and the other watched commands piped into `head`,
-  `tail` or `grep` fail, over a split continuation line or after a `&&` too, while the same
-  pipeline under `set -o pipefail`, `set -euo pipefail` or `shell: bash` passes, and so
-  does one whose producer is `printf`/`cat` or whose consumer is `tee`
+  `tail` or `grep` fail, over a split continuation line or after a `&&` too, as does a
+  script run by path (`./Tools/x.py`) or handed to a shell (`bash Tools/x.py`), while the
+  same pipeline under `set -o pipefail`, `set -euo pipefail` or `shell: bash` passes, and
+  so does one whose producer is `printf`/`cat` or whose consumer is `tee`
 - A tenth rule in `Tools/check-workflows.py`: `.github/workflows/pin-audit.yml` must keep
   its `schedule` with a cron that fires every day, its `workflow_dispatch` trigger, a
   positive `timeout-minutes`, and a step that hands `Tools/check-pins.py` to a python

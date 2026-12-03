@@ -181,6 +181,9 @@ CONTINUATIONS = {"pwsh": ("`", "backtick"), "bash": ("\\", "backslash")}
 # status that mattered. A command a workflow starts piping is added here rather than
 # guessed at in advance.
 STATUS_COMMANDS = ("gh", "git", "curl", "npm", "node", "python", "python3", "pip")
+# A script reports a failure of its own, run by path (`./Tools/check-links.py`) or handed
+# to a shell (`bash Tools/check-links.py`), so both shapes are watched as well.
+STATUS_SHELLS = ("bash", "sh", "dash", "zsh")
 # Consumers that report themselves rather than the command that produced their input:
 # `head` and `tail` exit 0 on whatever they are given, and `grep` exits 0 on a match and 1
 # on a miss — either way the producer's status is gone.
@@ -430,8 +433,8 @@ def pipefail_on(step, job, data, script):
     return bool(PIPEFAIL_SET.search(script))
 
 
-def command_name(segment):
-    """The command a pipeline segment runs: a `VAR=` prefix and `$(`, `(` or `!` are not."""
+def segment_words(segment):
+    """The words a pipeline segment runs, without its `VAR=` and `$(`, `(` or `!` prefixes."""
     text = segment
     while True:
         text = text.lstrip()
@@ -439,12 +442,37 @@ def command_name(segment):
         if not match:
             break
         text = text[match.end() :]
-    words = text.lstrip("(${!").split()
+    return text.lstrip("(${!").split()
+
+
+def command_name(segment):
+    """The command a pipeline segment runs, as bash would resolve it."""
+    words = segment_words(segment)
     return words[0].strip(";\"'()").rsplit("/", 1)[-1] if words else ""
 
 
+def status_command(segment):
+    """The command in a segment whose failure the step exists to report, or None.
+
+    That is a command from `STATUS_COMMANDS`, a script run by path, and a script handed to
+    a shell: all three fail the way a step needs to hear about, and a consumer that exits
+    0 over their silence loses it. `printf` and `cat` report nothing to fail over, which
+    is why each segment's own words are read instead of failing every pipeline.
+    """
+    words = segment_words(segment)
+    if not words:
+        return None
+    name = words[0].strip(";\"'()")
+    if name in STATUS_SHELLS and len(words) > 1:
+        script = words[1].strip(";\"'()")
+        return script if "/" in script else None
+    if "/" in name or name.rsplit("/", 1)[-1] in STATUS_COMMANDS:
+        return name
+    return None
+
+
 def pipelines(script):
-    """Yield (line number, [command, …]) for every pipeline in a bash `run:` block.
+    """Yield (line number, [segment, …]) for every pipeline in a bash `run:` block.
 
     Continuations are joined first, so a pipeline broken over two lines is one pipeline,
     and the block is masked as the continuation rule masks it: a `|` inside a quoted jq
@@ -462,9 +490,9 @@ def pipelines(script):
             index += 1
         index += 1
         for piece in SEQUENCES.split(text.replace("|&", "|")):
-            commands = [command_name(part) for part in piece.split("|")]
-            if len(commands) > 1:
-                yield first, commands
+            segments = piece.split("|")
+            if len(segments) > 1:
+                yield first, segments
 
 
 def check_piped_status(label, data):
@@ -474,8 +502,8 @@ def check_piped_status(label, data):
     `head` exits 0 on the empty input, the variable it fills is empty and the step carries
     on as if the answer were "no issue" — which is exactly how a closer stayed green over
     an issue it never closed. Any command whose failure the step exists to report has the
-    same problem, so a bash block that pipes one into a consumer succeeding on whatever it
-    reads must turn pipefail on: `set -o pipefail` in the block, or `shell: bash`, which
+    same problem, a script run by path or handed to a shell included, so a bash block that
+    pipes one into a consumer succeeding on whatever it reads must turn pipefail on: `set -o pipefail` in the block, or `shell: bash`, which
     GitHub runs as `bash --noprofile --norc -eo pipefail {0}`.
     """
     before = len(problems)
@@ -494,19 +522,24 @@ def check_piped_status(label, data):
                 continue
             name = step.get("name")
             where = f"job {job_name!r} step {number}" + (f" ({name!r})" if name else "")
-            for line, commands in pipelines(script):
-                if commands[-1] not in STATUS_SWALLOWERS:
+            for line, segments in pipelines(script):
+                consumer = command_name(segments[-1])
+                if consumer not in STATUS_SWALLOWERS:
                     continue
                 producer = next(
-                    (command for command in commands[:-1] if command in STATUS_COMMANDS),
+                    (
+                        found
+                        for found in map(status_command, segments[:-1])
+                        if found is not None
+                    ),
                     None,
                 )
                 if producer is None:
                     continue
                 fail(
                     f"{label}: {where} line {line} of its bash run: block pipes "
-                    f"{producer} into {commands[-1]} with no pipefail, so the pipeline "
-                    f"reports {commands[-1]}'s status: `{producer}` failing reads as an "
+                    f"{producer} into {consumer} with no pipefail, so the pipeline "
+                    f"reports {consumer}'s status: `{producer}` failing reads as an "
                     "empty or filtered result and the step stays green; add "
                     "`set -o pipefail` or give the step `shell: bash`, which GitHub runs "
                     "with -eo pipefail"

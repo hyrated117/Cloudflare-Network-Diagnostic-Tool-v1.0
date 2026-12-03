@@ -212,6 +212,15 @@ the repository name, and an annotated release tag has to be dereferenced before 
 be compared — and asks Docker Hub whether the actionlint digest, which Dependabot cannot
 update, is the image the tag serves. `Tools/test_check_pins.py` pins those rules offline
 with fake registries and runs in `Validate` as `Self-test the pin check`.
+Both lookups are retried a bounded three times, with a doubling pause, when the failure
+is one another attempt can survive: a connection that does not open, a timeout, or a
+status in `RETRY_STATUSES` — a 5xx, 408, 425, 429, or the bare 400 Docker Hub answers
+instead of 429 while it sheds anonymous load, which is how the image check failed once
+on a sound tree. A 404, a body that does not parse and a digest that differs are never
+retried, since a second attempt fails the same way and would only hide the reason; a
+failed run files an issue, so a retry that was skipped there costs an issue about
+nothing. The self-test pins both halves and proves the GitHub and Docker Hub calls go
+through them.
 
 `.github/workflows/pin-audit.yml` runs the audit itself, daily and on demand, with the
 job's own `GITHUB_TOKEN` in the environment the script reads: a dozen lookups across

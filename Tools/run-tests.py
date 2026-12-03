@@ -3,14 +3,15 @@
 
 `ci.yml` used to name each one in its own step, so a check that landed without a step was
 never run and nothing said so. This runs the whole suite from the directory listing: every
-`test_*.py` and `check_*.py` here, in sorted order, one child process each, every failure
-reported at the end rather than at the first one.
+`test_*.py` and `check-*.py` here, in sorted order, one child process each, every failure
+reported at the end rather than at the first one. Each child runs inside a `::group::` pair
+named for its file, so the one step CI runs still reads as a section per check.
 
 `NOT_HERE` is the one place a file may be named and not run, and each entry says what it
 needs instead — the network, a container image, a built archive. `Tools/check-workflows.py`
 fails when that table goes stale (a name that is not in these two families, or a reason
-that says nothing) and when a workflow names a file this runner already runs, because a
-second list is a list that drifts.
+that says nothing, or a table it cannot read as literals) and when a workflow names a file
+this runner already runs, because a second list is a list that drifts.
 """
 
 import pathlib
@@ -52,10 +53,17 @@ def targets(directory=HERE):
 
 
 def run(path):
-    """Run one file from the repository root; True when it passed."""
-    print(f"==> {path.name}", flush=True)
-    finished = subprocess.run([sys.executable, str(path)], cwd=HERE.parent)
-    return finished.returncode == 0
+    """Run one file from the repository root; True when it passed.
+
+    The group pair is GitHub's own log syntax, and it is closed in a `finally` so a child
+    that dies still ends its section instead of swallowing every file after it.
+    """
+    print(f"::group::{path.name}", flush=True)
+    try:
+        finished = subprocess.run([sys.executable, str(path)], cwd=HERE.parent)
+        return finished.returncode == 0
+    finally:
+        print("::endgroup::", flush=True)
 
 
 def main(directory=HERE):

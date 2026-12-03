@@ -1,6 +1,8 @@
 """The discovery runner: it runs what it finds, fails with every failure, and names skips."""
 
+import contextlib
 import importlib.util
+import io
 import pathlib
 import tempfile
 import unittest
@@ -72,6 +74,24 @@ class Running(unittest.TestCase):
     def test_no_files_at_all_fails(self):
         directory = self.suite()
         self.assertEqual(run_tests.main(directory), 1)
+
+    def groups(self, path):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            passed = run_tests.run(path)
+        return passed, out.getvalue().splitlines()
+
+    def test_each_child_is_one_group_named_for_its_file(self):
+        directory = self.suite(("test_ok.py", "print('fine')\n"))
+        passed, lines = self.groups(directory / "test_ok.py")
+        self.assertTrue(passed)
+        self.assertEqual(lines, ["::group::test_ok.py", "::endgroup::"])
+
+    def test_a_failing_child_still_ends_its_group(self):
+        directory = self.suite(("test_bad.py", "raise SystemExit(3)\n"))
+        passed, lines = self.groups(directory / "test_bad.py")
+        self.assertFalse(passed)
+        self.assertEqual(lines, ["::group::test_bad.py", "::endgroup::"])
 
 
 if __name__ == "__main__":

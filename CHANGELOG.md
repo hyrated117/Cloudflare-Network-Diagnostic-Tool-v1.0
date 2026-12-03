@@ -24,7 +24,10 @@ entries have been removed. The first version in this repository is `1.0.0`.
   the tagged commit is the one named exception. Its self-test pins each failure and each
   sound case, and a further test reads `check-workflows.py` itself: every `check_`
   function must be called from `main()`, so a rule defined and never wired reads as
-  coverage and is now a failure
+  coverage and is now a failure. Each file runs inside a `::group::` pair named for it, so
+  the single step CI runs still keeps a section per check instead of one wall of output,
+  and a `NOT_HERE` this rule cannot read as literals is reported for the shape it has — a
+  call, a comprehension, another name — instead of claiming there is no table at all
 - A twelfth rule in `Tools/check-workflows.py`: no bash `run:` block may pipe a command
   whose failure the step exists to report — `gh` above all — into a second command without
   pipefail. A pipeline reports its last command, so `number=$(gh issue list … |

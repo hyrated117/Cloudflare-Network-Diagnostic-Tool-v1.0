@@ -1244,8 +1244,24 @@ RECHECKS = {
 }
 
 
+# What a `NOT_HERE` that is not a plain dict literal looks like, for the failure message:
+# naming the shape is the difference between "the table is wrong" and "the table is gone".
+TABLE_SHAPES = {
+    ast.Call: "a call",
+    ast.DictComp: "a comprehension",
+    ast.Name: "another name",
+    ast.Attribute: "another object's attribute",
+    ast.BinOp: "an expression",
+    ast.Dict: "a dict whose values are not literals",
+}
+
+
 def runner_skips(tools):
-    """The runner's `NOT_HERE` table as name -> reason, read without running it."""
+    """The runner's `NOT_HERE` table as name -> reason, read without running it.
+
+    Returns `(written, table, shape)`: whether the assignment is in the file at all, the dict
+    it holds, and — when this reader cannot take it literally — what the value is instead.
+    """
     source = (tools / RUNNER).read_text(encoding="utf-8")
     for node in ast.walk(ast.parse(source)):
         if isinstance(node, ast.Assign) and any(
@@ -1253,10 +1269,10 @@ def runner_skips(tools):
             for target in node.targets
         ):
             try:
-                return ast.literal_eval(node.value)
+                return True, ast.literal_eval(node.value), None
             except ValueError:
-                return None
-    return None
+                return True, None, TABLE_SHAPES.get(type(node.value), "an expression")
+    return False, None, None
 
 
 def check_suite_runner(loaded, root=None):
@@ -1275,9 +1291,25 @@ def check_suite_runner(loaded, root=None):
     if not (tools / RUNNER).is_file():
         fail(f"Tools/{RUNNER} is missing, so nothing runs the tool checks and self-tests")
         return
-    table = runner_skips(tools)
-    if not isinstance(table, dict) or not table:
-        fail(f"Tools/{RUNNER} has no NOT_HERE table of the files it leaves elsewhere")
+    written, table, shape = runner_skips(tools)
+    if not written:
+        fail(
+            f"Tools/{RUNNER} assigns no NOT_HERE table, so this check cannot tell which "
+            "files it leaves elsewhere or why"
+        )
+        return
+    if shape is not None:
+        fail(
+            f"Tools/{RUNNER} assigns NOT_HERE {shape}, not a dict literal of file name to "
+            "reason, so the files it leaves elsewhere can be neither read nor held to "
+            "their reason; write the table out as literals"
+        )
+        return
+    if not isinstance(table, dict):
+        fail(
+            f"Tools/{RUNNER} assigns NOT_HERE a {type(table).__name__} where a dict of "
+            "file name to reason belongs, so its skips cannot be read"
+        )
         return
     found = {path.name for family in SUITE_FAMILIES for path in tools.glob(family)}
     for name, reason in sorted(table.items()):

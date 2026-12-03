@@ -263,6 +263,31 @@ class SuiteRunnerRule(unittest.TestCase):
         self.assertEqual(len(problems), 1, problems)
         self.assertIn("no step runs Tools/run-tests.py", problems[0])
 
+    def test_no_table_at_all_says_the_table_is_missing(self):
+        root = self.tree(runner="FAMILIES = ('test_*.py', 'check-*.py')\n")
+        problems = self.problems_for(root)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("assigns no NOT_HERE table", problems[0])
+
+    def test_a_table_that_is_not_a_literal_says_what_it_is(self):
+        # "the table is missing" over a table that is right there sends the reader to add
+        # a second one; the shape it actually has is what has to be reported.
+        root = self.tree(runner="NOT_HERE = dict(skips)\n")
+        problems = self.problems_for(root)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("assigns NOT_HERE a call, not a dict literal", problems[0])
+        self.assertNotIn("assigns no NOT_HERE table", problems[0])
+
+    def test_a_table_of_the_wrong_type_says_which_type(self):
+        root = self.tree(runner='NOT_HERE = ["check-net.py"]\n')
+        problems = self.problems_for(root)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("assigns NOT_HERE a list where a dict", problems[0])
+
+    def test_an_empty_table_runs_every_file(self):
+        root = self.tree(runner="NOT_HERE = {}\n")
+        self.assertEqual(self.problems_for(root), [])
+
     def test_a_skip_without_a_reason_fails(self):
         root = self.tree(runner='NOT_HERE = {"check-net.py": "  "}\n')
         problems = self.problems_for(root)

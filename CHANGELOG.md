@@ -239,12 +239,13 @@ entries have been removed. The first version in this repository is `1.0.0`.
   `Validate` and the entries that described them are gone
 
 ### Changed
-- `actions/checkout`, `actions/setup-node` and `actions/setup-python` moved to releases
-  that run on Node 24 — v7.0.1, v7.2.0 and v7.1.0, from v4.4.0, v4.4.0 and v5.6.0 — in
-  every workflow, the CodeQL one included, which was already on v7.0.1. GitHub forced
-  each Node 20 action onto Node 24 and annotated every job with a deprecation warning
-  naming it, so the pins now match the runtime they actually ran on instead of relying
-  on that shim
+- Every action still on a Node 20 release moved to the one that runs on Node 24:
+  `actions/checkout` v7.0.1 (from v4.4.0), `actions/setup-node` v7.2.0 (v4.4.0),
+  `actions/setup-python` v7.1.0 (v5.6.0), `actions/upload-artifact` v7.0.2 (v4.6.2) and
+  `actions/download-artifact` v8.0.2 (v4.3.0). GitHub forced each of those onto Node 24
+  and annotated the job that ran it with a deprecation warning, so the pin named a
+  runtime the action no longer ran on; every workflow, the CodeQL one included, now
+  carries the same release of each
 - macOS checks moved out of `ci.yml` into `.github/workflows/macos.yml`, scheduled daily
   and dispatchable instead of running on every push, pull request and tag. macOS runners
   are the ones GitHub runs short of: the job has sat queued with no runner assigned while
@@ -292,8 +293,8 @@ entries have been removed. The first version in this repository is `1.0.0`.
   `check-archive.py` behave on tag day the way they do in CI
 - Every action in every workflow is pinned to a commit SHA with its release in a
   comment — `actions/checkout` v7.0.1, `actions/setup-node` v7.2.0,
-  `actions/setup-python` v7.1.0, `actions/upload-artifact` v4.6.2,
-  `actions/download-artifact` v4.3.0,
+  `actions/setup-python` v7.1.0, `actions/upload-artifact` v7.0.2,
+  `actions/download-artifact` v8.0.2,
   `actions/dependency-review-action` v4.9.0, `github/codeql-action` v4.39.5 and
   `softprops/action-gh-release` v2.6.2 — and a new `.github/dependabot.yml` opens a
   weekly `github-actions` PR that moves the SHA and the comment together, so a

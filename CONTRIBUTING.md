@@ -18,32 +18,30 @@ node --check server/index.js                      # JavaScript syntax
 node --check installers/cli.js
 python3 -m compileall -q server installers Tools  # Python syntax
 python3 server/smoke_test.py                      # JSON-RPC smoke test, no network
-python3 Tools/check-conformance.py                # Python and Node answer identically
-python3 Tools/test_parity.py                      # ...and on 300 seeded random requests
-python3 Tools/check-version.py                    # version sites, VERSION and changelog agree
 python3 Tools/validate-json.py .                  # JSON syntax
-python3 Tools/check-runtimes.py                   # one anchored matrix covers the floor
-python3 Tools/test_check_runtimes.py              # each rule fails its break, passes a sound matrix
-python3 Tools/check-dependabot.py                 # .github/dependabot.yml parses and Dependabot would accept it
-python3 Tools/test_check_dependabot.py            # each rule fails a bad config, passes a sound one
-python3 Tools/check-counts.py                     # documented counts still match the code
-python3 Tools/test_check_counts.py                # a wrong count fails, a matching one stays quiet
-python3 Tools/check-workflows.py                  # triggers, timeouts, pins, broken continuations, piped status, concurrency, Copilot setup, macOS checks
-python3 Tools/test_check_workflows.py             # each rule fails its break and passes a sound workflow
-python3 Tools/test_check_pins.py                  # every pin-audit rule, offline
-python3 Tools/test_check_actionlint_image.py      # every image-check rule, offline
-python3 Tools/test_windows_trace_route.py         # the Windows branch, its PATH lookup and preload quoting
-python3 Tools/test_injection.py                   # no flag or shell injection via trace/dns
-python3 Tools/test_session_survival.py            # a failed tools/call leaves the session serving
-python3 Tools/test_check_version.py               # every failure the version checker promises
-python3 Tools/test_stamp_version.py               # a bad VERSION writes nothing; a bump reads back consistent
-python3 Tools/check-links.py                      # no broken relative doc links
-python3 Tools/check-installers.py                 # shell, Python and CLI installers write launchable configs
+python3 -m pip install --quiet pyyaml==6.0.3      # the only package the checks need
+python3 Tools/run-tests.py                        # every check and self-test, by discovery
+```
+
+`Tools/run-tests.py` discovers every `Tools/test_*.py` and `Tools/check-*.py` from the
+directory listing and runs each in its own process, so a check added tomorrow runs
+without an edit to this file: the suite is not listed by hand here, in `README.md` or in
+`ci.yml`. A file that needs the network, a 25 MiB container image or a built archive is
+named in its `NOT_HERE` table with what it needs instead, and
+`Tools/check-workflows.py` fails when that table goes stale or when a workflow step or a
+document like this one runs a file the runner already runs with no argument of its own.
+
+The release archive and the install from it are the exception, because each command
+takes an argument the runner has no path for:
+
+```bash
 Tools/build-package.sh v0.0.0-ci                  # build the release archive
 python3 Tools/check-archive.py dist/v0.0.0-ci/mcp-installer-pack.tar.gz --extract-to dist/pack
-python3 Tools/test_check_archive.py               # each archive rule fails a bad pack, passes a good one
 python3 Tools/check-installers.py --installers-root dist/pack
 ```
+
+`Tools/check-installers.py` with no argument is the runner's job; with `--installers-root`
+it installs from the extracted copy instead of from the tree.
 
 CI runs that list twice: on the release environment (Node 20, Python 3.12) and on the
 floor `README.md` promises (Node 18, Python 3.8). A tool that quietly needs a newer
@@ -73,9 +71,9 @@ file is malformed, so a typo would silently stop the action updates.
 `ci.yml` names the runner and not the suite; a file that cannot run there is named in its
 `NOT_HERE` table with what it needs instead, and `Tools/check-workflows.py` fails on a
 stale name, an entry without a reason, a step that names a file the runner already runs
-with no argument of its own, or a `README.md` / `.github/copilot-instructions.md` that lists
-the suite instead of pointing at the runner — the list a reader follows, where a check
-added tomorrow would be the one missing. Each file it runs is one folded `::group::` in the log, and a
+with no argument of its own, or a document that tells a reader how to run the suite —
+`README.md`, this file or `.github/copilot-instructions.md` — listing it by hand instead of
+pointing at the runner, where a check added tomorrow would be the one missing. Each file it runs is one folded `::group::` in the log, and a
 child that exits non-zero also emits an `::error` annotation naming it and its exit status,
 so the failing file is visible where the step's red X is rather than only inside the group.
 

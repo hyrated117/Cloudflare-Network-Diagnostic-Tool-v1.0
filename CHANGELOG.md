@@ -13,6 +13,15 @@ entries have been removed. The first version in this repository is `1.0.0`.
 ## [Unreleased]
 
 ### Added
+- `.github/workflows/ruleset-audit.yml` reports a failure the way the pin audit does: one
+  issue, opened by the first failed run with the `FAIL` lines in the body, refreshed by
+  each later one and closed again when the audit passes, so a ruleset drift is read
+  instead of sitting as a red scheduled row. The workflow asks for `issues: write` for it,
+  and `Tools/check-workflows.py` holds both scheduled audits to the same steps — a daily
+  cron, `workflow_dispatch`, a timeout, the script handed to an interpreter with
+  `GITHUB_TOKEN`, a reporter guarded by `if: failure()`, a closer guarded by
+  `if: success()`, one job-level `AUDIT_ISSUE`, `GH_TOKEN` and `set -o pipefail` — with
+  both-ways self-tests over each workflow's own script and issue title
 - A `trace` job in `.github/workflows/macos.yml` that runs `Tools/check-conformance.py
   --live-trace 127.0.0.1`, so both servers trace a route with the `traceroute` macOS ships
   instead of only the stub every other runner puts first on PATH. The check requires a

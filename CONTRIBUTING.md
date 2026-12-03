@@ -239,7 +239,11 @@ the endpoint answers an unauthenticated request, and `GITHUB_TOKEN` is passed on
 the unauthenticated quota. A private repository would need `Administration: read`, which a
 workflow cannot request — `administration` is not a `permissions:` key — so it would have
 to come from a fine-grained token stored as `RULESET_TOKEN`; the refused-read message says
-exactly that.
+exactly that. A failed run files an issue the way the pin audit does — one issue, opened by
+the first failure, commented on by each later one and closed when the audit passes, with
+the `FAIL` lines in the body — so a drift is read instead of sitting as a red scheduled
+row; that is why the workflow asks for `issues: write`, and `Tools/check-workflows.py`
+holds its issue steps in place beside the pin audit's.
 
 `.github/workflows/pin-review.yml` runs the same audit on a pull request that changes a
 workflow, with its own read-only token, so a pin is judged before the review finishes

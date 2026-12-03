@@ -13,6 +13,19 @@ entries have been removed. The first version in this repository is `1.0.0`.
 ## [Unreleased]
 
 ### Added
+- A twelfth rule in `Tools/check-workflows.py`: no bash `run:` block may pipe a command
+  whose failure the step exists to report — `gh` above all — into `head`, `tail` or `grep`
+  without pipefail. A pipeline reports its last command, so `number=$(gh issue list … |
+  head -1)` reported `head`'s success: a refused or failed lookup left the variable empty
+  and the step green, which is how the pin audit's closer passed over an issue it never
+  closed. The guard is `set -o pipefail` in the block, or the `shell: bash` keyword, which
+  GitHub runs as `bash --noprofile --norc -eo pipefail {0}`; the unnamed default shell
+  (`bash -e {0}`) and a template such as `bash {0}` do not count, and a `|` inside a quoted
+  jq expression, a comment or a here-document is literal text rather than a pipeline. Its
+  self-test pins both halves: `gh`, `git` and the other watched commands piped into `head`,
+  `tail` or `grep` fail, over a split continuation line or after a `&&` too, while the same
+  pipeline under `set -o pipefail`, `set -euo pipefail` or `shell: bash` passes, and so
+  does one whose producer is `printf`/`cat` or whose consumer is `tee`
 - A tenth rule in `Tools/check-workflows.py`: `.github/workflows/pin-audit.yml` must keep
   its `schedule` with a cron that fires every day, its `workflow_dispatch` trigger, a
   positive `timeout-minutes`, and a step that hands `Tools/check-pins.py` to a python
@@ -130,7 +143,7 @@ entries have been removed. The first version in this repository is `1.0.0`.
   which are clean today so any finding fails the job. `shellcheck` is installed in the
   job from its pinned release tarball and checked against the asset's SHA-256, so the
   runner image cannot move it
-- `Tools/check-workflows.py` plus a `Validate` step, asserting the eleven rules that
+- `Tools/check-workflows.py` plus a `Validate` step, asserting the twelve rules that
   fail silently on GitHub. It fails when `ci.yml`, `codeql.yml`,
   `dependency-review.yml` or `security-scan.yml` puts a `branches`/`branches-ignore`
   filter back on `pull_request` or drops the trigger (a filter only matches a listed
@@ -261,7 +274,7 @@ entries have been removed. The first version in this repository is `1.0.0`.
   for the shared workflow takes its place, failing when the workflow stops being callable,
   loses a check, or when `macos.yml` drops the call or moves it off macOS.
   `Tools/test_check_workflows.py` pins both halves, and `Tools/check-counts.py` follows
-  the count to eleven, unchanged
+  the count to twelve, unchanged
 - `Tools/test_session_survival.py` plus a `Validate` step, `Test session survival after a
   failed tool call`: it drives both servers through the DoH URLs `http.client` rejects or
   cannot encode, wrong-typed arguments and a deeply nested line, then requires `ping`,

@@ -69,7 +69,7 @@ as warnings rather than failures (GitHub keeps adding keys), and it exists becau
 GitHub reads `dependabot.yml` only from the default branch and says nothing when the
 file is malformed, so a typo would silently stop the action updates.
 
-`Tools/check-workflows.py` uses the same pinned PyYAML and asserts eleven things that
+`Tools/check-workflows.py` uses the same pinned PyYAML and asserts twelve things that
 fail silently on GitHub. A `branches:` filter on `pull_request` only matches a pull
 request whose base is listed, so with `main` as the one long-lived branch it still
 skips a pull request opened from a fork against its own branch; in `ci.yml`,
@@ -86,7 +86,12 @@ whitespace fails too — a backtick in pwsh, a backslash in bash — because the
 the line there and runs the rest of the command as its own statement, which only a
 runner would report, and only at run time; which character to look for comes from the
 shell the block runs in. Only code counts, so quoted text, comments, here-documents and
-here-strings are masked before a match is trusted. `ci.yml`'s `concurrency.group` must
+here-strings are masked before a match is trusted. A bash `run:` block that pipes `gh` —
+or another command whose failure the step exists to report — into `head`, `tail` or `grep`
+fails too unless it turns on `set -o pipefail` or names `shell: bash`, which GitHub runs
+with `-eo pipefail`: a pipeline reports its last command, so `gh` failing would leave the
+step green with an empty result, which is how a closer passed over an issue it never
+closed. `ci.yml`'s `concurrency.group` must
 name `github.run_id`: a group shared by a ref keeps one pending run, and the next push or
 dispatch replaces it, so a run waiting for a runner is cancelled unseen. In
 `.github/workflows/copilot-setup-steps.yml` must keep its path, its `copilot-setup-steps`

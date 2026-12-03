@@ -141,7 +141,12 @@ The Node server needs no dependencies; the unified installers write a
   a renamed file cannot drop out; the named rules keep requiring their exact filenames,
   since callers reach them by path; every pull request
   triggers a run, every job sets a timeout, every `uses:` is pinned, no `run:` line
-  hides a continuation character behind whitespace, the `concurrency.group` in `ci.yml`,
+  hides a continuation character behind whitespace, no bash `run:` block pipes `gh` — or
+  another command whose failure the step exists to report — into `head`, `tail` or `grep`
+  without pipefail, since such a pipeline reports only the consumer's success and a
+  refused lookup would read as an empty result, unless the block turns on
+  `set -o pipefail` or the step names `shell: bash`, which GitHub runs with `-eo pipefail`,
+  the `concurrency.group` in `ci.yml`,
   `release.yml` and `verify-release.yml` names `github.run_id`, so each group is unique
   per run and the next push or dispatch cannot replace a run that is waiting for a
   runner, and `.github/workflows/copilot-setup-steps.yml` keeps its path, its

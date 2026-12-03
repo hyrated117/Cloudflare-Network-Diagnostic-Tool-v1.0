@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Fail when a workflow could silently skip a pull request, run unbounded, run
-unpinned code, drop half of a command without saying so, or cancel a run that is waiting
-for a runner.
+unpinned code, drop half of a command without saying so, discard a command's failure, or
+cancel a run that is waiting for a runner.
 
-All eleven checks are about failures GitHub reports as nothing at all.
+All twelve checks are about failures GitHub reports as nothing at all.
 
 Triggers: a `branches:` filter on `pull_request` only matches a pull request whose base
 branch is listed. `main` is the only long-lived branch, so the filter looks harmless,
@@ -30,6 +30,16 @@ follows the shell the block runs in: the step's `shell:`, then the job's and the
 workflow's `defaults.run.shell`, then the runner (pwsh on Windows, bash elsewhere).
 Only code counts: a character inside a quoted string, a comment, a here-document or a
 here-string is literal text, so the line is masked before the match is trusted.
+
+Pipelines: a pipeline reports the status of its last command, so `gh issue list | head
+-1` says nothing about `gh` — a refused lookup leaves `head` exiting 0 on empty input,
+and the step carries on as though the answer were "no issue". Any bash `run:` block that
+pipes a command whose failure the step exists to report into `head`, `tail` or `grep`
+must therefore turn pipefail on, either with `set -o pipefail` in the block or through
+`shell: bash`, which GitHub runs as `bash --noprofile --norc -eo pipefail {0}`. The
+unnamed default shell is `bash -e {0}` and `bash {0}` is the full-control form, so
+neither counts. A `|` inside a jq expression, a comment or a here-document is literal
+text, not a pipeline, so the same masking the continuation rule uses applies here.
 
 Concurrency: a group holds one working run and one pending run, and the pending one is
 replaced by whatever arrives next, even with `cancel-in-progress: false`. A group keyed on
@@ -141,9 +151,9 @@ AUDIT_TOKEN = "${{ secrets.GITHUB_TOKEN }}"
 # the rule holds each step to reading `$AUDIT_ISSUE` rather than keeping its own copy.
 AUDIT_TITLE = "AUDIT_ISSUE"
 AUDIT_TITLE_USE = re.compile(r"\$\{?" + AUDIT_TITLE + r"\b")
-# Both issue steps read the issue number through a pipeline into `head`, whose status is
-# the pipeline's own: `set` must turn on pipefail, or a failed `gh` reads as "no issue".
-AUDIT_PIPEFAIL = re.compile(r"^\s*set\s+[^\n]*\bpipefail\b", re.MULTILINE)
+# `set -o pipefail` (or `set -euo pipefail`) anywhere in a block, which is what makes a
+# failing pipeline member the step's own failure.
+PIPEFAIL_SET = re.compile(r"^\s*set\s+[^\n]*\bpipefail\b", re.MULTILINE)
 # Each check the shared workflow performs, named for a failure message, with every command
 # whose disappearance retires it.
 MACOS_CHECKS = (
@@ -166,6 +176,38 @@ ACTION_PIN = re.compile(r"^[\w.-]+/[\w.-]+(?:/[\w./-]+)?@[0-9a-f]{40}$")
 IMAGE_PIN = re.compile(r"^docker://[\w.-]+(?:/[\w.-]+)*@sha256:[0-9a-f]{64}$")
 # Which character continues a line, per shell, and what to call it in a message.
 CONTINUATIONS = {"pwsh": ("`", "backtick"), "bash": ("\\", "backslash")}
+# Commands whose failure a step exists to report. Piping one into a consumer that
+# succeeds on whatever it reads throws away the only status that mattered.
+STATUS_COMMANDS = (
+    "gh",
+    "git",
+    "curl",
+    "wget",
+    "npm",
+    "npx",
+    "node",
+    "python",
+    "python3",
+    "pip",
+    "pip3",
+    "docker",
+    "make",
+    "cargo",
+    "go",
+    "dotnet",
+)
+# Consumers that report themselves rather than the command that produced their input:
+# `head` and `tail` exit 0 on whatever they are given, and `grep` exits 0 on a match and 1
+# on a miss — either way the producer's status is gone.
+STATUS_SWALLOWERS = ("head", "tail", "grep")
+# A pipeline ends where its neighbours begin: `;`, `&&` and `||` separate commands whose
+# statuses stand or fall on their own, and a single `|` (or the `|&` that also pipes
+# stderr) is the pipe itself.
+SEQUENCES = re.compile(r";|&&|\|\|")
+PIPES = re.compile(r"(?<!\|)\|(?!\|)")
+# What can stand in front of the command in a pipeline segment: `VAR=value`, and the
+# `$(`, `(`, `{` or `!` a wrapper leaves behind, as in `number=$(gh issue list | head -1)`.
+ASSIGNMENT = re.compile(r"^[A-Za-z_]\w*=")
 MISSING = object()
 
 problems = []
@@ -380,6 +422,119 @@ def check_continuations(label, data):
                 "lost and the rest of the command becomes a separate statement"
             )
     return checked
+
+
+def pipefail_on(step, job, data, script):
+    """True when a failed pipeline member is already this step's own failure.
+
+    GitHub gives bash two spellings: a shell string that names `pipefail`, and the plain
+    `bash` keyword, which it runs as `bash --noprofile --norc -eo pipefail {0}`. The
+    unnamed default on Linux is `bash -e {0}`, and a template such as `bash {0}` takes
+    full control of the arguments, so neither carries pipefail; `set -o pipefail` inside
+    the block turns it on by hand.
+    """
+    for candidate in (
+        step.get("shell"),
+        ((job.get("defaults") or {}).get("run") or {}).get("shell"),
+        ((data.get("defaults") or {}).get("run") or {}).get("shell"),
+    ):
+        if not isinstance(candidate, str) or not candidate.strip():
+            continue
+        value = candidate.strip().lower()
+        return "pipefail" in value or value == "bash"
+    return bool(PIPEFAIL_SET.search(script))
+
+
+def command_name(segment):
+    """The command a pipeline segment runs, as bash would resolve it."""
+    text = segment
+    while True:
+        text = text.lstrip()
+        match = ASSIGNMENT.match(text)
+        if not match:
+            break
+        rest = text[match.end() :]
+        if not rest.strip() or rest.lstrip()[0] in ")}":
+            break  # the assignment is the whole command, not a command in front of one
+        text = rest
+    text = text.lstrip("(${!").lstrip()
+    words = text.split()
+    if not words:
+        return ""
+    return words[0].strip(";\"'()").rsplit("/", 1)[-1]
+
+
+def pipelines(script, shell):
+    """Yield (line number, [command, …]) for every pipeline in a `run:` block.
+
+    Continuations are joined first, so a pipeline broken over two lines is one pipeline,
+    and the block is masked the way the continuation rule masks it: a `|` inside a quoted
+    jq expression, a comment or a here-document is literal text and pipes nothing.
+    """
+    lines = script.splitlines()
+    masked = list(masked_lines(lines, shell))
+    index = 0
+    while index < len(masked):
+        first = index + 1
+        text = masked[index]
+        while text.rstrip().endswith("\\") and index + 1 < len(masked):
+            text = text.rstrip()[:-1] + " " + masked[index + 1]
+            index += 1
+        index += 1
+        for piece in SEQUENCES.split(text.replace("|&", "|")):
+            commands = [command_name(part) for part in PIPES.split(piece)]
+            if len(commands) > 1:
+                yield first, commands
+
+
+def check_piped_status(label, data):
+    """A pipeline must not hand a status-carrying command to `head`, `tail` or `grep`.
+
+    `gh issue list … | head -1` reports `head`'s status. When `gh` is refused or fails,
+    `head` exits 0 on the empty input, the variable it fills is empty and the step carries
+    on as if the answer were "no issue" — which is exactly how a closer stayed green over
+    an issue it never closed. Any command whose failure the step exists to report has the
+    same problem, so a bash block that pipes one into a consumer succeeding on whatever it
+    reads must turn pipefail on: `set -o pipefail` in the block, or `shell: bash`, which
+    GitHub runs as `bash --noprofile --norc -eo pipefail {0}`.
+    """
+    before = len(problems)
+    checked = 0
+    for job_name, job in (data.get("jobs") or {}).items():
+        if not isinstance(job, dict):
+            continue
+        for number, step in enumerate(job.get("steps") or [], 1):
+            if not isinstance(step, dict) or not isinstance(step.get("run"), str):
+                continue
+            if shell_of(step, job, data) != "bash":
+                continue  # pwsh, cmd and python have no pipeline status to lose
+            checked += 1
+            script = step["run"]
+            if pipefail_on(step, job, data, script):
+                continue
+            name = step.get("name")
+            where = f"job {job_name!r} step {number}" + (f" ({name!r})" if name else "")
+            for line, commands in pipelines(script, "bash"):
+                if commands[-1] not in STATUS_SWALLOWERS:
+                    continue
+                producers = [
+                    command for command in commands[:-1] if command in STATUS_COMMANDS
+                ]
+                if not producers:
+                    continue
+                fail(
+                    f"{label}: {where} line {line} of its bash run: block pipes "
+                    f"{producers[0]} into {commands[-1]} with no pipefail, so the "
+                    f"pipeline reports {commands[-1]}'s status: `{producers[0]}` "
+                    "failing reads as an empty or filtered result and the step stays "
+                    "green; add `set -o pipefail` or give the step `shell: bash`, which "
+                    "GitHub runs with -eo pipefail"
+                )
+    if len(problems) == before:
+        print(
+            f"ok {label}: {checked} bash run: block(s) keep the status of a piped "
+            "command"
+        )
 
 
 def check_pins(label, data):
@@ -943,7 +1098,7 @@ def check_pin_audit(label, data):
     # is its last command's: without pipefail, `gh` failing leaves the step green with the
     # issue untouched, which is exactly the silence these steps exist to break.
     for when, entry in pair:
-        if not AUDIT_PIPEFAIL.search(entry["script"]):
+        if not PIPEFAIL_SET.search(entry["script"]):
             fail(
                 f"{label}: the step that {when} does not set `set -o pipefail`, so the "
                 "`gh issue list` it reads through `head` can fail while the step exits "
@@ -1087,6 +1242,7 @@ def main():
         loaded[path.name] = data
         check_timeouts(label, data)
         check_pins(label, data)
+        check_piped_status(label, data)
         run_block_count += check_continuations(label, data)
 
     present = {path.name for path in paths}
@@ -1147,9 +1303,9 @@ def main():
             print(f"FAIL: {message}", file=sys.stderr)
         return (
             f"{len(problems)} problem(s) in the workflows' triggers, timeouts, pins, "
-            "continuations, concurrency, Copilot setup steps, scheduled macOS checks, "
-            "macOS calls in a gate, the shared checks workflow or the scheduled pin "
-            "audit"
+            "continuations, piped statuses, concurrency, Copilot setup steps, scheduled "
+            "macOS checks, macOS calls in a gate, the shared checks workflow or the "
+            "scheduled pin audit"
         )
 
     print(f"ok {len(PR_WORKFLOWS)} pull-request workflows: trigger not filtered by branch")

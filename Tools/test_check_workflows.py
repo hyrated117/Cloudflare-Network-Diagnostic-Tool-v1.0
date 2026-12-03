@@ -13,7 +13,11 @@ would report because the workflow gates nothing, and a `ci.yml` or `release.yml`
 the macOS workflow, runs a job on a macOS runner — directly, through a matrix value or
 through an expression nothing here can resolve — or waits on that workflow with
 `on: workflow_run`, any of which would put the capacity back in the gate it was moved out
-of. Both halves are asserted for every rule — a break that must fail
+of, and a bash `run:` block that pipes `gh` — or another command whose failure the step
+exists to report — into `head`, `tail` or `grep` without pipefail, where the pipeline
+reports the consumer's status and a failed lookup reads as an empty result, while the
+same pipeline under `set -o pipefail` or `shell: bash` passes.
+Both halves are asserted for every rule — a break that must fail
 and a sound workflow that must stay quiet — so a change that stops a rule firing, or
 makes it fire on a workflow GitHub would run fine, fails this test.
 
@@ -214,6 +218,133 @@ class TimeoutRule(unittest.TestCase):
         problems = self.failures({"probe": "oops"})
         self.assertEqual(len(problems), 1, problems)
         self.assertIn("must be a mapping", problems[0])
+
+
+class PipedStatusRule(unittest.TestCase):
+    def setUp(self):
+        check_workflows.problems.clear()
+
+    def failures(self, run, shell=None, runs_on="ubuntu-latest"):
+        quiet(
+            check_workflows.check_piped_status,
+            "probe.yml",
+            document(run, shell, runs_on),
+        )
+        return check_workflows.problems
+
+    def assert_fails(self, run, expected, **kwargs):
+        problems = self.failures(run, **kwargs)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn(expected, problems[0])
+
+    def test_gh_into_head_fails(self):
+        self.assert_fails(
+            "number=$(gh issue list --json number | head -1)",
+            "pipes gh into head with no pipefail",
+        )
+
+    def test_gh_into_tail_fails(self):
+        self.assert_fails("gh run view 1 | tail -3", "pipes gh into tail")
+
+    def test_gh_into_grep_fails(self):
+        self.assert_fails("gh pr list | grep merged", "pipes gh into grep")
+
+    def test_another_status_command_fails(self):
+        self.assert_fails("git log --oneline | head -1", "pipes git into head")
+
+    def test_pipefail_in_the_block_passes(self):
+        self.assertEqual(
+            self.failures("set -o pipefail\ngh issue list --json number | head -1"), []
+        )
+
+    def test_the_combined_set_spelling_passes(self):
+        self.assertEqual(
+            self.failures("set -euo pipefail\ngh issue list --json number | head -1"), []
+        )
+
+    def test_the_bash_shell_keyword_passes(self):
+        # `shell: bash` is `bash --noprofile --norc -eo pipefail {0}`.
+        self.assertEqual(self.failures("gh issue list --json number | head -1", "bash"), [])
+
+    def test_a_shell_that_names_pipefail_passes(self):
+        self.assertEqual(
+            self.failures(
+                "gh issue list --json number | head -1", "bash -eo pipefail {0}"
+            ),
+            [],
+        )
+
+    def test_the_unnamed_default_shell_fails(self):
+        # The default on Linux is `bash -e {0}`, which has no pipefail.
+        self.assert_fails("gh issue list --json number | head -1", "pipes gh into head")
+
+    def test_a_bash_template_does_not_count(self):
+        self.assert_fails(
+            "gh issue list --json number | head -1", "pipes gh into head", shell="bash {0}"
+        )
+
+    def test_pwsh_is_skipped(self):
+        self.assertEqual(
+            self.failures(
+                "gh release list | Select-Object -First 1",
+                "pwsh",
+                runs_on="windows-latest",
+            ),
+            [],
+        )
+
+    def test_a_producer_whose_status_does_not_matter_passes(self):
+        self.assertEqual(self.failures("printf '%s\\n' \"$output\" | head -1"), [])
+        self.assertEqual(self.failures("cat pin-audit.log | tail -20"), [])
+
+    def test_a_piped_consumer_that_is_not_a_swallower_passes(self):
+        self.assertEqual(
+            self.failures("python Tools/check-pins.py 2>&1 | tee pin-audit.log"), []
+        )
+
+    def test_a_command_with_no_pipe_passes(self):
+        self.assertEqual(self.failures("gh issue list --json number"), [])
+
+    def test_a_pipe_inside_a_jq_expression_is_literal(self):
+        self.assertEqual(
+            self.failures('gh issue list --jq \".[] | select(.title == \\\"x\\\") | .number\"'),
+            [],
+        )
+
+    def test_a_pipe_inside_a_comment_is_literal(self):
+        self.assertEqual(self.failures("# gh issue list | head -1"), [])
+
+    def test_a_pipe_inside_a_heredoc_is_literal(self):
+        self.assertEqual(
+            self.failures("cat > notes.md <<'EOF'\ngh issue list | head -1\nEOF"), []
+        )
+
+    def test_a_continuation_keeps_the_pipeline_whole(self):
+        problems = self.failures("gh issue list --json number \\\n  | head -1")
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("line 1", problems[0])
+
+    def test_a_pipeline_after_a_sequence_is_seen(self):
+        self.assert_fails("echo starting && gh issue list | head -1", "pipes gh into head")
+
+    def test_a_literal_pipefail_in_a_comment_does_not_count(self):
+        self.assert_fails(
+            "# set -o pipefail\ngh issue list --json number | head -1", "pipes gh into head"
+        )
+
+    @unittest.skipUnless(HAVE_YAML, "reading the shipped workflows needs PyYAML")
+    def test_the_shipped_workflows_pass(self):
+        import yaml
+
+        root = pathlib.Path(__file__).resolve().parent.parent / ".github" / "workflows"
+        for path in sorted(root.glob("*.yml")):
+            check_workflows.problems.clear()
+            quiet(
+                check_workflows.check_piped_status,
+                path.name,
+                yaml.safe_load(path.read_text(encoding="utf-8")),
+            )
+            self.assertEqual(check_workflows.problems, [], path.name)
 
 
 class PinRule(unittest.TestCase):

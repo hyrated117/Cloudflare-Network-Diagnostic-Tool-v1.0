@@ -63,8 +63,8 @@ workflow it names — every `.yml` it mentions must exist and must run that file
 `run:` block, and a reason that names no workflow fails, because a file some other
 workflow happens to mention backs no claim at all — unless it is in `NOT_IN_CI` with why
 nothing in CI can run it at all, which keeps an exception a visible line instead of a
-reason nobody can check. That table is empty: the image check needs the network and a
-25 MiB download, and the `lint` job pulls that image anyway, so it runs there.
+reason nobody can check. That table is empty: every skip's reason names a workflow that
+runs the file, so nothing in CI is excused from running it.
 
 Unrun tools: the runner discovers the suite by two filename families, so a script in
 `Tools/` under any other name is run by nothing and reported by nothing — the same gap,
@@ -411,9 +411,16 @@ AUDIT_TOKEN = "${{ secrets.GITHUB_TOKEN }}"
 # the rule holds each step to reading `$AUDIT_ISSUE` rather than keeping its own copy.
 AUDIT_TITLE = "AUDIT_ISSUE"
 AUDIT_TITLE_USE = re.compile(r"\$\{?" + AUDIT_TITLE + r"\b")
-# `set -o pipefail` (or `set -euo pipefail`) anywhere in a block, which is what makes a
-# failing pipeline member the step's own failure.
+# A `set` command, which is the only thing that can change either setting by hand.
+SET_COMMAND = re.compile(r"^\s*set\s")
+# `set -o pipefail` (or `set -euo pipefail`) on a line of code, which is what makes a
+# failing pipeline member the step's own failure. Matched against a line with everything
+# but its code blanked out, so one quoted, commented or written into a here-document is
+# text and not a setting.
 PIPEFAIL_SET = re.compile(r"^\s*set\s+[^\n]*\bpipefail\b", re.MULTILINE)
+# The `errexit` a `set` or a shell string asks for: `-e`, `-eu`, `-euo pipefail`,
+# `-o errexit` and `--errexit` all stop the script at a failed command.
+ERREXIT = re.compile(r"(?:^|\s)(?:-[A-Za-z]*e[A-Za-z]*|-o\s+errexit|--errexit)\b")
 
 
 def branch_body(script, marker):
@@ -435,6 +442,8 @@ def branch_body(script, marker):
         r"^" + re.escape(indent) + r"(?:elif\b|else\b|fi\b)", re.MULTILINE
     ).search(script, at)
     return script[start : ends.start() if ends else len(script)]
+
+
 # Each check the shared workflow performs, named for a failure message, with every command
 # whose disappearance retires it.
 MACOS_CHECKS = (
@@ -822,20 +831,46 @@ def check_continuations(label, data):
     return checked
 
 
-def pipefail_on(step, job, data, script):
-    """True when a failed pipeline member is already this step's own failure.
+def pipefail_line(step, job, data, script):
+    """The line of the block that turns pipefail on, `0` when its shell already does.
 
     GitHub gives bash two spellings: a shell string that names `pipefail`, and the plain
     `bash` keyword, which it runs as `bash --noprofile --norc -eo pipefail {0}`. The
     unnamed default on Linux is `bash -e {0}`, and a template such as `bash {0}` takes
     full control of the arguments, so neither carries pipefail; `set -o pipefail` inside
-    the block turns it on by hand.
+    the block turns on by hand what GitHub left out. A template decides `-e` as well: the
+    unnamed default keeps GitHub's, so pipefail alone is enough there, while a `bash {0}`
+    that dropped it needs the block to ask for `errexit` too, since pipefail on its own
+    still leaves the next command's success as the step's. The `set` counts only where it
+    runs, so one inside a here-document is text and one below the pipeline is too late.
     """
     keyword = shell_keyword(step, job, data)
     if keyword is not None:
         value = keyword.lower()
-        return "pipefail" in value or value == "bash"
-    return bool(PIPEFAIL_SET.search(script))
+        if "pipefail" in value or value == "bash":
+            return 0
+    needs_errexit = runs_without_errexit(keyword)
+    errexit = False
+    lines = script.splitlines()
+    for number, (_, masked) in enumerate(zip(lines, masked_lines(lines, "bash")), 1):
+        if not SET_COMMAND.match(masked):
+            continue
+        if ERREXIT.search(masked):
+            errexit = True
+        if PIPEFAIL_SET.match(masked) and (errexit or not needs_errexit):
+            return number
+    return None
+
+
+def runs_without_errexit(keyword):
+    """True when the step's shell string takes over the arguments and drops `-e`.
+
+    Only a template does. The unnamed default is `bash -e {0}` and a shell string that
+    names its own flags settles both settings before the block runs at all.
+    """
+    if keyword is None or "{0}" not in keyword:
+        return False
+    return not ERREXIT.search(keyword)
 
 
 def segment_words(segment):
@@ -909,9 +944,14 @@ def check_piped_status(label, data):
     on as if the answer were "no issue" — which is exactly how a closer stayed green over
     an issue it never closed. Any command whose failure the step exists to report has the
     same problem, a script run by path or handed to a shell included, so a bash block that
-    pipes one into any second command must turn pipefail on: `set -o pipefail` in the block,
-    or `shell: bash`, which GitHub runs as `bash --noprofile --norc -eo pipefail {0}`. That
-    includes a condition, `if gh … | grep -q 7`, where a refused lookup reads as "no match".
+    pipes one into any second command must turn pipefail on: `set -o pipefail` above the
+    pipeline, or `shell: bash`, which GitHub runs as
+    `bash --noprofile --norc -eo pipefail {0}`. Only code counts, and only code above the
+    pipeline: a `set` quoted, commented or written into a here-document never runs, and one
+    below the pipeline reports a status nobody reads. A template such as `bash {0}` also
+    drops GitHub's `-e`, so a block under one must ask for `errexit` too — with pipefail
+    alone the next command's success is still what the step returns. That includes a
+    condition, `if gh … | grep -q 7`, where a refused lookup reads as "no match".
     """
     before = len(problems)
     checked = 0
@@ -925,11 +965,14 @@ def check_piped_status(label, data):
                 continue  # pwsh, cmd and python have no pipeline status to lose
             checked += 1
             script = step["run"]
-            if pipefail_on(step, job, data, script):
+            set_line = pipefail_line(step, job, data, script)
+            if set_line == 0:
                 continue
             name = step.get("name")
             where = f"job {job_name!r} step {number}" + (f" ({name!r})" if name else "")
             for line, segments in pipelines(script):
+                if set_line is not None and set_line < line:
+                    continue  # the block turns pipefail on before this pipeline runs
                 # A pipeline reports its last command whatever that command is, so any
                 # consumer at all keeps a failing producer from failing the step.
                 producer = next(
@@ -943,13 +986,19 @@ def check_piped_status(label, data):
                 if producer is None:
                     continue
                 consumer = command_name(segments[-1]) or "a second command"
+                late = (
+                    f"; its `set -o pipefail` on line {set_line} runs after this "
+                    "pipeline, too late to report it"
+                    if set_line is not None
+                    else ""
+                )
                 fail(
                     f"{label}: {where} line {line} of its bash run: block pipes "
                     f"{producer} into {consumer} with no pipefail, so the pipeline "
                     f"reports {consumer}'s status: `{producer}` failing reads as an "
-                    "empty or filtered result and the step stays green; add "
-                    "`set -o pipefail` or give the step `shell: bash`, which GitHub runs "
-                    "with -eo pipefail"
+                    f"empty or filtered result and the step stays green{late}; add "
+                    "`set -o pipefail` above the pipeline, or give the step `shell: "
+                    "bash`, which GitHub runs with -eo pipefail"
                 )
     if len(problems) == before:
         print(
@@ -2114,9 +2163,9 @@ RECHECKS = {
 }
 # A file no workflow can run: the skip is a decision rather than a claim about a step
 # somewhere else, so it is written here once, with what that decision costs. It is empty:
-# the last entry, the image check, now runs in the `lint` job that pulls that image, so
-# every file in Tools/ is run by a workflow. The table stays as the one place such an
-# exception can be written, and `check_skipped_are_run` fails when an entry outlives it.
+# every file in Tools/ is run by a workflow, the ones that need the network included. The
+# table stays as the one place such an exception can be written, and
+# `check_skipped_are_run` fails when an entry outlives it.
 NOT_IN_CI = {}
 # A file named in a `run:` block, after masking, so a comment beside a step does not count.
 SUITE_FILE_MENTION = re.compile(r"Tools/([A-Za-z0-9_.-]+\.py)")
@@ -2295,8 +2344,8 @@ def check_skipped_are_run(loaded, root=None):
     reason that names nothing cannot be checked at all. A file no workflow can run is
     named in `NOT_IN_CI` with why, which keeps the exception one visible line; a name that
     has since become a real step, or is not a skip at all, fails the other way, so the
-    exception cannot outlive its reason either — which is how the table emptied: the image
-    check became a step in the `lint` job.
+    exception cannot outlive its reason either — which is what keeps the table empty,
+    since a file that once needed an exception becomes a step like any other.
     """
     before = len(problems)
     written, table, shape = runner_skips((root or ROOT) / "Tools")

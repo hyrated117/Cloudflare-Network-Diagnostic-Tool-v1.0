@@ -38,11 +38,11 @@ TIMEOUT = 300
 # Named here and run somewhere else, with what that somewhere has. Anything else in the two
 # families runs below, so a new check or self-test needs no edit here to be run.
 NOT_HERE = {
-    "check-actionlint-image.py": (
-        "pulls and runs the 25 MiB actionlint image; ci.yml's lint job runs it, where "
-        "that image is pulled anyway, and its self-test holds the rules offline"
-    ),
     "check-archive.py": "checks a built archive; ci.yml's package and Windows jobs pass one",
+    "check-audit-runs.py": (
+        "asks the Actions API for each audit's last success; ci.yml's validate job asks on "
+        "every pull request"
+    ),
     "check-conformance.py": (
         "compares the two servers; core-checks.yml runs it on both runtimes and, called "
         "with a macOS runner, on macOS"

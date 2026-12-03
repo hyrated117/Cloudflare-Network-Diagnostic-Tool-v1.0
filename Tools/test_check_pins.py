@@ -357,10 +357,21 @@ class Retries(unittest.TestCase):
     def test_the_attempts_are_bounded_and_the_pause_doubles(self):
         error = http_error(503)
         with self.assertRaises(urllib.error.HTTPError) as caught:
-            self.run_retries(self.then([error, error, error, error]))
+            self.run_retries(self.then([error] * (check_pins.ATTEMPTS + 1)))
         self.assertIs(caught.exception, error)
         self.assertEqual(self.calls, check_pins.ATTEMPTS)
-        self.assertEqual(self.slept, [check_pins.RETRY_DELAY, check_pins.RETRY_DELAY * 2])
+        self.assertEqual(
+            self.slept,
+            [check_pins.RETRY_DELAY * 2**n for n in range(check_pins.ATTEMPTS - 1)],
+        )
+
+    def test_the_pauses_outlast_the_shedding_window_that_failed_lint(self):
+        """The 400 that turned `lint` red came back on every attempt of six seconds."""
+        pauses = [
+            check_pins.RETRY_DELAY * 2**n for n in range(check_pins.ATTEMPTS - 1)
+        ]
+        self.assertGreaterEqual(sum(pauses), 60, pauses)
+        self.assertLessEqual(sum(pauses), 120, pauses)
 
     def test_one_attempt_asks_once(self):
         with self.assertRaises(urllib.error.HTTPError):

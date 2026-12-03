@@ -33,13 +33,16 @@ Two traps it handles, because each looks like a mismatch when it is not:
 A flaky registry is not a wrong pin, so both lookups go through `with_retries`: a
 connection that does not open, a timeout, and a status in `RETRY_STATUSES` — a 5xx, 408,
 425, 429, and the bare 400 Docker Hub answers instead of 429 while it sheds anonymous
-load — are asked again, up to three times with the pause doubling from two seconds. That
-bare 400 is exactly how the actionlint image check failed once on a tree that was fine,
-and it calls the same registry; here it would have filed an issue about nothing, since a
-failed run files one. A status outside that set, a body that does not parse and a digest
-that differs are never retried: a second attempt fails the same way, and retrying would
-only hide the reason. The last failure is raised unchanged, so the line still names the
-status that never cleared.
+load — are asked again, up to five times with the pause doubling from five seconds, the
+window every copy of this retry uses and `Tools/test_retry_drift.py` holds equal. That
+bare 400 is exactly how Docker Hub answered once while it shed anonymous load, failing a
+check on a tree that was fine; here it would have
+filed an issue about nothing, since a failed run files one. Three attempts from two
+seconds were six seconds in all and that shed outlasted them, which is why the window is
+this one. A status outside that set, a body that does not parse and a digest that differs
+are never retried: a second attempt fails the same way, and retrying would only hide the
+reason. The last failure is raised unchanged, so the line still names the status that
+never cleared.
 
 A 403 is not retried, but it has two meanings, and they need different fixes: a token that
 may not read the repository, and the request quota, which GitHub also answers with 403
@@ -91,8 +94,11 @@ IMAGE_TYPES = (
     "application/vnd.oci.image.manifest.v1+json",
     "application/vnd.docker.distribution.manifest.v2+json",
 )
-ATTEMPTS = 3
-RETRY_DELAY = 2.0
+# The pause doubles from `RETRY_DELAY`, so these two set the window a shed has to clear.
+# The three copies of this retry hold the same bounds, and `Tools/test_retry_drift.py` is
+# what keeps them equal.
+ATTEMPTS = 5
+RETRY_DELAY = 5.0
 # 400 is here on purpose: Docker Hub's token endpoint answers it instead of 429 when it
 # is shedding anonymous load, which is what failed the image check once with nothing wrong.
 RETRY_STATUSES = frozenset({400, 408, 425, 429, 500, 502, 503, 504})

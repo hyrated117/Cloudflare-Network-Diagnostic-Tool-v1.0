@@ -123,8 +123,8 @@ python3 Tools/run-tests.py          # every check and self-test, by discovery
 
 `Tools/run-tests.py` discovers every `Tools/test_*.py` and `Tools/check-*.py` from the
 directory listing, so a check added tomorrow runs without an edit here: the suite is not
-listed by hand, in this file or in `ci.yml`. A file that needs the network, a 25 MiB
-container image or a built archive is named in its `NOT_HERE` table with what it needs
+listed by hand, in this file or in `ci.yml`. A file that needs the network or a built
+archive is named in its `NOT_HERE` table with what it needs
 instead, and `Tools/check-workflows.py` fails when that table goes stale, when a reason
 names a workflow that does not run the file — another workflow mentioning it backs
 nothing — when a script in `Tools/` is in neither family and named nowhere, or when a
@@ -154,9 +154,15 @@ lookups are not capped by the unauthenticated quota. A failed run opens an issue
 the pins it could not confirm, and refreshes the open one instead of filing another, so a
 red scheduled row is not the only sign — including when the job fails before the audit
 itself runs, where the issue points at the run log instead of a pin; a passing run closes
-it again. A pull request that changes a workflow runs the same audit through
+it again. A schedule that stops firing reports nothing at all, so
+`Tools/check-audit-runs.py` asks the Actions API for each audit's last success from
+`ci.yml` and fails once it is more than a day and a half old: GitHub disables a `schedule`
+in a public repository after sixty days without activity, and the tab keeps the last green
+row either way. A pull request that changes a workflow runs the same audit through
 `.github/workflows/pin-review.yml` with its own read-only token, so a pin is judged at
-review instead of at the next scheduled run — and that job's check, `Audit the pins a pull
+review instead of at the next scheduled run — and the same job also runs on a push to
+`main` that changes a workflow, so a workflow pushed straight past review is judged
+within seconds rather than in the morning. That job's check, `Audit the pins a pull
 request changes`, is required on `main`, so it reports on every pull request (the filter
 for `.github/workflows/**` sits in the job, since a path-filtered workflow creates no run
 at all and a required check that never appears stays pending) and a pin change cannot
@@ -165,11 +171,10 @@ merge unaudited. The seven checks `ci.yml` reports are required on `main` too �
 Windows installers` and `Lint workflows and shell` — and `Tools/check-workflows.py`
 recomputes their names from the jobs, the matrix legs and `core-checks.yml`'s job: the two
 `Core checks` ones are `Core checks (…) / Core checks (…)`, built from both files, so a
-rename cannot leave a pull request waiting on a check nothing reports. `Tools/check-actionlint-image.py`
-does the same for the `lint` job's image: it pulls the pinned digest, checks every layer,
-extracts the actionlint and shellcheck binaries and runs them, so the lint step is
-reproduced without a Docker daemon — and `lint` runs the script as a step of its own,
-which is why nothing in `Tools/` is left unrun. `Tools/test_windows_trace_route.py` forces the
+rename cannot leave a pull request waiting on a check nothing reports. `lint` installs
+both of its linters from their release tarballs, each checked against the sha256 written
+beside its version, so what lints the workflows is pinned without a container image the
+repository's Actions policy would have to allow. `Tools/test_windows_trace_route.py` forces the
 Windows `tracert` branch on Linux with a shim, so the command shape and the three
 outcomes are checked on every pull request rather than only in the Windows job.
 `Tools/test_injection.py` puts a logging fake `traceroute` first on `PATH` and stubs the

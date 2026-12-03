@@ -29,6 +29,14 @@ jobs:
   # schedule, so a macOS runner GitHub cannot place never holds a release open.
   checks:
     name: CI checks for the release commit
+    # The ceiling for the called workflow, kept in step with `ci.yml`'s top-level block: a
+    # scope a job there asks for that this job does not grant makes GitHub refuse the call
+    # before any job starts, with `requesting 'actions: read', but is only allowed
+    # 'actions: none'`. The audit watchdog's read of the Actions API is the one that needs
+    # `actions`.
+    permissions:
+      contents: read
+      actions: read
     uses: ./.github/workflows/ci.yml
 
   release:

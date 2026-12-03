@@ -81,12 +81,18 @@ jobs:
         run: python Tools/validate-json.py .
 
       # GitHub only reads dependabot.yml from the default branch and reports nothing when
-      # it is wrong, so the checks below parse it here instead of on the next update. 6.0.4
-      # requires Python 3.10, so the newest release that installs on the 3.8 floor above is
-      # pinned; both legs use it rather than carrying two pins. The Copilot setup mirrors
-      # this pin by hand, and check-runtimes.py fails when they differ.
-      - name: Install PyYAML
-        run: python -m pip install --disable-pip-version-check --quiet pyyaml==6.0.3
+      # it is wrong, so the checks below parse it here instead of on the next update.
+      # PyYAML comes from the two wheels committed under Tools/wheels, never from an index:
+      # this job is a required check, so a registry outage would block every pull request's
+      # merge with nothing wrong in the change, and --no-index is what makes that
+      # structural — check-runtimes.py fails when the flag is dropped. The wheels carry
+      # the interpreter and platform tags of the two legs above: cp38 on ubuntu-22.04 and
+      # cp312 on ubuntu-latest, both manylinux x86_64. 6.0.4 requires Python 3.10, so the
+      # newest release that installs on the 3.8 floor is pinned; both legs use it rather
+      # than carrying two pins. The Copilot setup mirrors this pin by hand, and
+      # check-runtimes.py fails when they differ.
+      - name: Install PyYAML from the committed wheels
+        run: python -m pip install --disable-pip-version-check --quiet --no-index --find-links Tools/wheels pyyaml==6.0.3
 
       # The whole tool suite, discovered from the directory rather than named here, so a
       # check or a self-test added tomorrow runs without an edit to this file. A file that

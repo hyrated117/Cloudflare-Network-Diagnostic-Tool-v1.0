@@ -63,7 +63,7 @@ jobs:
         run: |
           set -o errexit
           title='Pin audit: a pin no longer matches its release'
-          run_url='${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}'
+          run_url="${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
           failures=$(grep '^FAIL' pin-audit.log || true)
           count=$(printf '%s\n' "$failures" | grep -c '^FAIL' || true)
           if [ "$count" = '0' ]; then
@@ -75,8 +75,8 @@ jobs:
           fi
           {
             printf '%s\n\n' "$opening"
-            printf '```\n%s\n```\n\n' "$detail"
-            printf 'Each line names the pin, the release its comment claims and where it is written. A pin lands here when its tag no longer points at the pinned commit, when the release was deleted, or when the token could not make the lookup at all (`HTTP 403`). Fix the pin or the tag, then re-run the audit with `workflow_dispatch`.\n'
+            printf '%s\n' "$detail" | sed 's/^/    /'
+            printf '\nEach line names the pin, the release its comment claims and where it is written. A pin lands here when its tag no longer points at the pinned commit, when the release was deleted, or when the token could not make the lookup at all (HTTP 403). Fix the pin or the tag, then re-run the audit with workflow_dispatch.\n'
           } > pin-audit-issue.md
           number=$(gh issue list --state open --json number,title --jq ".[] | select(.title == \"$title\") | .number" | head -1)
           if [ -n "$number" ]; then

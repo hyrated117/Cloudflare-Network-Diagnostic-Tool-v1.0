@@ -130,10 +130,10 @@ The Node server needs no dependencies; the unified installers write a
   `ci.yml`'s own repeated pins and `verify-release.yml`'s two are read the same way: an
   action more than one job uses has to be anchored once and aliased elsewhere, a copy
   fails — including one that keeps the same SHA, which no comparison of values can see —
-  and every other workflow pinning `actions/checkout`, `actions/setup-node` or
-  `actions/setup-python` must carry the commit `ci.yml` pins, so a bump in one file alone
-  cannot leave `core-checks.yml`, `release.yml` or the verifier on an action no CI run
-  tested.
+  and every other workflow pinning an action `ci.yml` pins must carry the commit `ci.yml`
+  pins, so a bump in one file alone cannot leave `core-checks.yml`, `release.yml` or the
+  verifier on an action no CI run tested. The set is read from `ci.yml` rather than listed
+  in the check, so `actions/upload-artifact` and any pin added later is compared too.
 - `Tools/check-workflows.py` and `Tools/test_check_workflows.py` — every pull request
   triggers a run, every job sets a timeout, every `uses:` is pinned, no `run:` line
   hides a continuation character behind whitespace, the `concurrency.group` in `ci.yml`,
@@ -167,7 +167,8 @@ The Node server needs no dependencies; the unified installers write a
   whose sentence no longer matches fails instead of being skipped.
 - `Tools/check-pins.py` and `Tools/test_check_pins.py` — every action's release comment
   resolves to its pinned commit through the GitHub API, and the actionlint image digest
-  through Docker Hub. An anchored pin (`uses: &checkout owner/repo@<sha>`) is read once,
+  through Docker Hub. Both workflow spellings GitHub accepts are read, `.yml` and `.yaml`,
+  so a workflow renamed to the other one is still audited. An anchored pin (`uses: &checkout owner/repo@<sha>`) is read once,
   and the `uses: *checkout` lines that alias it are skipped, so a pin `ci.yml` or
   `verify-release.yml` writes once is audited once instead of dropping out of the audit. The audit needs network access, so
   `Validate` runs its self-test.

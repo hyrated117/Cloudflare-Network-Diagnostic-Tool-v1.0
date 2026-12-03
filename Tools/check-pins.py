@@ -71,12 +71,15 @@ class Pin(NamedTuple):
 def pins_from_workflows(directory=WORKFLOWS):
     """Every `uses:` in the workflow files, in file and line order.
 
+    Both spellings GitHub accepts are read (`.yml` and `.yaml`): a workflow renamed to
+    the other one would otherwise drop out of the audit with nothing to show it.
+
     A line may anchor its pin (`uses: &checkout owner/repo@<sha> # vX.Y.Z`); the other
     jobs then alias it (`uses: *checkout`), and those lines are skipped because the pin
     they point at is audited once, where it is written.
     """
     pins = []
-    for path in sorted(Path(directory).glob("*.yml")):
+    for path in sorted(Path(directory).glob("*.y*ml")):
         for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
             if line.strip().startswith("#"):
                 continue  # a commented-out example is not a pin

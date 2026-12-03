@@ -17,8 +17,9 @@ scheduled macOS run is the only one outside the gate. The pins are held the same
 `ci.yml` and in `verify-release.yml`: an action more than one job uses must be written
 once and aliased, since a copy parses as an equal but separate string — and a copy that
 keeps the same SHA passes every comparison of values, so the alias itself is what the
-rule reads — and every other workflow pinning `actions/checkout`, `actions/setup-node` or
-`actions/setup-python`, `core-checks.yml` and `release.yml` included, must pin the commit
+rule reads — and every other workflow pinning an action `ci.yml` pins — `core-checks.yml`
+and `release.yml` included, with the set read from `ci.yml` rather than listed, so
+`actions/upload-artifact` and any pin added later is compared — must pin the commit
 `ci.yml` pins, or a bump reaching one file leaves it on an action no CI run tested.
 So is the PyYAML pin both workflows carry by hand, which its comment claims ci.yml owns,
 and every other hand-typed copy of it, found by scanning the tree for PyYAML installs:
@@ -212,6 +213,9 @@ SETUP_PYTHON = "actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # 
 OLDER_CHECKOUT = "actions/checkout@0000000000000000000000000000000000000000 # v7.0.0"
 OLDER_SETUP_NODE = "actions/setup-node@3333333333333333333333333333333333333333 # v7.1.0"
 OLDER_SETUP_PYTHON = "actions/setup-python@1111111111111111111111111111111111111111 # v7.0.0"
+# A pin outside the three the rule used to name, so the set read from ci.yml is exercised.
+UPLOAD = "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2"
+OLDER_UPLOAD = "actions/upload-artifact@9999999999999999999999999999999999999999 # v7.0.0"
 
 
 def copy_of(text):
@@ -219,16 +223,17 @@ def copy_of(text):
     return "".join([text[:-1], text[-1]])
 
 
-def ci_pins(checkout=CHECKOUT, setup_python=SETUP_PYTHON, setup_node=SETUP_NODE):
+def ci_pins(checkout=CHECKOUT, setup_python=SETUP_PYTHON, setup_node=SETUP_NODE, upload=None):
+    validate = [
+        {"uses": checkout},
+        {"uses": setup_node},
+        {"uses": setup_python},
+    ]
+    if upload is not None:
+        validate.append({"uses": upload})
     return {
         "jobs": {
-            "validate": {
-                "steps": [
-                    {"uses": checkout},
-                    {"uses": setup_node},
-                    {"uses": setup_python},
-                ]
-            },
+            "validate": {"steps": validate},
             "package": {
                 "steps": [
                     {"uses": checkout},
@@ -349,7 +354,7 @@ class VerifyReleasePins(Base):
 
 
 class OtherWorkflowPins(Base):
-    """Every other workflow pinning a shared action must pin the commit ci.yml does."""
+    """Every other workflow pinning an action ci.yml pins must pin its commit."""
 
     def test_matching_workflows_pass(self):
         self.assertEqual(
@@ -424,11 +429,48 @@ class OtherWorkflowPins(Base):
             pin_problems(ci, ("core-checks.yml", workflow_with(OLDER_CHECKOUT))), []
         )
 
-    def test_ci_pinning_none_of_the_shared_actions_fails(self):
-        ci = {"jobs": {"validate": {"steps": [{"uses": "actions/upload-artifact@1 # v1"}]}}}
+    def test_an_action_added_to_ci_is_compared_without_a_list(self):
+        cache = "actions/cache@6666666666666666666666666666666666666666 # v4.0.0"
+        older = "actions/cache@7777777777777777777777777777777777777777 # v3.0.0"
+        problems = pin_problems(
+            ci_pins(upload=cache), ("release.yml", workflow_with(older))
+        )
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("release.yml pins actions/cache to 7777777", problems[0])
+        self.assertIn("ci.yml pins 6666666", problems[0])
+
+    def test_a_stale_upload_artifact_fails(self):
+        problems = pin_problems(
+            ci_pins(upload=UPLOAD), ("release.yml", workflow_with(OLDER_UPLOAD))
+        )
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("release.yml pins actions/upload-artifact to 9999999", problems[0])
+        self.assertIn("ci.yml pins cf430e0", problems[0])
+
+    def test_a_matching_upload_artifact_passes(self):
+        self.assertEqual(
+            pin_problems(ci_pins(upload=UPLOAD), ("release.yml", workflow_with(UPLOAD))), []
+        )
+
+    def test_an_action_ci_pins_that_nobody_else_uses_is_not_a_failure(self):
+        self.assertEqual(
+            pin_problems(ci_pins(upload=UPLOAD), ("core-checks.yml", workflow_with(CHECKOUT))),
+            [],
+        )
+
+    def test_ci_without_any_action_pin_fails(self):
+        ci = {"jobs": {"validate": {"steps": [{"run": "true"}]}}}
         problems = pin_problems(ci, ("core-checks.yml", workflow_with(CHECKOUT)))
         self.assertEqual(len(problems), 1, problems)
-        self.assertIn("ci.yml pins none of actions/checkout", problems[0])
+        self.assertIn("ci.yml pins no action", problems[0])
+
+    def test_no_other_workflow_pinning_an_action_is_not_a_failure(self):
+        ci = ci_pins()
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output), contextlib.redirect_stderr(output):
+            check_runtimes.check_pins(ci, [("ci.yml", ci), ("quiet.yml", workflow_with())])
+        self.assertEqual(check_runtimes.problems, [])
+        self.assertIn("no other workflow pins an action ci.yml pins", output.getvalue())
 
 
 class CoreLegs(Base):

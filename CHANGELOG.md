@@ -273,6 +273,19 @@ entries have been removed. The first version in this repository is `1.0.0`.
   `Validate` and the entries that described them are gone
 
 ### Changed
+- `Tools/check-runtimes.py` reads the actions it compares from `ci.yml` instead of a
+  hardcoded list of three: every action `ci.yml` pins — `actions/upload-artifact` and
+  `actions/download-artifact` today, and any pin added later — must carry the same commit
+  in every other workflow that uses it, so a new shared pin is covered without the check
+  changing. A pin of an action `ci.yml` does not carry is still left to the daily audit.
+  `Tools/test_check_runtimes.py` pins a stale `upload-artifact` failing, a matching one
+  passing, an action added to `ci.yml` being compared with no list edit, and a `ci.yml`
+  with no action pin failing
+- `Tools/check-pins.py` and `Tools/check-dependabot.py` read both workflow spellings
+  GitHub accepts, `.yml` and `.yaml`. Both globbed only `*.yml`, so a workflow renamed to
+  `.yaml` dropped out of the daily pin audit and out of the rule that insists Dependabot
+  covers every workflow using an action, with every check still green. Their self-tests
+  put a `.yaml` file beside a `.yml` one and require both to be read
 - `ci.yml` writes each of its three repeated action pins once: the first `checkout`,
   `setup-node` and `setup-python` step anchors its `uses:` value (`&checkout`,
   `&setup-node`, `&setup-python`) and the three other jobs alias it, so a bump is one edit

@@ -95,6 +95,46 @@ class Parsing(unittest.TestCase):
         self.assertEqual(pins[1].comment, "")
         self.assertEqual(pins[3].comment, "v4.4.0")
 
+
+class YamlExtensions(unittest.TestCase):
+    """Both workflow spellings are audited, not only the one the tree happens to use."""
+
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temporary.cleanup)
+        self.directory = pathlib.Path(self.temporary.name)
+
+    def write(self, name):
+        (self.directory / name).write_text(
+            "\n".join(
+                [
+                    "jobs:",
+                    "  probe:",
+                    "    steps:",
+                    f"      - uses: actions/checkout@{PINNED} # v4.4.0",
+                ]
+            )
+            + "\n",
+            encoding="utf-8",
+        )
+
+    def test_a_yaml_workflow_is_audited(self):
+        self.write("probe.yaml")
+        self.assertEqual(
+            [p.target for p in check_pins.pins_from_workflows(self.directory)],
+            [f"actions/checkout@{PINNED}"],
+        )
+
+    def test_both_spellings_are_audited(self):
+        self.write("one.yml")
+        self.write("two.yaml")
+        self.assertEqual(
+            [p.where for p in check_pins.pins_from_workflows(self.directory)],
+            ["one.yml:4", "two.yaml:4"],
+        )
+
+
+class RepoOf(unittest.TestCase):
     def test_subpath_is_not_part_of_the_repository(self):
         self.assertEqual(check_pins.repo_of("github/codeql-action/init"), "github/codeql-action")
         self.assertEqual(check_pins.repo_of("github/codeql-action/analyze"), "github/codeql-action")

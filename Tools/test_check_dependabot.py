@@ -16,6 +16,7 @@ import contextlib
 import importlib.util
 import io
 import pathlib
+import tempfile
 import unittest
 
 TOOL = pathlib.Path(__file__).resolve().parent / "check-dependabot.py"
@@ -212,6 +213,41 @@ class ConfigRule(Base):
         self.assertEqual(len(problems), 2, problems)
         self.assertIn("updates[0].schedule", problems[0])
         self.assertIn("updates[1]", problems[1])
+
+
+class WorkflowDiscovery(unittest.TestCase):
+    """Both workflow spellings are found, so a renamed file cannot go uncovered."""
+
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temporary.cleanup)
+        self.directory = pathlib.Path(self.temporary.name)
+        self.addCleanup(setattr, check_dependabot, "WORKFLOWS", check_dependabot.WORKFLOWS)
+        check_dependabot.WORKFLOWS = self.directory
+
+    def workflow(self, name, uses=True):
+        body = (
+            "jobs:\n  probe:\n    steps:\n      - name: Check out\n"
+            "        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1\n"
+            if uses
+            else "on: push\n"
+        )
+        (self.directory / name).write_text(body, encoding="utf-8")
+
+    def test_a_yaml_workflow_is_covered(self):
+        self.workflow("probe.yaml")
+        self.assertEqual(check_dependabot.pinned_workflows(), ["probe.yaml"])
+
+    def test_both_spellings_are_covered(self):
+        self.workflow("probe.yml")
+        self.workflow("probe.yaml")
+        self.assertEqual(
+            check_dependabot.pinned_workflows(), ["probe.yaml", "probe.yml"]
+        )
+
+    def test_a_workflow_without_an_action_is_not_covered(self):
+        self.workflow("probe.yaml", uses=False)
+        self.assertEqual(check_dependabot.pinned_workflows(), [])
 
 
 if __name__ == "__main__":

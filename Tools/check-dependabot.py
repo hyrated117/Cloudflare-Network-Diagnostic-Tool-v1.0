@@ -110,10 +110,14 @@ def check_entry(index, entry):
 
 
 def pinned_workflows():
-    """Names of the workflow files that use an action, so a pin updater must cover them."""
+    """Names of the workflow files that use an action, so a pin updater must cover them.
+
+    Both spellings GitHub accepts are read (`.yml` and `.yaml`), because a workflow
+    renamed to the other one would otherwise go uncovered with nothing to show it.
+    """
     return sorted(
         path.name
-        for path in WORKFLOWS.glob("*.yml")
+        for path in WORKFLOWS.glob("*.y*ml")
         if any(
             line.strip().startswith("uses: ")
             for line in path.read_text(encoding="utf-8").splitlines()

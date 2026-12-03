@@ -537,11 +537,12 @@ class PinAuditRule(unittest.TestCase):
         quiet(check_workflows.check_pin_audit, "pin-audit.yml", data)
         return check_workflows.problems
 
-    def reporter(self, run=None, guard="failure()", token=None):
+    def reporter(self, run=None, guard="failure()", token=None, pipefail=True):
         step = {
             "name": "Open or refresh the audit issue",
             "run": run
-            or "gh issue list --state open --json number,title\n"
+            or ("set -o pipefail\n" if pipefail else "")
+            + "gh issue list --state open --json number,title | head -1\n"
             'gh issue create --title "$AUDIT_ISSUE" --body-file body.md\n'
             "gh issue comment 7 --body-file body.md",
         }
@@ -551,12 +552,13 @@ class PinAuditRule(unittest.TestCase):
             step["env"] = {"GH_TOKEN": token or "${{ secrets.GITHUB_TOKEN }}"}
         return step
 
-    def closer(self, run=None, token=None):
+    def closer(self, run=None, token=None, pipefail=True):
         step = {
             "name": "Close the audit issue",
             "if": "success()",
             "run": run
-            or "gh issue list --state open --json number,title\n"
+            or ("set -o pipefail\n" if pipefail else "")
+            + "gh issue list --state open --json number,title | head -1\n"
             'gh issue close 7 --comment "$AUDIT_ISSUE"',
         }
         if token is not False:
@@ -734,7 +736,8 @@ class PinAuditRule(unittest.TestCase):
             self.workflow(
                 env=self.token(),
                 reporter=self.reporter(
-                    run="gh issue create --title 'Pin audit: mine' --body x\n"
+                    run="set -o pipefail\n"
+                    "gh issue create --title 'Pin audit: mine' --body x\n"
                     "gh issue comment 7 --body x"
                 ),
             ),
@@ -743,7 +746,10 @@ class PinAuditRule(unittest.TestCase):
 
     def test_a_closer_that_keeps_its_own_title_fails(self):
         self.assert_fails(
-            self.workflow(env=self.token(), closer=self.closer(run="gh issue close 7")),
+            self.workflow(
+                env=self.token(),
+                closer=self.closer(run="set -o pipefail\ngh issue close 7 --comment 'fixed'"),
+            ),
             "the step that closes the issue on a pass never reads $AUDIT_ISSUE",
         )
 
@@ -769,6 +775,46 @@ class PinAuditRule(unittest.TestCase):
         self.assert_fails(
             self.workflow(env=self.token(), closer=self.closer(token="ghp_example")),
             "instead of ${{ secrets.GITHUB_TOKEN }}",
+        )
+
+    def test_a_report_without_pipefail_fails(self):
+        self.assert_fails(
+            self.workflow(env=self.token(), reporter=self.reporter(pipefail=False)),
+            "the step that reports a failure does not set `set -o pipefail`",
+        )
+
+    def test_a_closer_without_pipefail_fails(self):
+        self.assert_fails(
+            self.workflow(env=self.token(), closer=self.closer(pipefail=False)),
+            "the step that closes the issue on a pass does not set `set -o pipefail`",
+        )
+
+    def test_a_closer_that_only_mentions_pipefail_fails(self):
+        self.assert_fails(
+            self.workflow(
+                env=self.token(),
+                closer=self.closer(
+                    run="# set -o pipefail\n"
+                    "gh issue list --state open --json number,title | head -1\n"
+                    'gh issue close 7 --comment "$AUDIT_ISSUE"'
+                ),
+            ),
+            "the step that closes the issue on a pass does not set `set -o pipefail`",
+        )
+
+    def test_the_combined_set_spelling_passes(self):
+        self.assertEqual(
+            self.failures(
+                self.workflow(
+                    env=self.token(),
+                    closer=self.closer(
+                        run="set -euo pipefail\n"
+                        "number=$(gh issue list --state open --json number,title | head -1)\n"
+                        'gh issue close "$number" --comment "$AUDIT_ISSUE"'
+                    ),
+                )
+            ),
+            [],
         )
 
     def test_the_reporter_and_the_closer_together_pass(self):

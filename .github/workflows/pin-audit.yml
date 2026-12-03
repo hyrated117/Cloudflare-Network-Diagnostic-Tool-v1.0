@@ -66,6 +66,10 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -o errexit
+          # The issue lookup below pipes `gh` into `head`, and a pipeline reports the status
+          # of its last command: without pipefail a failed `gh issue list` reads as "no
+          # issue", so this step would file a second issue instead of commenting on one.
+          set -o pipefail
           run_url="${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
           # The audit may never have run: a failed checkout or setup-python fails this job
           # with no log at all, and reading a missing file would kill this step under
@@ -107,6 +111,11 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -o errexit
+          # `head` is the last command of the pipeline, so on its own it decides the
+          # pipeline's status: a refused or failed `gh issue list` would look like "no
+          # issue open", the step would exit 0, and the issue would stay open over a
+          # fault already fixed. pipefail makes that failure the step's own.
+          set -o pipefail
           number=$(gh issue list --state open --json number,title --jq ".[] | select(.title == \"$AUDIT_ISSUE\") | .number" | head -1)
           if [ -n "$number" ]; then
             gh issue close "$number" --comment "The pin audit passes again as of run ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}, so every pin still matches its release. The next failure opens this again."

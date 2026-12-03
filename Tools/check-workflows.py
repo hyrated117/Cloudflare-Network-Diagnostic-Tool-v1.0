@@ -76,7 +76,11 @@ again, or the issue outlives the fault it describes. Both steps find the issue b
 title, kept in a job-level `AUDIT_ISSUE` each step must read: a copy in a step is a second
 place to edit, and one character apart leaves the closer looking for an issue nobody filed.
 Both steps must also set `GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}` in their own env, since
-`gh` with no token refuses the write and the failure it exists to report reaches nobody.
+`gh` with no token refuses the write and the failure it exists to report reaches nobody,
+and both must run under `set -o pipefail`, because each reads the issue number through
+`gh issue list | head -1` and a pipeline reports only its last command's status: a `gh`
+that failed would otherwise look like "no issue open" and the step would pass with the
+issue left exactly as it was.
 
 Shared checks: `core-checks.yml` is the one copy of the six commands, called by the Linux
 legs of `ci.yml` and by the scheduled `macos.yml` run, with the runner and the runtime pair
@@ -118,6 +122,9 @@ AUDIT_TOKEN = "${{ secrets.GITHUB_TOKEN }}"
 # the rule holds each step to reading `$AUDIT_ISSUE` rather than keeping its own copy.
 AUDIT_TITLE = "AUDIT_ISSUE"
 AUDIT_TITLE_USE = re.compile(r"\$\{?" + AUDIT_TITLE + r"\b")
+# Both issue steps read the issue number through a pipeline into `head`, whose status is
+# the pipeline's own: `set` must turn on pipefail, or a failed `gh` reads as "no issue".
+AUDIT_PIPEFAIL = re.compile(r"^\s*set\s+[^\n]*\bpipefail\b", re.MULTILINE)
 # Each check the shared workflow performs, named for a failure message, with every command
 # whose disappearance retires it.
 MACOS_CHECKS = (
@@ -729,7 +736,10 @@ def check_pin_audit(label, data):
     once in the job-level `AUDIT_ISSUE`, which each step must read, so neither can carry
     its own copy a character away from the other's; and each must set `GH_TOKEN` to
     `${{ secrets.GITHUB_TOKEN }}`, because an unauthenticated `gh` refuses the write and
-    the issue is never filed or never closed.
+    the issue is never filed or never closed; and each must run under `set -o pipefail`,
+    since both read the issue number out of `gh issue list | head -1`, whose status is
+    `head`'s alone: a failed `gh` would read as "no issue" and the step would pass with
+    the issue untouched.
     """
     if data is None:
         return fail(
@@ -908,6 +918,17 @@ def check_pin_audit(label, data):
                 f"{label}: the step that {when} sets GH_TOKEN to "
                 f"{entry['env']['GH_TOKEN']!r} instead of {AUDIT_TOKEN}, so the write runs "
                 "under whatever that value authorises, or none"
+            )
+
+    # Both steps find the issue through `gh issue list | head -1`, and a pipeline's status
+    # is its last command's: without pipefail, `gh` failing leaves the step green with the
+    # issue untouched, which is exactly the silence these steps exist to break.
+    for when, entry in pair:
+        if not AUDIT_PIPEFAIL.search(entry["script"]):
+            fail(
+                f"{label}: the step that {when} does not set `set -o pipefail`, so the "
+                "`gh issue list` it reads through `head` can fail while the step exits "
+                "0 and leaves the issue as it was"
             )
     if len(problems) == before:
         print(

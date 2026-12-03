@@ -24,7 +24,9 @@ entries have been removed. The first version in this repository is `1.0.0`.
   pins each of them, a weekly cron, an `echo` of the path, a literal token, a dropped issue
   step, a failure report with no `if: failure()`, a dropped close step, a closer with no
   `if: success()`, a job with no `AUDIT_ISSUE`, an issue step that reads a title of its own
-  and either issue step without `GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}` included
+  and either issue step without `GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}` included, or without
+  `set -o pipefail`, where a failed `gh issue list` reads as "no issue open" and the step
+  passes with the issue left as it was
 - `.github/workflows/pin-audit.yml` runs `Tools/check-pins.py` daily and on demand with the
   job's own `GITHUB_TOKEN`, which the script reads from the environment. The audit makes a
   dozen lookups across repositories and registries, past the unauthenticated GitHub API
@@ -44,7 +46,10 @@ entries have been removed. The first version in this repository is `1.0.0`.
   step is a second place to edit, one character apart from a closer that then searches for
   an issue nobody filed. Both steps carry `GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}` of their
   own, because `gh` with no token refuses the write, so a step without it files and closes
-  nothing. That is why the workflow asks for `issues: write`
+  nothing, and both run under `set -o pipefail`, because each reads the issue number
+  through `gh issue list | head -1`: a pipeline reports only its last command's status, so
+  without it a failed listing would look like "no issue open" and the closer would go
+  green over an issue it never closed. That is why the workflow asks for `issues: write`
 - `Tools/check-counts.py`, run in `Validate` as `Check documented counts match the code`,
   with `Tools/test_check_counts.py` as its self-test. Every hand-typed count in the prose
   — the conformance cases the parity docstring names, the version sites and literals, the

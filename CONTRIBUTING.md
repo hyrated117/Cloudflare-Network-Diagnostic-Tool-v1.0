@@ -122,7 +122,11 @@ and one character apart leaves the closer searching for an issue nobody filed, s
 requires the variable and requires both steps to read it. Each of those two steps must
 also set `GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}` itself — `gh` with no token refuses the
 write, so an issue step without it reports nothing at all — which is why the rule checks
-the token in both rather than only in the audit step. That report step must survive a failure ahead of the
+the token in both rather than only in the audit step. Both steps also read the issue number
+through `gh issue list | head -1`, and a pipeline reports the status of its last command,
+so both must run under `set -o pipefail`: without it a refused or failed `gh issue list`
+looks like "no issue open" and the step exits 0 with the issue untouched, leaving the
+closer green over an issue it never closed. That report step must survive a failure ahead of the
 audit too: a checkout or setup-python failure leaves no `pin-audit.log`, and reading a
 missing file under `set -o errexit` would kill the step before it filed anything. Nothing gates on that workflow, so every one of them can go
 while the runs stay green, and without the token the lookups fall back to the

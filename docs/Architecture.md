@@ -163,7 +163,10 @@ The Node server needs no dependencies; the unified installers write a
   job-level `AUDIT_ISSUE`, since the title is the only thing either uses to find the issue
   and a copy in one step would be a second place to drift from, and both must set
   `GH_TOKEN` to `${{ secrets.GITHUB_TOKEN }}` in their own env, since an unauthenticated
-  `gh` refuses the write and the issue would be neither filed nor closed.
+  `gh` refuses the write and the issue would be neither filed nor closed, and both must run
+  under `set -o pipefail`, since each reads the issue number through `gh issue list |
+  head -1` and a pipeline reports its last command's status: a failed listing would read as
+  "no issue open" and leave the step green with the issue untouched.
 - `Tools/check-counts.py` and `Tools/test_check_counts.py` — every count the prose states
   about the conformance cases, the version sites and literals, the tools, the workflow
   checks and the shell scripts is compared with the code that defines it, and a claim

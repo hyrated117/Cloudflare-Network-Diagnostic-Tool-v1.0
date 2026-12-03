@@ -41,6 +41,19 @@ entries have been removed. The first version in this repository is `1.0.0`.
   request waited on one that is never created. The trigger rule in
   `Tools/check-workflows.py` now recomputes the four from the matrix legs and the shared
   job's name, and fails on a leg renamed, dropped or added, a required job renamed or
+- The `Validate` and `Core checks` checks are required on `main` alongside the pin review,
+  and so are `Validate release package`, `Validate Windows installers` and `Lint workflows
+  and shell`. `ci.yml` reports all seven on every pull request — its `pull_request` trigger
+  carries no `paths`, `branches` or `types` filter, no required job has an `if:`, and the
+  matrix legs are the only thing that names the matrix ones — so requiring them leaves
+  nothing pending. `windows` needs `package`, so a failed `package` reports it `skipped`,
+  which GitHub counts as success; `package` is required too, so a skip only arrives beside
+  a red required check. The names are the part worth writing down: each of the two `Core
+  checks` ones is `Core checks (<leg>) / Core checks (<runner>)`, half of it built from
+  `core-checks.yml`, so a rename in either file would report a check nothing requires while
+  every pull request waited on one that is never created. The trigger rule in
+  `Tools/check-workflows.py` now recomputes the names from the jobs, the matrix legs and the
+  shared job's name, and fails on a leg renamed, dropped or added, a required job renamed or
   removed, a job-level `if:`, and a filter on the trigger; its self-test pins each failure
   and each sound case
 - `Tools/run-tests.py`, a discovery runner: every `Tools/test_*.py` and `Tools/check-*.py`
@@ -377,6 +390,17 @@ entries have been removed. The first version in this repository is `1.0.0`.
   `Validate` and the entries that described them are gone
 
 ### Changed
+- `.github/copilot-instructions.md` points its testing section at `Tools/run-tests.py`
+  instead of naming every check by hand. The hand-kept list was the other place a check
+  added tomorrow went missing: CI ran it and the agent following the instructions did not.
+  The syntax, JSON and package commands the runner does not cover stay, and the archive
+  commands keep their arguments — `check-archive.py` needs the built pack and
+  `check-installers.py --installers-root` needs the extracted copy, which the runner has
+  no path for. The `check_suite_runner` rule holds the guide the way it holds a workflow
+  step: it must name the runner, and a suite file invoked with nothing after it fails
+  unless the runner leaves that file elsewhere or the line passes an argument of its own;
+  `Tools/test_check_workflows.py` pins a missing guide, a guide without the runner, a
+  hand-listed file, and the two sound cases
 - `Tools/check-workflows.py` enumerates `.github/workflows/*.yaml` as well as `*.yml`, so
   a workflow renamed to the other spelling is still held to the trigger, timeout, pin and
   line-continuation rules instead of dropping out of the generic half of the check. The

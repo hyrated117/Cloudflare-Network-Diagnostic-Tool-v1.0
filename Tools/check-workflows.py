@@ -12,18 +12,19 @@ exactly the review it should catch: the file still parses, GitHub just never cre
 run. The five pull-request workflows must therefore carry no branch filter. The push
 trigger is not checked: it stays filtered so a branch is scanned once, when it lands.
 
-`ci.yml` is held to the checks `main` requires from it: `Validate (Node 20, Python 3.12)`,
-`Validate (Node 18, Python 3.8)`, `Core checks (Node 20, Python 3.12) / Core checks
-(ubuntu-latest)` and `Core checks (Node 18, Python 3.8) / Core checks (ubuntu-22.04)`. A
-required check that no job creates stays pending, and a pending required check has no
-merge button that goes around it. The two `Core checks` names are the fragile half: GitHub
-appends the called job's name to the caller's, so each is built from `ci.yml` and
-`core-checks.yml` both, and a rename in either reports a check nothing requires. The four
-are therefore written down once, in `REQUIRED_CONTEXTS`, and recomputed from the matrix
-legs and the shared job's name; a leg renamed, dropped or added, a required job renamed
-or removed, a job-level `if:` that reports `skipped` — which passes — instead of checking
-anything, and a `paths`, `paths-ignore` or `types` filter on the trigger, which creates no
-run at all for a pull request that does not match, each fail.
+`ci.yml` is held to the checks `main` requires from it: the two `Validate (…)` legs, the
+two `Core checks (…) / Core checks (…)` composites, and the three jobs that name their
+check directly — `Validate release package`, `Validate Windows installers` and `Lint
+workflows and shell`. A required check that no job creates stays pending, and a pending
+required check has no merge button that goes around it. The two `Core checks` names are
+the fragile half: GitHub appends the called job's name to the caller's, so each is built
+from `ci.yml` and `core-checks.yml` both, and a rename in either reports a check nothing
+requires. The names are therefore written down once, in `REQUIRED_CONTEXTS`, and
+recomputed from the jobs, the matrix legs and the shared job's name; a leg renamed,
+dropped or added, a required job renamed or removed, a job-level `if:` that reports
+`skipped` — which passes — instead of checking anything, and a `paths`, `paths-ignore` or
+`types` filter on the trigger, which creates no run at all for a pull request that does
+not match, each fail.
 
 Timeouts: a job without `timeout-minutes` inherits GitHub's six-hour default, so a hung
 download, trace or upload holds a runner until then. Every job that can set one must
@@ -61,6 +62,15 @@ runtimes" reads the same after that job loses the step. So every skip must be na
 a workflow's `run:` block — code, not a comment — unless it is in `NOT_IN_CI` with why
 nothing in CI can run it at all, which keeps the one exception a visible line instead of
 a reason nobody can check.
+
+One list: the runner discovers the suite from the directory listing, so nothing may keep
+a second one. A workflow step that names a suite file with nothing after it re-runs what
+the runner already runs, and `.github/copilot-instructions.md` doing the same is that
+second list in the guide Copilot coding agent follows: a check that lands tomorrow is run
+by CI and absent from the list, with nothing to show it. The instructions must name the
+runner, and may name a suite file only when the runner leaves it elsewhere — its
+`NOT_HERE` table — or the line passes an argument of its own, which the runner has no
+path for.
 
 Concurrency: a group holds one working run and one pending run, and the pending one is
 replaced by whatever arrives next, even with `cancel-in-progress: false`. A group keyed on
@@ -194,10 +204,16 @@ REQUIRED_CONTEXTS = (
     "Validate (Node 18, Python 3.8)",
     "Core checks (Node 20, Python 3.12) / Core checks (ubuntu-latest)",
     "Core checks (Node 18, Python 3.8) / Core checks (ubuntu-22.04)",
+    "Validate release package",
+    "Validate Windows installers",
+    "Lint workflows and shell",
 )
 # The jobs those checks come from, by id, and the trigger parameters that would stop
-# GitHub creating them for a pull request.
-REQUIRED_JOBS = ("validate", "core-checks")
+# GitHub creating them for a pull request. `windows` needs `package`, so a failed
+# `package` reports it `skipped`, which GitHub counts as a success; that is not a way
+# around the check, because `package` is required too and the skip only arrives beside a
+# red required check. A job-level `if:` would skip without that, which is why it fails.
+REQUIRED_JOBS = ("validate", "core-checks", "package", "windows", "lint")
 REQUIRED_FILTERS = ("paths", "paths-ignore", "types")
 # `${{ matrix.name }}`, `${{ inputs.runner }}` and the like inside a job's `name:`.
 NAME_REFERENCE = re.compile(r"\$\{\{\s*([^}]+?)\s*\}\}")
@@ -324,17 +340,23 @@ def called_inputs(job, leg):
     }
 
 
-def reported_contexts(job, shared):
+def reported_contexts(job, shared, job_id=None):
     """Every check one job reports, as GitHub names it, or [] when it reports none.
 
     A matrix job reports one check per leg, named after its `name:` with the leg filled in.
     A job that calls a reusable workflow reports the called job's check with its own name
     in front — `Core checks (Node 20, Python 3.12) / Core checks (ubuntu-latest)` — so half
-    of each required string comes from the other file.
+    of each required string comes from the other file. A job without a matrix reports one
+    check: its `name:`, or its job id when it sets none, which is how GitHub names it.
     """
     strategy = job.get("strategy")
     matrix = strategy.get("matrix") if isinstance(strategy, dict) else None
     legs = matrix.get("include") if isinstance(matrix, dict) else None
+    if not legs:
+        name = filled_name(job, {})
+        if name is not None:
+            return [name]
+        return [job_id] if job_id else []
     contexts = []
     for leg in legs or []:
         if not isinstance(leg, dict):
@@ -367,9 +389,9 @@ def required_contexts(label, data, shared):
     pull request that does not match. A matrix leg renamed, dropped or added, a required job
     renamed or removed, a renamed job in the shared workflow whose name its check carries,
     and a job-level `if:` that reports `skipped` — which passes — each leave a required
-    check that checks nothing. The four names are written down once, in REQUIRED_CONTEXTS,
-    and every one is recomputed from `ci.yml`'s legs and `core-checks.yml`'s job instead of
-    trusted to still be there.
+    check that checks nothing. The names are written down once, in REQUIRED_CONTEXTS, and
+    every one is recomputed from `ci.yml`'s jobs and legs and `core-checks.yml`'s job
+    instead of trusted to still be there.
     """
     before = len(problems)
     spec = data.get("on", data.get(True, MISSING))
@@ -397,7 +419,7 @@ def required_contexts(label, data, shared):
                 "main would report `skipped` — which passes — instead of checking the "
                 "pull request"
             )
-        reported.update(reported_contexts(job, shared))
+        reported.update(reported_contexts(job, shared, name))
 
     for context in REQUIRED_CONTEXTS:
         if context not in reported:
@@ -1561,6 +1583,9 @@ def check_pin_review(label, data):
 
 
 RUNNER = "run-tests.py"
+# The guide Copilot coding agent reads, which must point at the runner rather than keep a
+# list of the suite: that list is the one a check added tomorrow is missing from.
+COPILOT_INSTRUCTIONS = ".github/copilot-instructions.md"
 SUITE_FAMILIES = ("test_*.py", "check-*.py")
 # A workflow naming one of those files with no argument of its own: the runner already runs
 # it, so the step is a second list of what the suite is.
@@ -1625,7 +1650,11 @@ def check_suite_runner(loaded, root=None):
     The rule holds that table to the tree — no stale names, no silent entries — requires a
     step to call the runner, and fails when a workflow names a file the runner already runs
     with no argument of its own: that step is a second list of the suite, and a second list
-    is the one that drifts.
+    is the one that drifts. `.github/copilot-instructions.md` is held to the same shape: it
+    must point at the runner, because the list an agent follows is exactly where a check
+    added tomorrow goes missing, and a suite file it names with nothing after it is that
+    second list again, unless the runner leaves the file elsewhere or the line passes an
+    argument of its own.
     """
     before = len(problems)
     tools = (root or ROOT) / "Tools"
@@ -1692,10 +1721,40 @@ def check_suite_runner(loaded, root=None):
             f"no step runs Tools/{RUNNER}, so the tool checks and self-tests are only run "
             "where a workflow names them"
         )
+    guide = (root or ROOT) / COPILOT_INSTRUCTIONS
+    try:
+        written_guide = guide.read_text(encoding="utf-8")
+    except OSError:
+        written_guide = None
+    if written_guide is None:
+        fail(
+            f"{COPILOT_INSTRUCTIONS} is missing, so the checks Copilot coding agent runs "
+            f"are whatever it infers from the tree instead of Tools/{RUNNER}"
+        )
+    else:
+        if f"Tools/{RUNNER}" not in written_guide:
+            fail(
+                f"{COPILOT_INSTRUCTIONS} never names Tools/{RUNNER}, so the checks it "
+                "tells the agent to run are a list of their own, and a check that lands "
+                "tomorrow is missing from it; point it at the runner instead of listing "
+                "the suite"
+            )
+        for number, line in enumerate(written_guide.splitlines(), 1):
+            for match in BARE_SUITE_ENTRY.finditer(line):
+                name = match.group(1)
+                if name in table or name not in found:
+                    continue
+                fail(
+                    f"{COPILOT_INSTRUCTIONS}: line {number} runs Tools/{name} by hand, "
+                    f"which Tools/{RUNNER} already runs: the list an agent follows is the "
+                    "list that drifts, so point at the runner and keep only an invocation "
+                    "that passes an argument of its own"
+                )
     if len(problems) == before:
         print(
             f"ok Tools/{RUNNER}: {len(found) - len(table)} of {len(found)} tool file(s) run "
-            "by discovery, the rest named with what they need"
+            "by discovery, the rest named with what they need, and the Copilot "
+            "instructions point at the runner"
         )
 
 

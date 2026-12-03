@@ -121,3 +121,7 @@ jobs:
             gh issue close "$number" --comment "The pin audit passes again as of run ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}, so every pin still matches its release. The next failure opens this again."
           fi
 
+
+# Throwaway smoke test for the `Pin review` workflow: a comment-only change here still
+# touches a workflow file, so opening this pull request should start that workflow. The
+# branch and pull request are deleted unmerged once the run is green.

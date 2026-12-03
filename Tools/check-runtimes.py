@@ -35,11 +35,13 @@ It asserts ten things:
    all three shapes, so the pin, the unpinned command and the bare line cannot drift
    apart. Release notes are the exception and are skipped: they record what a version
    shipped with, so a command quoted in an old entry must not freeze it;
-10. `.github/workflows/verify-release.yml` writes an action both of its jobs use once, as
-   an anchored `uses:` value the other job aliases, and pins the commit `ci.yml` pins. A
-   copy parses as an equal but separate string, so the two jobs could drift onto
-   different commits while every pin still read as valid, and a pin bumped in one file
-   but not the other would leave the verifier running an action CI never ran.
+10. `ci.yml` and `.github/workflows/verify-release.yml` write an action more than one of
+   their jobs uses once, as an anchored `uses:` value the other jobs alias; the value
+   `verify-release.yml` reads must also be the commit `ci.yml` pins. A copy parses as an
+   equal but separate string, so the jobs could drift onto different commits while every
+   pin still read as valid — a copy that keeps the same SHA passes every comparison of
+   values, so only the arrangement catches it — and a pin bumped in one file but not the
+   other would leave the verifier running an action CI never ran.
 
 Every rule is pinned both ways by `Tools/test_check_runtimes.py`, which feeds mappings
 rather than files, so it needs no PyYAML; this tool parses the workflows when it runs and
@@ -294,17 +296,38 @@ def action_steps(workflow):
     return found
 
 
-def check_verify_pins(workflow, ci):
-    """`verify-release.yml` must alias a repeated pin, and pin the commit `ci.yml` does.
+def check_aliased_pins(workflow, label):
+    """A pin more than one job uses must be written once and aliased, not copied.
 
-    Both jobs verify the same archive, so an action they both use has one pin: written
-    once as an anchored `uses:` value and aliased (`uses: *checkout`) by the other job,
-    the way `core-checks` takes `*legs`. A copy parses as an equal but separate string,
-    so identity is the test, and two jobs on separate pins drift apart the first time one
-    of them is bumped. The value read at the anchor must also carry the commit `ci.yml`
-    pins, since a bump reaching one file but not the other leaves the verifier running an
-    action no CI run has tested. An action only the verifier uses has nothing in ci.yml
-    to compare against and is left to the pin audit.
+    PyYAML hands an alias back as the same string object, so a copy — equal but a
+    separate object, and the state that drifts when only one of them is bumped — is
+    visible as identity. A copy that keeps the same SHA is invisible to every comparison
+    of values, which is why the arrangement is checked and not only the bytes.
+    """
+    anchors = {}
+    for job_name, action, uses in action_steps(workflow):
+        anchor_job, anchor_uses = anchors.setdefault(action, (job_name, uses))
+        if anchor_uses is not uses:
+            fail(
+                f"{label}'s {job_name} job writes its own {action} pin instead of "
+                f"aliasing the one written once in the {anchor_job} job, so the jobs "
+                "can drift apart and a bump is more than one edit"
+            )
+
+
+def check_verify_pins(workflow, ci):
+    """Repeated pins in ci.yml and verify-release.yml are written once and shared.
+
+    `ci.yml` uses checkout, setup-node and setup-python in several jobs, and both jobs
+    of the verifier verify the same archive, so each of those pins is written once as an
+    anchored `uses:` value and aliased elsewhere (`uses: *checkout`), the way
+    `core-checks` takes `*legs`. A copy that keeps the same SHA would pass every
+    comparison of values, so identity is the test here, and two jobs on separate pins
+    drift apart the first time one of them is bumped. The value the verifier reads at the
+    anchor must also carry the commit `ci.yml` pins, since a bump reaching one file but
+    not the other leaves the verifier running an action no CI run has tested. An action
+    only the verifier uses has nothing in ci.yml to compare against and is left to the
+    pin audit.
     """
     before = len(problems)
     steps = action_steps(workflow)
@@ -314,48 +337,34 @@ def check_verify_pins(workflow, ci):
         )
         return
 
+    check_aliased_pins(workflow, "verify-release.yml")
+    check_aliased_pins(ci, "ci.yml")
+
+    # Aliasing is what leaves one value per action, so the first one read is the pin.
     ci_pins = {}
     for _, action, uses in action_steps(ci):
-        known = ci_pins.setdefault(action, [])
-        if uses not in known:
-            known.append(uses)
+        ci_pins.setdefault(action, uses)
 
-    anchors = {}
     compared = set()
-    for job_name, action, uses in steps:
-        anchor_job, anchor_uses = anchors.setdefault(action, (job_name, uses))
-        if anchor_uses is not uses:
-            fail(
-                f"verify-release.yml's {job_name} job writes its own {action} pin "
-                f"instead of aliasing the one written once in the {anchor_job} job, so "
-                "the two jobs can drift apart and a bump is two edits"
-            )
-            continue
+    for _, action, uses in steps:
         # Every job's alias of the anchor is the same value: compare it once.
         if action in compared:
             continue
         compared.add(action)
-        known = ci_pins.get(action)
-        if not known:
-            continue
-        if len(known) > 1:
-            fail(
-                f"ci.yml pins {action} to {len(known)} different commits, so which one "
-                "verify-release.yml should mirror is ambiguous"
-            )
-            continue
-        if uses != known[0]:
+        expected = ci_pins.get(action)
+        if expected is not None and uses != expected:
             fail(
                 f"verify-release.yml pins {action} to {uses.split('@', 1)[1]}, but "
-                f"ci.yml pins {known[0].split('@', 1)[1]}, so the verifier runs an "
+                f"ci.yml pins {expected.split('@', 1)[1]}, so the verifier runs an "
                 "action commit no CI run has tested"
             )
 
     if len(problems) == before:
         shared = sorted({action for _, action, _ in steps if action in ci_pins})
         print(
-            f"ok verify-release.yml's {len(shared)} pinned action(s) share ci.yml's "
-            f"commit, each repeated pin written once: {', '.join(shared)}"
+            "ok the repeated pins in ci.yml and verify-release.yml are each written "
+            f"once, and verify-release.yml's {len(shared)} pinned action(s) share "
+            f"ci.yml's commit: {', '.join(shared)}"
         )
 
 

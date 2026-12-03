@@ -13,10 +13,12 @@ minimums as one pair, or the six checks never run on the floor, `core-checks` mu
 legs by alias rather than carrying a copy — a copy parses as an equal but separate list, so
 the rule reads identity, and one test parses a real anchor to show PyYAML returns one object
 — and `macos.yml` must ask `core-checks.yml` for a pair one of those legs runs, because the
-scheduled macOS run is the only one outside the gate. The verifier's pins are held the
-same way: `verify-release.yml` must write an action both jobs use once and alias it, since
-a copy parses as an equal but separate string, and must pin the commit `ci.yml` pins, or a
-bump reaching one file leaves the verifier on an action no CI run tested.
+scheduled macOS run is the only one outside the gate. The pins are held the same way in
+`ci.yml` and in `verify-release.yml`: an action more than one job uses must be written
+once and aliased, since a copy parses as an equal but separate string — and a copy that
+keeps the same SHA passes every comparison of values, so the alias itself is what the
+rule reads — and the verifier must pin the commit `ci.yml` pins, or a bump reaching one
+file leaves it on an action no CI run tested.
 So is the PyYAML pin both workflows carry by hand, which its comment claims ci.yml owns,
 and every other hand-typed copy of it, found by scanning the tree for PyYAML installs:
 whatever a doc or a tool message states must be the version ci.yml installs, a command
@@ -218,7 +220,7 @@ def ci_pins(checkout=CHECKOUT, setup_python=SETUP_PYTHON):
     return {
         "jobs": {
             "validate": {"steps": [{"uses": checkout}, {"uses": setup_python}]},
-            "package": {"steps": [{"uses": checkout}]},
+            "package": {"steps": [{"uses": checkout}, {"uses": setup_python}]},
         }
     }
 
@@ -282,16 +284,29 @@ class VerifyReleasePins(Base):
         )
         self.assertIn("ci.yml pins 1111111", problems[0])
 
-    def test_two_commits_in_ci_are_ambiguous(self):
-        # Anchoring is what keeps ci.yml on one commit; a second pin makes the mirror
-        # undefined, so the rule says so instead of comparing against whichever came first.
+    def test_a_copied_pin_in_ci_fails(self):
+        # The gap this rule had to close: a copy that keeps the same SHA, which no
+        # comparison of values can see.
+        ci = ci_pins()
+        ci["jobs"]["package"]["steps"][0]["uses"] = copy_of(CHECKOUT)
+        problems = self.failures(verifier(), ci)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("ci.yml's package job writes its own actions/checkout pin", problems[0])
+        self.assertIn("the one written once in the validate job", problems[0])
+
+    def test_a_copied_pin_in_ci_that_already_differs_fails(self):
         ci = ci_pins()
         ci["jobs"]["package"]["steps"][0]["uses"] = OLDER_CHECKOUT
         problems = self.failures(verifier(), ci)
         self.assertEqual(len(problems), 1, problems)
-        self.assertIn(
-            "ci.yml pins actions/checkout to 2 different commits", problems[0]
-        )
+        self.assertIn("ci.yml's package job writes its own actions/checkout pin", problems[0])
+
+    def test_a_copied_python_setup_in_ci_fails(self):
+        ci = ci_pins()
+        ci["jobs"]["package"]["steps"][1]["uses"] = copy_of(SETUP_PYTHON)
+        problems = self.failures(verifier(), ci)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("ci.yml's package job writes its own actions/setup-python pin", problems[0])
 
     def test_an_action_ci_does_not_pin_is_left_to_the_audit(self):
         extra = {"uses": "actions/github-script@2222222222222222222222222222222222222222"}
@@ -522,6 +537,31 @@ jobs:
         check_runtimes.check_verify_pins(workflow, yaml.safe_load(self.CI))
         self.assertEqual(len(check_runtimes.problems), 1, check_runtimes.problems)
         self.assertIn("writes its own actions/checkout pin", check_runtimes.problems[0])
+
+    CI_ANCHORED = """
+jobs:
+  validate:
+    steps:
+      - uses: &checkout {checkout}
+  package:
+    steps:
+      - uses: *checkout
+""".format(checkout=CHECKOUT)
+
+    CI_COPIED = CI_ANCHORED.replace("- uses: *checkout", "- uses: " + CHECKOUT)
+
+    def test_a_copied_ci_pin_parses_as_two(self):
+        check_runtimes.check_verify_pins(
+            yaml.safe_load(self.ANCHORED), yaml.safe_load(self.CI_COPIED)
+        )
+        self.assertEqual(len(check_runtimes.problems), 1, check_runtimes.problems)
+        self.assertIn("ci.yml's package job", check_runtimes.problems[0])
+
+    def test_an_aliased_ci_pin_parses_as_one(self):
+        check_runtimes.check_verify_pins(
+            yaml.safe_load(self.ANCHORED), yaml.safe_load(self.CI_ANCHORED)
+        )
+        self.assertEqual(check_runtimes.problems, [])
 
     def test_the_real_workflows_share_their_pins(self):
         ci = yaml.safe_load(check_runtimes.WORKFLOW.read_text(encoding="utf-8"))

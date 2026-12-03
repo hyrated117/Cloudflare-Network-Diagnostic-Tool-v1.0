@@ -13,6 +13,17 @@ entries have been removed. The first version in this repository is `1.0.0`.
 ## [Unreleased]
 
 ### Added
+- Two more drills in `.github/workflows/ruleset-audit.yml`, the last the reporter has:
+  `simulate_silence` fails the job without writing the log the reporter reads, so its
+  branch for a run that printed nothing runs on real GitHub, and `simulate_traceback`
+  writes a traceback holding no `FAIL: ` line, so the branch for an audit that stopped
+  before naming a check runs too. Both are booleans defaulting to false, neither reads the
+  stored ruleset, and each branch prefixes the sentence saying the failure was asked for to
+  the wording it prints rather than taking a branch of its own. `Tools/check-workflows.py`
+  holds each drill to its input, to the shape that reaches its branch — no log for the
+  first, a log with no `FAIL: ` line for the second — keeps the audit step ungated on it,
+  and holds the honest sentence *inside* that branch, with `Tools/test_check_workflows.py`
+  pinning each way.
 - A second drill in `.github/workflows/ruleset-audit.yml`: `workflow_dispatch` declares
   `simulate_drift`, another boolean defaulting to false, and a dispatch that sets it writes
   one canned `FAIL: ` line shaped like a drift finding and fails the job, so the reporter's

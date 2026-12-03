@@ -201,7 +201,12 @@ say here still runs, and a check added tomorrow needs no entry here to run.
   the wording for a real drift runs on a real dispatch, and the honest sentence is added
   alongside that wording rather than taken as a branch of its own — the rule holds the
   drift guard to sitting after the claim, since ahead of it the drill would pass while the
-  branch it exists to reach went untested, and holds the sentence to still being printed. It
+  branch it exists to reach went untested, and holds the sentence to still being printed. Its
+  last two drills, `simulate_silence` and `simulate_traceback`, reach the branches a
+  `FAIL: ` line cannot: the first leaves the log unwritten and the second writes a traceback
+  naming no check, and the rule holds each drill to the shape that reaches its own branch
+  and each sentence inside that branch, since one moved into the claim branch would print
+  for a run that reached it for another reason. It
   also holds
   `.github/workflows/pin-review.yml` to a `pull_request` trigger filtered to the workflow
   directory, never `pull_request_target`, an interpreter invocation of the audit, its own

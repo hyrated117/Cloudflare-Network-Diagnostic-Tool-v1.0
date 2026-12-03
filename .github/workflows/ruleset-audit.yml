@@ -44,6 +44,16 @@ name: Ruleset audit
 # untested — so an issue it files says the failure was asked for before it names a check.
 # Like the first drill it is dispatch-only, defaults to false, and never reads or changes
 # the stored ruleset.
+#
+# Two branches are left, and a `FAIL: ` line cannot reach either: a run that left no log at
+# all, and a run whose output named no check. Neither is something a dispatch can ask for —
+# the first is a failure ahead of the audit, the second an interpreter that died before it
+# named anything — so two more dispatch-only inputs, `simulate_silence` and
+# `simulate_traceback`, fail the job the same two ways. The first writes nothing the
+# reporter reads; the second writes a traceback holding no `FAIL: ` line. Each branch
+# prefixes the sentence saying the failure was asked for to the wording it prints, for the
+# same reason as the drift drill: that wording is what the drill is for. No further drill
+# inputs follow — these are the last branches the reporter can take.
 on:
   schedule:
     # 06:27 UTC daily, off the hour and clear of the 06:43 pin audit.
@@ -56,6 +66,14 @@ on:
         default: false
       simulate_drift:
         description: 'Drill the drift wording: fail with canned drift-shaped output instead of auditing the ruleset'
+        type: boolean
+        default: false
+      simulate_silence:
+        description: 'Drill the no-output branch: fail without writing the log the reporter reads, as a failure ahead of the audit does'
+        type: boolean
+        default: false
+      simulate_traceback:
+        description: 'Drill the no-FAIL branch: fail with a canned traceback that names no check, as the audit dying does'
         type: boolean
         default: false
 
@@ -102,6 +120,28 @@ jobs:
           printf 'FAIL: canned ruleset-audit drift: ruleset 27486599 does not require "Validate (Node 20, Python 3.12)"; this failure was asked for with workflow_dispatch (simulate_drift), no check was judged and the stored ruleset was not changed\n' > ruleset-audit.log
           exit 1
 
+      # The third drill reaches the one branch no `FAIL: ` line can reach: the reporter's
+      # "no audit output" branch, which a real failure takes when the job dies ahead of the
+      # audit — a failed checkout — and leaves nothing behind. This step fails the same way,
+      # by writing nothing the reporter reads, and says in the run log that it was asked
+      # for. Staging a real checkout failure is not an option either, so a dispatch is the
+      # only way this branch runs.
+      - name: Simulate a run that printed no audit log
+        if: ${{ inputs.simulate_silence }}
+        run: |
+          printf 'canned ruleset-audit silence: this failure was asked for with workflow_dispatch (simulate_silence); it writes nothing the reporter reads, no check was judged and the stored ruleset was not changed\n'
+          exit 1
+
+      # The fourth drill reaches the other branch a `FAIL: ` line cannot: output with no
+      # line that starts with `FAIL`, which a real run produces when the interpreter dies
+      # before naming a check. The canned traceback is shaped like one, so the issue
+      # carries what someone reading the run would actually see.
+      - name: Simulate an audit that stopped before naming a check
+        if: ${{ inputs.simulate_traceback }}
+        run: |
+          printf 'Traceback (most recent call last):\n  File "Tools/check-ruleset.py", line 383, in main\n    problems.extend(compare(data, expected_contexts()))\ncanned ruleset-audit traceback: this failure was asked for with workflow_dispatch (simulate_traceback); no check was judged\nKeyError: 27486599\n' > ruleset-audit.log
+          exit 1
+
       # Stdlib only, so there is nothing to install: the script asks one URL. The output
       # is kept for the next step, which only runs when this one fails.
       - name: Compare the ruleset with REQUIRED_CONTEXTS
@@ -140,10 +180,26 @@ jobs:
             opening=$(printf 'The scheduled ruleset audit failed on run %s before it printed anything, so it stopped in a step ahead of the audit and no ruleset check was judged.' "$run_url")
             detail='no audit output: the job failed before the audit step ran'
             closing='The failure is in a step ahead of the audit, so the run log names it: checkout or the workflow itself.'
+            # The silence drill reaches this branch on purpose, and its issue has to say the
+            # failure was asked for before it says anything else: a missing log is exactly
+            # what a real checkout failure leaves. The sentence is prefixed to the wording
+            # above rather than given a branch of its own, which would leave that wording
+            # unexercised.
+            if [ "${{ inputs.simulate_silence }}" = 'true' ]; then
+              opening=$(printf 'The ruleset audit was drilled with no audit log at all on run %s by workflow_dispatch (simulate_silence). No ruleset check was judged, so the stored ruleset is not known to be wrong: the failure below was asked for, and the audit never ran.\n\n%s' "$run_url" "$opening")
+              closing='This run asked for the silence drill by setting simulate_silence, so there is nothing to fix. The next run without it closes this issue.'
+            fi
           elif [ "$count" = '0' ]; then
             opening=$(printf 'The scheduled ruleset audit failed on run %s before it could judge the ruleset; the tail of its output is below.' "$run_url")
             detail=$(printf '%s\n' "$output" | tail -20)
             closing='The audit stopped without naming a check, so the run log and the output above are where the cause is.'
+            # The traceback drill reaches this branch on purpose, and its issue opens by
+            # saying so, for the same reason as the two above: an audit that died and a
+            # drilled one leave the same output.
+            if [ "${{ inputs.simulate_traceback }}" = 'true' ]; then
+              opening=$(printf 'The ruleset audit was drilled with traceback output on run %s by workflow_dispatch (simulate_traceback). No ruleset check was judged, so the stored ruleset is not known to be wrong: the failure below was asked for, and nothing was read from the stored ruleset.\n\n%s' "$run_url" "$opening")
+              closing='This run asked for the traceback drill by setting simulate_traceback, so there is nothing to fix. The next run without it closes this issue.'
+            fi
           else
             opening=$(printf 'The scheduled ruleset audit failed on run %s: %s ruleset check(s) failed.' "$run_url" "$count")
             detail=$failures

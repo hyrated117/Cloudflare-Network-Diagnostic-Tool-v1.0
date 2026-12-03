@@ -31,7 +31,11 @@ and one the audit is gated on would let a dispatch skip the read, and whose repo
 ask the input before it prints the wording a real failure uses, or a drilled run files an
 issue claiming a check that never ran had failed, and that wording must still be printed,
 since a reworded sentence would leave the ordering with nothing to compare and let it pass
-by finding nothing,
+by finding nothing, and the ruleset audit's two shape drills — one that leaves the reporter
+no log at all, one that leaves a traceback naming no check — each of which must write the
+shape its branch is for (no log, or a log with no `FAIL: ` line), never gate the audit step,
+and print the sentence saying the failure was asked for inside that branch rather than in
+the claim branch, where it would still print for a real failure,
 and a pin review whose check is required on `main`: a trigger-level `paths` filter fails because GitHub then
 creates no run at all for a pull request that changes anything else, while the filter
 inside the job — a step output the audit is gated on, in a job named for the required
@@ -1250,29 +1254,83 @@ class PinAuditRule(unittest.TestCase):
         """The second drill, where the audit declares one; None for the pin audit."""
         return (self.AUDIT.get("drill") or {}).get("drift")
 
-    def drift_branch(self):
-        """The drift guard, which sits inside the claim branch and adds the honest line."""
-        spec = self.drift_spec()
-        if not spec:
-            return ""
-        return (
-            'if [ "${{ inputs.' + spec["input"] + " }}\" = 'true' ]; then\n"
-            "  opening=$(printf '" + spec["honest"] + "\\n\\n%s' \"$opening\")\n"
-            "fi\n"
-        )
+    def shapes_map(self):
+        """The drills that reach the branches for output that named no check, by name."""
+        return (self.AUDIT.get("drill") or {}).get("shapes") or {}
 
-    def drill_report(self):
-        """The reporter's branch for a drilled run, ahead of the wording for a real one."""
-        input_name = self.AUDIT["drill"]["input"]
-        claim = self.AUDIT["drill"]["claim"]
-        return (
-            'if [ "${{ inputs.' + input_name + " }}\" = 'true' ]; then\n"
-            "  opening=$(printf 'The run was drilled, so no check was judged')\n"
-            "else\n"
-            "  opening=$(printf '" + claim + " on run %s' \"$run_url\")\n"
-            + self.drift_branch()
-            + "fi"
-        )
+    def shapes_spec(self):
+        return tuple(self.shapes_map().values())
+
+    def shape_spec(self, key):
+        return self.shapes_map().get(key)
+
+    def honest_line(self, sentence, indent="      "):
+        """The line a drilled branch prints: its sentence, then the wording it reaches."""
+        return indent + "opening=$(printf '" + sentence + "\\n\\n%s' \"$opening\")"
+
+    def report_chain(self, claim=None, ask_first=True, drift="inside", shapes=True, honest=None):
+        """The reporter's branch chain, with each piece a test can move or drop.
+
+        `ask_first` False leaves out the drill's guard, so the claim is printed without it;
+        `drift` "inside" (the shipped shape) puts the drift guard under the claim, "own"
+        gives it a branch ahead of the chain and False leaves it out; `shapes` is True for
+        both shape branches, False for neither, or a tuple of the ones to keep; and
+        `honest` maps an input to the sentence its branch prints instead of the real one.
+        """
+        spec = self.AUDIT["drill"]
+        claim = claim or spec["claim"]
+        honest = honest or {}
+        drift_spec = self.drift_spec()
+        lines = []
+        if ask_first:
+            lines += [
+                'if [ "${{ inputs.' + spec["input"] + " }}\" = 'true'; then",
+                "  opening=$(printf 'The run was drilled, so no check was judged')",
+                "else",
+            ]
+        if drift == "own" and drift_spec:
+            lines += [
+                '  if [ "${{ inputs.' + drift_spec["input"] + " }}\" = 'true'; then",
+                "    echo asked",
+                "  fi",
+            ]
+        keys = list(self.shapes_map()) if shapes is True else list(shapes or ())
+        for index, key in enumerate(keys):
+            shape = self.shape_spec(key)
+            lines += [
+                f"  {'if' if index == 0 else 'elif'} {shape['branch']}; then",
+                "    opening=$(printf 'The audit stopped on run %s' \"$run_url\")",
+                '    if [ "${{ inputs.' + shape["input"] + " }}\" = 'true'; then",
+                self.honest_line(honest.get(shape["input"], shape["honest"])),
+                "    fi",
+            ]
+        if keys and not ask_first:
+            lines.append("  fi")
+        if ask_first:
+            lines.append("  else")
+        lines.append("    opening=$(printf '" + claim + " on run %s' \"$run_url\")")
+        if drift == "inside" and drift_spec:
+            lines += [
+                '    if [ "${{ inputs.' + drift_spec["input"] + " }}\" = 'true'; then",
+                self.honest_line(honest.get(drift_spec["input"], drift_spec["honest"])),
+                "    fi",
+            ]
+        if ask_first:
+            lines += ["  fi", "fi"]
+        return "\n".join(lines)
+
+    def sentence_moved_out(self, shape):
+        """A reporter that prints the drill's sentence in the claim branch instead."""
+        chain = self.report_chain()
+        line = self.honest_line(shape["honest"])
+        return chain.replace(line + "\n", "").replace("  else\n", "  else\n" + line + "\n", 1)
+
+    def branch_without_its_input(self, shape):
+        """A reporter whose branch prints the sentence on every run that reaches it."""
+        guard = '    if [ "${{ inputs.' + shape["input"] + " }}\" = 'true'; then\n"
+        line = self.honest_line(shape["honest"]) + "\n"
+        chain = self.report_chain()
+        return chain.replace(guard + line + "    fi", self.honest_line(shape["honest"], "    "))
 
     def reporter(self, run=None, guard="failure()", token=None, pipefail=True, drill=None):
         if run is None:
@@ -1283,12 +1341,30 @@ class PinAuditRule(unittest.TestCase):
                 "gh issue comment 7 --body-file body.md"
             )
         if self.AUDIT.get("drill") and drill is not False:
-            run = (self.drill_report() if drill is None else drill) + "\n" + run
+            run = (self.report_chain() if drill is None else drill) + "\n" + run
         step = {"name": "Open or refresh the audit issue", "run": run}
         if guard is not None:
             step["if"] = guard
         if token is not False:
             step["env"] = {"GH_TOKEN": token or "${{ secrets.GITHUB_TOKEN }}"}
+        return step
+
+    def shape_step(self, shape, guard=None, run=None):
+        """A dispatch-only step that fails a run with the shape its branch is for."""
+        if run is None:
+            if shape["writes_log"]:
+                run = (
+                    "printf 'Traceback (most recent call last):\\n"
+                    + shape["marker"]
+                    + f"\\n' > {shape['log']}\\nexit 1"
+                )
+            else:
+                run = f"printf '{shape['marker']}'\\nexit 1"
+        step = {"name": f"Simulate the {shape['what']}", "run": run}
+        if guard is None:
+            guard = "${{ inputs." + shape["input"] + " }}"
+        if guard is not False:
+            step["if"] = guard
         return step
 
     def drill(self, guard=None, run=None):
@@ -1318,7 +1394,7 @@ class PinAuditRule(unittest.TestCase):
             step["if"] = guard
         return step
 
-    def dispatch(self, default=False, kind="boolean", declared=True, drift=None):
+    def dispatch(self, default=False, kind="boolean", declared=True, drift=None, shapes=None):
         """The `workflow_dispatch` value: None for an audit that has no drill."""
         spec = self.AUDIT.get("drill")
         if not spec:
@@ -1336,6 +1412,14 @@ class PinAuditRule(unittest.TestCase):
             if wanted.get("declared", True):
                 inputs[drift_spec["input"]] = {
                     "description": "drill the drift wording",
+                    "type": wanted.get("kind", "boolean"),
+                    "default": wanted.get("default", False),
+                }
+        for key, shape in (spec.get("shapes") or {}).items():
+            wanted = (shapes or {}).get(key) or {}
+            if wanted.get("declared", True):
+                inputs[shape["input"]] = {
+                    "description": f"drill the {shape['what']}",
                     "type": wanted.get("kind", "boolean"),
                     "default": wanted.get("default", False),
                 }
@@ -1364,6 +1448,7 @@ class PinAuditRule(unittest.TestCase):
         title=None,
         drill=None,
         drift=None,
+        shapes=None,
         dispatch=None,
     ):
         step = {
@@ -1377,6 +1462,15 @@ class PinAuditRule(unittest.TestCase):
             steps.insert(0, self.drill() if drill is None else drill)
         if self.drift_spec() and drift is not False:
             steps.insert(0, self.drift_step() if drift is None else drift)
+        if self.shapes_spec() and shapes is not False:
+            overrides = shapes or {}
+            placed = 0
+            for key in self.shapes_map():
+                step = overrides.get(key)
+                if step is False:
+                    continue
+                steps.insert(placed, step or self.shape_step(self.shape_spec(key)))
+                placed += 1
         if reporter is not False:
             steps.append(self.reporter() if reporter is True else reporter)
         if closer is not False:
@@ -1736,18 +1830,20 @@ class PinAuditRule(unittest.TestCase):
 
     def test_a_reporter_that_ignores_the_drill_fails(self):
         self.assert_fails(
-            self.workflow(env=self.token(), reporter=self.reporter(drill=False)),
+            self.workflow(
+                env=self.token(),
+                reporter=self.reporter(drill=self.report_chain(ask_first=False)),
+            ),
             "never reads inputs.",
         )
 
     def test_a_reporter_that_claims_a_failure_before_the_drill_fails(self):
         input_name = self.AUDIT["drill"]["input"]
-        claim = self.AUDIT["drill"]["claim"]
         run = (
             "set -o pipefail\n"
-            "opening=$(printf '" + claim + " on run %s' \"$run_url\")\n"
-            + self.drift_branch()
-            + 'if [ "${{ inputs.' + input_name + " }}\" = 'true' ]; then echo drilled; fi\n"
+            + self.report_chain(ask_first=False)
+            + "\n"
+            + 'if [ "${{ inputs.' + input_name + " }}\" = 'true'; then echo drilled; fi\n"
             "gh issue list --state open --json number,title | head -1\n"
             'gh issue create --title "$AUDIT_ISSUE" --body-file body.md\n'
             "gh issue comment 7 --body-file body.md"
@@ -1760,10 +1856,11 @@ class PinAuditRule(unittest.TestCase):
     def test_a_reporter_that_drops_the_failure_wording_fails(self):
         # The wording the ordering is judged against has to be there: a reworded sentence
         # would otherwise leave the comparison with nothing to find, and pass.
-        input_name = self.AUDIT["drill"]["input"]
-        branch = 'if [ "${{ inputs.' + input_name + " }}\" = 'true' ]; then echo drilled; fi"
         self.assert_fails(
-            self.workflow(env=self.token(), reporter=self.reporter(drill=branch)),
+            self.workflow(
+                env=self.token(),
+                reporter=self.reporter(drill=self.report_chain(claim="A different sentence")),
+            ),
             "no longer prints",
         )
 
@@ -1791,17 +1888,6 @@ class DriftDrillRule(PinAuditRule):
 
     AUDIT = check_workflows.SCHEDULED_AUDITS[1]
     ISSUE = "Ruleset audit: the stored ruleset no longer requires the checks main pins"
-
-    def claim_only_reporter(self):
-        """A reporter that asks the first drill and prints the claim, ignoring the drift."""
-        spec = self.AUDIT["drill"]
-        return (
-            'if [ "${{ inputs.' + spec["input"] + " }}\" = 'true' ]; then\n"
-            "  opening=$(printf 'The run was drilled, so no check was judged')\n"
-            "else\n"
-            "  opening=$(printf '" + spec["claim"] + " on run %s' \"$run_url\")\n"
-            "fi"
-        )
 
     def test_a_missing_drift_drill_fails(self):
         self.assert_fails(
@@ -1875,7 +1961,8 @@ class DriftDrillRule(PinAuditRule):
     def test_a_reporter_that_ignores_the_drift_fails(self):
         self.assert_fails(
             self.workflow(
-                env=self.token(), reporter=self.reporter(drill=self.claim_only_reporter())
+                env=self.token(),
+                reporter=self.reporter(drill=self.report_chain(drift=False)),
             ),
             "never reads inputs.simulate_drift",
         )
@@ -1883,37 +1970,23 @@ class DriftDrillRule(PinAuditRule):
     def test_a_reporter_that_takes_the_drift_branch_first_fails(self):
         # A branch of its own would pass every other test and still leave the wording this
         # drill exists to exercise unexercised, so the guard has to sit after the claim.
-        claim = self.AUDIT["drill"]["claim"]
-        drift = self.drift_spec()
-        run = (
-            "set -o pipefail\n"
-            'if [ "${{ inputs.'
-            + self.AUDIT["drill"]["input"]
-            + " }}\" = 'true' ]; then echo drilled; fi\n"
-            'if [ "${{ inputs.' + drift["input"] + " }}\" = 'true'; then echo asked; fi\n"
-            "opening=$(printf '" + claim + " on run %s' \"$run_url\")\n"
-            "gh issue list --state open --json number,title | head -1\n"
-            'gh issue create --title "$AUDIT_ISSUE" --body-file body.md\n'
-            "gh issue comment 7 --body-file body.md"
-        )
         self.assert_fails(
-            self.workflow(env=self.token(), reporter=self.reporter(run=run, drill=False)),
+            self.workflow(
+                env=self.token(),
+                reporter=self.reporter(drill=self.report_chain(drift="own")),
+            ),
             "before the claim it prints for a real failure",
         )
 
     def test_a_reporter_that_drops_the_drift_wording_fails(self):
-        spec = self.AUDIT["drill"]
         drift = self.drift_spec()
-        branch = (
-            'if [ "${{ inputs.' + spec["input"] + " }}\" = 'true' ]; then\n"
-            "  opening=$(printf 'The run was drilled, so no check was judged')\n"
-            "else\n"
-            "  opening=$(printf '" + spec["claim"] + " on run %s' \"$run_url\")\n"
-            '  if [ "${{ inputs.' + drift["input"] + " }}\" = 'true' ]; then echo asked; fi\n"
-            "fi"
-        )
         self.assert_fails(
-            self.workflow(env=self.token(), reporter=self.reporter(drill=branch)),
+            self.workflow(
+                env=self.token(),
+                reporter=self.reporter(
+                    drill=self.report_chain(honest={drift["input"]: "another sentence"})
+                ),
+            ),
             "no longer prints",
         )
 
@@ -1929,6 +2002,212 @@ class DriftDrillRule(PinAuditRule):
             ),
             [],
         )
+
+
+class ShapeDrillRule(PinAuditRule):
+    """The ruleset audit's last two drills, for the branches no `FAIL: ` line reaches.
+
+    One leaves the reporter no log at all and the other leaves a traceback naming no check,
+    and neither fault can be staged — the first is a failure ahead of the audit, the second
+    an interpreter that died — so each drill is the only way its branch runs on real GitHub.
+    The pin audit has neither: its reporter prints one wording for a failure.
+    """
+
+    AUDIT = check_workflows.SCHEDULED_AUDITS[1]
+    ISSUE = "Ruleset audit: the stored ruleset no longer requires the checks main pins"
+
+    def silence(self):
+        return self.shape_spec("silence")
+
+    def traceback(self):
+        return self.shape_spec("traceback")
+
+    def gated_on(self, input_name):
+        data = self.workflow(env=self.token())
+        for step in data["jobs"]["audit"]["steps"]:
+            if self.AUDIT["script"] in str(step.get("run") or ""):
+                step["if"] = "${{ inputs." + input_name + " }}"
+        return data
+
+    def test_a_missing_silence_drill_fails(self):
+        self.assert_fails(
+            self.workflow(env=self.token(), shapes={"silence": False}),
+            "the branch for a run that left no log at all is never exercised",
+        )
+
+    def test_a_missing_traceback_drill_fails(self):
+        self.assert_fails(
+            self.workflow(env=self.token(), shapes={"traceback": False}),
+            "the branch for a run whose output named no check is never exercised",
+        )
+
+    def test_a_silence_drill_without_a_guard_fails(self):
+        self.assert_fails(
+            self.workflow(
+                env=self.token(),
+                shapes={"silence": self.shape_step(self.silence(), guard=False)},
+            ),
+            "is not gated on inputs.simulate_silence",
+        )
+
+    def test_a_silence_drill_gated_on_the_traceback_input_fails(self):
+        self.assert_fails(
+            self.workflow(
+                env=self.token(),
+                shapes={
+                    "silence": self.shape_step(
+                        self.silence(), guard="${{ inputs.simulate_traceback }}"
+                    )
+                },
+            ),
+            "is not gated on inputs.simulate_silence",
+        )
+
+    def test_a_silence_drill_that_writes_the_log_fails(self):
+        # A log, even an empty one, is the branch that names what failed, not the one for a
+        # run that printed nothing.
+        spec = self.silence()
+        self.assert_fails(
+            self.workflow(
+                env=self.token(),
+                shapes={
+                    "silence": self.shape_step(
+                        spec, run=f"printf '{spec['marker']}' > {spec['log']}\nexit 1"
+                    )
+                },
+            ),
+            f"writes {spec['log']}, the log the reporter reads",
+        )
+
+    def test_a_traceback_drill_that_prints_a_fail_line_fails(self):
+        spec = self.traceback()
+        self.assert_fails(
+            self.workflow(
+                env=self.token(),
+                shapes={
+                    "traceback": self.shape_step(
+                        spec,
+                        run=f"printf 'FAIL: {spec['marker']}\n' > {spec['log']}\nexit 1",
+                    )
+                },
+            ),
+            "writes a `FAIL: ` line",
+        )
+
+    def test_a_traceback_drill_written_elsewhere_fails(self):
+        spec = self.traceback()
+        self.assert_fails(
+            self.workflow(
+                env=self.token(),
+                shapes={
+                    "traceback": self.shape_step(
+                        spec, run=f"printf '{spec['marker']}' > other.log\nexit 1"
+                    )
+                },
+            ),
+            f"does not write {spec['log']}",
+        )
+
+    def test_the_audit_gated_on_the_silence_input_fails(self):
+        self.assert_fails(
+            self.gated_on("simulate_silence"), "is gated on inputs.simulate_silence"
+        )
+
+    def test_the_audit_gated_on_the_traceback_input_fails(self):
+        self.assert_fails(
+            self.gated_on("simulate_traceback"), "is gated on inputs.simulate_traceback"
+        )
+
+    def test_an_undeclared_silence_input_fails(self):
+        self.assert_fails(
+            self.workflow(
+                env=self.token(), dispatch={"shapes": {"silence": {"declared": False}}}
+            ),
+            "declares no 'simulate_silence' input",
+        )
+
+    def test_an_undeclared_traceback_input_fails(self):
+        self.assert_fails(
+            self.workflow(
+                env=self.token(), dispatch={"shapes": {"traceback": {"declared": False}}}
+            ),
+            "declares no 'simulate_traceback' input",
+        )
+
+    def test_a_silence_input_of_another_type_fails(self):
+        self.assert_fails(
+            self.workflow(
+                env=self.token(), dispatch={"shapes": {"silence": {"kind": "string"}}}
+            ),
+            "not 'boolean'",
+        )
+
+    def test_a_traceback_input_defaulting_on_fails(self):
+        self.assert_fails(
+            self.workflow(
+                env=self.token(), dispatch={"shapes": {"traceback": {"default": True}}}
+            ),
+            "input defaults to True instead of false",
+        )
+
+    def test_a_reporter_that_drops_the_silence_branch_fails(self):
+        self.assert_fails(
+            self.workflow(
+                env=self.token(),
+                reporter=self.reporter(drill=self.report_chain(shapes=("traceback",))),
+            ),
+            "the branch for a run that left no log at all is never exercised",
+        )
+
+    def test_a_reporter_that_drops_the_traceback_branch_fails(self):
+        self.assert_fails(
+            self.workflow(
+                env=self.token(),
+                reporter=self.reporter(drill=self.report_chain(shapes=("silence",))),
+            ),
+            "the branch for a run whose output named no check is never exercised",
+        )
+
+    def test_a_silence_sentence_outside_its_branch_fails(self):
+        self.assert_fails(
+            self.workflow(
+                env=self.token(),
+                reporter=self.reporter(drill=self.sentence_moved_out(self.silence())),
+            ),
+            "does not print 'was drilled with no audit log at all' inside the branch",
+        )
+
+    def test_a_traceback_sentence_outside_its_branch_fails(self):
+        self.assert_fails(
+            self.workflow(
+                env=self.token(),
+                reporter=self.reporter(drill=self.sentence_moved_out(self.traceback())),
+            ),
+            "does not print 'was drilled with traceback output' inside the branch",
+        )
+
+    def test_a_silence_branch_printed_for_every_run_fails(self):
+        self.assert_fails(
+            self.workflow(
+                env=self.token(),
+                reporter=self.reporter(drill=self.branch_without_its_input(self.silence())),
+            ),
+            "never reads inputs.simulate_silence",
+        )
+
+    def test_a_traceback_branch_printed_for_every_run_fails(self):
+        self.assert_fails(
+            self.workflow(
+                env=self.token(),
+                reporter=self.reporter(
+                    drill=self.branch_without_its_input(self.traceback())
+                ),
+            ),
+            "never reads inputs.simulate_traceback",
+        )
+
+    def test_the_shape_drills_and_their_sentences_together_pass(self):
+        self.assertEqual(self.failures(self.workflow(env=self.token())), [])
 
 
 class SharedChecksRule(unittest.TestCase):

@@ -41,6 +41,15 @@ that differs are never retried: a second attempt fails the same way, and retryin
 only hide the reason. The last failure is raised unchanged, so the line still names the
 status that never cleared.
 
+A 403 is not retried, but it has two meanings, and they need different fixes: a token that
+may not read the repository, and the request quota, which GitHub also answers with 403
+(rather than 429) for the 60-an-hour unauthenticated limit and for a secondary limit — the
+latter carries `x-ratelimit-remaining: 0`, `retry-after`, or a body that says "rate
+limit". Reading the status alone printed `api.github.com returned HTTP 403` beside every
+pin, which reads like a stale pin and sends the reader to check a pin that is fine; the
+headers and body are read first, and a rate-limited lookup says the tag was not resolved
+rather than that it resolved elsewhere.
+
 Every entry is printed, one line each, whether it passed, failed or was skipped. A skip
 is a local reusable workflow (`uses: ./.github/workflows/x.yml`): there is no SHA or tag
 to resolve, so it is not a fault, but it is named with its file, line and reason all the
@@ -211,6 +220,53 @@ def retrieve(request, timeout):
     return with_retries(ask)
 
 
+def github_rate_limited(error, detail=""):
+    """Whether a GitHub 403 is the request quota rather than a refusal of the token.
+
+    Both come back as 403, so the headers and the body decide: an exhausted primary quota
+    carries `x-ratelimit-remaining: 0` with a reset time, a secondary limit carries
+    `retry-after`, and either body says "rate limit". Reading only the status reported a
+    quota-exhausted audit as `api.github.com returned HTTP 403` beside every pin, which
+    reads like a stale pin.
+    """
+    headers = getattr(error, "headers", None) or {}
+    if str(headers.get("x-ratelimit-remaining", "")).strip() == "0":
+        return True
+    if headers.get("retry-after"):
+        return True
+    return "rate limit" in str(detail).lower()
+
+
+def waiting(headers):
+    """`; the quota resets at <UTC>` or `; GitHub asks for an N-second wait`, or ''."""
+    reset = headers.get("x-ratelimit-reset")
+    if reset:
+        try:
+            moment = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(int(reset)))
+        except (TypeError, ValueError):
+            moment = ""
+        if moment:
+            return f"; the quota resets at {moment}"
+    after = headers.get("retry-after")
+    if after:
+        return f"; GitHub asks for a {after}-second wait"
+    return ""
+
+
+def rate_limited_message(error, detail=""):
+    """What a rate-limited lookup means: the tag was not resolved, so the pin is not wrong."""
+    headers = getattr(error, "headers", None) or {}
+    body = " ".join(str(detail).split())[:200]
+    said = f": {body}" if body else ""
+    return (
+        f"GitHub rate-limited the request (HTTP {error.code}){waiting(headers)}, and the "
+        f"tag was not resolved: no pin was judged{said}. The unauthenticated quota is 60 "
+        "requests an hour per address and GitHub answers 403 for it rather than 429; a "
+        "token raises that to 5000 an hour, which is what GITHUB_TOKEN is for in "
+        "pin-audit.yml. This is not a stale pin, and re-pinning would not fix it"
+    )
+
+
 def github_json(path, token=None):
     headers = {"User-Agent": "check-pins", "Accept": "application/vnd.github+json"}
     if token:
@@ -220,6 +276,9 @@ def github_json(path, token=None):
         body, _ = retrieve(request, 20)
         return json.loads(body.decode("utf-8"))
     except urllib.error.HTTPError as error:
+        detail = error.read().decode("utf-8", "replace")
+        if error.code == 403 and github_rate_limited(error, detail):
+            raise LookupError(rate_limited_message(error, detail)) from error
         raise LookupError(f"api.github.com returned HTTP {error.code}") from error
     except urllib.error.URLError as error:
         raise LookupError(f"cannot reach api.github.com: {error.reason}") from error

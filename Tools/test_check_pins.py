@@ -13,7 +13,10 @@ the same way: a 503, 429 or the bare 400 Docker Hub sheds load with is asked aga
 404 or a body that does not parse is not, the attempts and their doubling pause are
 bounded, and both live lookups — the GitHub API and the registry — are shown to go
 through those retries, so a flaky registry cannot file an issue about a pin that was
-fine. `Validate` runs this as `Self-test the pin
+fine. A 403 is not retried but is read: a quota-exhausted one — `x-ratelimit-remaining:
+0`, `retry-after`, or a body that says "rate limit" — is reported as a rate limit that
+judged nothing, so the `FAIL` line cannot read as a stale pin, while a permission 403
+keeps the plain status. `Validate` runs this as `Self-test the pin
 check`; the live audit needs network access and is not part of CI.
 
     python3 Tools/test_check_pins.py
@@ -28,6 +31,7 @@ import json
 import pathlib
 import re
 import tempfile
+import time
 import unittest
 import urllib.error
 from unittest import mock
@@ -283,8 +287,10 @@ class Answer:
         return False
 
 
-def http_error(code):
-    return urllib.error.HTTPError("https://api.github.com/", code, "error", {}, None)
+def http_error(code, body=b'{"message": "error"}', headers=None):
+    return urllib.error.HTTPError(
+        "https://api.github.com/", code, "error", headers or {}, io.BytesIO(body)
+    )
 
 
 def connection_error(reason="connection refused"):
@@ -399,6 +405,39 @@ class Retries(unittest.TestCase):
         self.assertEqual(asked[1], asked[0])
         self.assertIn("registry-1.docker.io", asked[2])
         self.assertEqual(self.slept, [check_pins.RETRY_DELAY])
+
+    def test_a_rate_limited_github_read_says_so(self):
+        self.patched(http_error(403, b'{"message": "API rate limit exceeded"}'))
+        with self.assertRaises(LookupError) as caught:
+            check_pins.github_json("/repos/actions/checkout/git/ref/tags/v4.4.0")
+        message = str(caught.exception)
+        self.assertIn("GitHub rate-limited the request (HTTP 403)", message)
+        self.assertIn("not a stale pin", message)
+        self.assertEqual(self.slept, [])
+
+    def test_the_quota_headers_identify_a_rate_limit_without_a_body(self):
+        reset = 1764800000
+        headers = {"x-ratelimit-remaining": "0", "x-ratelimit-reset": str(reset)}
+        self.patched(http_error(403, b"", headers=headers))
+        moment = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(reset))
+        with self.assertRaises(LookupError) as caught:
+            check_pins.github_json("/repos/actions/checkout/git/ref/tags/v4.4.0")
+        self.assertIn(f"the quota resets at {moment}", str(caught.exception))
+
+    def test_a_permission_403_keeps_the_plain_status(self):
+        self.patched(http_error(403, b'{"message": "Bad credentials"}'))
+        with self.assertRaisesRegex(LookupError, "api.github.com returned HTTP 403"):
+            check_pins.github_json("/repos/actions/checkout/git/ref/tags/v4.4.0")
+
+    def test_the_audit_line_says_rate_limited_rather_than_a_stale_pin(self):
+        self.patched(http_error(403, b'{"message": "API rate limit exceeded"}'))
+        ok, message = check_pins.check_pin(
+            pin(f"actions/checkout@{PINNED}", "v4.4.0"),
+            lambda action, tag: check_pins.resolve_action_tag(action, tag),
+            images({}),
+        )
+        self.assertIs(ok, False)
+        self.assertIn("cannot confirm v4.4.0: GitHub rate-limited", message)
 
     def test_a_status_that_never_clears_is_reported_with_its_code(self):
         self.patched(*[http_error(503)] * check_pins.ATTEMPTS)

@@ -209,7 +209,11 @@ say here still runs, and a check added tomorrow needs no entry here to run.
   through Docker Hub. A transient registry failure — a connection that does not open, a
   timeout, or a 5xx, 429 or the shedding 400 Docker Hub answers — is retried up to three
   times with a doubling pause, while a 404, an unparseable body and a differing digest
-  are not, so a flaky registry cannot file a pin-audit issue about a correct pin. Both workflow spellings GitHub accepts are read, `.yml` and `.yaml`,
+  are not, so a flaky registry cannot file a pin-audit issue about a correct pin. A 403
+  is read before it is reported: a quota-exhausted one — `x-ratelimit-remaining: 0`,
+  `retry-after`, or a body that says "rate limit" — is named as a rate limit that judged
+  nothing, since its plain `HTTP 403` read like a stale pin, while a refusal keeps the
+  status. Both workflow spellings GitHub accepts are read, `.yml` and `.yaml`,
   so a workflow renamed to the other one is still audited. An anchored pin (`uses: &checkout owner/repo@<sha>`) is read once,
   and the `uses: *checkout` lines that alias it are skipped, so a pin `ci.yml` or
   `verify-release.yml` writes once is audited once instead of dropping out of the audit. A
@@ -237,7 +241,9 @@ say here still runs, and a check added tomorrow needs no entry here to run.
   pause on a failure another attempt can survive — a connection that does not open, a
   timeout, a 5xx, 429 or the shedding 400 — while a 401, 403, 404, a body that does not
   parse and a ruleset that differs fail at once, so a flaky response cannot file a
-  ruleset-audit issue about a ruleset that is sound.
+  ruleset-audit issue about a ruleset that is sound. A 403 is read rather than assumed:
+  the quota's `x-ratelimit-remaining: 0` or `retry-after` is reported as a rate limit that
+  judged nothing, since blaming `RULESET_TOKEN` for it would point at the wrong fix.
 - `Tools/test_injection.py` — a fake `traceroute` first on `PATH` records its argv and
   resolver stubs record names; flag-shaped and shell-shaped destinations and domains must
   be refused or arrive as one literal argument, never as extra flags or shell code.

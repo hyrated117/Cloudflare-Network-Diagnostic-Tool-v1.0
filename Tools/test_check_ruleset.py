@@ -25,7 +25,10 @@ failing) without a `Validate` run saying so:
 - the required list really comes from `Tools/check-workflows.py`, so the comparison cannot
   drift onto a copy of the names;
 - a refused read names `Administration: read` and `RULESET_TOKEN`, because a workflow's
-  `permissions:` cannot grant the permission a private repository would need;
+  `permissions:` cannot grant the permission a private repository would need, while a
+  quota-exhausted 403 (flagged by `x-ratelimit-remaining: 0`, `retry-after` or a body
+  that says "rate limit") is reported as the quota and never mentions the permission —
+  the two share a status but not a fix;
 - a transient read failure is retried and a refusal is not: a 5xx, 429 or the shedding 400
   is asked again, a 401, 403 or 404 is reported at once, the pause doubles, the attempts
   are bounded and the last failure keeps its code, while a body that does not parse is
@@ -42,6 +45,7 @@ import importlib.util
 import io
 import json
 import pathlib
+import time
 import unittest
 import urllib.error
 from unittest import mock
@@ -76,9 +80,9 @@ class Answer:
         return False
 
 
-def http_error(code, body=b'{"message": "error"}'):
+def http_error(code, body=b'{"message": "error"}', headers=None):
     return urllib.error.HTTPError(
-        "https://api.github.com/", code, "error", {}, io.BytesIO(body)
+        "https://api.github.com/", code, "error", headers or {}, io.BytesIO(body)
     )
 
 
@@ -266,6 +270,41 @@ class ReadRuleset(unittest.TestCase):
         self.assertIsNone(data)
         self.assertIn("could not read", problem)
         self.assertEqual(len(self.asked), 1)
+
+    def test_a_rate_limited_403_is_not_reported_as_a_permission_problem(self):
+        self.patched(http_error(403, b'{"message": "API rate limit exceeded"}'))
+        data, problem = check_ruleset.read_ruleset("owner/name", 27486599)
+        self.assertIsNone(data)
+        self.assertIn("rate-limited", problem)
+        self.assertIn("nothing is known about the checks it requires", problem)
+        self.assertIn("not a permissions problem", problem)
+        self.assertNotIn("Administration: read", problem)
+        self.assertEqual(len(self.asked), 1)
+
+    def test_the_quota_headers_identify_a_rate_limit_without_a_body(self):
+        # A 403 whose body says nothing useful is still the quota when the headers say so.
+        reset = 1764800000
+        headers = {"x-ratelimit-remaining": "0", "x-ratelimit-reset": str(reset)}
+        self.patched(http_error(403, b"", headers=headers))
+        data, problem = check_ruleset.read_ruleset("owner/name", 27486599)
+        moment = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(reset))
+        self.assertIn(f"the quota resets at {moment}", problem)
+        self.assertNotIn("Administration: read", problem)
+
+    def test_a_secondary_limit_is_reported_with_its_wait(self):
+        body = b'{"message": "You have exceeded a secondary rate limit"}'
+        self.patched(http_error(403, body, headers={"retry-after": "60"}))
+        data, problem = check_ruleset.read_ruleset("owner/name", 27486599)
+        self.assertIn("rate-limited", problem)
+        self.assertIn("60-second wait", problem)
+
+    def test_a_permission_403_still_blames_the_token(self):
+        body = b'{"message": "Resource not accessible by integration"}'
+        self.patched(http_error(403, body))
+        data, problem = check_ruleset.read_ruleset("owner/name", 27486599)
+        self.assertIsNone(data)
+        self.assertIn("Administration: read", problem)
+        self.assertNotIn("rate-limited", problem)
 
 
 class Compare(unittest.TestCase):

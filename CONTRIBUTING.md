@@ -55,7 +55,8 @@ and so does every other file in the tree that states the pin — this file, `REA
 tools. `Tools/check-runtimes.py` finds them by scanning for PyYAML installs instead of
 listing them, and fails when any states another version — or runs `pip install` with no
 pin at all, which resolves to whatever is newest — so a bump cannot land in some files
-only and a doc written later cannot escape the check. `CHANGELOG.md` is the one
+only and a doc written later cannot escape the check. A file doing both gets both
+messages, so fixing one does not just reveal the other. `CHANGELOG.md` is the one
 exemption: it records what each release shipped with, so a command quoted in an old entry
 must keep that version rather than follow the bump.
 

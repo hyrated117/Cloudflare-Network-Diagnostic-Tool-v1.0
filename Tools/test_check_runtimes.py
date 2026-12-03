@@ -370,6 +370,14 @@ class PyYamlPin(Base):
         self.assertIn("README.md installs PyYAML without pinning it", problems[0])
         self.assertIn("ci.yml pins 6.0.3", problems[0])
 
+    def test_an_unpinned_install_and_a_stale_pin_both_fail(self):
+        copies = self.copies()
+        copies[0] = ("README.md", "pip install pyyaml\npip install pyyaml==6.0.4")
+        problems = self.pin_failures(scripts(self.PIP), scripts(self.PIP), copies)
+        self.assertEqual(len(problems), 2, problems)
+        self.assertIn("README.md installs PyYAML without pinning it", problems[0])
+        self.assertIn("README.md states PyYAML 6.0.4, but ci.yml installs 6.0.3", problems[1])
+
     def test_range_install_fails(self):
         copies = self.copies()
         copies[0] = ("README.md", 'python3 -m pip install "pyyaml>=6"')

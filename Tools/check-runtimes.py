@@ -317,18 +317,21 @@ def check_pyyaml(ci, copilot, copies):
         )
 
     for path, text in copies:
-        if UNPINNED_INSTALL.search(text):
+        # A file can do both: one command with no pin, another pinned to an old version.
+        # Both are reported, so fixing the first does not just reveal the second.
+        unpinned = UNPINNED_INSTALL.search(text)
+        if unpinned:
             fail(
                 f"{path} installs PyYAML without pinning it, so pip is free to pick a "
                 f"version ci.yml never runs; ci.yml pins {wanted[0]}"
             )
-            continue
         found = sorted(set(PYYAML_PIN.findall(text)))
         if not found:
-            fail(
-                f"{path} no longer states the PyYAML pin, so a reader or a tool prints "
-                "an install with no version"
-            )
+            if not unpinned:
+                fail(
+                    f"{path} no longer states the PyYAML pin, so a reader or a tool "
+                    "prints an install with no version"
+                )
             continue
         stale = [version for version in found if version != wanted[0]]
         if stale:

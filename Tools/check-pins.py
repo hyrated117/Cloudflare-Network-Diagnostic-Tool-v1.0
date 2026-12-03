@@ -25,6 +25,17 @@ Two traps it handles, because each looks like a mismatch when it is not:
 - release tags are often annotated: the ref then points at a tag object whose `object`
   is the commit, so the ref has to be dereferenced once before the comparison.
 
+A flaky registry is not a wrong pin, so both lookups go through `with_retries`: a
+connection that does not open, a timeout, and a status in `RETRY_STATUSES` — a 5xx, 408,
+425, 429, and the bare 400 Docker Hub answers instead of 429 while it sheds anonymous
+load — are asked again, up to three times with the pause doubling from two seconds. That
+bare 400 is exactly how the actionlint image check failed once on a tree that was fine,
+and it calls the same registry; here it would have filed an issue about nothing, since a
+failed run files one. A status outside that set, a body that does not parse and a digest
+that differs are never retried: a second attempt fails the same way, and retrying would
+only hide the reason. The last failure is raised unchanged, so the line still names the
+status that never cleared.
+
 Every entry is printed, one line each, whether it passed, failed or was skipped. A skip
 is a local reusable workflow (`uses: ./.github/workflows/x.yml`): there is no SHA or tag
 to resolve, so it is not a fault, but it is named with its file, line and reason all the
@@ -38,6 +49,7 @@ import json
 import os
 import re
 import sys
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -65,6 +77,11 @@ IMAGE_TYPES = (
     "application/vnd.oci.image.manifest.v1+json",
     "application/vnd.docker.distribution.manifest.v2+json",
 )
+ATTEMPTS = 3
+RETRY_DELAY = 2.0
+# 400 is here on purpose: Docker Hub's token endpoint answers it instead of 429 when it
+# is shedding anonymous load, which is what failed the image check once with nothing wrong.
+RETRY_STATUSES = frozenset({400, 408, 425, 429, 500, 502, 503, 504})
 
 
 class Pin(NamedTuple):
@@ -158,14 +175,45 @@ def check_pin(pin, resolve_tag, resolve_image):
     return True, f"{comment} resolves to the pinned commit"
 
 
+def with_retries(action, attempts=ATTEMPTS, delay=RETRY_DELAY, sleep=None):
+    """What `action` returns, retrying a failure a second attempt could survive.
+
+    A connection that does not open, a timeout and a status in `RETRY_STATUSES` are
+    retried, `delay` doubling between attempts, for at most `attempts` calls in all. The
+    last failure is raised unchanged, so the caller still reports the status that never
+    cleared rather than a wrapper around it.
+    """
+    for attempt in range(1, attempts + 1):
+        try:
+            return action()
+        except urllib.error.HTTPError as error:
+            if error.code not in RETRY_STATUSES or attempt == attempts:
+                raise
+        except (urllib.error.URLError, TimeoutError, ConnectionError):
+            if attempt == attempts:
+                raise
+        (sleep or time.sleep)(delay * 2 ** (attempt - 1))
+    raise AssertionError("attempts must be positive")  # pragma: no cover
+
+
+def retrieve(request, timeout):
+    """One request's body and headers, with a transient failure retried."""
+
+    def ask():
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            return response.read(), response.headers
+
+    return with_retries(ask)
+
+
 def github_json(path, token=None):
     headers = {"User-Agent": "check-pins", "Accept": "application/vnd.github+json"}
     if token:
         headers["Authorization"] = f"Bearer {token}"
     request = urllib.request.Request("https://api.github.com" + path, headers=headers)
     try:
-        with urllib.request.urlopen(request, timeout=20) as response:
-            return json.loads(response.read().decode("utf-8"))
+        body, _ = retrieve(request, 20)
+        return json.loads(body.decode("utf-8"))
     except urllib.error.HTTPError as error:
         raise LookupError(f"api.github.com returned HTTP {error.code}") from error
     except urllib.error.URLError as error:
@@ -187,8 +235,8 @@ def resolve_image_digest(image, reference):
         headers={"User-Agent": "check-pins"},
     )
     try:
-        with urllib.request.urlopen(auth, timeout=20) as response:
-            token = json.loads(response.read().decode("utf-8"))["token"]
+        body, _ = retrieve(auth, 20)
+        token = json.loads(body.decode("utf-8"))["token"]
         request = urllib.request.Request(
             f"https://registry-1.docker.io/v2/{image}/manifests/{reference}",
             method="HEAD",
@@ -198,8 +246,8 @@ def resolve_image_digest(image, reference):
                 "Accept": ", ".join(IMAGE_TYPES),
             },
         )
-        with urllib.request.urlopen(request, timeout=20) as response:
-            return response.headers.get("Docker-Content-Digest", "")
+        _, answer = retrieve(request, 20)
+        return answer.get("Docker-Content-Digest", "")
     except urllib.error.HTTPError as error:
         raise LookupError(f"registry returned HTTP {error.code}") from error
     except urllib.error.URLError as error:

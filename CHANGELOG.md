@@ -408,6 +408,19 @@ entries have been removed. The first version in this repository is `1.0.0`.
   `Validate` and the entries that described them are gone
 
 ### Changed
+- `Tools/check-pins.py` now survives a transient failure from GitHub or Docker Hub
+  instead of reporting a pin audit failure: `github_json` and `resolve_image_digest` go
+  through the same bounded retry the image check uses, so a connection that does not
+  open, a timeout, or a status in `RETRY_STATUSES` (5xx, 408, 425, 429 and the bare 400
+  Docker Hub answers instead of 429 while it sheds anonymous load) is asked again, up to
+  three times with a pause doubling from two seconds. Before this, one flaky response
+  failed the audit and, because a failed run files an issue, opened an issue about a pin
+  that was correct. A 401, 403, 404 or 416, a body that does not parse and a digest that
+  differs are still not retried — a second attempt fails the same way — and the last
+  failure is raised unchanged so the line names the status that never cleared.
+  `Tools/test_check_pins.py` pins it: which statuses are and are not retried, a dropped
+  connection and a timeout, the three-attempt bound and its doubling pause, and that both
+  live lookups take that path
 - `Tools/check-actionlint-image.py` retries a transient registry failure instead of
   failing the required `lint` job on it: a connection that does not open, a timeout, or a
   status in `RETRY_STATUSES` (5xx, 408, 425, 429 and the bare 400 Docker Hub answers

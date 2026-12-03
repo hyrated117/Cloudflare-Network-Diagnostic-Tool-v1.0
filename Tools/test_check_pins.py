@@ -8,7 +8,12 @@ resolves elsewhere fails, an annotated tag is dereferenced before the comparison
 without a release comment fails while a local workflow is skipped, and an image digest
 passes only when the registry serves it. A skipped pin is printed with its file, line and
 reason, and the count in the summary is tied to those lines, so a skip cannot go back to
-being only a number. `Validate` runs this as `Self-test the pin
+being only a number. Transient failures are retried and permanent ones are not, pinned
+the same way: a 503, 429 or the bare 400 Docker Hub sheds load with is asked again, a
+404 or a body that does not parse is not, the attempts and their doubling pause are
+bounded, and both live lookups — the GitHub API and the registry — are shown to go
+through those retries, so a flaky registry cannot file an issue about a pin that was
+fine. `Validate` runs this as `Self-test the pin
 check`; the live audit needs network access and is not part of CI.
 
     python3 Tools/test_check_pins.py
@@ -19,10 +24,13 @@ Stdlib only.
 import contextlib
 import importlib.util
 import io
+import json
 import pathlib
 import re
 import tempfile
 import unittest
+import urllib.error
+from unittest import mock
 
 TOOL = pathlib.Path(__file__).resolve().parent / "check-pins.py"
 SPEC = importlib.util.spec_from_file_location("check_pins", TOOL)
@@ -256,6 +264,147 @@ class LookupShape(unittest.TestCase):
                 f"/repos/github/codeql-action/git/tags/{'d' * 40}",
             ],
         )
+
+
+class Answer:
+    """A response shaped like the one `urlopen` returns, with headers that can be read."""
+
+    def __init__(self, payload=b"{}", headers=None):
+        self.payload = payload
+        self.headers = headers or {}
+
+    def read(self):
+        return self.payload
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+
+def http_error(code):
+    return urllib.error.HTTPError("https://api.github.com/", code, "error", {}, None)
+
+
+def connection_error(reason="connection refused"):
+    return urllib.error.URLError(OSError(reason))
+
+
+class Retries(unittest.TestCase):
+    """A registry that fails once is asked again; one that answers plainly is believed."""
+
+    def setUp(self):
+        self.calls = 0
+        self.slept = []
+        self.addCleanup(mock.patch.stopall)
+
+    def then(self, errors, value=(b"{}", {})):
+        """An action that raises each of `errors` in turn, then returns `value`."""
+        queue = list(errors)
+
+        def action():
+            self.calls += 1
+            if queue:
+                raise queue.pop(0)
+            return value
+
+        return action
+
+    def run_retries(self, action, **kwargs):
+        return check_pins.with_retries(action, sleep=self.slept.append, **kwargs)
+
+    def test_a_transient_status_is_retried(self):
+        self.assertEqual(self.run_retries(self.then([http_error(503)])), (b"{}", {}))
+        self.assertEqual(self.calls, 2)
+        self.assertEqual(self.slept, [check_pins.RETRY_DELAY])
+
+    def test_the_rate_limit_and_the_shedding_400_are_retried(self):
+        for code in (400, 429):
+            with self.subTest(code=code):
+                self.calls, self.slept = 0, []
+                self.run_retries(self.then([http_error(code)]))
+                self.assertEqual(self.calls, 2, code)
+
+    def test_a_plain_answer_is_not_retried(self):
+        for code in (401, 403, 404, 416):
+            with self.subTest(code=code):
+                self.calls, self.slept = 0, []
+                with self.assertRaises(urllib.error.HTTPError):
+                    self.run_retries(self.then([http_error(code)]))
+                self.assertEqual(self.calls, 1, code)
+                self.assertEqual(self.slept, [], code)
+
+    def test_a_dropped_connection_is_retried(self):
+        self.run_retries(self.then([connection_error()]))
+        self.assertEqual(self.calls, 2)
+
+    def test_a_timeout_is_retried(self):
+        self.run_retries(self.then([TimeoutError("timed out")]))
+        self.assertEqual(self.calls, 2)
+
+    def test_a_body_that_does_not_parse_is_not_retried(self):
+        with self.assertRaises(ValueError):
+            self.run_retries(self.then([ValueError("not JSON")]))
+        self.assertEqual(self.calls, 1)
+
+    def test_the_attempts_are_bounded_and_the_pause_doubles(self):
+        error = http_error(503)
+        with self.assertRaises(urllib.error.HTTPError) as caught:
+            self.run_retries(self.then([error, error, error, error]))
+        self.assertIs(caught.exception, error)
+        self.assertEqual(self.calls, check_pins.ATTEMPTS)
+        self.assertEqual(self.slept, [check_pins.RETRY_DELAY, check_pins.RETRY_DELAY * 2])
+
+    def test_one_attempt_asks_once(self):
+        with self.assertRaises(urllib.error.HTTPError):
+            self.run_retries(self.then([http_error(503)]), attempts=1)
+        self.assertEqual(self.calls, 1)
+        self.assertEqual(self.slept, [])
+
+    def patched(self, *answers):
+        """Point `urlopen` at `answers` in turn and record every URL asked for."""
+        asked = []
+        queue = list(answers)
+
+        def urlopen(request, timeout=None):
+            asked.append(request.full_url)
+            answer = queue.pop(0)
+            if isinstance(answer, Exception):
+                raise answer
+            return answer
+
+        mock.patch.object(check_pins.urllib.request, "urlopen", urlopen).start()
+        mock.patch.object(check_pins.time, "sleep", self.slept.append).start()
+        return asked
+
+    def test_the_github_lookup_is_retried(self):
+        body = json.dumps({"object": {"type": "commit", "sha": PINNED}}).encode()
+        asked = self.patched(http_error(502), Answer(body))
+        ref = check_pins.github_json("/repos/actions/checkout/git/ref/tags/v4.4.0")
+        self.assertEqual(ref["object"]["sha"], PINNED)
+        self.assertEqual(len(asked), 2)
+        self.assertEqual(self.slept, [check_pins.RETRY_DELAY])
+
+    def test_the_registry_lookup_is_retried(self):
+        digest = f"sha256:{DIGEST}"
+        asked = self.patched(
+            http_error(400),
+            Answer(b'{"token": "registry-token"}'),
+            Answer(headers={"Docker-Content-Digest": digest}),
+        )
+        self.assertEqual(check_pins.resolve_image_digest("rhysd/actionlint", digest), digest)
+        self.assertEqual(len(asked), 3)
+        self.assertIn("auth.docker.io", asked[0])
+        self.assertEqual(asked[1], asked[0])
+        self.assertIn("registry-1.docker.io", asked[2])
+        self.assertEqual(self.slept, [check_pins.RETRY_DELAY])
+
+    def test_a_status_that_never_clears_is_reported_with_its_code(self):
+        self.patched(*[http_error(503)] * check_pins.ATTEMPTS)
+        with self.assertRaisesRegex(LookupError, "api.github.com returned HTTP 503"):
+            check_pins.github_json("/repos/actions/checkout/git/ref/tags/v4.4.0")
+        self.assertEqual(len(self.slept), check_pins.ATTEMPTS - 1)
 
 
 class ActionPins(unittest.TestCase):

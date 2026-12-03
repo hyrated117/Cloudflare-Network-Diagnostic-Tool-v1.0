@@ -192,7 +192,10 @@ say here still runs, and a check added tomorrow needs no entry here to run.
   whose sentence no longer matches fails instead of being skipped.
 - `Tools/check-pins.py` and `Tools/test_check_pins.py` — every action's release comment
   resolves to its pinned commit through the GitHub API, and the actionlint image digest
-  through Docker Hub. Both workflow spellings GitHub accepts are read, `.yml` and `.yaml`,
+  through Docker Hub. A transient registry failure — a connection that does not open, a
+  timeout, or a 5xx, 429 or the shedding 400 Docker Hub answers — is retried up to three
+  times with a doubling pause, while a 404, an unparseable body and a differing digest
+  are not, so a flaky registry cannot file a pin-audit issue about a correct pin. Both workflow spellings GitHub accepts are read, `.yml` and `.yaml`,
   so a workflow renamed to the other one is still audited. An anchored pin (`uses: &checkout owner/repo@<sha>`) is read once,
   and the `uses: *checkout` lines that alias it are skipped, so a pin `ci.yml` or
   `verify-release.yml` writes once is audited once instead of dropping out of the audit. A

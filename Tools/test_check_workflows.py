@@ -20,10 +20,10 @@ same pipeline under `set -o pipefail` or `shell: bash` passes, and a pin review 
 check is required on `main`: a trigger-level `paths` filter fails because GitHub then
 creates no run at all for a pull request that changes anything else, while the filter
 inside the job — a step output the audit is gated on, in a job named for the required
-check — passes, and the four checks `main` requires from `ci.yml`: a `paths`,
+check — passes, and the checks `main` requires from `ci.yml`: a `paths`,
 `paths-ignore` or `types` filter on its trigger, a matrix leg renamed, dropped or added, a
 required job renamed or removed, a job that gained an `if:` and a renamed job in
-`core-checks.yml` each fail, while the two jobs and their two legs pass.
+`core-checks.yml` each fail, while the five jobs and their two legs pass.
 Both halves are asserted for every rule — a break that must fail
 and a sound workflow that must stay quiet — so a change that stops a rule firing, or
 makes it fire on a workflow GitHub would run fine, fails this test.
@@ -1846,7 +1846,7 @@ class WorkflowFiles(unittest.TestCase):
 
 
 class RequiredContexts(unittest.TestCase):
-    """The four checks `main` requires must be reported for every pull request."""
+    """The seven checks `main` requires must be reported for every pull request."""
 
     def setUp(self):
         check_workflows.problems.clear()
@@ -1865,6 +1865,14 @@ class RequiredContexts(unittest.TestCase):
                 "node": "18",
                 "python": "3.8",
             },
+        ]
+
+    def matrix_jobs(self):
+        """The required jobs that report one check per matrix leg."""
+        return [
+            name
+            for name in check_workflows.REQUIRED_JOBS
+            if "strategy" in self.workflow()["jobs"][name]
         ]
 
     def shared(self):
@@ -1900,6 +1908,19 @@ class RequiredContexts(unittest.TestCase):
                         "python-version": "${{ matrix.python }}",
                     },
                 },
+                "package": {
+                    "name": "Validate release package",
+                    "runs-on": "ubuntu-latest",
+                },
+                "windows": {
+                    "name": "Validate Windows installers",
+                    "needs": "package",
+                    "runs-on": "windows-latest",
+                },
+                "lint": {
+                    "name": "Lint workflows and shell",
+                    "runs-on": "ubuntu-latest",
+                },
             },
         }
 
@@ -1920,7 +1941,7 @@ class RequiredContexts(unittest.TestCase):
     def test_the_shipped_shape_passes(self):
         self.assertEqual(self.failures(self.workflow()), [])
 
-    def test_the_required_names_are_the_four_required_on_main(self):
+    def test_the_required_names_are_the_seven_required_on_main(self):
         self.assertEqual(
             check_workflows.REQUIRED_CONTEXTS,
             (
@@ -1928,6 +1949,9 @@ class RequiredContexts(unittest.TestCase):
                 "Validate (Node 18, Python 3.8)",
                 "Core checks (Node 20, Python 3.12) / Core checks (ubuntu-latest)",
                 "Core checks (Node 18, Python 3.8) / Core checks (ubuntu-22.04)",
+                "Validate release package",
+                "Validate Windows installers",
+                "Lint workflows and shell",
             ),
         )
 
@@ -1957,7 +1981,7 @@ class RequiredContexts(unittest.TestCase):
 
     def test_a_dropped_leg_fails(self):
         data = self.workflow()
-        for job in check_workflows.REQUIRED_JOBS:
+        for job in self.matrix_jobs():
             del data["jobs"][job]["strategy"]["matrix"]["include"][1]
         self.assert_fails(
             data,
@@ -1973,7 +1997,7 @@ class RequiredContexts(unittest.TestCase):
             "node": "22",
             "python": "3.13",
         }
-        for job in check_workflows.REQUIRED_JOBS:
+        for job in self.matrix_jobs():
             data["jobs"][job]["strategy"]["matrix"]["include"].append(dict(leg))
         self.assert_fails(
             data, "'Validate (Node 22, Python 3.13)', which is not required on main"
@@ -1998,6 +2022,31 @@ class RequiredContexts(unittest.TestCase):
         data = self.workflow()
         del data["jobs"]["core-checks"]
         self.assert_fails(data, "has no job 'core-checks'")
+
+    def test_a_renamed_plain_job_fails(self):
+        data = self.workflow()
+        data["jobs"]["lint"]["name"] = "Lint"
+        self.assert_fails(data, "reports no check named 'Lint workflows and shell'")
+
+    def test_a_plain_job_without_a_name_reports_its_job_id(self):
+        data = self.workflow()
+        del data["jobs"]["lint"]["name"]
+        self.assert_fails(data, "reports no check named 'Lint workflows and shell'")
+
+    def test_a_missing_plain_required_job_fails(self):
+        data = self.workflow()
+        del data["jobs"]["package"]
+        self.assert_fails(data, "has no job 'package'")
+
+    def test_a_plain_job_level_condition_fails(self):
+        data = self.workflow()
+        data["jobs"]["windows"]["if"] = "github.event.pull_request.draft == false"
+        self.assert_fails(data, "has a job-level if:")
+
+    def test_one_of_the_three_names_dropped_fails(self):
+        data = self.workflow()
+        data["jobs"].pop("windows")
+        self.assert_fails(data, "reports no check named 'Validate Windows installers'")
 
     def test_another_workflow_is_left_alone(self):
         data = self.workflow()

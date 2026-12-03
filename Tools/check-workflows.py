@@ -12,18 +12,19 @@ exactly the review it should catch: the file still parses, GitHub just never cre
 run. The five pull-request workflows must therefore carry no branch filter. The push
 trigger is not checked: it stays filtered so a branch is scanned once, when it lands.
 
-`ci.yml` is held to the checks `main` requires from it: `Validate (Node 20, Python 3.12)`,
-`Validate (Node 18, Python 3.8)`, `Core checks (Node 20, Python 3.12) / Core checks
-(ubuntu-latest)` and `Core checks (Node 18, Python 3.8) / Core checks (ubuntu-22.04)`. A
-required check that no job creates stays pending, and a pending required check has no
-merge button that goes around it. The two `Core checks` names are the fragile half: GitHub
-appends the called job's name to the caller's, so each is built from `ci.yml` and
-`core-checks.yml` both, and a rename in either reports a check nothing requires. The four
-are therefore written down once, in `REQUIRED_CONTEXTS`, and recomputed from the matrix
-legs and the shared job's name; a leg renamed, dropped or added, a required job renamed
-or removed, a job-level `if:` that reports `skipped` — which passes — instead of checking
-anything, and a `paths`, `paths-ignore` or `types` filter on the trigger, which creates no
-run at all for a pull request that does not match, each fail.
+`ci.yml` is held to the checks `main` requires from it: the two `Validate (…)` legs, the
+two `Core checks (…) / Core checks (…)` composites, and the three jobs that name their
+check directly — `Validate release package`, `Validate Windows installers` and `Lint
+workflows and shell`. A required check that no job creates stays pending, and a pending
+required check has no merge button that goes around it. The two `Core checks` names are
+the fragile half: GitHub appends the called job's name to the caller's, so each is built
+from `ci.yml` and `core-checks.yml` both, and a rename in either reports a check nothing
+requires. The names are therefore written down once, in `REQUIRED_CONTEXTS`, and
+recomputed from the jobs, the matrix legs and the shared job's name; a leg renamed,
+dropped or added, a required job renamed or removed, a job-level `if:` that reports
+`skipped` — which passes — instead of checking anything, and a `paths`, `paths-ignore` or
+`types` filter on the trigger, which creates no run at all for a pull request that does
+not match, each fail.
 
 Timeouts: a job without `timeout-minutes` inherits GitHub's six-hour default, so a hung
 download, trace or upload holds a runner until then. Every job that can set one must
@@ -186,10 +187,16 @@ REQUIRED_CONTEXTS = (
     "Validate (Node 18, Python 3.8)",
     "Core checks (Node 20, Python 3.12) / Core checks (ubuntu-latest)",
     "Core checks (Node 18, Python 3.8) / Core checks (ubuntu-22.04)",
+    "Validate release package",
+    "Validate Windows installers",
+    "Lint workflows and shell",
 )
 # The jobs those checks come from, by id, and the trigger parameters that would stop
-# GitHub creating them for a pull request.
-REQUIRED_JOBS = ("validate", "core-checks")
+# GitHub creating them for a pull request. `windows` needs `package`, so a failed
+# `package` reports it `skipped`, which GitHub counts as a success; that is not a way
+# around the check, because `package` is required too and the skip only arrives beside a
+# red required check. A job-level `if:` would skip without that, which is why it fails.
+REQUIRED_JOBS = ("validate", "core-checks", "package", "windows", "lint")
 REQUIRED_FILTERS = ("paths", "paths-ignore", "types")
 # `${{ matrix.name }}`, `${{ inputs.runner }}` and the like inside a job's `name:`.
 NAME_REFERENCE = re.compile(r"\$\{\{\s*([^}]+?)\s*\}\}")
@@ -316,17 +323,23 @@ def called_inputs(job, leg):
     }
 
 
-def reported_contexts(job, shared):
+def reported_contexts(job, shared, job_id=None):
     """Every check one job reports, as GitHub names it, or [] when it reports none.
 
     A matrix job reports one check per leg, named after its `name:` with the leg filled in.
     A job that calls a reusable workflow reports the called job's check with its own name
     in front — `Core checks (Node 20, Python 3.12) / Core checks (ubuntu-latest)` — so half
-    of each required string comes from the other file.
+    of each required string comes from the other file. A job without a matrix reports one
+    check: its `name:`, or its job id when it sets none, which is how GitHub names it.
     """
     strategy = job.get("strategy")
     matrix = strategy.get("matrix") if isinstance(strategy, dict) else None
     legs = matrix.get("include") if isinstance(matrix, dict) else None
+    if not legs:
+        name = filled_name(job, {})
+        if name is not None:
+            return [name]
+        return [job_id] if job_id else []
     contexts = []
     for leg in legs or []:
         if not isinstance(leg, dict):
@@ -359,9 +372,9 @@ def required_contexts(label, data, shared):
     pull request that does not match. A matrix leg renamed, dropped or added, a required job
     renamed or removed, a renamed job in the shared workflow whose name its check carries,
     and a job-level `if:` that reports `skipped` — which passes — each leave a required
-    check that checks nothing. The four names are written down once, in REQUIRED_CONTEXTS,
-    and every one is recomputed from `ci.yml`'s legs and `core-checks.yml`'s job instead of
-    trusted to still be there.
+    check that checks nothing. The names are written down once, in REQUIRED_CONTEXTS, and
+    every one is recomputed from `ci.yml`'s jobs and legs and `core-checks.yml`'s job
+    instead of trusted to still be there.
     """
     before = len(problems)
     spec = data.get("on", data.get(True, MISSING))
@@ -389,7 +402,7 @@ def required_contexts(label, data, shared):
                 "main would report `skipped` — which passes — instead of checking the "
                 "pull request"
             )
-        reported.update(reported_contexts(job, shared))
+        reported.update(reported_contexts(job, shared, name))
 
     for context in REQUIRED_CONTEXTS:
         if context not in reported:

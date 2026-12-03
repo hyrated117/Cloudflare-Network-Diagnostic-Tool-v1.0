@@ -212,14 +212,14 @@ the repository name, and an annotated release tag has to be dereferenced before 
 be compared — and asks Docker Hub whether the actionlint digest, which Dependabot cannot
 update, is the image the tag serves. `Tools/test_check_pins.py` pins those rules offline
 with fake registries and runs in `Validate` as `Self-test the pin check`.
-Both lookups are retried a bounded three times, with a doubling pause, when the failure
-is one another attempt can survive: a connection that does not open, a timeout, or a
-status in `RETRY_STATUSES` — a 5xx, 408, 425, 429, or the bare 400 Docker Hub answers
-instead of 429 while it sheds anonymous load, which is how the image check failed once
-on a sound tree. A 404, a body that does not parse and a digest that differs are never
-retried, since a second attempt fails the same way and would only hide the reason; a
-failed run files an issue, so a retry that was skipped there costs an issue about
-nothing. The self-test pins both halves and proves the GitHub and Docker Hub calls go
+Both lookups are retried a bounded five times, with a doubling pause from five seconds,
+when the failure is one another attempt can survive: a connection that does not open, a
+timeout, or a status in `RETRY_STATUSES` — a 5xx, 408, 425, 429, or the bare 400 Docker
+Hub answers instead of 429 while it sheds anonymous load, which is how the image check
+failed once on a sound tree. A 404, a body that does not parse and a digest that differs
+are never retried, since a second attempt fails the same way and would only hide the
+reason; a failed run files an issue, so a retry that was skipped there costs an issue
+about nothing. The self-test pins both halves and proves the GitHub and Docker Hub calls go
 through them. `Tools/test_retry_drift.py` holds the three copies of that retry to each
 other — this audit, `Tools/check-actionlint-image.py` and `Tools/check-ruleset.py` —
 because each file runs on its own and a shared module would tie one tool's landing to
@@ -259,11 +259,11 @@ pull request and the review and checks never run — a ruleset whose `enforcemen
 blocked by nothing, because `~ALL` still covers the default branch), a `bypass_actors`
 entry (that actor merges
 past the checks), and a `ref_name` condition that no longer covers the default branch or
-excludes it. The read is retried a bounded three times, with a doubling pause, when the
-failure is one another attempt can survive — a connection that does not open, a timeout,
-or a status in `RETRY_STATUSES` (5xx, 408, 425, 429 and the bare 400 GitHub answers while
-it sheds load) — because a failed run files an issue, so a flaky response would open one
-about a ruleset that is sound. A 401, 403, 404 and a body that does not parse are not
+excludes it. The read is retried a bounded five times, with a doubling pause from five
+seconds, when the failure is one another attempt can survive — a connection that does
+not open, a timeout, or a status in `RETRY_STATUSES` (5xx, 408, 425, 429 and the bare 400
+GitHub answers while it sheds load) — because a failed run files an issue, so a flaky
+response would open one about a ruleset that is sound. A 401, 403, 404 and a body that does not parse are not
 retried: the refusal is the whole answer, and the message would only be delayed. A 403 is
 read before it is blamed on permissions, since GitHub answers an exhausted quota with 403
 too: `x-ratelimit-remaining: 0`, `retry-after`, or a body that says "rate limit" makes it
@@ -337,13 +337,15 @@ the image's entrypoint does under `docker://`. That makes the Docker step checka
 machine without a daemon, and `lint` runs the script as a step of its own, so the bytes
 behind the digest are verified on every push rather than by hand;
 `Tools/test_check_actionlint_image.py` pins its rules offline and runs in `Validate` as
-`Self-test the image check`. Its requests to the registry are retried a bounded three
-times, with a doubling pause, when the failure is one another attempt can survive: a
-connection that does not open, a timeout, or a status in `RETRY_STATUSES` — a 5xx, 429,
-or the bare 400 Docker Hub answers instead of 429 while it sheds anonymous load, which
-turned `lint` red once on a sound tree. A 404, a body that does not parse and a digest
-that does not match are never retried, since a second attempt fails the same way and
-would only hide the reason; the self-test pins both halves.
+`Self-test the image check`. Its requests to the registry are retried a bounded five
+times, with a doubling pause from five seconds, when the failure is one another attempt
+can survive: a connection that does not open, a timeout, or a status in `RETRY_STATUSES`
+— a 5xx, 429, or the bare 400 Docker Hub answers instead of 429 while it sheds anonymous
+load, which turned `lint` red once on a sound tree. The first window, three attempts from
+two seconds, was six seconds in all and the shed outlasted it, so the pauses now add up to
+a minute and a quarter: the self-test pins that sum at both ends, not only that it
+doubles. A 404, a body that does not parse and a digest that does not match are never
+retried, since a second attempt fails the same way and would only hide the reason.
 
 `Tools/test_windows_trace_route.py` covers the one branch that otherwise runs only on
 Windows: it forces `trace_route` down the `tracert` path in both servers and puts a fake

@@ -11,8 +11,10 @@ and refusing two layers that disagree. The retries are pinned here too, since th
 earn their keep on a bad day: a transient status or a dropped connection is tried again
 with a doubling pause, a definite answer like 404 is not, the attempts are bounded and
 the last failure comes back unchanged, and `fetch` is wired to all of that rather than
-around it. `Validate` runs this as `Self-test the image
-check`; the image itself is a 25 MiB download, so it stays out of CI.
+around it. The window itself is pinned too, both ends: the shed that turned `lint` red
+outlasted the six seconds three attempts from two seconds covered, so the pauses must add
+up to more than that and still not hold the job. `Validate` runs this as
+`Self-test the image check`; the image itself is a 25 MiB download, so it stays out of CI.
 
     python3 Tools/test_check_actionlint_image.py
 
@@ -279,10 +281,18 @@ class Retries(unittest.TestCase):
     def test_the_attempts_are_bounded_and_the_pause_doubles(self):
         error = http_error(503)
         with self.assertRaises(urllib.error.HTTPError) as caught:
-            self.run_retries(self.then([error, error, error, error]))
+            self.run_retries(self.then([error] * (check.ATTEMPTS + 1)))
         self.assertIs(caught.exception, error)
         self.assertEqual(self.calls, check.ATTEMPTS)
-        self.assertEqual(self.slept, [check.RETRY_DELAY, check.RETRY_DELAY * 2])
+        self.assertEqual(
+            self.slept, [check.RETRY_DELAY * 2**n for n in range(check.ATTEMPTS - 1)]
+        )
+
+    def test_the_pauses_outlast_the_shedding_window_that_failed_lint(self):
+        """The 400 that turned `lint` red came back on every attempt of six seconds."""
+        pauses = [check.RETRY_DELAY * 2**n for n in range(check.ATTEMPTS - 1)]
+        self.assertGreaterEqual(sum(pauses), 60, pauses)
+        self.assertLessEqual(sum(pauses), 120, pauses)
 
     def test_one_attempt_asks_once(self):
         with self.assertRaises(urllib.error.HTTPError):

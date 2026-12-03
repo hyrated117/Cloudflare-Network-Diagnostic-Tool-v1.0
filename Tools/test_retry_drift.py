@@ -311,7 +311,7 @@ class Drift(unittest.TestCase):
         self.assertIn("check-ruleset.py: it has no module-level def retrieve", found[0])
 
     def test_a_copy_that_does_not_parse_is_named(self):
-        found = drift(edited("check-pins.py", "ATTEMPTS = 3", "ATTEMPTS = ("))
+        found = drift(edited("check-pins.py", "def with_retries(", "def with_retries(("))
         self.assertEqual(1, len(found), found)
         self.assertIn("check-pins.py does not parse", found[0])
 

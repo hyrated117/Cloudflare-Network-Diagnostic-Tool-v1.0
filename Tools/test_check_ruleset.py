@@ -203,8 +203,16 @@ class Retries(unittest.TestCase):
         self.assertEqual(self.calls, check_ruleset.ATTEMPTS)
         self.assertEqual(
             self.slept,
-            [check_ruleset.RETRY_DELAY, check_ruleset.RETRY_DELAY * 2],
+            [check_ruleset.RETRY_DELAY * 2**n for n in range(check_ruleset.ATTEMPTS - 1)],
         )
+
+    def test_the_pauses_outlast_the_shedding_window_that_failed_lint(self):
+        """The 400 that turned `lint` red came back on every attempt of six seconds."""
+        pauses = [
+            check_ruleset.RETRY_DELAY * 2**n for n in range(check_ruleset.ATTEMPTS - 1)
+        ]
+        self.assertGreaterEqual(sum(pauses), 60, pauses)
+        self.assertLessEqual(sum(pauses), 120, pauses)
 
     def test_the_last_failure_is_raised_unchanged(self):
         with self.assertRaises(urllib.error.HTTPError) as caught:

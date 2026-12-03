@@ -74,8 +74,10 @@ not read as a drift, and it reads nothing from the stored ruleset either.
 A flaky response is not a drifted ruleset, and that workflow files an issue when this
 fails, so every read goes through `with_retries`: a connection that does not open, a
 timeout, and a status in `RETRY_STATUSES` — a 5xx, 408, 425, 429, and the bare 400
-GitHub answers while it sheds load — are asked again, up to three times with the pause
-doubling from two seconds. A 401, 403 or 404 is never retried: it is the whole answer,
+GitHub answers while it sheds load — are asked again, up to five times with the pause
+doubling from five seconds, the window the pin audit and the image check use: three
+attempts from two seconds were six seconds in all, and a shed outlasted them on a tree
+that was sound. A 401, 403 or 404 is never retried: it is the whole answer,
 and the `Administration: read` message above would only be delayed. Neither is a body
 that does not parse, since a second attempt reads the same bytes; the read is repeated,
 the parse is not. The last failure is reported unchanged, so the `FAIL` line still names
@@ -103,8 +105,11 @@ WORKFLOW_RULE = HERE / "check-workflows.py"
 DEFAULT_RULESET = 27486599
 API = "https://api.github.com/repos/{repo}/rulesets/{ruleset}"
 TIMEOUT = 30
-ATTEMPTS = 3
-RETRY_DELAY = 2.0
+# The pause doubles from `RETRY_DELAY`, so these two set the window a shed has to clear.
+# The three copies of this retry hold the same bounds, and `Tools/test_retry_drift.py` is
+# what keeps them equal.
+ATTEMPTS = 5
+RETRY_DELAY = 5.0
 RETRY_STATUSES = frozenset({400, 408, 425, 429, 500, 502, 503, 504})
 
 

@@ -205,7 +205,8 @@ say here still runs, and a check added tomorrow needs no entry here to run.
   also holds
   `.github/workflows/pin-review.yml` to a `pull_request` trigger filtered to the workflow
   directory, never `pull_request_target`, an interpreter invocation of the audit, its own
-  `GITHUB_TOKEN` and `contents: read` only.
+  `GITHUB_TOKEN` and `contents: read` only; its `push` trigger to `main` is not checked,
+  since a push is no one's status check.
 - `Tools/check-counts.py` and `Tools/test_check_counts.py` — every count the prose states
   about the conformance cases, the version sites and literals, the tools, the workflow
   checks and the shell scripts is compared with the code that defines it, and a claim
@@ -303,4 +304,5 @@ say here still runs, and a check added tomorrow needs no entry here to run.
   changes a workflow, filtered to `.github/workflows/**`, with its own `GITHUB_TOKEN` and
   only `contents: read`, so a pin is judged at review instead of at the next daily run.
   It triggers on `pull_request`, not `pull_request_target`, which would run a fork's tree
-  with the base repository's writable token.
+  with the base repository's writable token, and on `push` to `main`, so a workflow pushed
+  straight past review is judged within seconds rather than at the next scheduled run.

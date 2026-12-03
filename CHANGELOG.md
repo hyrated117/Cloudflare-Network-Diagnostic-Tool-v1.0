@@ -13,6 +13,14 @@ entries have been removed. The first version in this repository is `1.0.0`.
 ## [Unreleased]
 
 ### Added
+- `.github/workflows/pin-review.yml` now also triggers on `push` to `main`, so a workflow
+  — and any pin in it — pushed straight to the branch is audited within seconds of
+  landing instead of at 06:43 the next morning. A push is not a status check, so this
+  trigger carries the `branches: [main]` filter the `pull_request` one must not, and the
+  changed-file gate diffs the push's own range (`github.event.before` … `github.event.after`,
+  or the whole commit on a branch's first push) rather than a pull request's. The job name
+  — and so the check required on `main` — is unchanged, and the audit still runs only when
+  a file under `.github/workflows/` changed.
 - A second drill in `.github/workflows/ruleset-audit.yml`: `workflow_dispatch` declares
   `simulate_drift`, another boolean defaulting to false, and a dispatch that sets it writes
   one canned `FAIL: ` line shaped like a drift finding and fails the job, so the reporter's

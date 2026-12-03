@@ -175,7 +175,11 @@ unauthenticated quota, where each pin fails with `HTTP 403` and reads like a sta
 `.github/workflows/pin-review.yml` must keep a `pull_request` trigger with no `paths`
 filter — never `pull_request_target`, which would run a fork's tree with the base
 repository's writable token — a job named exactly `Audit the pins a pull request changes`,
-the check required on `main`, and no job-level `if:` that could skip it. The filter lives
+the check required on `main`, and no job-level `if:` that could skip it. It also triggers
+on `push` to `main`, because a pin can land without a pull request (an administrator or
+exempt push) and the daily run would not judge it until the next morning; a push is not a
+status check on anything, so that trigger can carry the `branches: [main]` filter the
+`pull_request` one cannot, and the gate step diffs the push's own range. The filter lives
 in the job instead: one step reads the changed files with `git diff`, the audit step is
 gated on that step's output, and the job reports either way. A trigger-level `paths`
 filter is the one shape that must not come back, because GitHub then creates no run at all

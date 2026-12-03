@@ -156,7 +156,9 @@ red scheduled row is not the only sign — including when the job fails before t
 itself runs, where the issue points at the run log instead of a pin; a passing run closes
 it again. A pull request that changes a workflow runs the same audit through
 `.github/workflows/pin-review.yml` with its own read-only token, so a pin is judged at
-review instead of at the next scheduled run — and that job's check, `Audit the pins a pull
+review instead of at the next scheduled run — and the same job also runs on a push to
+`main` that changes a workflow, so a workflow pushed straight past review is judged
+within seconds rather than in the morning. That job's check, `Audit the pins a pull
 request changes`, is required on `main`, so it reports on every pull request (the filter
 for `.github/workflows/**` sits in the job, since a path-filtered workflow creates no run
 at all and a required check that never appears stays pending) and a pin change cannot

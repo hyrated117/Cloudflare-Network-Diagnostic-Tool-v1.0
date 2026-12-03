@@ -609,6 +609,13 @@ entries have been removed. The first version in this repository is `1.0.0`.
   successful or not — carries `returnCode` and the captured `output` on both servers, and
   only a utility that could not run gives `error`. The parity corpus runs a shim
   traceroute that succeeds for one destination and exits 1 for another, and asserts both
+- `export_results` wrote numbers in CSV cells differently: Python used `json.dumps`, so
+  `1230.0` came out as `1230.0` where the Node server's `JSON.stringify` gives `1230`,
+  and a nested `1.0` differed the same way. Python now renders every non-string cell
+  itself — shortest round-tripping digits, with `JSON.stringify`'s rule for the plain
+  and exponent forms — so the two CSV documents match. `Tools/check-conformance.py`
+  exports a result holding floats and a lone surrogate and asserts no numeric row
+  keeps a `.0`
 
 ## [1.0.1] - 2026-11-25
 

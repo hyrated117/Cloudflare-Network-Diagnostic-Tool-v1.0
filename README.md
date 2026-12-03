@@ -139,7 +139,7 @@ runs them too. A `package` job then builds the release archive and installs from
 extracted copy, `lint` runs actionlint and the pinned shellcheck over the workflows and
 shell scripts, a Windows job parses the PowerShell installers, runs a real `trace_route`
 through `tracert`, and installs from the archive the Linux job built. The same six checks
-run daily on `macos-latest` through `.github/workflows/macos.yml`, outside the release
+run daily on `macos-15` through `.github/workflows/macos.yml`, outside the release
 gate, so a macOS runner GitHub cannot place never holds a tag's release open; a `libressl`
 job in that workflow checks that macOS's system LibreSSL (`/usr/bin/openssl`) accepts the
 encrypted archive's key-derivation flags and derives the OpenSSL 3 key from a fixed test

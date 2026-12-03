@@ -17,6 +17,11 @@ name: macOS
 # instead of failing a pull request; Linux and Windows still block every change.
 # CONTRIBUTING.md has the full reasoning, including how to re-enable a disabled schedule.
 #
+# Pinned to `macos-15` rather than `macos-latest`, which left three dispatches unplaced on
+# 2026-12-03. It holds the major version, not a frozen image; CONTRIBUTING.md has the
+# evidence. Re-open it by putting `macos-latest` back in the `runner` input under `checks`
+# and in both `runs-on` labels here.
+#
 # No concurrency group: a dispatch and a scheduled run are not two attempts at one commit.
 on:
   schedule:
@@ -32,7 +37,7 @@ jobs:
     name: Validate on macOS
     uses: ./.github/workflows/core-checks.yml
     with:
-      runner: macos-latest
+      runner: macos-15
       # The pair the release is built with, so macOS is checked against today's runtimes.
       node-version: '20'
       python-version: '3.12'
@@ -47,7 +52,7 @@ jobs:
   # runner's own Python and openssl, so it has no Node or Python step and a short ceiling.
   libressl:
     name: Check LibreSSL's key derivation
-    runs-on: macos-latest
+    runs-on: macos-15
     timeout-minutes: 10
     steps:
       - name: Checkout repository
@@ -68,7 +73,7 @@ jobs:
   # not fail the step, and the check below still runs and decides the job.
   trace:
     name: Trace a route with the system traceroute
-    runs-on: macos-latest
+    runs-on: macos-15
     timeout-minutes: 15
     steps:
       - name: Checkout repository

@@ -450,6 +450,11 @@ entries have been removed. The first version in this repository is `1.0.0`.
   `Tools/test_check_pins.py` pins it: which statuses are and are not retried, a dropped
   connection and a timeout, the three-attempt bound and its doubling pause, and that both
   live lookups take that path
+- The three jobs in `.github/workflows/macos.yml` are pinned to `macos-15` instead of
+  `macos-latest`, including the `runner` input the `checks` job passes to
+  `core-checks.yml`, because `macos-latest` left three dispatches unplaced and cancelled
+  on 2026-12-03. It is a hold, not a new baseline: the checks give up the macOS 26
+  coverage those earlier runs had until that label is placed again
 - `Tools/check-actionlint-image.py` retries a transient registry failure instead of
   failing the required `lint` job on it: a connection that does not open, a timeout, or a
   status in `RETRY_STATUSES` (5xx, 408, 425, 429 and the bare 400 Docker Hub answers

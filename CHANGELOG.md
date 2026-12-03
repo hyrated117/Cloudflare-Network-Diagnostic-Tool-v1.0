@@ -270,6 +270,10 @@ entries have been removed. The first version in this repository is `1.0.0`.
   instead of one per job. `Tools/check-pins.py` reads the anchored shape and skips the
   `*alias` lines, so the daily audit still checks each SHA against its release comment —
   once, where the pin is written — rather than losing the three actions it could not match
+- `.github/workflows/verify-release.yml` writes its two repeated pins the same way: the
+  Linux job anchors `checkout` and `setup-python` with `&checkout` and `&setup-python` and
+  the Windows job aliases them, so a bump is one edit instead of one per job. `setup-node`
+  appears in only one job, so it stays a plain pin
 - `Tools/check-runtimes.py` fails when `ci.yml`'s `core-checks` job stops aliasing the
   `validate` leg list: a copy parses as an equal but separate list, so replacing `*legs`
   with the same legs would let the two matrices drift again with every other rule quiet.

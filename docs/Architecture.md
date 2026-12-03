@@ -156,8 +156,8 @@ The Node server needs no dependencies; the unified installers write a
 - `Tools/check-pins.py` and `Tools/test_check_pins.py` — every action's release comment
   resolves to its pinned commit through the GitHub API, and the actionlint image digest
   through Docker Hub. An anchored pin (`uses: &checkout owner/repo@<sha>`) is read once,
-  and the `uses: *checkout` lines that alias it are skipped, so a pin `ci.yml` writes once
-  is audited once instead of dropping out of the audit. The audit needs network access, so
+  and the `uses: *checkout` lines that alias it are skipped, so a pin `ci.yml` or
+  `verify-release.yml` writes once is audited once instead of dropping out of the audit. The audit needs network access, so
   `Validate` runs its self-test.
 - `Tools/check-actionlint-image.py` and `Tools/test_check_actionlint_image.py` — the
   image `lint` runs, pulled by its pinned digest and executed from its extracted

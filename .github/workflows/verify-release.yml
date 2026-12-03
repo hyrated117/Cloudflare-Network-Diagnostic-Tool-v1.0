@@ -28,6 +28,10 @@ permissions:
 concurrency:
   group: verify-release-${{ github.run_id }}
 
+# Actions are pinned to commit SHAs with their release in a trailing comment, so a moved or
+# re-tagged action cannot change what runs here. Each pin is written once, as an anchored
+# `uses:` value the other job aliases (`uses: *checkout`), so a bump is one edit rather than
+# one per job, the same arrangement ci.yml uses.
 jobs:
   verify:
     name: Verify published assets
@@ -39,10 +43,10 @@ jobs:
       GH_TOKEN: ${{ github.token }}
     steps:
       - name: Checkout the verifier
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        uses: &checkout actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Set up Python
-        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        uses: &setup-python actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.12'
 
@@ -86,7 +90,7 @@ jobs:
       GH_TOKEN: ${{ github.token }}
     steps:
       - name: Checkout the verifier
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        uses: *checkout
 
       # What the packaged installers launch: a Python server and, for the unified
       # installer, Node.js. Missing either one fails the handshake for the wrong reason.
@@ -96,7 +100,7 @@ jobs:
           node-version: '20'
 
       - name: Set up Python
-        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        uses: *setup-python
         with:
           python-version: '3.12'
 

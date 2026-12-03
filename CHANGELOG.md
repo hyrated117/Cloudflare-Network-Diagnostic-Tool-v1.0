@@ -209,10 +209,12 @@ entries have been removed. The first version in this repository is `1.0.0`.
   `workflow_dispatch` leaves no way to ask for one from the Actions tab.
   `Tools/test_check_workflows.py` pins both halves
 - An eighth rule in `Tools/check-workflows.py`: `ci.yml` and `release.yml` must not call
-  `.github/workflows/macos.yml` — as a job's `uses:`, or from a step — and must not run a
-  job on a macOS runner. Moving macOS onto a schedule only helps while the gate stays
-  free of it, and re-adding either one is a quiet edit that leaves every other rule and
-  every push green until the next tag waits on a runner GitHub has not placed.
+  `.github/workflows/macos.yml` — as a job's `uses:`, or from a step — must not run a job
+  on a macOS runner, including a label only its matrix or another expression supplies,
+  and must not wait on the macOS workflow through `on: workflow_run`. Moving macOS onto a
+  schedule only helps while the gate stays free of it, and re-adding any of those is a
+  quiet edit that leaves every other rule and every push green until the next tag waits
+  on a runner GitHub has not placed.
   `Tools/test_check_workflows.py` pins both halves, and `Tools/check-counts.py` follows
   the count from seven to eight
 - `Tools/test_session_survival.py` plus a `Validate` step, `Test session survival after a

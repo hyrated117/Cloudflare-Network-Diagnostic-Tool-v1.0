@@ -9,8 +9,10 @@ dispatch replaces so a waiting run is cancelled unseen, and a `copilot-setup-ste
 job or step list that disappeared, or that only prints or checks out, which Copilot reads
 and GitHub runs anyway, and a scheduled `macos.yml` that lost a trigger, its macOS runner
 or one of its six checks, which no push would report because the workflow gates nothing,
-and a `ci.yml` or `release.yml` that calls the macOS workflow or runs a job on a macOS
-runner, which would put that capacity back in the gate it was moved out of. Both halves are asserted for every rule — a break that must fail
+and a `ci.yml` or `release.yml` that calls the macOS workflow, runs a job on a macOS
+runner — directly, through a matrix value or through an expression nothing here can
+resolve — or waits on that workflow with `on: workflow_run`, any of which would put the
+capacity back in the gate it was moved out of. Both halves are asserted for every rule — a break that must fail
 and a sound workflow that must stay quiet — so a change that stops a rule firing, or
 makes it fire on a workflow GitHub would run fine, fails this test.
 
@@ -543,11 +545,12 @@ class MacOSOutsideGateRule(unittest.TestCase):
     def setUp(self):
         check_workflows.problems.clear()
 
-    def failures(self, data):
-        quiet(check_workflows.check_macos_outside_gate, "ci.yml", data)
+    def failures(self, data, macos_name=None):
+        quiet(check_workflows.check_macos_outside_gate, "ci.yml", data, macos_name)
         return check_workflows.problems
 
-    def workflow(self, runner="ubuntu-latest", uses=None, step_uses=None):
+    def workflow(self, runner="ubuntu-latest", uses=None, step_uses=None, matrix=None,
+                 on=None):
         if uses:
             job = {"uses": uses}
         else:
@@ -555,10 +558,15 @@ class MacOSOutsideGateRule(unittest.TestCase):
             if step_uses:
                 steps = [{"uses": step_uses}]
             job = {"runs-on": runner, "steps": steps}
-        return {"jobs": {"validate": job}}
+            if matrix is not None:
+                job["strategy"] = {"matrix": matrix}
+        data = {"jobs": {"validate": job}}
+        if on is not None:
+            data["on"] = on
+        return data
 
-    def assert_fails(self, data, expected):
-        problems = self.failures(data)
+    def assert_fails(self, data, expected, macos_name=None):
+        problems = self.failures(data, macos_name)
         self.assertEqual(len(problems), 1, problems)
         self.assertIn(expected, problems[0])
 
@@ -584,6 +592,65 @@ class MacOSOutsideGateRule(unittest.TestCase):
 
     def test_versioned_macos_runner_fails(self):
         self.assert_fails(self.workflow(runner="macos-14"), "runs on 'macos-14'")
+
+    def test_matrix_value_on_macos_fails(self):
+        self.assert_fails(
+            self.workflow(
+                runner="${{ matrix.os }}",
+                matrix={"os": ["ubuntu-latest", "macos-latest"]},
+            ),
+            "runs on 'macos-latest'",
+        )
+
+    def test_matrix_include_value_on_macos_fails(self):
+        self.assert_fails(
+            self.workflow(
+                runner="${{ matrix.os }}",
+                matrix={"include": [{"os": "ubuntu-latest"}, {"os": "macos-14"}]},
+            ),
+            "runs on 'macos-14'",
+        )
+
+    def test_matrix_without_macos_passes(self):
+        self.assertEqual(
+            self.failures(
+                self.workflow(
+                    runner="${{ matrix.os }}",
+                    matrix={"os": ["ubuntu-latest", "windows-latest"]},
+                )
+            ),
+            [],
+        )
+
+    def test_expression_outside_the_matrix_fails(self):
+        self.assert_fails(
+            self.workflow(runner="${{ inputs.runner }}"), "resolves outside its matrix"
+        )
+
+    def test_workflow_run_on_the_file_fails(self):
+        self.assert_fails(
+            self.workflow(
+                on={"workflow_run": {"workflows": "macos.yml", "types": ["completed"]}}
+            ),
+            "on.workflow_run waits on 'macos.yml'",
+        )
+
+    def test_workflow_run_on_the_workflow_name_fails(self):
+        self.assert_fails(
+            self.workflow(
+                on={"workflow_run": {"workflows": ["macOS"], "types": ["completed"]}}
+            ),
+            "on.workflow_run waits on 'macOS'",
+            macos_name="macOS",
+        )
+
+    def test_workflow_run_on_another_workflow_passes(self):
+        self.assertEqual(
+            self.failures(
+                self.workflow(on={"workflow_run": {"workflows": ["CI"]}})
+            ),
+            [],
+        )
 
 
 class ScriptOnACopy(unittest.TestCase):

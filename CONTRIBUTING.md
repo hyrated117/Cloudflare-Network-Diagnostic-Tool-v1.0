@@ -97,8 +97,10 @@ while the agent starts every task in a bare runner. `.github/workflows/macos.yml
 keep both its `schedule` and `workflow_dispatch` triggers, a job on a macOS runner and a
 `run:` block for each of its six checks: it is the only macOS run and it sits outside
 every push gate, so an emptied step list would leave every run green. `ci.yml` and
-`release.yml` must not call `macos.yml` or add a job on a macOS runner, which would put
-that capacity back in front of every push and tag. The remaining
+`release.yml` must not call `macos.yml` or add a job on a macOS runner — directly, through
+a matrix value or through an expression nothing there can resolve — nor wait on it with
+`on: workflow_run`, any of which would put that capacity back in front of every push and
+tag. The remaining
 rules are pinned the same way by `Tools/test_check_workflows.py`, both halves of every one
 — a filtered `pull_request`, a job without a timeout, a tag-pinned `uses:` and a
 ref-keyed concurrency group each fail while an unfiltered trigger, a positive timeout, a
@@ -106,8 +108,9 @@ SHA- or digest-pinned `uses:` and a run-keyed group pass, a renamed or emptied C
 setup workflow — a missing file, a renamed job, an emptied step list, a lone `echo`, a
 bare checkout — fails while the file, job and preparing step in place pass, an emptied
 macOS workflow, a dropped schedule or dispatch and a non-macOS runner fail while its six
-checks in place pass, a `uses:` or a macOS runner in `ci.yml` or `release.yml` fails while
-a Linux job stays quiet, and a here-document body and a
+checks in place pass, a `uses:`, a macOS runner given only by a matrix or an
+unresolvable expression and a `workflow_run` on the macOS workflow each fail in `ci.yml`
+or `release.yml` while a Linux job stays quiet, and a here-document body and a
 trailing comment stay quiet while a real continuation break in either shell still fails —
 and the `Validate` job runs it as `Self-test the workflow checks`; it is stdlib-only,
 so it runs before PyYAML is installed.

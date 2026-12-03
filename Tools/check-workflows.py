@@ -53,8 +53,10 @@ emptied step list still parses and still runs green, a dropped `schedule` means 
 never creates the run at all, and a dropped `workflow_dispatch` leaves no way to ask for
 one when the schedule is off. Both triggers must stay, a job must run on a macOS runner,
 and each of the six checks must keep the command that performs it. The gate must also
-stay clear of it: `ci.yml` and `release.yml` may not call `macos.yml` or run a job on a
-macOS runner, which would put the capacity back in front of every push and tag.
+stay clear of it: `ci.yml` and `release.yml` may not call `macos.yml`, run a job on a
+macOS runner — including a label only its matrix or another expression supplies — or wait
+on the macOS workflow through `on: workflow_run`, any of which would put the capacity
+back in front of every push and tag.
 """
 
 import re
@@ -535,12 +537,54 @@ def check_macos_checks(label, data):
         )
 
 
-def check_macos_outside_gate(label, data):
-    """A workflow that gates every push must neither call nor host the macOS run.
+def runner_values(job):
+    """Every value a job's runner could come from: `runs-on` and its whole matrix.
+
+    A matrix moves a job onto another runner without touching `runs-on`: the job reads
+    `${{ matrix.os }}`, a matrix key lists the labels, and an `include` entry can replace
+    `runs-on` outright. Every string in the matrix is collected, so a macOS label in any
+    of them is seen whether or not the expression names that key.
+    """
+    values = []
+    runs_on = job.get("runs-on")
+    if isinstance(runs_on, str):
+        values.append(runs_on)
+    elif isinstance(runs_on, list):
+        values.extend(str(value) for value in runs_on)
+    matrix = (job.get("strategy") or {}).get("matrix") or {}
+    if not isinstance(matrix, dict):
+        return values
+    for key, value in matrix.items():
+        if key == "include" and isinstance(value, list):
+            for entry in value:
+                if not isinstance(entry, dict):
+                    continue
+                values.extend(
+                    str(item) for item in entry.values() if isinstance(item, str)
+                )
+        elif isinstance(value, list):
+            values.extend(str(item) for item in value if isinstance(item, str))
+        elif isinstance(value, str):
+            values.append(value)
+    return values
+
+
+def macos_workflow_names(name=None):
+    """Every spelling a `workflow_run` trigger could use for the macOS workflow."""
+    names = {MACOS_WORKFLOW, f".github/workflows/{MACOS_WORKFLOW}"}
+    if isinstance(name, str) and name.strip():
+        names.add(name.strip())
+    return {value.lower() for value in names}
+
+
+def check_macos_outside_gate(label, data, macos_name=None):
+    """A workflow that gates every push must neither call, host nor wait on the macOS run.
 
     The macOS checks are scheduled precisely so no macOS runner sits in front of a push
-    or a tag. Calling `macos.yml` from a gated workflow, or adding a job that runs on a
-    macOS runner, puts that capacity back in the gate with every other rule still quiet.
+    or a tag. Calling `macos.yml` from a gated workflow, adding a job that can land on a
+    macOS runner — through `runs-on`, a matrix value or an expression nothing here can
+    resolve — or hanging the workflow off the macOS run with `on: workflow_run`, puts
+    that capacity back in the gate with every other rule still quiet.
     """
     before = len(problems)
     for where, value in uses_entries(data):
@@ -552,15 +596,39 @@ def check_macos_outside_gate(label, data):
             "and tag"
         )
 
+    spec = data.get("on", data.get(True, MISSING))
+    mapping = event_map(spec) if spec is not MISSING else None
+    upstream = (mapping or {}).get("workflow_run")
+    workflows = (upstream or {}).get("workflows") if isinstance(upstream, dict) else None
+    if isinstance(workflows, str):
+        workflows = [workflows]
+    names = macos_workflow_names(macos_name)
+    for workflow in workflows or []:
+        if str(workflow).strip().lower() in names:
+            fail(
+                f"{label}: on.workflow_run waits on {workflow!r}; the macOS run is "
+                "deliberately outside this gate, so the workflow would wait on a macOS "
+                "runner again"
+            )
+
     for name, job in (data.get("jobs") or {}).items():
         if not isinstance(job, dict):
             continue
-        runner = str(job.get("runs-on") or "")
-        if "macos" in runner.lower():
+        values = runner_values(job)
+        runners = [value for value in values if "macos" in value.lower()]
+        if runners:
             fail(
-                f"{label}: job {name!r} runs on {runner!r}; a macOS job in this workflow "
-                "holds every push and tag on macOS capacity, which is the policy "
-                "macos.yml exists to keep out of the gate"
+                f"{label}: job {name!r} runs on {runners[0]!r}; a macOS job in this "
+                "workflow holds every push and tag on macOS capacity, which is the "
+                "policy macos.yml exists to keep out of the gate"
+            )
+            continue
+        runs_on = str(job.get("runs-on") or "")
+        if "${{" in runs_on and "matrix." not in runs_on:
+            fail(
+                f"{label}: job {name!r} sets runs-on {runs_on!r}, which resolves "
+                "outside its matrix, so it cannot be shown to stay off macOS; a macOS "
+                "runner here holds every push and tag"
             )
     if len(problems) == before:
         print(f"ok {label}: no job calls {MACOS_WORKFLOW} or runs on macOS")
@@ -625,9 +693,14 @@ def main():
     elif MACOS_WORKFLOW in loaded:
         check_macos_checks(f".github/workflows/{MACOS_WORKFLOW}", loaded[MACOS_WORKFLOW])
 
+    macos = loaded.get(MACOS_WORKFLOW)
     for name in GATED_WORKFLOWS:
         if name in loaded:
-            check_macos_outside_gate(f".github/workflows/{name}", loaded[name])
+            check_macos_outside_gate(
+                f".github/workflows/{name}",
+                loaded[name],
+                macos.get("name") if isinstance(macos, dict) else None,
+            )
 
     if problems:
         for message in problems:

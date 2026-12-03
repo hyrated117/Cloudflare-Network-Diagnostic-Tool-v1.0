@@ -36,13 +36,17 @@ TIMEOUT = 300
 # families runs below, so a new check or self-test needs no edit here to be run.
 NOT_HERE = {
     "check-actionlint-image.py": (
-        "downloads and runs a 25 MiB container image; its self-test holds the rules instead"
+        "pulls and runs the 25 MiB actionlint image; the lint job runs it where that "
+        "image is pulled anyway, and its self-test holds the rules offline"
     ),
     "check-archive.py": "checks a built archive, which the package and Windows jobs pass one",
     "check-conformance.py": (
         "compares the two servers; core-checks.yml runs it on both runtimes and on macOS"
     ),
     "check-pins.py": "asks GitHub and Docker Hub; the pin audit workflow runs it daily",
+    "check-ruleset.py": (
+        "asks the GitHub API for a ruleset; the ruleset audit workflow runs it daily"
+    ),
     "test_injection.py": (
         "drives the MCP servers; core-checks.yml runs it on both runtimes and on macOS"
     ),

@@ -79,6 +79,12 @@ The Node server needs no dependencies; the unified installers write a
 
 ## Verification
 
+The suite is discovered, not written down: `Tools/run-tests.py` runs every
+`Tools/test_*.py` and `Tools/check-*.py` in `Tools/`, and `ci.yml` names the runner
+rather than the suite. The entries below describe what those checks enforce where there
+is something worth knowing, not which files exist — a check with nothing distinctive to
+say here still runs, and a check added tomorrow needs no entry here to run.
+
 - `server/smoke_test.py` — protocol smoke test without network access.
 - `Tools/check-conformance.py` — feeds the same requests to both servers and fails on
   any difference except the instant inside a timestamp (its format is asserted and
@@ -196,7 +202,9 @@ The Node server needs no dependencies; the unified installers write a
   `Validate` runs its self-test.
 - `Tools/check-actionlint-image.py` and `Tools/test_check_actionlint_image.py` — the
   image `lint` runs, pulled by its pinned digest and executed from its extracted
-  binaries, so the Docker step is reproducible without a daemon; its rules run offline.
+  binaries, so the Docker step is reproducible without a daemon; `lint` runs the script
+  beside the image itself, which is why no file in `Tools/` is left unrun, and its rules
+  are pinned offline by the self-test.
 - `Tools/test_injection.py` — a fake `traceroute` first on `PATH` records its argv and
   resolver stubs record names; flag-shaped and shell-shaped destinations and domains must
   be refused or arrive as one literal argument, never as extra flags or shell code.

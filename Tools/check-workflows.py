@@ -60,15 +60,17 @@ Skips: a file named in `Tools/run-tests.py`'s `NOT_HERE` table is a check the on
 does not run, and the reason beside it is prose: "`core-checks.yml` runs it on both
 runtimes" reads the same after that job loses the step. So every skip must be named by
 a workflow's `run:` block — code, not a comment — unless it is in `NOT_IN_CI` with why
-nothing in CI can run it at all, which keeps the one exception a visible line instead of
-a reason nobody can check.
+nothing in CI can run it at all, which keeps an exception a visible line instead of a
+reason nobody can check. That table is empty: the image check needs the network and a
+25 MiB download, and the `lint` job pulls that image anyway, so it runs there and every
+file in `Tools/` is run by a workflow.
 
 One list: the runner discovers the suite from the directory listing, so nothing may keep
 a second one. A workflow step that names a suite file with nothing after it re-runs what
-the runner already runs, and `README.md` or `.github/copilot-instructions.md` doing the
-same is that second list where a reader — a person, or Copilot coding agent — will follow
+the runner already runs, and `README.md`, `CONTRIBUTING.md` or `.github/copilot-instructions.md` doing
+the same is that second list where a reader — a person, or Copilot coding agent — will follow
 it: a check that lands tomorrow is run by CI and absent from the list, with nothing to
-show it. Both documents must name the runner, and may name a suite file only when the
+show it. Those documents must name the runner, and may name a suite file only when the
 runner leaves it elsewhere — its `NOT_HERE` table — or the command passes an argument of
 its own, which the runner has no path for.
 
@@ -1586,7 +1588,7 @@ RUNNER = "run-tests.py"
 # The documents that tell a reader how to run the checks. Each must point at the runner
 # rather than list the suite: that list is the one a check added tomorrow is missing from,
 # whether the reader is a person or Copilot coding agent.
-SUITE_GUIDES = ("README.md", ".github/copilot-instructions.md")
+SUITE_GUIDES = ("README.md", "CONTRIBUTING.md", ".github/copilot-instructions.md")
 SUITE_FAMILIES = ("test_*.py", "check-*.py")
 # A workflow naming one of those files with no argument of its own: the runner already runs
 # it, so the step is a second list of what the suite is.
@@ -1600,13 +1602,11 @@ RECHECKS = {
     "release.yml": {"check-version.py": "re-checks the version on the tag it publishes"}
 }
 # A file no workflow can run: the skip is a decision rather than a claim about a step
-# somewhere else, so it is written here once, with what that decision costs.
-NOT_IN_CI = {
-    "check-actionlint-image.py": (
-        "needs the network and a 25 MiB image download; it is run by hand beside "
-        "check-pins.py when a pin changes, and its self-test holds the rules offline"
-    ),
-}
+# somewhere else, so it is written here once, with what that decision costs. It is empty:
+# the last entry, the image check, now runs in the `lint` job that pulls that image, so
+# every file in Tools/ is run by a workflow. The table stays as the one place such an
+# exception can be written, and `check_skipped_are_run` fails when an entry outlives it.
+NOT_IN_CI = {}
 # A file named in a `run:` block, after masking, so a comment beside a step does not count.
 SUITE_FILE_MENTION = re.compile(r"Tools/([A-Za-z0-9_.-]+\.py)")
 
@@ -1651,8 +1651,8 @@ def check_suite_runner(loaded, root=None):
     The rule holds that table to the tree — no stale names, no silent entries — requires a
     step to call the runner, and fails when a workflow names a file the runner already runs
     with no argument of its own: that step is a second list of the suite, and a second list
-    is the one that drifts. `README.md` and `.github/copilot-instructions.md` are held to
-    the same shape: each must point at the runner, because a list of checks kept for a
+    is the one that drifts. `README.md`, `CONTRIBUTING.md` and the Copilot instructions are
+    held to the same shape: each must point at the runner, because a list of checks kept for a
     reader is exactly where a check added tomorrow goes missing, and a suite file a command
     names with nothing after it is that second list again, unless the runner leaves the file
     elsewhere or the command passes an argument of its own.
@@ -1768,7 +1768,8 @@ def check_skipped_are_run(loaded, root=None):
     the tree instead — some workflow's `run:` block must name the file — and a file no
     workflow can run is named in `NOT_IN_CI` with why, which keeps the exception one
     visible line. A name that has since become a real step, or is not a skip at all, fails
-    the other way, so the exception cannot outlive its reason either.
+    the other way, so the exception cannot outlive its reason either — which is how the
+    table emptied: the image check became a step in the `lint` job.
     """
     before = len(problems)
     written, table, shape = runner_skips((root or ROOT) / "Tools")

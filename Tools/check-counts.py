@@ -13,9 +13,12 @@ count cannot hide a stale second statement behind a correct first one; a pattern
 matches nothing fails too, so rewording cannot quietly retire the claim.
 
 Every subject is measured from the code instead of written down a second time: the
-conformance cases and version sites by importing their modules, the tool count from a
-`tools/list` request to `server/index.py`, the workflow-rule count from the rule functions
-in `Tools/check-workflows.py`, and the shell-script count from the paths on disk. Release
+conformance cases, version sites and required checks by importing their modules, the tool
+count from a `tools/list` request to `server/index.py`, the workflow-rule count from the
+rule functions in `Tools/check-workflows.py`, and the shell-script count from the paths on
+disk. The required checks are the tuple `Tools/check-workflows.py` recomputes the names
+from, so the prose that counts them cannot go stale the way it did when the check first
+became required. Release
 notes are deliberately not claims: they describe the version they shipped, not today's
 code.
 
@@ -82,6 +85,9 @@ CLAIMS = [
     ("CHANGELOG.md", r"asserting the (\w+) rules", "workflow checks"),
     ("CHANGELOG.md", r"count (?:from \w+ )?to (\w+)", "workflow checks"),
     ("CONTRIBUTING.md", r"asserts (\w+) things", "workflow checks"),
+    ("README.md", r"The (\w+) checks `ci\.yml` reports", "required checks"),
+    ("CHANGELOG.md", r"reports all (\w+)", "required checks"),
+    ("CONTRIBUTING.md", r"recomputes all (\w+)", "required checks"),
     (".github/workflows/ci.yml", r"The (\w+) scripts are clean", "shell scripts"),
     ("CONTRIBUTING.md", r"The (\w+) scripts are", "shell scripts"),
 ]
@@ -132,6 +138,9 @@ def measure(root):
         "version literals": sum(len(values) for values in sites.values()),
         "tools": tool_count(root),
         "workflow checks": len(re.findall(r"^def check_", workflows, re.MULTILINE)),
+        "required checks": len(
+            load_module(root / "Tools" / "check-workflows.py").REQUIRED_CONTEXTS
+        ),
         "shell scripts": len(scripts),
     }
 

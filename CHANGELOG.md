@@ -31,16 +31,24 @@ entries have been removed. The first version in this repository is `1.0.0`.
   LibreSSL fails rather than passing while the claim goes unchecked. `Tools/check-workflows.py`
   keeps the job in place, on macOS, with the flag and with that path, and its self-test pins
   each of those failures.
-- The `Validate` and `Core checks` checks are required on `main` alongside the pin review.
-  `ci.yml` reports all four on every pull request — its `pull_request` trigger carries no
-  `paths`, `branches` or `types` filter, neither required job has an `if:`, and the matrix
-  legs are the only thing that names them — so requiring them leaves nothing pending. The
-  names are the part worth writing down: each of the two `Core checks` ones is
-  `Core checks (<leg>) / Core checks (<runner>)`, half of it built from `core-checks.yml`,
-  so a rename in either file would report a check nothing requires while every pull
-  request waited on one that is never created. The trigger rule in
-  `Tools/check-workflows.py` now recomputes the four from the matrix legs and the shared
-  job's name, and fails on a leg renamed, dropped or added, a required job renamed or
+- `lint` runs `Tools/check-actionlint-image.py`, the last file in `Tools/` no workflow
+  ran. The script verifies the bytes behind the actionlint digest that job already pulls —
+  the pinned index, each layer's sha256, the extracted `actionlint` and `shellcheck` run
+  from the repository root — so the image the required `lint` check uses is checked on
+  every push instead of by hand. `NOT_IN_CI` in `Tools/check-workflows.py` is now empty,
+  and the skip's reason in `Tools/run-tests.py` names the job that runs it, which is what
+  `check_skipped_are_run` holds a reason to
+- `Tools/check-ruleset.py` and `.github/workflows/ruleset-audit.yml`, daily and on
+  demand: the ruleset that makes the required checks block lives in GitHub, not in the
+  tree, so a context removed from it — or replaced by a name no workflow reports — left
+  every check here green and the merge button back. The script compares the stored
+  `required_status_checks` with the checks `main` pins (`REQUIRED_CONTEXTS` plus the pin
+  review) and fails on a context the ruleset
+  drops, one it carries that nothing pins (it can wait forever), a missing rule and a
+  ruleset that is not `active`. The read needs no secret on a public repository; a private
+  one would need `Administration: read`, which a workflow cannot request and would have to
+  come from a fine-grained token stored as `RULESET_TOKEN`. Its self-test pins each failure
+  and each sound shape offline
 - `Validate` installs PyYAML from two wheels committed under `Tools/wheels` with
   `--no-index`, instead of fetching the pinned `pyyaml==6.0.3` from PyPI on every pull
   request. `Validate` is a required check, so an index outage would have blocked a merge
@@ -399,6 +407,23 @@ entries have been removed. The first version in this repository is `1.0.0`.
   `Validate` and the entries that described them are gone
 
 ### Changed
+- `Tools/check-counts.py` measures the prose that counts the checks required on `main`
+  too, from `REQUIRED_CONTEXTS` in `Tools/check-workflows.py`, so the three sentences in
+  `README.md`, `CHANGELOG.md` and `CONTRIBUTING.md` fail when a required check is added or
+  removed and they are not updated. That number gated merges while it was hand-typed, and
+  drifting it is the kind of change nobody notices without opening the branch-protection
+  page
+- `CONTRIBUTING.md`'s checks, `docs/Architecture.md`'s verification section and the
+  `Validate` line in `IMPLEMENTATION-CHECKLIST.md` no longer enumerate the suite either.
+  `CONTRIBUTING.md` names `Tools/run-tests.py` and keeps only the commands that take an
+  argument of their own — the archive build, `check-archive.py <pack>` and
+  `check-installers.py --installers-root`; `docs/Architecture.md` now says the suite is
+  discovered and that its entries describe rules rather than membership, so a check with
+  nothing to say there still runs; and the checklist names the runner instead of listing
+  the checks `Validate` happens to run today, so a check added later needs no edit to it.
+  `check_suite_runner` holds `CONTRIBUTING.md` beside `README.md` and the Copilot
+  instructions, and its self-test pins a contributing guide listing a file by hand and one
+  that never names the runner
 - `README.md`'s Checks section points at `Tools/run-tests.py` too, for the same reason the
   Copilot instructions do: the hand-kept list was the other place a check added tomorrow
   went missing. The syntax, JSON and package commands stay, and so does anything the runner

@@ -18,32 +18,30 @@ node --check server/index.js                      # JavaScript syntax
 node --check installers/cli.js
 python3 -m compileall -q server installers Tools  # Python syntax
 python3 server/smoke_test.py                      # JSON-RPC smoke test, no network
-python3 Tools/check-conformance.py                # Python and Node answer identically
-python3 Tools/test_parity.py                      # ...and on 300 seeded random requests
-python3 Tools/check-version.py                    # version sites, VERSION and changelog agree
 python3 Tools/validate-json.py .                  # JSON syntax
-python3 Tools/check-runtimes.py                   # one anchored matrix covers the floor
-python3 Tools/test_check_runtimes.py              # each rule fails its break, passes a sound matrix
-python3 Tools/check-dependabot.py                 # .github/dependabot.yml parses and Dependabot would accept it
-python3 Tools/test_check_dependabot.py            # each rule fails a bad config, passes a sound one
-python3 Tools/check-counts.py                     # documented counts still match the code
-python3 Tools/test_check_counts.py                # a wrong count fails, a matching one stays quiet
-python3 Tools/check-workflows.py                  # triggers, timeouts, pins, broken continuations, piped status, concurrency, Copilot setup, macOS checks
-python3 Tools/test_check_workflows.py             # each rule fails its break and passes a sound workflow
-python3 Tools/test_check_pins.py                  # every pin-audit rule, offline
-python3 Tools/test_check_actionlint_image.py      # every image-check rule, offline
-python3 Tools/test_windows_trace_route.py         # the Windows branch, its PATH lookup and preload quoting
-python3 Tools/test_injection.py                   # no flag or shell injection via trace/dns
-python3 Tools/test_session_survival.py            # a failed tools/call leaves the session serving
-python3 Tools/test_check_version.py               # every failure the version checker promises
-python3 Tools/test_stamp_version.py               # a bad VERSION writes nothing; a bump reads back consistent
-python3 Tools/check-links.py                      # no broken relative doc links
-python3 Tools/check-installers.py                 # shell, Python and CLI installers write launchable configs
+python3 -m pip install --quiet pyyaml==6.0.3      # the only package the checks need
+python3 Tools/run-tests.py                        # every check and self-test, by discovery
+```
+
+`Tools/run-tests.py` discovers every `Tools/test_*.py` and `Tools/check-*.py` from the
+directory listing and runs each in its own process, so a check added tomorrow runs
+without an edit to this file: the suite is not listed by hand here, in `README.md` or in
+`ci.yml`. A file that needs the network, a 25 MiB container image or a built archive is
+named in its `NOT_HERE` table with what it needs instead, and
+`Tools/check-workflows.py` fails when that table goes stale or when a workflow step or a
+document like this one runs a file the runner already runs with no argument of its own.
+
+The release archive and the install from it are the exception, because each command
+takes an argument the runner has no path for:
+
+```bash
 Tools/build-package.sh v0.0.0-ci                  # build the release archive
 python3 Tools/check-archive.py dist/v0.0.0-ci/mcp-installer-pack.tar.gz --extract-to dist/pack
-python3 Tools/test_check_archive.py               # each archive rule fails a bad pack, passes a good one
 python3 Tools/check-installers.py --installers-root dist/pack
 ```
+
+`Tools/check-installers.py` with no argument is the runner's job; with `--installers-root`
+it installs from the extracted copy instead of from the tree.
 
 CI runs that list twice: on the release environment (Node 20, Python 3.12) and on the
 floor `README.md` promises (Node 18, Python 3.8). A tool that quietly needs a newer
@@ -77,16 +75,17 @@ file is malformed, so a typo would silently stop the action updates.
 `ci.yml` names the runner and not the suite; a file that cannot run there is named in its
 `NOT_HERE` table with what it needs instead, and `Tools/check-workflows.py` fails on a
 stale name, an entry without a reason, a step that names a file the runner already runs
-with no argument of its own, or a `README.md` / `.github/copilot-instructions.md` that lists
-the suite instead of pointing at the runner — the list a reader follows, where a check
-added tomorrow would be the one missing. Each file it runs is one folded `::group::` in the log, and a
+with no argument of its own, or a document that tells a reader how to run the suite —
+`README.md`, this file or `.github/copilot-instructions.md` — listing it by hand instead of
+pointing at the runner, where a check added tomorrow would be the one missing. Each file it runs is one folded `::group::` in the log, and a
 child that exits non-zero also emits an `::error` annotation naming it and its exit status,
 so the failing file is visible where the step's red X is rather than only inside the group.
 
 A skip's reason is prose, so the rule holds it to the tree as well: some workflow's
-`run:` block must name the file, and a file no workflow can run — the image check, which
-needs the network — is named in the check's `NOT_IN_CI` with why, so the exception stays
-one visible line instead of a reason nothing verifies.
+`run:` block must name the file, and a file no workflow can run would be named in the
+check's `NOT_IN_CI` with why, so an exception stays one visible line instead of a reason
+nothing verifies. That table is empty: the image check needs the network, and the `lint`
+job pulls that image anyway, so it runs there.
 
 `Tools/check-workflows.py` uses the same pinned PyYAML and asserts fourteen things that
 fail silently on GitHub. A `branches:` filter on `pull_request` only matches a pull
@@ -214,6 +213,23 @@ row in a list nobody watches, and the issue is where it gets seen. Reading each 
 `action.yml` at its pin is what tells you a release still declares `node24`; the audit is
 what tells you the tag still points at the commit the comment names.
 
+`.github/workflows/ruleset-audit.yml` runs `Tools/check-ruleset.py` daily and on demand.
+The ruleset is what makes a check block: it lives in GitHub, not in the tree, so a context
+removed from it — or replaced by a name no workflow reports — leaves every check here
+green and the merge button back. The script reads the checks `main` pins from
+`Tools/check-workflows.py` — `REQUIRED_CONTEXTS`, the checks `ci.yml` reports, plus the pin
+review `REVIEW_CHECK`, which only `pin-review.yml` reports — and compares them with the
+ruleset the API returns, failing on a
+context the ruleset drops (it no longer blocks), a context it carries that nothing pins
+(it can wait forever and block every merge), a missing `required_status_checks` rule, and
+a ruleset whose `enforcement` is not `active`. `Tools/test_check_ruleset.py` pins those
+both ways without the network. The read needs no secret while this repository is public:
+the endpoint answers an unauthenticated request, and `GITHUB_TOKEN` is passed only to lift
+the unauthenticated quota. A private repository would need `Administration: read`, which a
+workflow cannot request — `administration` is not a `permissions:` key — so it would have
+to come from a fine-grained token stored as `RULESET_TOKEN`; the refused-read message says
+exactly that.
+
 `.github/workflows/pin-review.yml` runs the same audit on a pull request that changes a
 workflow, with its own read-only token, so a pin is judged before the review finishes
 rather than at the next scheduled run. Its job is named `Audit the pins a pull request
@@ -248,8 +264,10 @@ pending on every pull request with no merge button that goes around it.
 `lint` runs by the digest pinned in `ci.yml`, verifies each layer's sha256, extracts the
 `actionlint` and `shellcheck` files and runs them from the repository root, exactly as
 the image's entrypoint does under `docker://`. That makes the Docker step checkable on a
-machine without a daemon; `Tools/test_check_actionlint_image.py` pins its rules offline
-and runs in `Validate` as `Self-test the image check`.
+machine without a daemon, and `lint` runs the script as a step of its own, so the bytes
+behind the digest are verified on every push rather than by hand;
+`Tools/test_check_actionlint_image.py` pins its rules offline and runs in `Validate` as
+`Self-test the image check`.
 
 `Tools/test_windows_trace_route.py` covers the one branch that otherwise runs only on
 Windows: it forces `trace_route` down the `tracert` path in both servers and puts a fake

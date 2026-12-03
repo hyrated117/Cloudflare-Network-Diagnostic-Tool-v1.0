@@ -23,7 +23,8 @@ entries have been removed. The first version in this repository is `1.0.0`.
   each fails with `HTTP 403` and reads like a stale pin. `Tools/test_check_workflows.py`
   pins each of them, a weekly cron, an `echo` of the path, a literal token, a dropped issue
   step, a failure report with no `if: failure()`, a dropped close step, a closer with no
-  `if: success()` and a close step whose `title=` differs from the report step's included
+  `if: success()`, a job with no `AUDIT_ISSUE` and an issue step that reads a title of its
+  own included
 - `.github/workflows/pin-audit.yml` runs `Tools/check-pins.py` daily and on demand with the
   job's own `GITHUB_TOKEN`, which the script reads from the environment. The audit makes a
   dozen lookups across repositories and registries, past the unauthenticated GitHub API
@@ -39,9 +40,9 @@ entries have been removed. The first version in this repository is `1.0.0`.
   step reads its log only if there is one: a checkout or setup-python failure leaves no
   `pin-audit.log`, and a missing file under `set -o errexit` would have killed the step
   before it filed anything, which is the failure that most needs filing. Both steps find
-  the issue by the title they assign to `title=`, so the rule holds the two assignments
-  equal: one character apart and the closer would search for an issue nobody filed. That is
-  why the workflow asks for `issues: write`
+  the issue by title, so it lives once in the job-level `AUDIT_ISSUE` both read: a copy in a
+  step is a second place to edit, one character apart from a closer that then searches for
+  an issue nobody filed. That is why the workflow asks for `issues: write`
 - `Tools/check-counts.py`, run in `Validate` as `Check documented counts match the code`,
   with `Tools/test_check_counts.py` as its self-test. Every hand-typed count in the prose
   — the conformance cases the parity docstring names, the version sites and literals, the

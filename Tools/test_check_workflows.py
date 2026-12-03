@@ -541,9 +541,8 @@ class PinAuditRule(unittest.TestCase):
         step = {
             "name": "Open or refresh the audit issue",
             "run": run
-            or "title='Pin audit: a pin no longer matches its release'\n"
-            "gh issue list --state open --json number,title\n"
-            "gh issue create --title audit --body-file body.md\n"
+            or "gh issue list --state open --json number,title\n"
+            'gh issue create --title "$AUDIT_ISSUE" --body-file body.md\n'
             "gh issue comment 7 --body-file body.md",
         }
         if guard is not None:
@@ -555,8 +554,8 @@ class PinAuditRule(unittest.TestCase):
             "name": "Close the audit issue",
             "if": "success()",
             "run": run
-            or "title='Pin audit: a pin no longer matches its release'\n"
-            "gh issue close 7 --comment passing",
+            or "gh issue list --state open --json number,title\n"
+            'gh issue close 7 --comment "$AUDIT_ISSUE"',
         }
 
     def workflow(
@@ -566,6 +565,7 @@ class PinAuditRule(unittest.TestCase):
         timeout=15,
         reporter=True,
         closer=True,
+        title="Pin audit: a pin no longer matches its release",
     ):
         step = {"name": "Audit every pin against its release", "run": run}
         if env is not None:
@@ -578,6 +578,8 @@ class PinAuditRule(unittest.TestCase):
         job = {"runs-on": "ubuntu-latest", "steps": steps}
         if timeout is not None:
             job["timeout-minutes"] = timeout
+        if title is not None:
+            job["env"] = {"AUDIT_ISSUE": title}
         return {
             "on": {"schedule": [{"cron": "43 6 * * *"}], "workflow_dispatch": None},
             "jobs": {"audit": job},
@@ -710,51 +712,34 @@ class PinAuditRule(unittest.TestCase):
             "has no if: success()",
         )
 
-    def test_a_closer_with_a_different_title_fails(self):
+    def test_a_job_without_the_shared_title_fails(self):
         self.assert_fails(
-            self.workflow(
-                env=self.token(),
-                closer=self.closer(
-                    run="title='Pin audit: a pin no longer matches its release '\n"
-                    "gh issue close 7 --comment passing"
-                ),
-            ),
-            "cannot find the issue the report opened",
+            self.workflow(env=self.token(), title=None),
+            "the job defines no AUDIT_ISSUE",
         )
 
-    def test_a_report_with_no_title_assignment_fails(self):
+    def test_an_empty_shared_title_fails(self):
+        self.assert_fails(
+            self.workflow(env=self.token(), title="   "),
+            "sets AUDIT_ISSUE to an empty value",
+        )
+
+    def test_a_report_that_keeps_its_own_title_fails(self):
         self.assert_fails(
             self.workflow(
                 env=self.token(),
                 reporter=self.reporter(
-                    run="gh issue create --title audit --body x\ngh issue comment 7 --body x"
+                    run="gh issue create --title 'Pin audit: mine' --body x\n"
+                    "gh issue comment 7 --body x"
                 ),
             ),
-            "the step that reports a failure assigns no `title=`",
+            "the step that reports a failure never reads $AUDIT_ISSUE",
         )
 
-    def test_a_closer_with_no_title_assignment_fails(self):
+    def test_a_closer_that_keeps_its_own_title_fails(self):
         self.assert_fails(
             self.workflow(env=self.token(), closer=self.closer(run="gh issue close 7")),
-            "the step that closes the issue on a pass assigns no `title=`",
-        )
-
-    def test_a_readonly_double_quoted_title_counts(self):
-        self.assertEqual(
-            self.failures(
-                self.workflow(
-                    env=self.token(),
-                    reporter=self.reporter(
-                        run='readonly title="Pin audit: now fixed"\n'
-                        "gh issue create --title x --body y\n"
-                        "gh issue comment 7 --body y"
-                    ),
-                    closer=self.closer(
-                        run='title="Pin audit: now fixed"\ngh issue close 7 --comment done'
-                    ),
-                )
-            ),
-            [],
+            "the step that closes the issue on a pass never reads $AUDIT_ISSUE",
         )
 
     def test_the_reporter_and_the_closer_together_pass(self):

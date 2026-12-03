@@ -72,9 +72,9 @@ an `echo`, that step's `GITHUB_TOKEN` must be `${{ secrets.GITHUB_TOKEN }}` — 
 value authorises different lookups, or none — and a step guarded by `if: failure()` must
 both open and refresh the issue, so the first failure is filed and later ones are
 comments rather than a new issue each, and a step guarded by `if: success()` must close it
-again, or the issue outlives the fault it describes. Both steps find the issue by the
-title they assign to `title=`, so the rule reads both and holds them equal: a closer
-looking for a title the reporter never files never closes anything.
+again, or the issue outlives the fault it describes. Both steps find the issue by one
+title, kept in a job-level `AUDIT_ISSUE` each step must read: a copy in a step is a second
+place to edit, and one character apart leaves the closer looking for an issue nobody filed.
 
 Shared checks: `core-checks.yml` is the one copy of the six commands, called by the Linux
 legs of `ci.yml` and by the scheduled `macos.yml` run, with the runner and the runtime pair
@@ -106,6 +106,10 @@ AUDIT_SCRIPT = "Tools/check-pins.py"
 AUDIT_INVOCATION = re.compile(r"\bpython3?(?:\.\d+)?\b[^\n;&|]*\bTools/check-pins\.py\b")
 # The job's own token, which is what lifts the unauthenticated API quota.
 AUDIT_TOKEN = "${{ secrets.GITHUB_TOKEN }}"
+# Both issue steps find the issue by this title, so it lives in one job-level variable and
+# the rule holds each step to reading `$AUDIT_ISSUE` rather than keeping its own copy.
+AUDIT_TITLE = "AUDIT_ISSUE"
+AUDIT_TITLE_USE = re.compile(r"\$\{?" + AUDIT_TITLE + r"\b")
 # Each check the shared workflow performs, named for a failure message, with every command
 # whose disappearance retires it.
 MACOS_CHECKS = (
@@ -700,20 +704,6 @@ def is_daily(cron):
     return len(fields) == 5 and all(field == "*" for field in fields[2:])
 
 
-TITLE_ASSIGNMENT = re.compile(
-    r"^[ \t]*(?:readonly[ \t]+|export[ \t]+)?title=(?:'([^']*)'|\"([^\"]*)\")[ \t]*$",
-    re.MULTILINE,
-)
-
-
-def title_of(script):
-    """The issue title a step assigns to `title=`, or None when it assigns none."""
-    match = TITLE_ASSIGNMENT.search(script)
-    if match is None:
-        return None
-    return match.group(1) if match.group(1) is not None else match.group(2)
-
-
 def check_pin_audit(label, data):
     """The pin audit must keep both triggers, a timeout, its token, its command and its
     issue.
@@ -727,8 +717,9 @@ def check_pin_audit(label, data):
     failure and writes to an issue, a failed run is a red row in a tab nobody opens, so
     the one check that can notice a moved tag is also the one that never gets read; without
     a step that closes the issue on a pass, the report of a fixed fault stays open and is
-    read as current; and since both steps find the issue by title alone, a title that
-    differs by a character leaves the closer searching for an issue nobody filed.
+    read as current; and since both steps find the issue by title alone, that title lives
+    once in the job-level `AUDIT_ISSUE`, which each step must read, so neither can carry
+    its own copy a character away from the other's.
     """
     if data is None:
         return fail(
@@ -773,10 +764,14 @@ def check_pin_audit(label, data):
 
     auditing = 0
     reports = []
+    titles = []
     for name, job in jobs.items():
         if not isinstance(job, dict):
             fail(f"{label}: job {name!r} must be a mapping")
             continue
+        job_env = job.get("env") if isinstance(job.get("env"), dict) else {}
+        if AUDIT_TITLE in job_env:
+            titles.append(job_env[AUDIT_TITLE])
         timeout = job.get("timeout-minutes")
         if isinstance(timeout, bool) or not isinstance(timeout, int) or timeout <= 0:
             fail(
@@ -863,25 +858,30 @@ def check_pin_audit(label, data):
         )
         return
 
-    # Both steps find the issue by its title, since nothing else names it, so one character
-    # apart leaves the closer hunting an issue nobody filed and the report of a fixed fault
-    # open forever.
-    opened, closed = title_of(script), title_of(on_pass[0][0])
-    if opened is None:
+    # Both steps find the issue by title and nothing else names it, so the title lives in
+    # one job-level variable and each step must read it rather than keep a copy that a
+    # later edit could drift by a character.
+    if not titles:
         fail(
-            f"{label}: the step that reports a failure assigns no `title=`, so nothing pairs "
-            "it with the close step and a typo there cannot be noticed"
+            f"{label}: the job defines no {AUDIT_TITLE}, so the two issue steps share no "
+            "title and either one's copy could drift from the other's"
         )
-    elif closed is None:
+        return
+    if any(not str(value).strip() for value in titles):
         fail(
-            f"{label}: the step that closes the issue on a pass assigns no `title=`, so it "
-            "searches for a name no other step is held to"
+            f"{label}: job env sets {AUDIT_TITLE} to an empty value, so both steps would "
+            "search for an untitled issue"
         )
-    elif opened != closed:
-        fail(
-            f"{label}: the report step files {opened!r} while the close step looks for "
-            f"{closed!r}, so the closer cannot find the issue the report opened"
-        )
+        return
+    for when, step_script in (
+        ("reports a failure", script),
+        ("closes the issue on a pass", on_pass[0][0]),
+    ):
+        if not AUDIT_TITLE_USE.search(step_script):
+            fail(
+                f"{label}: the step that {when} never reads ${AUDIT_TITLE}, so a title of "
+                "its own could drift from the step it has to agree with"
+            )
     if len(problems) == before:
         print(
             f"ok {label}: audits every pin daily and on demand, with its own token, "

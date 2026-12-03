@@ -68,7 +68,7 @@ jobs:
   # not fail the step, and the check below still runs and decides the job.
   trace:
     name: Trace a route with the system traceroute
-    runs-on: macos-latest
+    runs-on: macos-15
     timeout-minutes: 15
     steps:
       - name: Checkout repository

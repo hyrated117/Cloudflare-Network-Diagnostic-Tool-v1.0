@@ -127,7 +127,11 @@ python3 Tools/check-dependabot.py   # .github/dependabot.yml parses and is accep
 python3 Tools/test_check_dependabot.py         # that check's rules, both ways
 python3 Tools/check-counts.py       # documented counts still match the code
 python3 Tools/test_check_counts.py  # a wrong count fails, a matching one stays quiet
-python3 Tools/check-workflows.py    # triggers, timeouts, pins, broken continuations, concurrency, Copilot setup, macOS checks
+python3 Tools/check-workflows.py    # triggers, timeouts, pins, broken continuations, piped
+                                    # status, concurrency, Copilot setup, macOS checks
+                                    # piped status: gh, git, curl, npm, node, python,
+                                    # python3 or pip into head/tail/grep needs pipefail —
+                                    # `shell: bash` counts, `bash {0}` does not
 python3 Tools/test_check_workflows.py          # each rule, the break and the sound case
 python3 Tools/test_check_pins.py               # the pin audit's rules, offline
 python3 Tools/test_check_actionlint_image.py   # the image check's rules, offline

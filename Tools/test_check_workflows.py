@@ -234,13 +234,13 @@ class SuiteRunnerRule(unittest.TestCase):
 
     # One file left elsewhere, with a reason, as the runner's own table writes it.
     RUNNER = 'NOT_HERE = {"check-net.py": "asks the network; the audit runs it"}\n'
-    # The guide Copilot coding agent reads: the runner, not a list of the suite.
+    # The documents a reader follows: the runner, not a list of the suite.
     GUIDE = "Run `python3 Tools/run-tests.py` for the suite.\n"
 
     def setUp(self):
         check_workflows.problems.clear()
 
-    def tree(self, runner=RUNNER, files=("test_a.py", "check-version.py"), runner_file=True, guide=GUIDE):
+    def tree(self, runner=RUNNER, files=("test_a.py", "check-version.py"), runner_file=True, guide=GUIDE, readme=GUIDE):
         root = tempfile.TemporaryDirectory()
         self.addCleanup(root.cleanup)
         tools = pathlib.Path(root.name) / "Tools"
@@ -254,6 +254,8 @@ class SuiteRunnerRule(unittest.TestCase):
             guide_file = pathlib.Path(root.name) / ".github" / "copilot-instructions.md"
             guide_file.parent.mkdir()
             guide_file.write_text(guide, encoding="utf-8")
+        if readme is not None:
+            (pathlib.Path(root.name) / "README.md").write_text(readme, encoding="utf-8")
         return pathlib.Path(root.name)
 
     def problems_for(self, root, run="python Tools/run-tests.py"):
@@ -356,6 +358,27 @@ class SuiteRunnerRule(unittest.TestCase):
     def test_a_guide_naming_a_file_the_runner_leaves_elsewhere_passes(self):
         guide = "python3 Tools/run-tests.py\npython3 Tools/check-net.py\n"
         self.assertEqual(self.problems_for(self.tree(guide=guide)), [])
+
+    def test_a_readme_listing_a_suite_file_by_hand_fails(self):
+        # README is the other list a reader follows, so it is held to the same shape.
+        readme = "## Checks\n\n```bash\npython3 Tools/run-tests.py\npython3 Tools/check-version.py\n```\n"
+        problems = self.problems_for(self.tree(readme=readme))
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("README.md: line 5 runs Tools/check-version.py by hand", problems[0])
+
+    def test_a_readme_without_the_runner_fails(self):
+        problems = self.problems_for(self.tree(readme="## Checks\n\nNone yet.\n"))
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("README.md never names Tools/run-tests.py", problems[0])
+
+    def test_a_missing_readme_fails(self):
+        problems = self.problems_for(self.tree(readme=None))
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("README.md is missing", problems[0])
+
+    def test_a_readme_argument_of_its_own_passes(self):
+        readme = "python3 Tools/run-tests.py\npython3 Tools/check-version.py --all\n"
+        self.assertEqual(self.problems_for(self.tree(readme=readme)), [])
 
     @unittest.skipUnless(HAVE_YAML, "reading the shipped workflows needs PyYAML")
     def test_the_shipped_tree_passes(self):

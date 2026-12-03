@@ -362,6 +362,14 @@ entries have been removed. The first version in this repository is `1.0.0`.
   `Validate` and the entries that described them are gone
 
 ### Changed
+- `README.md`'s Checks section points at `Tools/run-tests.py` too, for the same reason the
+  Copilot instructions do: the hand-kept list was the other place a check added tomorrow
+  went missing. The syntax, JSON and package commands stay, and so does anything the runner
+  cannot make on its own — `check-installers.py` without `--installers-root` is now the
+  runner's job and gone from the list. The `check_suite_runner` rule holds both documents
+  the way it holds a workflow step, names the file and line in its message, and
+  `Tools/test_check_workflows.py` pins a README listing a file by hand, a README without the
+  runner, a missing README, and an invocation with an argument of its own
 - `.github/copilot-instructions.md` points its testing section at `Tools/run-tests.py`
   instead of naming every check by hand. The hand-kept list was the other place a check
   added tomorrow went missing: CI ran it and the agent following the instructions did not.

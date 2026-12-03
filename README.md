@@ -116,40 +116,22 @@ node --check installers/cli.js
 python3 -m compileall -q server installers Tools
 bash -n installers/*.sh Tools/*.sh
 python3 server/smoke_test.py        # protocol smoke test, no network access
-python3 Tools/check-conformance.py  # Python and Node answer identically
-python3 Tools/test_parity.py        # ...and on 300 seeded random requests too
-python3 Tools/check-version.py      # VERSION, the stamped sites and the changelog agree
 python3 Tools/validate-json.py .    # JSON syntax
-python3 -m pip install --quiet pyyaml==6.0.3   # needed by the checks below
-python3 Tools/run-tests.py          # every check and self-test below, by discovery
-python3 Tools/check-runtimes.py     # the anchored matrix covers the floor, macOS a leg
-python3 Tools/test_check_runtimes.py           # that check's rules, both ways
-python3 Tools/check-dependabot.py   # .github/dependabot.yml parses and is accepted
-python3 Tools/test_check_dependabot.py         # that check's rules, both ways
-python3 Tools/check-counts.py       # documented counts still match the code
-python3 Tools/test_check_counts.py  # a wrong count fails, a matching one stays quiet
-python3 Tools/check-workflows.py    # triggers, timeouts, pins, broken continuations, piped
-                                    # status, concurrency, Copilot setup, macOS checks
-                                    # piped status: gh, git, curl, npm, node, python,
-                                    # python3, pip or a script run by path into any
-                                    # second command (head, jq, wc, `if … | grep -q`)
-                                    # needs pipefail — `shell: bash` counts, `bash {0}`
-                                    # does not
-python3 Tools/test_check_workflows.py          # each rule, the break and the sound case
-python3 Tools/test_check_pins.py               # the pin audit's rules, offline
-python3 Tools/test_check_actionlint_image.py   # the image check's rules, offline
-python3 Tools/test_windows_trace_route.py      # the Windows tracert branch, forced
-python3 Tools/test_injection.py                # no flag or shell injection via trace/dns
-python3 Tools/test_session_survival.py         # a failed tools/call leaves the session serving
-python3 Tools/test_check_version.py            # every failure the checker promises
-python3 Tools/test_stamp_version.py            # a bump writes all sites or none
-python3 Tools/test_check_archive.py            # the release gate's rules, on built packs
-python3 Tools/check-links.py        # no broken relative links in the docs
-python3 Tools/check-installers.py   # shell, Python and CLI installers write launchable configs
+python3 -m pip install --quiet pyyaml==6.0.3   # the only package the checks need
+python3 Tools/run-tests.py          # every check and self-test, by discovery
 ```
 
-The `Validate` job runs these on Linux in this order, and a `core-checks` job runs the
-six checks that need no Linux tooling — syntax checks, smoke test, conformance,
+`Tools/run-tests.py` discovers every `Tools/test_*.py` and `Tools/check-*.py` from the
+directory listing, so a check added tomorrow runs without an edit here: the suite is not
+listed by hand, in this file or in `ci.yml`. A file that needs the network, a 25 MiB
+container image or a built archive is named in its `NOT_HERE` table with what it needs
+instead, and `Tools/check-workflows.py` fails when that table goes stale, when a skip is
+backed by no workflow, or when a workflow step — or a command in this file or in
+`.github/copilot-instructions.md` — runs a file the runner already runs with no argument
+of its own.
+
+The `Validate` job runs those lines on Linux in that order, and a `core-checks` job runs
+the six checks that need no Linux tooling — syntax checks, smoke test, conformance,
 differential test, injection test and session survival — from the one copy in
 `.github/workflows/core-checks.yml`, once per matrix leg so the Node 18 / Python 3.8 floor
 runs them too. A `package` job then builds the release archive and installs from the
@@ -158,6 +140,7 @@ shell scripts, a Windows job parses the PowerShell installers, runs a real `trac
 through `tracert`, and installs from the archive the Linux job built. The same six checks
 run daily on `macos-latest` through `.github/workflows/macos.yml`, outside the release
 gate, so a macOS runner GitHub cannot place never holds a tag's release open.
+
 `Tools/check-pins.py`
 re-runs the pin audit against the GitHub API and Docker Hub, which is why it needs
 network access and only its self-test is part of CI; `.github/workflows/pin-audit.yml`

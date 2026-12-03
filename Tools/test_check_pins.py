@@ -102,33 +102,38 @@ class Parsing(unittest.TestCase):
 
 
 class YamlExtensions(unittest.TestCase):
-    """Both workflow spellings are audited, not only the one the tree happens to use."""
+    """Both workflow spellings are read, and a `.yaml` pin reaches a verdict."""
 
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory()
         self.addCleanup(self.temporary.cleanup)
         self.directory = pathlib.Path(self.temporary.name)
 
-    def write(self, name):
+    def write(self, name, sha=PINNED):
         (self.directory / name).write_text(
             "\n".join(
                 [
                     "jobs:",
                     "  probe:",
                     "    steps:",
-                    f"      - uses: actions/checkout@{PINNED} # v4.4.0",
+                    f"      - uses: actions/checkout@{sha} # v4.4.0",
                 ]
             )
             + "\n",
             encoding="utf-8",
         )
 
-    def test_a_yaml_workflow_is_audited(self):
-        self.write("probe.yaml")
-        self.assertEqual(
-            [p.target for p in check_pins.pins_from_workflows(self.directory)],
-            [f"actions/checkout@{PINNED}"],
+    def test_a_mismatched_pin_in_a_yaml_workflow_fails(self):
+        self.write("probe.yaml", sha=OTHER)
+        pins = check_pins.pins_from_workflows(self.directory)
+        self.assertEqual([p.where for p in pins], ["probe.yaml:4"])
+        ok, message = check_pins.check_pin(
+            pins[0], tags({("actions/checkout", "v4.4.0"): PINNED}), images({})
         )
+        self.assertIs(ok, False)
+        self.assertIn("v4.4.0", message)
+        self.assertIn(OTHER, message)
+        self.assertIn(PINNED, message)
 
     def test_both_spellings_are_audited(self):
         self.write("one.yml")

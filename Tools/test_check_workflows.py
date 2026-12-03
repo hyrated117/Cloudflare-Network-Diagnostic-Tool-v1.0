@@ -969,21 +969,46 @@ class MacOSChecksRule(unittest.TestCase):
         quiet(check_workflows.check_macos_checks, "macos.yml", data)
         return check_workflows.problems
 
-    def workflow(self, runner="macos-latest", uses=None, inputs=None):
+    def workflow(
+        self,
+        runner="macos-latest",
+        uses=None,
+        inputs=None,
+        vector_runner="macos-latest",
+        vector_run=(
+            "python Tools/check-libressl-vector.py --openssl /usr/bin/openssl "
+            "--expect-libressl"
+        ),
+        trace_runner="macos-latest",
+        trace_run="python Tools/check-conformance.py --live-trace 127.0.0.1",
+    ):
         if uses is None:
             job = {"runs-on": runner, "steps": [{"run": "echo hi"}]}
         else:
             job = {"uses": uses}
             if inputs is not None:
                 job["with"] = inputs
+        jobs = {"checks": job}
+        if vector_runner is not None:
+            jobs["libressl"] = {
+                "runs-on": vector_runner,
+                "steps": [{"run": vector_run}],
+            }
+        if trace_runner is not None:
+            jobs["trace"] = {
+                "runs-on": trace_runner,
+                "steps": [{"run": trace_run}],
+            }
         return {
             "on": {"schedule": [{"cron": "17 5 * * *"}], "workflow_dispatch": None},
-            "jobs": {"checks": job},
+            "jobs": jobs,
         }
 
-    def call(self, runner="macos-latest"):
+    def call(self, runner="macos-latest", **kwargs):
         return self.workflow(
-            uses="./.github/workflows/core-checks.yml", inputs={"runner": runner}
+            uses="./.github/workflows/core-checks.yml",
+            inputs={"runner": runner},
+            **kwargs,
         )
 
     def assert_fails(self, data, expected):
@@ -1002,6 +1027,50 @@ class MacOSChecksRule(unittest.TestCase):
     def test_call_on_another_runner_fails(self):
         self.assert_fails(
             self.call(runner="ubuntu-latest"), "passes runner 'ubuntu-latest'"
+        )
+
+    def test_missing_libressl_job_fails(self):
+        self.assert_fails(
+            self.call(vector_runner=None),
+            "no job runs Tools/check-libressl-vector.py",
+        )
+
+    def test_libressl_job_without_the_flag_fails(self):
+        self.assert_fails(
+            self.call(
+                vector_run="python Tools/check-libressl-vector.py --openssl /usr/bin/openssl"
+            ),
+            "without --expect-libressl",
+        )
+
+    def test_libressl_job_without_the_system_binary_fails(self):
+        self.assert_fails(
+            self.call(vector_run="python Tools/check-libressl-vector.py --expect-libressl"),
+            "without /usr/bin/openssl",
+        )
+
+    def test_libressl_job_on_another_runner_fails(self):
+        self.assert_fails(
+            self.call(vector_runner="ubuntu-latest"),
+            "runs Tools/check-libressl-vector.py on 'ubuntu-latest'",
+        )
+
+    def test_missing_trace_job_fails(self):
+        self.assert_fails(
+            self.call(trace_runner=None),
+            "no job runs Tools/check-conformance.py",
+        )
+
+    def test_trace_job_without_the_flag_fails(self):
+        self.assert_fails(
+            self.call(trace_run="python Tools/check-conformance.py"),
+            "without --live-trace",
+        )
+
+    def test_trace_job_on_another_runner_fails(self):
+        self.assert_fails(
+            self.call(trace_runner="ubuntu-latest"),
+            "runs Tools/check-conformance.py on 'ubuntu-latest'",
         )
 
     def test_call_without_a_runner_input_fails(self):

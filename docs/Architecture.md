@@ -202,7 +202,9 @@ say here still runs, and a check added tomorrow needs no entry here to run.
   `Validate` runs its self-test.
 - `Tools/check-actionlint-image.py` and `Tools/test_check_actionlint_image.py` — the
   image `lint` runs, pulled by its pinned digest and executed from its extracted
-  binaries, so the Docker step is reproducible without a daemon; its rules run offline.
+  binaries, so the Docker step is reproducible without a daemon; `lint` runs the script
+  beside the image itself, which is why no file in `Tools/` is left unrun, and its rules
+  are pinned offline by the self-test.
 - `Tools/test_injection.py` — a fake `traceroute` first on `PATH` records its argv and
   resolver stubs record names; flag-shaped and shell-shaped destinations and domains must
   be refused or arrive as one literal argument, never as extra flags or shell code.
@@ -233,7 +235,10 @@ say here still runs, and a check added tomorrow needs no entry here to run.
   in, so neither caller keeps a copy that can drift.
 - `.github/workflows/macos.yml` — calls `core-checks.yml` on `macos-latest`, scheduled
   daily and dispatchable instead of a job in `ci.yml`: a macOS runner GitHub has no
-  capacity for cannot hold the release gate open.
+  capacity for cannot hold the release gate open. Two jobs beside that call run what only
+  macOS can: `libressl` derives the archive's key with the system `/usr/bin/openssl`, and
+  `trace` runs `--live-trace 127.0.0.1`, so the BSD `traceroute` is executed instead of
+  stubbed.
 - `.github/workflows/pin-audit.yml` — runs `Tools/check-pins.py` daily and on demand with
   the job's own `GITHUB_TOKEN`, since the audit's dozen lookups outrun the
   unauthenticated quota and a 403 from it reads like a stale pin. A failure opens an issue

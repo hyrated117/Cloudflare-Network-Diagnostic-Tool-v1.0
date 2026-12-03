@@ -82,9 +82,10 @@ child that exits non-zero also emits an `::error` annotation naming it and its e
 so the failing file is visible where the step's red X is rather than only inside the group.
 
 A skip's reason is prose, so the rule holds it to the tree as well: some workflow's
-`run:` block must name the file, and a file no workflow can run — the image check, which
-needs the network — is named in the check's `NOT_IN_CI` with why, so the exception stays
-one visible line instead of a reason nothing verifies.
+`run:` block must name the file, and a file no workflow can run would be named in the
+check's `NOT_IN_CI` with why, so an exception stays one visible line instead of a reason
+nothing verifies. That table is empty: the image check needs the network, and the `lint`
+job pulls that image anyway, so it runs there.
 
 `Tools/check-workflows.py` uses the same pinned PyYAML and asserts fourteen things that
 fail silently on GitHub. A `branches:` filter on `pull_request` only matches a pull
@@ -125,7 +126,11 @@ while the agent starts every task in a bare runner. `.github/workflows/macos.yml
 keep both its `schedule` and `workflow_dispatch` triggers and call
 `.github/workflows/core-checks.yml` with a macOS runner: it is the only macOS run and it
 sits outside every push gate, so a dropped call or a call moved onto another platform
-would leave every run green. `ci.yml` and
+would leave every run green. It must also keep a `libressl` job that runs
+`Tools/check-libressl-vector.py --openssl /usr/bin/openssl --expect-libressl` on a macOS
+runner: deleted, moved off macOS, run without the flag, or left to read `openssl` from a
+PATH where the image puts Homebrew's OpenSSL first, the daily run stays green while the
+claim about the system binary goes unchecked. `ci.yml` and
 `release.yml` must not call `macos.yml` or add a job on a macOS runner — directly, through
 a matrix value or through an expression nothing there can resolve — nor wait on it with
 `on: workflow_run`, any of which would put that capacity back in front of every push and
@@ -261,8 +266,10 @@ pending on every pull request with no merge button that goes around it.
 `lint` runs by the digest pinned in `ci.yml`, verifies each layer's sha256, extracts the
 `actionlint` and `shellcheck` files and runs them from the repository root, exactly as
 the image's entrypoint does under `docker://`. That makes the Docker step checkable on a
-machine without a daemon; `Tools/test_check_actionlint_image.py` pins its rules offline
-and runs in `Validate` as `Self-test the image check`.
+machine without a daemon, and `lint` runs the script as a step of its own, so the bytes
+behind the digest are verified on every push rather than by hand;
+`Tools/test_check_actionlint_image.py` pins its rules offline and runs in `Validate` as
+`Self-test the image check`.
 
 `Tools/test_windows_trace_route.py` covers the one branch that otherwise runs only on
 Windows: it forces `trace_route` down the `tracert` path in both servers and puts a fake
@@ -350,9 +357,10 @@ the injection test and the session-survival test — so the macOS support the RE
 installers promise is exercised instead of assumed. Those six are not written there: they
 live in `.github/workflows/core-checks.yml`, which `ci.yml` calls from a `core-checks` job
 once per matrix leg and `macos.yml` calls once on macOS, with the runner and runtime pair
-passed in, so neither caller keeps a copy that can drift. The macOS run does not trace
-live, so the `tracepath`/BSD `traceroute` choice is still only covered by the stubs on the
-other runners.
+passed in, so neither caller keeps a copy that can drift. A `trace` job in the same workflow runs a real
+`trace_route` through the `traceroute` macOS ships (`Tools/check-conformance.py --live-trace
+127.0.0.1`), so the BSD binary itself is exercised rather than only the stub every other
+runner puts ahead of it.
 
 It is a scheduled workflow rather than a job in `ci.yml` because macOS runners are the
 ones GitHub runs short of: the job has sat queued with no runner assigned while every

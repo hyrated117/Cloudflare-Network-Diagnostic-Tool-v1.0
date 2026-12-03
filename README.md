@@ -139,7 +139,11 @@ extracted copy, `lint` runs actionlint and the pinned shellcheck over the workfl
 shell scripts, a Windows job parses the PowerShell installers, runs a real `trace_route`
 through `tracert`, and installs from the archive the Linux job built. The same six checks
 run daily on `macos-latest` through `.github/workflows/macos.yml`, outside the release
-gate, so a macOS runner GitHub cannot place never holds a tag's release open.
+gate, so a macOS runner GitHub cannot place never holds a tag's release open; a `libressl`
+job in that workflow checks that macOS's system LibreSSL (`/usr/bin/openssl`) accepts the
+encrypted archive's key-derivation flags and derives the OpenSSL 3 key from a fixed test
+vector, and a `trace` job runs a real `trace_route` through the `traceroute` macOS ships,
+which the shared comparison stubs.
 
 `Tools/check-pins.py`
 re-runs the pin audit against the GitHub API and Docker Hub, which is why it needs
@@ -163,7 +167,8 @@ recomputes their names from the jobs, the matrix legs and `core-checks.yml`'s jo
 rename cannot leave a pull request waiting on a check nothing reports. `Tools/check-actionlint-image.py`
 does the same for the `lint` job's image: it pulls the pinned digest, checks every layer,
 extracts the actionlint and shellcheck binaries and runs them, so the lint step is
-reproduced without a Docker daemon. `Tools/test_windows_trace_route.py` forces the
+reproduced without a Docker daemon — and `lint` runs the script as a step of its own,
+which is why nothing in `Tools/` is left unrun. `Tools/test_windows_trace_route.py` forces the
 Windows `tracert` branch on Linux with a shim, so the command shape and the three
 outcomes are checked on every pull request rather than only in the Windows job.
 `Tools/test_injection.py` puts a logging fake `traceroute` first on `PATH` and stubs the

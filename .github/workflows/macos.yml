@@ -63,7 +63,9 @@ jobs:
   # servers run it for real and requires a completed, non-empty trace that names the
   # destination on each. The step before it writes the binary the runner has and what it
   # prints to the log, so a failure here says what macOS did rather than only that no trace
-  # came back.
+  # came back. That step is reporting only: both of its lines end in `|| true`, so a
+  # `traceroute` that is missing or refuses to run leaves its message in the log but does
+  # not fail the step, and the check below still runs and decides the job.
   trace:
     name: Trace a route with the system traceroute
     runs-on: macos-latest
@@ -84,8 +86,8 @@ jobs:
 
       - name: Show the traceroute macOS ships
         run: |
-          command -v traceroute
-          traceroute 127.0.0.1
+          command -v traceroute || true
+          traceroute 127.0.0.1 || true
 
       - name: Trace a route with traceroute
         run: python Tools/check-conformance.py --live-trace 127.0.0.1

@@ -1,0 +1,17 @@
+name: Probe callable
+
+on:
+  pull_request:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    name: Probe a callable workflow start
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Say alive
+        run: echo alive

@@ -1,0 +1,13 @@
+name: Probe reusable
+
+on:
+  workflow_call:
+
+jobs:
+  reusable:
+    name: Probe a reusable workflow
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Say alive
+        run: echo reusable

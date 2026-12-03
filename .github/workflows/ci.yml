@@ -38,24 +38,26 @@ concurrency:
 jobs:
   validate:
     name: Validate (${{ matrix.name }})
-    runs-on: ${{ matrix.os }}
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 15
     strategy:
       # A red minimum-version leg is the one nobody expects, so a failure there must not
       # cancel the run that would show which check broke.
       fail-fast: false
       matrix:
-        include:
+        # The one leg list in this file: `core-checks` aliases it, so a leg added or
+        # changed here reaches both jobs and the two matrices cannot drift apart.
+        include: &legs
           # The environment the release is built and published with.
           - name: Node 20, Python 3.12
-            os: ubuntu-latest
+            runner: ubuntu-latest
             node: '20'
             python: '3.12'
           # The floor README.md promises. `ubuntu-latest` is Ubuntu 26.04 now, and its
           # `python-versions` manifest has no 3.8 build, so this leg stays on 22.04: the
           # newest image `actions/setup-python` still installs 3.8 on.
           - name: Node 18, Python 3.8
-            os: ubuntu-22.04
+            runner: ubuntu-22.04
             node: '18'
             python: '3.8'
     steps:
@@ -180,15 +182,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - name: Node 20, Python 3.12
-            runner: ubuntu-latest
-            node: '20'
-            python: '3.12'
-          - name: Node 18, Python 3.8
-            runner: ubuntu-22.04
-            node: '18'
-            python: '3.8'
+        # The `validate` legs, by alias rather than a copy: one list, so the shared checks
+        # run on exactly the runtimes that job does.
+        include: *legs
     with:
       runner: ${{ matrix.runner }}
       node-version: ${{ matrix.node }}

@@ -108,8 +108,7 @@ The Node server needs no dependencies; the unified installers write a
   leg the exact Python minimum (the same leg may cover both), the setup steps must read the
   versions from the matrix rather than hardcode them, an unquoted `3.10` — which YAML
   reads back as `3.1` — is refused, the `core-checks` legs must include both minimums as
-  one pair, so the six shared checks run on the floor too, they must be the `validate`
-  legs pair for pair, `macos.yml` must pass
+  one pair, so the six shared checks run on the floor too, `macos.yml` must pass
   `core-checks.yml` a `node-version`/`python-version` pair one of those legs runs, and
   `.github/workflows/copilot-setup-steps.yml` must
   install the Node and Python of one of those legs, so the runner the agent works on
@@ -122,6 +121,11 @@ The Node server needs no dependencies; the unified installers write a
   those rules cannot drift apart, and a mention with no pin at all fails rather than
   resolving to the newest release; `CHANGELOG.md` is skipped because it records what each
   release shipped with.
+- `ci.yml` defines its two matrices once: `validate` anchors the leg list with `&legs` and
+  `core-checks` aliases it with `*legs`, so the six shared checks run on exactly the
+  runtimes the other job does. GitHub Actions accepts YAML anchors and aliases (but not
+  the `<<` merge key), and a copy that replaced the alias would drift again — the floor
+  rule in `check-runtimes.py` still holds `core-checks` to the README minimums.
 - `Tools/check-workflows.py` and `Tools/test_check_workflows.py` — every pull request
   triggers a run, every job sets a timeout, every `uses:` is pinned, no `run:` line
   hides a continuation character behind whitespace, the `concurrency.group` in `ci.yml`,

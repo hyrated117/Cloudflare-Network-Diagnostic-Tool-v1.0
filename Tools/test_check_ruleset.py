@@ -13,6 +13,11 @@ failing) without a `Validate` run saying so:
   has to report it, so it can wait forever and block every merge;
 - a ruleset with no `required_status_checks` rule, and one whose `enforcement` is not
   `active`, each fail while keeping their own message;
+- a `bypass_actors` entry fails, naming the actor, and so does a `ref_name` condition that
+  has moved off the default branch or excludes it; a wider glob, the explicit
+  `refs/heads/main` and `~DEFAULT_BRANCH` itself still pass, so the rule is about coverage
+  and not about one spelling, and a missing condition fails because nothing else confirms
+  the ruleset applies to `main`;
 - the required list really comes from `Tools/check-workflows.py`, so the comparison cannot
   drift onto a copy of the names;
 - a refused read names `Administration: read` and `RULESET_TOKEN`, because a workflow's
@@ -43,8 +48,15 @@ check_ruleset = load("check_ruleset", "check-ruleset.py")
 check_workflows = load("check_workflows", "check-workflows.py")
 
 
-def ruleset(contexts=None, enforcement="active", rule=True, extra_rules=()):
-    """A ruleset shaped like the API's, defaulting to exactly the pinned checks."""
+def ruleset(
+    contexts=None,
+    enforcement="active",
+    rule=True,
+    extra_rules=(),
+    bypass_actors=(),
+    conditions={"ref_name": {"exclude": [], "include": ["~DEFAULT_BRANCH"]}},
+):
+    """A ruleset shaped like the API's, defaulting to a sound one."""
     if contexts is None:
         contexts = check_ruleset.expected_contexts()
     rules = [
@@ -64,7 +76,11 @@ def ruleset(contexts=None, enforcement="active", rule=True, extra_rules=()):
             }
         )
     rules.extend(extra_rules)
-    return {"id": 27486599, "enforcement": enforcement, "rules": rules}
+    data = {"id": 27486599, "enforcement": enforcement, "rules": rules}
+    data["bypass_actors"] = list(bypass_actors)
+    if conditions is not None:
+        data["conditions"] = conditions
+    return data
 
 
 class Compare(unittest.TestCase):
@@ -113,6 +129,49 @@ class Compare(unittest.TestCase):
         problems = check_ruleset.compare(ruleset(enforcement="evaluate"), self.required)
         self.assertEqual(len(problems), 1, problems)
         self.assertIn("'evaluate', not 'active'", problems[0])
+
+    def test_a_bypass_actor_fails(self):
+        actor = {
+            "actor_id": 5,
+            "actor_type": "RepositoryRole",
+            "bypass_mode": "always",
+        }
+        problems = check_ruleset.compare(ruleset(bypass_actors=[actor]), self.required)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("lets RepositoryRole 5 bypass it", problems[0])
+        self.assertIn("bypass_actors must be empty", problems[0])
+
+    def test_a_narrowed_condition_fails(self):
+        narrowed = {"ref_name": {"exclude": [], "include": ["refs/heads/release/*"]}}
+        problems = check_ruleset.compare(ruleset(conditions=narrowed), self.required)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("no longer covers the default branch", problems[0])
+
+    def test_a_missing_condition_fails(self):
+        problems = check_ruleset.compare(ruleset(conditions=None), self.required)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("no ref_name condition", problems[0])
+
+    def test_an_excluded_default_branch_fails(self):
+        excluding = {
+            "ref_name": {
+                "exclude": ["refs/heads/main"],
+                "include": ["~DEFAULT_BRANCH"],
+            }
+        }
+        problems = check_ruleset.compare(ruleset(conditions=excluding), self.required)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("excludes the default branch", problems[0])
+
+    def test_a_wider_glob_still_passes(self):
+        wider = {"ref_name": {"exclude": [], "include": ["refs/heads/*"]}}
+        self.assertEqual(check_ruleset.compare(ruleset(conditions=wider), self.required), [])
+
+    def test_the_explicit_default_branch_ref_still_passes(self):
+        explicit = {"ref_name": {"exclude": [], "include": ["refs/heads/main"]}}
+        self.assertEqual(
+            check_ruleset.compare(ruleset(conditions=explicit), self.required), []
+        )
 
     def test_the_copilot_rule_is_left_alone(self):
         extra = [{"type": "creation"}]

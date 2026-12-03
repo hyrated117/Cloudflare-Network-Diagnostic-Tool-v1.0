@@ -119,7 +119,10 @@ closer with no such guard would close the issue the failing run just filed. Both
 read the title from one job-level `AUDIT_ISSUE` rather than keeping a copy, because the
 title is all either one uses to find the issue: a second copy is a second place to edit,
 and one character apart leaves the closer searching for an issue nobody filed, so the rule
-requires the variable and requires both steps to read it. That report step must survive a failure ahead of the
+requires the variable and requires both steps to read it. Each of those two steps must
+also set `GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}` itself — `gh` with no token refuses the
+write, so an issue step without it reports nothing at all — which is why the rule checks
+the token in both rather than only in the audit step. That report step must survive a failure ahead of the
 audit too: a checkout or setup-python failure leaves no `pin-audit.log`, and reading a
 missing file under `set -o errexit` would kill the step before it filed anything. Nothing gates on that workflow, so every one of them can go
 while the runs stay green, and without the token the lookups fall back to the

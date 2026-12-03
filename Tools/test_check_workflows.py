@@ -537,7 +537,7 @@ class PinAuditRule(unittest.TestCase):
         quiet(check_workflows.check_pin_audit, "pin-audit.yml", data)
         return check_workflows.problems
 
-    def reporter(self, run=None, guard="failure()"):
+    def reporter(self, run=None, guard="failure()", token=None):
         step = {
             "name": "Open or refresh the audit issue",
             "run": run
@@ -547,16 +547,21 @@ class PinAuditRule(unittest.TestCase):
         }
         if guard is not None:
             step["if"] = guard
+        if token is not False:
+            step["env"] = {"GH_TOKEN": token or "${{ secrets.GITHUB_TOKEN }}"}
         return step
 
-    def closer(self, run=None):
-        return {
+    def closer(self, run=None, token=None):
+        step = {
             "name": "Close the audit issue",
             "if": "success()",
             "run": run
             or "gh issue list --state open --json number,title\n"
             'gh issue close 7 --comment "$AUDIT_ISSUE"',
         }
+        if token is not False:
+            step["env"] = {"GH_TOKEN": token or "${{ secrets.GITHUB_TOKEN }}"}
+        return step
 
     def workflow(
         self,
@@ -740,6 +745,30 @@ class PinAuditRule(unittest.TestCase):
         self.assert_fails(
             self.workflow(env=self.token(), closer=self.closer(run="gh issue close 7")),
             "the step that closes the issue on a pass never reads $AUDIT_ISSUE",
+        )
+
+    def test_a_report_without_gh_token_fails(self):
+        self.assert_fails(
+            self.workflow(env=self.token(), reporter=self.reporter(token=False)),
+            "the step that reports a failure sets no GH_TOKEN",
+        )
+
+    def test_a_closer_without_gh_token_fails(self):
+        self.assert_fails(
+            self.workflow(env=self.token(), closer=self.closer(token=False)),
+            "the step that closes the issue on a pass sets no GH_TOKEN",
+        )
+
+    def test_a_report_gh_token_from_somewhere_else_fails(self):
+        self.assert_fails(
+            self.workflow(env=self.token(), reporter=self.reporter(token="${{ env.MY_TOKEN }}")),
+            "instead of ${{ secrets.GITHUB_TOKEN }}",
+        )
+
+    def test_a_closer_literal_gh_token_fails(self):
+        self.assert_fails(
+            self.workflow(env=self.token(), closer=self.closer(token="ghp_example")),
+            "instead of ${{ secrets.GITHUB_TOKEN }}",
         )
 
     def test_the_reporter_and_the_closer_together_pass(self):

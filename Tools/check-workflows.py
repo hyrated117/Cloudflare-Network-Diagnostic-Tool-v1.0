@@ -75,6 +75,8 @@ comments rather than a new issue each, and a step guarded by `if: success()` mus
 again, or the issue outlives the fault it describes. Both steps find the issue by one
 title, kept in a job-level `AUDIT_ISSUE` each step must read: a copy in a step is a second
 place to edit, and one character apart leaves the closer looking for an issue nobody filed.
+Both steps must also set `GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}` in their own env, since
+`gh` with no token refuses the write and the failure it exists to report reaches nobody.
 
 Shared checks: `core-checks.yml` is the one copy of the six commands, called by the Linux
 legs of `ci.yml` and by the scheduled `macos.yml` run, with the runner and the runtime pair
@@ -719,7 +721,9 @@ def check_pin_audit(label, data):
     a step that closes the issue on a pass, the report of a fixed fault stays open and is
     read as current; and since both steps find the issue by title alone, that title lives
     once in the job-level `AUDIT_ISSUE`, which each step must read, so neither can carry
-    its own copy a character away from the other's.
+    its own copy a character away from the other's; and each must set `GH_TOKEN` to
+    `${{ secrets.GITHUB_TOKEN }}`, because an unauthenticated `gh` refuses the write and
+    the issue is never filed or never closed.
     """
     if data is None:
         return fail(
@@ -783,8 +787,9 @@ def check_pin_audit(label, data):
                 continue
             script = str(step.get("run") or "")
             condition = str(step.get("if") or "")
+            step_env = step.get("env") if isinstance(step.get("env"), dict) else {}
             if "gh issue" in script:
-                reports.append((script, condition))
+                reports.append({"script": script, "condition": condition, "env": step_env})
             if not AUDIT_INVOCATION.search(script):
                 continue
             auditing += 1
@@ -810,9 +815,9 @@ def check_pin_audit(label, data):
     # A scheduled failure is a red row in a list nobody watches, so the job must also say
     # so where it will be read: an issue opened on the first failure and refreshed after.
     writers = [
-        (script, condition)
-        for script, condition in reports
-        if "issue create" in script or "issue comment" in script
+        entry
+        for entry in reports
+        if "issue create" in entry["script"] or "issue comment" in entry["script"]
     ]
     if not writers:
         fail(
@@ -820,14 +825,14 @@ def check_pin_audit(label, data):
             "row in the Actions tab and nobody is told"
         )
         return
-    guarded = [(script, condition) for script, condition in writers if "failure" in condition]
+    guarded = [entry for entry in writers if "failure" in entry["condition"]]
     if not guarded:
         fail(
             f"{label}: the step that reports a failed audit has no if: failure(), so it "
             "would file or refresh the issue on a run where every pin resolves"
         )
         return
-    script = guarded[0][0]
+    script = guarded[0]["script"]
     if "issue create" not in script:
         fail(
             f"{label}: the failure report cannot open an issue, since `gh issue create` "
@@ -843,14 +848,14 @@ def check_pin_audit(label, data):
 
     # An issue that outlives its fault is worse than no issue: it reads as a current
     # failure every time someone looks at the list, so a passing run must close it.
-    closers = [(script, condition) for script, condition in reports if "issue close" in script]
+    closers = [entry for entry in reports if "issue close" in entry["script"]]
     if not closers:
         fail(
             f"{label}: no step closes the issue when the audit passes, so an issue filed "
             "for a fixed fault stays open and reads as a current failure"
         )
         return
-    on_pass = [(script, condition) for script, condition in closers if "success" in condition]
+    on_pass = [entry for entry in closers if "success" in entry["condition"]]
     if not on_pass:
         fail(
             f"{label}: the step that closes the issue has no if: success(), so it can close "
@@ -873,14 +878,30 @@ def check_pin_audit(label, data):
             "search for an untitled issue"
         )
         return
-    for when, step_script in (
-        ("reports a failure", script),
-        ("closes the issue on a pass", on_pass[0][0]),
-    ):
-        if not AUDIT_TITLE_USE.search(step_script):
+    pair = (
+        ("reports a failure", guarded[0]),
+        ("closes the issue on a pass", on_pass[0]),
+    )
+    for when, entry in pair:
+        if not AUDIT_TITLE_USE.search(entry["script"]):
             fail(
                 f"{label}: the step that {when} never reads ${AUDIT_TITLE}, so a title of "
                 "its own could drift from the step it has to agree with"
+            )
+
+    # `gh` with no token refuses the write, so a step that omits it announces nothing and
+    # the failure it exists to report never reaches the issue list.
+    for when, entry in pair:
+        if "GH_TOKEN" not in entry["env"]:
+            fail(
+                f"{label}: the step that {when} sets no GH_TOKEN, so `gh` runs "
+                "unauthenticated and the write is refused"
+            )
+        elif str(entry["env"]["GH_TOKEN"]).strip() != AUDIT_TOKEN:
+            fail(
+                f"{label}: the step that {when} sets GH_TOKEN to "
+                f"{entry['env']['GH_TOKEN']!r} instead of {AUDIT_TOKEN}, so the write runs "
+                "under whatever that value authorises, or none"
             )
     if len(problems) == before:
         print(

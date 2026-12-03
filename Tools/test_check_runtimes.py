@@ -8,6 +8,10 @@ setup step that hardcodes a version, an unquoted `3.10` or a README that stops s
 a minimum must each fail, and a matrix that covers both minimums must stay quiet. The
 Copilot setup is held to the same choices: a pair no leg runs, a pair split across two
 legs, or a setup step that disappears must fail, and a pair one leg runs must stay quiet.
+The shared checks are held the same way: the `core-checks` legs must include the README's
+minimums as one pair, or the six checks never run on the floor, and `macos.yml` must ask
+`core-checks.yml` for a pair one of those legs runs, because the scheduled macOS run is
+the only one outside the gate.
 So is the PyYAML pin both workflows carry by hand, which its comment claims ci.yml owns,
 and every other hand-typed copy of it, found by scanning the tree for PyYAML installs:
 whatever a doc or a tool message states must be the version ci.yml installs, a command
@@ -163,6 +167,126 @@ class SetupWiring(Base):
 
     def test_missing_setup_python_step(self):
         self.assert_fails(PROMISED, job(leg("18", "3.8"), drop="actions/setup-python"), "no step using actions/setup-python")
+
+
+def core_workflow(*legs):
+    return {
+        "jobs": {
+            check_runtimes.CORE_JOB: {
+                "uses": "./.github/workflows/core-checks.yml",
+                "strategy": {"matrix": {"include": list(legs)}},
+            }
+        }
+    }
+
+
+def macos_workflow(node="20", python="3.12", uses="./.github/workflows/core-checks.yml",
+                   with_inputs=True):
+    job = {"uses": uses}
+    if with_inputs:
+        job["with"] = {
+            "runner": "macos-latest",
+            "node-version": node,
+            "python-version": python,
+        }
+    return {"jobs": {"checks": job}}
+
+
+class CoreLegs(Base):
+    """The shared checks must include the README floor pair as one leg."""
+
+    def failures(self, promised, workflow):
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output), contextlib.redirect_stderr(output):
+            check_runtimes.check_core_legs(promised, workflow)
+        return check_runtimes.problems
+
+    def test_floor_pair_alone_passes(self):
+        self.assertEqual(self.failures(PROMISED, core_workflow(leg("18", "3.8"))), [])
+
+    def test_floor_pair_beside_another_leg_passes(self):
+        self.assertEqual(
+            self.failures(
+                PROMISED, core_workflow(leg("20", "3.12"), leg("18", "3.8"))
+            ),
+            [],
+        )
+
+    def test_missing_floor_leg_fails(self):
+        problems = self.failures(PROMISED, core_workflow(leg("20", "3.12")))
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("no core-checks leg runs Node 18 with Python 3.8", problems[0])
+        self.assertIn("20/3.12", problems[0])
+
+    def test_floor_split_across_two_legs_fails(self):
+        problems = self.failures(
+            PROMISED, core_workflow(leg("18", "3.12"), leg("20", "3.8"))
+        )
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("no core-checks leg runs Node 18 with Python 3.8", problems[0])
+
+    def test_no_legs_fails(self):
+        problems = self.failures(PROMISED, core_workflow())
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("no core-checks strategy.matrix.include legs", problems[0])
+
+    def test_a_readme_without_a_minimum_is_left_to_the_other_rule(self):
+        self.assertEqual(
+            self.failures({"node": None, "python": None}, core_workflow(leg("20", "3.12"))),
+            [],
+        )
+
+
+class MacOSScheduledPair(Base):
+    """macos.yml must ask for a runtime pair a core-checks leg runs."""
+
+    LEGS = [("20", "3.12"), ("18", "3.8")]
+
+    def failures(self, workflow, legs=None):
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output), contextlib.redirect_stderr(output):
+            check_runtimes.check_macos_pair(
+                self.LEGS if legs is None else legs, workflow
+            )
+        return check_runtimes.problems
+
+    def test_default_pair_passes(self):
+        self.assertEqual(self.failures(macos_workflow()), [])
+
+    def test_second_leg_passes(self):
+        self.assertEqual(self.failures(macos_workflow(node="18", python="3.8")), [])
+
+    def test_pair_no_leg_runs_fails(self):
+        problems = self.failures(macos_workflow(node="22"))
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("which no ci.yml leg runs", problems[0])
+        self.assertIn("Node 22 and Python 3.12", problems[0])
+        self.assertIn("20/3.12, 18/3.8", problems[0])
+
+    def test_split_pair_fails(self):
+        problems = self.failures(macos_workflow(node="18", python="3.12"))
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("which no ci.yml leg runs", problems[0])
+
+    def test_missing_inputs_fail(self):
+        problems = self.failures(macos_workflow(with_inputs=False))
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("does not pass node-version and python-version", problems[0])
+
+    def test_unquoted_float_version_fails(self):
+        problems = self.failures(macos_workflow(python=3.12))
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("does not pass node-version and python-version", problems[0])
+
+    def test_workflow_without_the_call_fails(self):
+        problems = self.failures({"jobs": {"checks": {"runs-on": "macos-latest"}}})
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("has no job calling core-checks.yml", problems[0])
+
+    def test_missing_workflow_fails(self):
+        problems = self.failures(None)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("has no job calling core-checks.yml", problems[0])
 
 
 class CopilotSetup(Base):

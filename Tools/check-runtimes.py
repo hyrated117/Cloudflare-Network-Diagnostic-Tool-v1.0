@@ -6,7 +6,7 @@ versions. Nothing made the two agree: lowering a leg, deleting it, or editing th
 requirement would leave the promise untested while every workflow stayed green, because
 a matrix naming any versions at all is valid YAML. This check ties the two together.
 
-It asserts six things:
+It asserts eight things:
 
 1. the README's `## Requirements` list still names a Node.js and a Python minimum;
 2. the `validate` job has a matrix whose legs each set `node` and `python`;
@@ -14,10 +14,16 @@ It asserts six things:
    minimum — the same leg may cover both;
 4. the setup steps read those values from the matrix, because a leg that names 18 and a
    step that hardcodes 20 tests neither;
-5. `.github/workflows/copilot-setup-steps.yml` installs a Node and Python pair one leg
+5. the `core-checks` job in `ci.yml` — the legs the six shared checks run on — includes
+   the README's Node and Python minimums as one pair, so the floor exercises those checks
+   too instead of only the runtimes above it;
+6. `.github/workflows/macos.yml` asks `core-checks.yml` for a node and python pair one of
+   those legs runs, since the scheduled macOS run is the only one outside the gate and a
+   pair nothing else exercises would check macOS on an untested runtime;
+7. `.github/workflows/copilot-setup-steps.yml` installs a Node and Python pair one leg
    runs, because Copilot coding agent works on whatever that job installs and would
    otherwise prepare a runtime none of the checks were ever run against;
-6. that workflow installs the same PyYAML `ci.yml` does, which its own comment claims,
+8. that workflow installs the same PyYAML `ci.yml` does, which its own comment claims,
    and so does every other file in the tree that installs the parser, pinned or not.
    Those files are found by scanning rather than listed, so a doc or a tool message
    written later cannot restate the pin — or name PyYAML with no pin at all, in a `pip`
@@ -42,6 +48,10 @@ README = ROOT / "README.md"
 WORKFLOW = ROOT / ".github" / "workflows" / "ci.yml"
 COPILOT_WORKFLOW = ROOT / ".github" / "workflows" / "copilot-setup-steps.yml"
 COPILOT_JOB = "copilot-setup-steps"
+MACOS_WORKFLOW = ROOT / ".github" / "workflows" / "macos.yml"
+# The job that calls the shared checks, and the workflow it calls.
+CORE_JOB = "core-checks"
+CHECKS_WORKFLOW = "core-checks.yml"
 
 # `${{ matrix.node }}` and `${{ matrix.python }}`, spelled exactly as the workflows need.
 MATRIX_NODE = "${{ matrix.node }}"
@@ -115,6 +125,21 @@ def validate_job(workflow):
     return job if isinstance(job, dict) else {}
 
 
+def core_job(workflow):
+    """The `core-checks` job, or {} when the workflow does not define one."""
+    job = ((workflow or {}).get("jobs") or {}).get(CORE_JOB)
+    return job if isinstance(job, dict) else {}
+
+
+def leg_pairs(found):
+    """(node, python) for every leg that names both, as strings, in file order."""
+    return [
+        (str(leg.get("node")), str(leg.get("python")))
+        for leg in found
+        if isinstance(leg, dict)
+    ]
+
+
 def copilot_job(workflow):
     """The `copilot-setup-steps` job, or {} when the workflow does not define one."""
     job = ((workflow or {}).get("jobs") or {}).get(COPILOT_JOB)
@@ -185,6 +210,87 @@ def check(minimums_by_runtime, job):
                 f"the {SETUP[kind][0]} step sets {key} to {value!r}, not {wanted!r}, "
                 "so the matrix versions are not the ones installed"
             )
+
+
+def check_core_legs(minimums_by_runtime, workflow):
+    """The shared six checks must run on the README floor pair as one leg.
+
+    Those checks are called from a job of their own, so the `validate` matrix covering
+    the minimums says nothing about them: a `core-checks` matrix that dropped the floor
+    leg would leave every shared check running only on the newer runtimes while the other
+    rules here stayed green.
+    """
+    before = len(problems)
+    found = legs(core_job(workflow))
+    if not found:
+        fail(
+            "ci.yml has no core-checks strategy.matrix.include legs, so the shared checks "
+            "run on no runtime"
+        )
+        return
+    node = minimums_by_runtime["node"]
+    python = minimums_by_runtime["python"]
+    if node is None or python is None:
+        return  # README rule already failed, nothing to compare against
+    available = leg_pairs(found)
+    if (node, python) not in available:
+        listed = ", ".join(f"{pair[0]}/{pair[1]}" for pair in available) or "none"
+        fail(
+            f"no core-checks leg runs Node {node} with Python {python}, the pair README.md "
+            f"promises, so the shared checks never run on the floor; the matrix has "
+            f"{listed}"
+        )
+        return
+    if len(problems) == before:
+        print(f"ok core-checks runs the shared checks on Node {node} / Python {python}")
+
+
+def check_macos_pair(matrix_pairs, workflow):
+    """`macos.yml` must ask the shared checks for a runtime pair a ci.yml leg runs.
+
+    The scheduled run passes `node-version` and `python-version` into `core-checks.yml`,
+    so a pair no leg runs checks macOS on runtimes nothing else exercises — and a missing
+    input would leave the callee to install whatever it likes, unnoticed.
+    """
+    before = len(problems)
+    job = {}
+    jobs = (workflow or {}).get("jobs")
+    for candidate in jobs.values() if isinstance(jobs, dict) else []:
+        if isinstance(candidate, dict) and str(candidate.get("uses", "")).endswith(
+            CHECKS_WORKFLOW
+        ):
+            job = candidate
+            break
+    if not job:
+        fail(
+            f"macos.yml has no job calling {CHECKS_WORKFLOW}, so the runtimes it asks "
+            "for cannot be read"
+        )
+        return
+
+    inputs = job.get("with")
+    node = inputs.get("node-version") if isinstance(inputs, dict) else None
+    python = inputs.get("python-version") if isinstance(inputs, dict) else None
+    # An unquoted 3.10 reads back as 3.1, as in a matrix leg, so the type is part of the
+    # rule here too.
+    if not isinstance(node, str) or not isinstance(python, str):
+        fail(
+            f"macos.yml does not pass node-version and python-version to "
+            f"{CHECKS_WORKFLOW} as strings, so the macOS run installs runtimes no leg chose"
+        )
+        return
+
+    pair = (node.strip(), python.strip())
+    if pair not in matrix_pairs:
+        listed = ", ".join(f"{pair[0]}/{pair[1]}" for pair in matrix_pairs) or "none"
+        fail(
+            f"macos.yml runs Node {pair[0]} and Python {pair[1]}, which no ci.yml leg runs "
+            f"(the legs are {listed}); macOS would be checked on a runtime nothing else "
+            "exercises"
+        )
+        return
+    if len(problems) == before:
+        print(f"ok macos.yml runs Node {pair[0]} and Python {pair[1]}, a pair a leg runs")
 
 
 def check_copilot(matrix_legs, workflow):
@@ -414,6 +520,11 @@ def main():
         return "README.md is missing, so the promised minimums cannot be read"
     if not WORKFLOW.is_file():
         return f"{WORKFLOW.relative_to(ROOT)} is missing, so no matrix can run"
+    if not MACOS_WORKFLOW.is_file():
+        return (
+            f"{MACOS_WORKFLOW.relative_to(ROOT)} is missing, so the scheduled macOS "
+            "runtimes cannot be read"
+        )
     if not COPILOT_WORKFLOW.is_file():
         return (
             f"{COPILOT_WORKFLOW.relative_to(ROOT)} is missing, so the Copilot setup "
@@ -427,9 +538,14 @@ def main():
     copilot, error = parse(COPILOT_WORKFLOW)
     if error:
         return error
+    macos, error = parse(MACOS_WORKFLOW)
+    if error:
+        return error
 
     job = validate_job(workflow)
     check(promised, job)
+    check_core_legs(promised, workflow)
+    check_macos_pair(leg_pairs(legs(core_job(workflow))), macos)
     check_copilot(legs(job), copilot)
     check_pyyaml(workflow, copilot, pyyaml_sites())
 

@@ -241,6 +241,13 @@ entries have been removed. The first version in this repository is `1.0.0`.
   `Validate` and the entries that described them are gone
 
 ### Changed
+- `Tools/check-runtimes.py` holds the two workflows that call the shared checks to the
+  matrix as well: `ci.yml`'s `core-checks` legs must include the README floor pair — Node
+  18 with Python 3.8 — as one leg, or the six shared checks never run on the floor, and
+  `macos.yml` must pass `core-checks.yml` a `node-version`/`python-version` pair one of
+  those legs runs, or the scheduled macOS run is checked on a runtime nothing else
+  exercises. `Tools/test_check_runtimes.py` pins both: splitting the floor pair across
+  two legs fails, and so does a macOS pair no leg runs
 - Every action still on a Node 20 release moved to the one that runs on Node 24:
   `actions/checkout` v7.0.1 (from v4.4.0), `actions/setup-node` v7.2.0 (v4.4.0),
   `actions/setup-python` v7.1.0 (v5.6.0), `actions/upload-artifact` v7.0.2 (v4.6.2),

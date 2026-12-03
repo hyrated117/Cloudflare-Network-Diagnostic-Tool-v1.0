@@ -13,6 +13,15 @@ entries have been removed. The first version in this repository is `1.0.0`.
 ## [Unreleased]
 
 ### Added
+- `Validate` installs PyYAML from two wheels committed under `Tools/wheels` with
+  `--no-index`, instead of fetching the pinned `pyyaml==6.0.3` from PyPI on every pull
+  request. `Validate` is a required check, so an index outage would have blocked a merge
+  over a change with nothing wrong in it; the wheels carry the interpreter and platform
+  tags of the two matrix legs (`cp38` on `ubuntu-22.04`, `cp312` on `ubuntu-latest`, both
+  manylinux x86_64), and pip is told not to consult an index at all. `Tools/check-runtimes.py`
+  grew the other half of the rule — `ci.yml`'s PyYAML install must pass `--no-index` —
+  with a case for the flag and one for its absence, so the dependency cannot come back by
+  dropping a single option
 - The `Validate` and `Core checks` checks are required on `main` alongside the pin review,
   and so are `Validate release package`, `Validate Windows installers` and `Lint workflows
   and shell`. `ci.yml` reports all seven on every pull request — its `pull_request` trigger

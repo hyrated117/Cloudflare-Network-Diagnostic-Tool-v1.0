@@ -34,7 +34,7 @@ here-string is literal text, so the line is masked before the match is trusted.
 Pipelines: a pipeline reports the status of its last command, so `gh issue list | head
 -1` says nothing about `gh` — a refused lookup leaves `head` exiting 0 on empty input,
 and the step carries on as though the answer were "no issue". Any bash `run:` block that
-pipes a command whose failure the step exists to report into `head`, `tail` or `grep`
+pipes a command whose failure the step exists to report into `head`, `tail`, `grep` or `tee`
 must therefore turn pipefail on, either with `set -o pipefail` in the block or through
 `shell: bash`, which GitHub runs as `bash --noprofile --norc -eo pipefail {0}`. The
 unnamed default shell is `bash -e {0}` and `bash {0}` is the full-control form, so
@@ -185,9 +185,10 @@ STATUS_COMMANDS = ("gh", "git", "curl", "npm", "node", "python", "python3", "pip
 # to a shell (`bash Tools/check-links.py`), so both shapes are watched as well.
 STATUS_SHELLS = ("bash", "sh", "dash", "zsh")
 # Consumers that report themselves rather than the command that produced their input:
-# `head` and `tail` exit 0 on whatever they are given, and `grep` exits 0 on a match and 1
-# on a miss — either way the producer's status is gone.
-STATUS_SWALLOWERS = ("head", "tail", "grep")
+# `head` and `tail` exit 0 on whatever they are given, `grep` exits 0 on a match and 1 on a
+# miss, and `tee` exits 0 whenever its write succeeds — either way the producer's status is
+# gone, which is why `python Tools/check-pins.py 2>&1 | tee pin-audit.log` needs pipefail.
+STATUS_SWALLOWERS = ("head", "tail", "grep", "tee")
 # A pipeline ends where its neighbours begin: `;`, `&&` and `||` separate commands whose
 # statuses stand or fall on their own, so each is split off before the pipes are read.
 SEQUENCES = re.compile(r";|&&|\|\|")
@@ -496,7 +497,7 @@ def pipelines(script):
 
 
 def check_piped_status(label, data):
-    """A pipeline must not hand a status-carrying command to `head`, `tail` or `grep`.
+    """A pipeline must not hand a status-carrying command to `head`, `tail`, `grep` or `tee`.
 
     `gh issue list … | head -1` reports `head`'s status. When `gh` is refused or fails,
     `head` exits 0 on the empty input, the variable it fills is empty and the step carries

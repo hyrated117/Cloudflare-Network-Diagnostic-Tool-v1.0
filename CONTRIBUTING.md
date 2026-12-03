@@ -88,14 +88,15 @@ runner would report, and only at run time; which character to look for comes fro
 shell the block runs in. Only code counts, so quoted text, comments, here-documents and
 here-strings are masked before a match is trusted. A bash `run:` block that pipes one of
 the commands a step's failure depends on — `gh`, `git`, `curl`, `npm`, `node`, `python`,
-`python3` or `pip` — into `head`, `tail` or `grep` fails too: a pipeline reports only its
-last command, so the producer failing leaves the step green with an empty or filtered
-result, which is how a closer passed over an issue it never closed. The block passes when
-it turns pipefail on, either with `set -o pipefail` (or `set -euo pipefail`) anywhere in
-it, or by giving the step `shell: bash`, which GitHub runs as `bash --noprofile --norc
--eo pipefail {0}`. A shell string that only forwards its own arguments does not count —
-`bash {0}`, or the unnamed default, which Linux runs as `bash -e {0}` — because GitHub
-then decides the arguments and pipefail is not among them. `ci.yml`'s `concurrency.group` must
+`python3` or `pip`, or a script run by path — into `head`, `tail`, `grep` or `tee` fails
+too: a pipeline reports only its last command, so the producer failing leaves the step
+green with an empty or filtered result, which is how a closer passed over an issue it
+never closed. The block passes when it turns pipefail on, either with `set -o pipefail`
+(or `set -euo pipefail`) anywhere in it, or by giving the step `shell: bash`, which GitHub
+runs as `bash --noprofile --norc -eo pipefail {0}`. A shell string that only forwards its
+own arguments does not count — `bash {0}`, or the unnamed default, which Linux runs as
+`bash -e {0}` — because GitHub then decides the arguments and pipefail is not among them.
+`ci.yml`'s `concurrency.group` must
 name `github.run_id`: a group shared by a ref keeps one pending run, and the next push or
 dispatch replaces it, so a run waiting for a runner is cancelled unseen. In
 `.github/workflows/copilot-setup-steps.yml` must keep its path, its `copilot-setup-steps`

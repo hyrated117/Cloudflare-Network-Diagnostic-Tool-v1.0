@@ -69,7 +69,11 @@ macOS while every run stays green. Both triggers must stay, and a job must call
 is the LibreSSL whose key derivation the encrypted archive depends on, and a job deleted,
 moved to another runner, stripped of the flag or left to read `openssl` from PATH — where
 the image puts Homebrew's OpenSSL first — would leave the daily run green with that claim
-unchecked. The gate must also stay clear of it: `ci.yml` and
+unchecked. It must keep a job that runs `Tools/check-conformance.py --live-trace` on a
+macOS runner too: the shared comparison puts a stub traceroute ahead of the real one on
+PATH, so only this job executes the binary macOS ships, and a job deleted, moved to
+another runner or stripped of the flag would leave every run green while that platform's
+traceroute went unexercised. The gate must also stay clear of it: `ci.yml` and
 `release.yml` may not call `macos.yml`, run a job on a macOS runner — including a label
 only its matrix or another expression supplies — or wait on the macOS workflow through
 `on: workflow_run`, any of which would put the capacity back in front of every push and
@@ -154,6 +158,9 @@ LIBRESSL_SCRIPT = "Tools/check-libressl-vector.py"
 LIBRESSL_FLAG = "--expect-libressl"
 # Apple's own binary, which PATH does not resolve to on the runner image.
 LIBRESSL_BINARY = "/usr/bin/openssl"
+# The live trace, which the shared checks cannot make: they stub the tracer on PATH.
+TRACE_SCRIPT = "Tools/check-conformance.py"
+TRACE_FLAG = "--live-trace"
 # Workflows every push and every tag goes through, which must not reach for macOS capacity.
 GATED_WORKFLOWS = ("ci.yml", "release.yml")
 AUDIT_WORKFLOW = "pin-audit.yml"
@@ -725,6 +732,23 @@ def check_copilot_setup_steps(label, data):
     )
 
 
+def jobs_running(jobs, *needles):
+    """Every job with one `run:` step naming all the needles, as (job, runner, script)."""
+    found = []
+    for name, job in jobs.items():
+        if not isinstance(job, dict):
+            continue
+        steps = job.get("steps") if isinstance(job.get("steps"), list) else []
+        for step in steps:
+            if not isinstance(step, dict):
+                continue
+            script = str(step.get("run") or "")
+            if all(needle in script for needle in needles):
+                found.append((name, str(job.get("runs-on") or ""), script))
+                break
+    return found
+
+
 def check_macos_checks(label, data):
     """The scheduled macOS run must keep its triggers, its shared call and the vector job.
 
@@ -795,18 +819,7 @@ def check_macos_checks(label, data):
                 "cover would go untested"
             )
 
-    vectors = []
-    for name, job in jobs.items():
-        if not isinstance(job, dict):
-            continue
-        steps = job.get("steps") if isinstance(job.get("steps"), list) else []
-        for step in steps:
-            if not isinstance(step, dict):
-                continue
-            script = str(step.get("run") or "")
-            if LIBRESSL_SCRIPT in script:
-                vectors.append((name, str(job.get("runs-on") or ""), script))
-                break
+    vectors = jobs_running(jobs, LIBRESSL_SCRIPT)
     if not vectors:
         fail(
             f"{label}: no job runs {LIBRESSL_SCRIPT}, so nothing checks that the system "
@@ -832,10 +845,30 @@ def check_macos_checks(label, data):
                 "LibreSSL is the binary the claim is about, so anywhere else the check "
                 "proves another openssl"
             )
+
+    traces = jobs_running(jobs, TRACE_SCRIPT)
+    if not traces:
+        fail(
+            f"{label}: no job runs {TRACE_SCRIPT}, so nothing executes the traceroute "
+            "macOS ships; the shared checks put a stub ahead of it on PATH, and a trace "
+            "that stopped working on macOS would stay green"
+        )
+    for name, runner, script in traces:
+        if TRACE_FLAG not in script:
+            fail(
+                f"{label}: job {name!r} runs {TRACE_SCRIPT} without {TRACE_FLAG}, so it "
+                "compares the servers on a stubbed trace and never runs the binary"
+            )
+        if "macos" not in runner.lower():
+            fail(
+                f"{label}: job {name!r} runs {TRACE_SCRIPT} on {runner!r}; the "
+                "traceroute macOS ships is the one the claim is about, so anywhere else "
+                "proves another platform's"
+            )
     if len(problems) == before:
         print(
-            f"ok {label}: calls {CHECKS_WORKFLOW} on macOS and runs the LibreSSL vector, "
-            "with a daily schedule and a dispatch trigger"
+            f"ok {label}: calls {CHECKS_WORKFLOW} on macOS, runs the LibreSSL vector and a "
+            "live trace, with a daily schedule and a dispatch trigger"
         )
 
 

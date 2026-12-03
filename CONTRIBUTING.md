@@ -306,9 +306,10 @@ the injection test and the session-survival test — so the macOS support the RE
 installers promise is exercised instead of assumed. Those six are not written there: they
 live in `.github/workflows/core-checks.yml`, which `ci.yml` calls from a `core-checks` job
 once per matrix leg and `macos.yml` calls once on macOS, with the runner and runtime pair
-passed in, so neither caller keeps a copy that can drift. The macOS run does not trace
-live, so the `tracepath`/BSD `traceroute` choice is still only covered by the stubs on the
-other runners.
+passed in, so neither caller keeps a copy that can drift. A `trace` job in the same workflow runs a real
+`trace_route` through the `traceroute` macOS ships (`Tools/check-conformance.py --live-trace
+127.0.0.1`), so the BSD binary itself is exercised rather than only the stub every other
+runner puts ahead of it.
 
 It is a scheduled workflow rather than a job in `ci.yml` because macOS runners are the
 ones GitHub runs short of: the job has sat queued with no runner assigned while every

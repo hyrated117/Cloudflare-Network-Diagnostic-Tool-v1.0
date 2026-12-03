@@ -227,7 +227,10 @@ The Node server needs no dependencies; the unified installers write a
   in, so neither caller keeps a copy that can drift.
 - `.github/workflows/macos.yml` — calls `core-checks.yml` on `macos-latest`, scheduled
   daily and dispatchable instead of a job in `ci.yml`: a macOS runner GitHub has no
-  capacity for cannot hold the release gate open.
+  capacity for cannot hold the release gate open. Two jobs beside that call run what only
+  macOS can: `libressl` derives the archive's key with the system `/usr/bin/openssl`, and
+  `trace` runs `--live-trace 127.0.0.1`, so the BSD `traceroute` is executed instead of
+  stubbed.
 - `.github/workflows/pin-audit.yml` — runs `Tools/check-pins.py` daily and on demand with
   the job's own `GITHUB_TOKEN`, since the audit's dozen lookups outrun the
   unauthenticated quota and a 403 from it reads like a stale pin. A failure opens an issue

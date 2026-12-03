@@ -804,6 +804,8 @@ class MacOSChecksRule(unittest.TestCase):
             "python Tools/check-libressl-vector.py --openssl /usr/bin/openssl "
             "--expect-libressl"
         ),
+        trace_runner="macos-latest",
+        trace_run="python Tools/check-conformance.py --live-trace 127.0.0.1",
     ):
         if uses is None:
             job = {"runs-on": runner, "steps": [{"run": "echo hi"}]}
@@ -816,6 +818,11 @@ class MacOSChecksRule(unittest.TestCase):
             jobs["libressl"] = {
                 "runs-on": vector_runner,
                 "steps": [{"run": vector_run}],
+            }
+        if trace_runner is not None:
+            jobs["trace"] = {
+                "runs-on": trace_runner,
+                "steps": [{"run": trace_run}],
             }
         return {
             "on": {"schedule": [{"cron": "17 5 * * *"}], "workflow_dispatch": None},
@@ -871,6 +878,24 @@ class MacOSChecksRule(unittest.TestCase):
         self.assert_fails(
             self.call(vector_runner="ubuntu-latest"),
             "runs Tools/check-libressl-vector.py on 'ubuntu-latest'",
+        )
+
+    def test_missing_trace_job_fails(self):
+        self.assert_fails(
+            self.call(trace_runner=None),
+            "no job runs Tools/check-conformance.py",
+        )
+
+    def test_trace_job_without_the_flag_fails(self):
+        self.assert_fails(
+            self.call(trace_run="python Tools/check-conformance.py"),
+            "without --live-trace",
+        )
+
+    def test_trace_job_on_another_runner_fails(self):
+        self.assert_fails(
+            self.call(trace_runner="ubuntu-latest"),
+            "runs Tools/check-conformance.py on 'ubuntu-latest'",
         )
 
     def test_call_without_a_runner_input_fails(self):

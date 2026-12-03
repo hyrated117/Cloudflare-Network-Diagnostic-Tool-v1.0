@@ -160,7 +160,8 @@ run daily on `macos-latest` through `.github/workflows/macos.yml`, outside the r
 gate, so a macOS runner GitHub cannot place never holds a tag's release open; a `libressl`
 job in that workflow checks that macOS's system LibreSSL (`/usr/bin/openssl`) accepts the
 encrypted archive's key-derivation flags and derives the OpenSSL 3 key from a fixed test
-vector.
+vector, and a `trace` job runs a real `trace_route` through the `traceroute` macOS ships,
+which the shared comparison stubs.
 `Tools/check-pins.py`
 re-runs the pin audit against the GitHub API and Docker Hub, which is why it needs
 network access and only its self-test is part of CI; `.github/workflows/pin-audit.yml`

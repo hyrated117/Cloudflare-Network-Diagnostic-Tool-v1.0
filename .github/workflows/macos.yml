@@ -4,9 +4,10 @@ name: macOS
 # candidate per platform, but every job in ci.yml, release.yml and verify-release.yml runs
 # on Linux or Windows. The checks themselves live in core-checks.yml, the one copy ci.yml
 # calls too; this file schedules them on macOS, so there is nothing to drift. The
-# `libressl` job is the one check that cannot live in that copy: it must run where the
-# system `openssl` is LibreSSL, which is only true on macOS, and on Linux it would test
-# another binary and prove nothing about the one macOS ships.
+# `libressl` and `trace` jobs are the ones that cannot live in that copy. The first must
+# run where the system `openssl` is LibreSSL, which is only true on macOS, and on Linux it
+# would test another binary and prove nothing about the one macOS ships. The second must
+# run the traceroute macOS ships, which the shared comparison stubs on every runner.
 #
 # Scheduled rather than a job in ci.yml: macOS runners are the ones GitHub runs short of,
 # and a job inside ci.yml keeps that run from concluding — including the run release.yml
@@ -54,3 +55,37 @@ jobs:
 
       - name: Derive the recorded ciphertext with the system LibreSSL
         run: python Tools/check-libressl-vector.py --openssl /usr/bin/openssl --expect-libressl
+
+  # `core-checks.yml` compares the two servers with a stub traceroute ahead of the real one
+  # on PATH, so it proves they agree about the trace they were handed, never that macOS's
+  # own `traceroute` — BSD's, at `/usr/sbin/traceroute` — exists, accepts the arguments the
+  # servers give it, or answers on this platform. `--live-trace 127.0.0.1` makes both
+  # servers run it for real and requires a completed, non-empty trace that names the
+  # destination on each. The step before it writes the binary the runner has and what it
+  # prints to the log, so a failure here says what macOS did rather than only that no trace
+  # came back.
+  trace:
+    name: Trace a route with the system traceroute
+    runs-on: macos-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '20'
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+
+      - name: Show the traceroute macOS ships
+        run: |
+          command -v traceroute
+          traceroute 127.0.0.1
+
+      - name: Trace a route with traceroute
+        run: python Tools/check-conformance.py --live-trace 127.0.0.1

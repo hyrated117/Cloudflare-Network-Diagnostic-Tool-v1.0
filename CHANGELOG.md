@@ -13,6 +13,15 @@ entries have been removed. The first version in this repository is `1.0.0`.
 ## [Unreleased]
 
 ### Added
+- A `trace` job in `.github/workflows/macos.yml` that runs `Tools/check-conformance.py
+  --live-trace 127.0.0.1`, so both servers trace a route with the `traceroute` macOS ships
+  instead of only the stub every other runner puts first on PATH. The check requires a
+  completed, non-empty trace that names the destination on each server, and the step before
+  it writes the binary the runner has and what it prints to the log, so a failure says what
+  macOS did rather than only that no trace came back. The seventh rule in
+  `Tools/check-workflows.py` keeps the job on a macOS runner and keeps the `--live-trace`
+  argument, and its self-test pins a missing job, a job without the flag and a job on
+  another runner.
 - A `libressl` job in `.github/workflows/macos.yml`, with `Tools/check-libressl-vector.py`,
   which checks that the system LibreSSL on `macos-latest` accepts `-aes-256-cbc -pbkdf2
   -iter 600000 -md sha256` and derives the key OpenSSL 3 derives: a fixed passphrase, salt
@@ -291,7 +300,7 @@ entries have been removed. The first version in this repository is `1.0.0`.
   test on `macos-latest` through `core-checks.yml` (see Changed for why it is no longer a
   job in `ci.yml`). macOS
   is claimed support, but every other job runs on Linux or Windows, so the platform the
-  README and installers promise was never executed; this run does no live traceroute
+  README and installers promise was never executed
 - A seventh rule in `Tools/check-workflows.py`: `.github/workflows/macos.yml` must keep
   its `schedule` and `workflow_dispatch` triggers, a job on a macOS runner and a `run:`
   block for each of its six checks. Nothing else watched that file: it is scheduled and

@@ -19,6 +19,13 @@ name: Ruleset audit
 # would have to come from a fine-grained token stored as `RULESET_TOKEN`.
 # Tools/check-ruleset.py prints that in the message for a refused read instead of blaming
 # the ruleset for not existing.
+#
+# A scheduled run that fails is a red row in a list nobody is watching, so a failure is
+# also written where it will be seen: one issue, kept open and refreshed with each new
+# failure rather than a fresh issue per run, carrying the `FAIL` lines the audit printed,
+# and closed again when the audit passes. That is why this workflow asks for
+# `issues: write` alongside a read-only checkout, and `Tools/check-workflows.py` holds
+# these steps in place beside the pin audit's for the same reasons.
 on:
   schedule:
     # 06:27 UTC daily, off the hour and clear of the 06:43 pin audit.
@@ -27,12 +34,17 @@ on:
 
 permissions:
   contents: read
+  issues: write
 
 jobs:
   ruleset:
     name: Required checks match the ruleset
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    env:
+      # One title for both issue steps. Each finds the issue by it, so a second copy in a
+      # step could drift by a character and leave the closer with nothing to find.
+      AUDIT_ISSUE: 'Ruleset audit: the stored ruleset no longer requires the checks main pins'
     # No concurrency group: a dispatch and a scheduled run are not two attempts at one
     # commit, and neither replaces the other while it waits.
     steps:
@@ -41,8 +53,72 @@ jobs:
         with:
           persist-credentials: false
 
-      # Stdlib only, so there is nothing to install: the script asks one URL.
+      # Stdlib only, so there is nothing to install: the script asks one URL. The output
+      # is kept for the next step, which only runs when this one fails.
       - name: Compare the ruleset with REQUIRED_CONTEXTS
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: python3 Tools/check-ruleset.py
+        run: |
+          set -o pipefail
+          python3 Tools/check-ruleset.py 2>&1 | tee ruleset-audit.log
+
+      - name: Open or refresh the audit issue
+        if: failure()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -o errexit
+          # The issue lookup below pipes `gh` into `head`, and a pipeline reports the status
+          # of its last command: without pipefail a failed `gh issue list` reads as "no
+          # issue", so this step would file a second issue instead of commenting on one.
+          set -o pipefail
+          run_url="${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+          # The audit may never have run: a failed checkout fails this job with no log at
+          # all, and reading a missing file would kill this step under errexit, filing
+          # nothing for the failure that most needs reporting.
+          output=$(cat ruleset-audit.log 2>/dev/null || true)
+          failures=$(printf '%s\n' "$output" | grep '^FAIL' || true)
+          count=$(printf '%s\n' "$failures" | grep -c '^FAIL' || true)
+          if [ -z "$output" ]; then
+            opening=$(printf 'The scheduled ruleset audit failed on run %s before it printed anything, so it stopped in a step ahead of the audit and no ruleset check was judged.' "$run_url")
+            detail='no audit output: the job failed before the audit step ran'
+            closing='The failure is in a step ahead of the audit, so the run log names it: checkout or the workflow itself.'
+          elif [ "$count" = '0' ]; then
+            opening=$(printf 'The scheduled ruleset audit failed on run %s before it could judge the ruleset; the tail of its output is below.' "$run_url")
+            detail=$(printf '%s\n' "$output" | tail -20)
+            closing='The audit stopped without naming a check, so the run log and the output above are where the cause is.'
+          else
+            opening=$(printf 'The scheduled ruleset audit failed on run %s: %s ruleset check(s) failed.' "$run_url" "$count")
+            detail=$failures
+            closing='Each line names what the stored ruleset does differently from the checks `main` pins: a context it dropped (it no longer blocks), a context it carries that nothing pins (it can wait forever), a missing rule, a ruleset that is not active, a bypass actor, or a ref_name condition that no longer covers the default branch. Fix the ruleset, then re-run the audit with workflow_dispatch.'
+          fi
+          {
+            printf '%s\n\n' "$opening"
+            printf '%s\n' "$detail" | sed 's/^/    /'
+            printf '\n%s\n' "$closing"
+          } > ruleset-audit-issue.md
+          number=$(gh issue list --state open --json number,title --jq ".[] | select(.title == \"$AUDIT_ISSUE\") | .number" | head -1)
+          if [ -n "$number" ]; then
+            gh issue comment "$number" --body-file ruleset-audit-issue.md
+          else
+            gh issue create --title "$AUDIT_ISSUE" --body-file ruleset-audit-issue.md
+          fi
+
+      # An issue that outlives its fault is noise nobody re-reads, so a passing run closes
+      # it. The title is the one the failure step searches for, so the next failure opens
+      # the issue again instead of commenting on a closed one.
+      - name: Close the audit issue when the audit passes
+        if: success()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -o errexit
+          # `head` is the last command of the pipeline, so on its own it decides the
+          # pipeline's status: a refused or failed `gh issue list` would look like "no
+          # issue open", the step would exit 0, and the issue would stay open over a
+          # fault already fixed. pipefail makes that failure the step's own.
+          set -o pipefail
+          number=$(gh issue list --state open --json number,title --jq ".[] | select(.title == \"$AUDIT_ISSUE\") | .number" | head -1)
+          if [ -n "$number" ]; then
+            gh issue close "$number" --comment "The ruleset audit passes again as of run ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}, so the stored ruleset still requires exactly the checks main pins. The next failure opens this again."
+          fi

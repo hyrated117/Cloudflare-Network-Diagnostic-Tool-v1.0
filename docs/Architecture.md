@@ -182,7 +182,14 @@ say here still runs, and a check added tomorrow needs no entry here to run.
   `gh` refuses the write and the issue would be neither filed nor closed, and both must run
   under `set -o pipefail`, since each reads the issue number through `gh issue list |
   head -1` and a pipeline reports its last command's status: a failed listing would read as
-  "no issue open" and leave the step green with the issue untouched. It also holds
+  "no issue open" and leave the step green with the issue untouched, and
+  `.github/workflows/ruleset-audit.yml` keeps the same steps for the same reason, since
+  nothing gates on it either: a daily cron, `workflow_dispatch` and a timeout; a step that
+  hands `Tools/check-ruleset.py` to an interpreter with
+  `GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}`; one issue whose title is the job-level
+  `AUDIT_ISSUE`; a reporter guarded by `if: failure()` that both opens and refreshes it,
+  and a closer guarded by `if: success()`, both with `GH_TOKEN` and `set -o pipefail`. It
+  also holds
   `.github/workflows/pin-review.yml` to a `pull_request` trigger filtered to the workflow
   directory, never `pull_request_target`, an interpreter invocation of the audit, its own
   `GITHUB_TOKEN` and `contents: read` only.

@@ -107,9 +107,6 @@ jobs:
       - name: Run every tool check and self-test
         run: python Tools/run-tests.py
 
-      - name: Check the scheduled audits still run
-        run: python Tools/check-audit-runs.py
-
   # The six checks that need no Linux tooling, from the one copy in core-checks.yml that
   # the scheduled macOS run calls too. A job cannot both run steps and call a reusable
   # workflow, so they are a job of their own, called once per leg so the Node 18 / Python

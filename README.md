@@ -154,7 +154,11 @@ lookups are not capped by the unauthenticated quota. A failed run opens an issue
 the pins it could not confirm, and refreshes the open one instead of filing another, so a
 red scheduled row is not the only sign — including when the job fails before the audit
 itself runs, where the issue points at the run log instead of a pin; a passing run closes
-it again. A pull request that changes a workflow runs the same audit through
+it again. A schedule that stops firing reports nothing at all, so
+`Tools/check-audit-runs.py` asks the Actions API for each audit's last success from
+`ci.yml` and fails once it is more than a day and a half old: GitHub disables a `schedule`
+in a public repository after sixty days without activity, and the tab keeps the last green
+row either way. A pull request that changes a workflow runs the same audit through
 `.github/workflows/pin-review.yml` with its own read-only token, so a pin is judged at
 review instead of at the next scheduled run — and that job's check, `Audit the pins a pull
 request changes`, is required on `main`, so it reports on every pull request (the filter

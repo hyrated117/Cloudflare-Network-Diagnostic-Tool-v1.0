@@ -42,6 +42,12 @@ jobs:
     name: Validate (${{ matrix.name }})
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 15
+    # `contents: read` is what checkout needs; `actions: read` is what lets the last step
+    # below ask for the scheduled audits' runs. Nothing here writes, so nothing else is
+    # granted: the workflow-level block sets every unlisted scope to none.
+    permissions:
+      contents: read
+      actions: read
     strategy:
       # A red minimum-version leg is the one nobody expects, so a failure there must not
       # cancel the run that would show which check broke.
@@ -106,6 +112,22 @@ jobs:
       # every rule is self-tested both ways, so a simplification cannot give up either half.
       - name: Run every tool check and self-test
         run: python Tools/run-tests.py
+
+      # Nothing gates on the two scheduled audits: their runs are rows in the Actions tab,
+      # and the one failure they cannot report is their own schedule stopping. GitHub
+      # disables a `schedule` in a public repository after sixty days without activity and
+      # drops scheduled runs when their minute is busy, and either way the tab keeps the
+      # last green row, which looks exactly like an audit that ran this morning. So each
+      # audit's own last success is checked here, in a required check, and a run older than
+      # a day and a half fails it. It is a step of this job rather than a job of its own
+      # because a new job would report a check nothing requires on `main`. A request that
+      # cannot be answered is printed as `unknown` and passes: this job is required, and an
+      # outage in the API that reports on the audits must not block a merge with nothing
+      # wrong in the change.
+      - name: Check the scheduled audits still run
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: python Tools/check-audit-runs.py
 
   # The six checks that need no Linux tooling, from the one copy in core-checks.yml that
   # the scheduled macOS run calls too. A job cannot both run steps and call a reusable

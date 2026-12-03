@@ -13,6 +13,20 @@ entries have been removed. The first version in this repository is `1.0.0`.
 ## [Unreleased]
 
 ### Added
+- `Tools/check-audit-runs.py` watches the two scheduled audits from inside the required
+  `Validate` job: GitHub disables a `schedule` in a public repository after sixty days
+  without activity and drops scheduled runs when their minute is busy, and the Actions tab
+  keeps the last green row either way, so a schedule that stopped firing is the one
+  failure the audits cannot report themselves. It asks the Actions API for each audit's
+  newest successful run and fails when that run is older than a day and a half
+  (`--max-age-hours`, exclusive), when the audit has never succeeded, or when no
+  `*-audit.yml` is found to watch; the age is read from when the run concluded, and the
+  line names the event, so a dispatch that proves the workflow works is not mistaken for
+  the cron still firing. A refused, unreachable or unreadable answer prints `unknown` and
+  passes, because a required check must not be blocked by an outage in the API that
+  reports on the audits. `Tools/test_check_audit_runs.py` pins both sides of the bound, the
+  never-succeeded and unknown paths, and the watched list, which it holds equal to
+  `SCHEDULED_AUDITS` in `Tools/check-workflows.py` so a third audit cannot land unwatched.
 - A second drill in `.github/workflows/ruleset-audit.yml`: `workflow_dispatch` declares
   `simulate_drift`, another boolean defaulting to false, and a dispatch that sets it writes
   one canned `FAIL: ` line shaped like a drift finding and fails the job, so the reporter's

@@ -737,6 +737,63 @@ class PipedStatusRule(unittest.TestCase):
             "gh issue list --json number | head -1", "pipes gh into head", shell="bash {0}"
         )
 
+    def test_a_template_block_that_sets_errexit_and_pipefail_passes(self):
+        # `bash {0}` takes over the arguments, `-e` included, so the block has to ask for
+        # both settings: pipefail alone sets the pipeline's status and the next command
+        # still returns success.
+        self.assertEqual(
+            self.failures(
+                "set -eo pipefail\ngh issue list --json number | head -1",
+                shell="bash {0}",
+            ),
+            [],
+        )
+
+    def test_a_template_block_that_sets_only_pipefail_fails(self):
+        self.assert_fails(
+            "set -o pipefail\ngh issue list --json number | head -1",
+            "pipes gh into head with no pipefail",
+            shell="bash {0}",
+        )
+
+    def test_a_template_block_that_sets_errexit_on_its_own_line_passes(self):
+        self.assertEqual(
+            self.failures(
+                "set -e\nset -o pipefail\ngh issue list --json number | head -1",
+                shell="bash {0}",
+            ),
+            [],
+        )
+
+    def test_a_template_block_that_names_errexit_in_its_shell_passes(self):
+        self.assertEqual(
+            self.failures(
+                "set -o pipefail\ngh issue list --json number | head -1",
+                shell="bash -e {0}",
+            ),
+            [],
+        )
+
+    def test_a_pipefail_set_in_a_heredoc_does_not_count(self):
+        # The here-document is text, so the pipeline after it is still unguarded.
+        self.assert_fails(
+            "cat <<'EOF' > notes.txt\nset -o pipefail\nEOF\n"
+            "gh issue list --json number | head -1",
+            "pipes gh into head with no pipefail",
+        )
+
+    def test_a_pipefail_set_after_the_pipeline_does_not_count(self):
+        self.assert_fails(
+            "gh issue list --json number | head -1\nset -o pipefail",
+            "runs after this pipeline",
+        )
+
+    def test_a_pipefail_set_in_a_quoted_string_does_not_count(self):
+        self.assert_fails(
+            'echo "set -o pipefail"\ngh issue list --json number | head -1',
+            "pipes gh into head with no pipefail",
+        )
+
     def test_pwsh_is_skipped(self):
         self.assertEqual(
             self.failures(

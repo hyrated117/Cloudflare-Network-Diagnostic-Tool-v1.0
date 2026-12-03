@@ -393,7 +393,7 @@ def check_csv_numbers(label, normalized):
     structured = ((response or {}).get("result") or {}).get("structuredContent") or {}
     rows = dict(line.partition(",")[::2] for line in (structured.get("content") or "").splitlines()[1:])
     for key in ("count", "trailing", "half", "tenth", "tiny", "e16", "e21", "negzero", "nested"):
-        if ".0" in rows.get(key, ""):
+        if re.search(r"\.0(?=$|[,}\]])", rows.get(key, "")):
             fail(f"{label}: CSV row {key!r} kept a trailing .0: {rows.get(key)!r}")
 
 

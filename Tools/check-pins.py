@@ -48,7 +48,12 @@ IMAGE = re.compile(r"^docker://(?P<image>[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)*)"
                    r"(?::(?P<tag>[A-Za-z0-9_.-]+))?@sha256:(?P<digest>[0-9a-f]{64})$")
 RELEASE = re.compile(r"^v\d+(?:\.\d+)*$")
 IMAGE_TAG = re.compile(r"^v?\d+(?:\.\d+)*$")
-USES = re.compile(r"^\s*-?\s*uses:\s*(?P<target>\S+)\s*(?:#\s*(?P<comment>.+?))?\s*$")
+# A `uses:` may carry a YAML anchor (`uses: &checkout owner/repo@<sha> # vX.Y.Z`);
+# its aliases (`uses: *checkout`) are skipped, since a pin is audited where written.
+USES = re.compile(
+    r"^\s*-?\s*uses:\s*(?:&[A-Za-z0-9_-]+\s+)?(?P<target>\S+)\s*"
+    r"(?:#\s*(?P<comment>.+?))?\s*$"
+)
 IMAGE_TYPES = (
     "application/vnd.oci.image.index.v1+json",
     "application/vnd.docker.distribution.manifest.list.v2+json",
@@ -64,14 +69,19 @@ class Pin(NamedTuple):
 
 
 def pins_from_workflows(directory=WORKFLOWS):
-    """Every `uses:` in the workflow files, in file and line order."""
+    """Every `uses:` in the workflow files, in file and line order.
+
+    A line may anchor its pin (`uses: &checkout owner/repo@<sha> # vX.Y.Z`); the other
+    jobs then alias it (`uses: *checkout`), and those lines are skipped because the pin
+    they point at is audited once, where it is written.
+    """
     pins = []
     for path in sorted(Path(directory).glob("*.yml")):
         for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
             if line.strip().startswith("#"):
                 continue  # a commented-out example is not a pin
             match = USES.match(line)
-            if match:
+            if match and not match.group("target").startswith("*"):
                 pins.append(
                     Pin(
                         target=match.group("target"),

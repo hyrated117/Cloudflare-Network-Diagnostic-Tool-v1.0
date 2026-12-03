@@ -32,9 +32,11 @@ concurrency:
   group: ci-${{ github.run_id }}
 
 # Actions are pinned to commit SHAs with their release in a trailing comment, so a
-# moved or re-tagged action cannot change what runs here. .github/dependabot.yml opens
-# a weekly github-actions PR that moves the SHA and the comment together. The actionlint
-# step is an image, pinned by digest because a tag can be moved; the check enforces both.
+# moved or re-tagged action cannot change what runs here. Each pin is written once, as an
+# anchored `uses:` value the other jobs alias (`uses: *checkout`), so a bump is one edit
+# rather than one per job. .github/dependabot.yml opens a weekly github-actions PR that
+# moves the SHA and the comment together. The actionlint step is an image, pinned by
+# digest because a tag can be moved; the check enforces both.
 jobs:
   validate:
     name: Validate (${{ matrix.name }})
@@ -62,15 +64,15 @@ jobs:
             python: '3.8'
     steps:
       - name: Checkout repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        uses: &checkout actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Set up Node.js
-        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        uses: &setup-node actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ matrix.node }}
 
       - name: Set up Python
-        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        uses: &setup-python actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: ${{ matrix.python }}
 
@@ -196,15 +198,15 @@ jobs:
     timeout-minutes: 15
     steps:
       - name: Checkout repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        uses: *checkout
 
       - name: Set up Node.js
-        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        uses: *setup-node
         with:
           node-version: '20'
 
       - name: Set up Python
-        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        uses: *setup-python
         with:
           python-version: '3.12'
 
@@ -234,15 +236,15 @@ jobs:
     timeout-minutes: 30
     steps:
       - name: Checkout repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        uses: *checkout
 
       - name: Set up Node.js
-        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        uses: *setup-node
         with:
           node-version: '20'
 
       - name: Set up Python
-        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        uses: *setup-python
         with:
           python-version: '3.12'
 
@@ -291,7 +293,7 @@ jobs:
     timeout-minutes: 15
     steps:
       - name: Checkout repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        uses: *checkout
 
       # Bundles shellcheck, so the shell in every `run:` block is checked too. Pinned by
       # the digest of the 1.7.12 multi-arch index: Docker Hub lets an owner repoint a tag.

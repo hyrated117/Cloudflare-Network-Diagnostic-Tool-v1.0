@@ -101,6 +101,42 @@ class Parsing(unittest.TestCase):
         self.assertEqual(check_pins.repo_of("actions/checkout"), "actions/checkout")
 
 
+class AnchoredPins(unittest.TestCase):
+    """An anchored pin is audited once; the aliases that point at it are skipped."""
+
+    def workflow(self, *lines):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        directory = pathlib.Path(temporary.name)
+        (directory / "probe.yml").write_text("\n".join(lines) + "\n", encoding="utf-8")
+        return check_pins.pins_from_workflows(directory)
+
+    def test_an_anchored_pin_is_read_once(self):
+        pins = self.workflow(
+            "jobs:",
+            "  probe:",
+            "    steps:",
+            f"      - uses: &checkout actions/checkout@{PINNED} # v4.4.0",
+            "        with:",
+            "          fetch-depth: 0",
+            "      - uses: *checkout",
+            "      - uses: *checkout",
+        )
+        self.assertEqual([p.target for p in pins], [f"actions/checkout@{PINNED}"])
+        self.assertEqual(pins[0].comment, "v4.4.0")
+        self.assertEqual(pins[0].where, "probe.yml:4")
+
+    def test_an_alias_on_its_own_is_not_a_pin(self):
+        pins = self.workflow(
+            "jobs:",
+            "  probe:",
+            "    steps:",
+            "      - uses: *checkout",
+            f"      - uses: actions/setup-node@{OTHER} # v4.4.0",
+        )
+        self.assertEqual([p.target for p in pins], [f"actions/setup-node@{OTHER}"])
+
+
 class TagResolution(unittest.TestCase):
     def test_lightweight_tag_is_its_own_commit(self):
         ref = {"object": {"type": "commit", "sha": PINNED}}

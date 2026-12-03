@@ -257,6 +257,12 @@ entries have been removed. The first version in this repository is `1.0.0`.
   `Validate` and the entries that described them are gone
 
 ### Changed
+- `ci.yml` writes each of its three repeated action pins once: the first `checkout`,
+  `setup-node` and `setup-python` step anchors its `uses:` value (`&checkout`,
+  `&setup-node`, `&setup-python`) and the three other jobs alias it, so a bump is one edit
+  instead of one per job. `Tools/check-pins.py` reads the anchored shape and skips the
+  `*alias` lines, so the daily audit still checks each SHA against its release comment —
+  once, where the pin is written — rather than losing the three actions it could not match
 - `Tools/check-runtimes.py` fails when `ci.yml`'s `core-checks` job stops aliasing the
   `validate` leg list: a copy parses as an equal but separate list, so replacing `*legs`
   with the same legs would let the two matrices drift again with every other rule quiet.

@@ -20,10 +20,11 @@ It asserts six things:
 6. that workflow installs the same PyYAML `ci.yml` does, which its own comment claims,
    and so does every other file in the tree that installs the parser, pinned or not.
    Those files are found by scanning rather than listed, so a doc or a tool message
-   written later cannot restate the pin — or name PyYAML with no pin at all, leaving pip
-   to pick a version ci.yml never runs — without being compared. Release notes are the
-   exception and are skipped: they record what a version shipped with, so a command
-   quoted in an old entry must not freeze it.
+   written later cannot restate the pin — or name PyYAML with no pin at all, in a `pip`
+   command or in a requirements-style line of its own, leaving pip to pick a version
+   ci.yml never runs — without being compared. Release notes are the exception and are
+   skipped: they record what a version shipped with, so a command quoted in an old entry
+   must not freeze it.
 
 Every rule is pinned both ways by `Tools/test_check_runtimes.py`, which feeds mappings
 rather than files, so it needs no PyYAML; this tool parses the workflows when it runs and
@@ -53,6 +54,14 @@ PYYAML_PIN = re.compile(r"\bpyyaml\s*==\s*([0-9][0-9A-Za-z.+*!_-]*)", re.IGNOREC
 UNPINNED_INSTALL = re.compile(
     r"\bpip3?\b[^\n]*\binstall\b[^\n]*\bpyyaml\b(?![0-9A-Za-z._-])(?!\s*==)",
     re.IGNORECASE,
+)
+# A requirements-style line: the parser alone, optionally with extras, a range instead of
+# a `==` pin, and a trailing comment — `pyyaml`, `pyyaml>=6`, `pyyaml[libyaml]`. A line
+# that merely mentions the parser (`PyYAML is installed first`) is not an install.
+PYYAML_ENTRY = re.compile(
+    r"^[ \t]*[\"']?pyyaml(?:\[[^\]\n]*\])?"
+    r"(?:\s*(?:>=|<=|~=|!=|>|<)[^\n#]*)?[\"']?[ \t]*(?:#[^\n]*)?$",
+    re.IGNORECASE | re.MULTILINE,
 )
 # Directories holding vendored, generated or cached files: never part of the repository's
 # own prose, and reading them would only slow the scan down.
@@ -278,7 +287,11 @@ def pyyaml_sites(root=None):
                 text = path.read_text(encoding="utf-8")
             except (OSError, UnicodeDecodeError):
                 continue
-            if PYYAML_PIN.search(text) or UNPINNED_INSTALL.search(text):
+            if (
+                PYYAML_PIN.search(text)
+                or UNPINNED_INSTALL.search(text)
+                or PYYAML_ENTRY.search(text)
+            ):
                 sites.append((relative, text))
     return sites
 
@@ -325,9 +338,14 @@ def check_pyyaml(ci, copilot, copies):
                 f"{path} installs PyYAML without pinning it, so pip is free to pick a "
                 f"version ci.yml never runs; ci.yml pins {wanted[0]}"
             )
+        if PYYAML_ENTRY.search(text):
+            fail(
+                f"{path} lists PyYAML with no version, so installing that file takes "
+                f"whatever is newest; ci.yml pins {wanted[0]}"
+            )
         found = sorted(set(PYYAML_PIN.findall(text)))
         if not found:
-            if not unpinned:
+            if not unpinned and not PYYAML_ENTRY.search(text):
                 fail(
                     f"{path} no longer states the PyYAML pin, so a reader or a tool "
                     "prints an install with no version"

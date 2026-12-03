@@ -11,7 +11,8 @@ legs, or a setup step that disappears must fail, and a pair one leg runs must st
 So is the PyYAML pin both workflows carry by hand, which its comment claims ci.yml owns,
 and every other hand-typed copy of it, found by scanning the tree for PyYAML installs:
 whatever a doc or a tool message states must be the version ci.yml installs, a command
-that names PyYAML with no pin at all fails too, and a file written later is picked up
+that names PyYAML with no pin at all fails too, whether it runs an install command or
+sits on a requirements-style line of its own, and a file written later is picked up
 without anything being added to a list. The changelog is the exception: it records what
 each version shipped with, so its text is never compared.
 
@@ -378,6 +379,36 @@ class PyYamlPin(Base):
         self.assertIn("README.md installs PyYAML without pinning it", problems[0])
         self.assertIn("README.md states PyYAML 6.0.4, but ci.yml installs 6.0.3", problems[1])
 
+    def test_bare_requirement_line_fails(self):
+        copies = self.copies()
+        copies[0] = ("README.md", "python3 -m pip install -r requirements.txt\n\npyyaml")
+        problems = self.pin_failures(scripts(self.PIP), scripts(self.PIP), copies)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("README.md lists PyYAML with no version", problems[0])
+        self.assertIn("ci.yml pins 6.0.3", problems[0])
+
+    def test_bare_requirement_with_a_range_fails(self):
+        copies = self.copies()
+        copies[0] = ("README.md", "pyyaml>=6  # the parser")
+        problems = self.pin_failures(scripts(self.PIP), scripts(self.PIP), copies)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("README.md lists PyYAML with no version", problems[0])
+
+    def test_a_sentence_mentioning_the_parser_is_not_a_requirement(self):
+        copies = self.copies()
+        copies[0] = ("README.md", "PyYAML is installed before the checks run")
+        problems = self.pin_failures(scripts(self.PIP), scripts(self.PIP), copies)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("README.md no longer states the PyYAML pin", problems[0])
+
+    def test_a_bare_requirement_and_a_stale_pin_both_fail(self):
+        copies = self.copies()
+        copies[0] = ("README.md", "pyyaml\n\npython3 -m pip install pyyaml==6.0.4")
+        problems = self.pin_failures(scripts(self.PIP), scripts(self.PIP), copies)
+        self.assertEqual(len(problems), 2, problems)
+        self.assertIn("README.md lists PyYAML with no version", problems[0])
+        self.assertIn("README.md states PyYAML 6.0.4", problems[1])
+
     def test_range_install_fails(self):
         copies = self.copies()
         copies[0] = ("README.md", 'python3 -m pip install "pyyaml>=6"')
@@ -435,6 +466,10 @@ class Scan(Base):
     def test_a_doc_with_an_unpinned_install_is_found(self):
         root = self.tree(("docs/NEW.md", "python3 -m pip install pyyaml"))
         self.assertEqual(self.found(root), ["docs/NEW.md"])
+
+    def test_a_requirements_file_is_found(self):
+        root = self.tree(("requirements.txt", "requests\npyyaml\n"))
+        self.assertEqual(self.found(root), ["requirements.txt"])
 
     def test_self_tests_are_skipped(self):
         root = self.tree(

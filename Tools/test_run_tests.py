@@ -91,7 +91,29 @@ class Running(unittest.TestCase):
         directory = self.suite(("test_bad.py", "raise SystemExit(3)\n"))
         passed, lines = self.groups(directory / "test_bad.py")
         self.assertFalse(passed)
-        self.assertEqual(lines, ["::group::test_bad.py", "::endgroup::"])
+        self.assertEqual(lines[:2], ["::group::test_bad.py", "::endgroup::"])
+
+    def test_a_failing_child_is_annotated_with_its_name_and_status(self):
+        directory = self.suite(("test_bad.py", "raise SystemExit(3)\n"))
+        passed, lines = self.groups(directory / "test_bad.py")
+        self.assertFalse(passed)
+        self.assertEqual(
+            lines,
+            [
+                "::group::test_bad.py",
+                "::endgroup::",
+                "::error file=test_bad.py::test_bad.py exited with status 3",
+            ],
+        )
+
+    def test_a_repository_child_is_annotated_from_the_root(self):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            run_tests.annotate(run_tests.HERE / "check-links.py", 2)
+        self.assertEqual(
+            out.getvalue().splitlines(),
+            ["::error file=Tools/check-links.py::Tools/check-links.py exited with status 2"],
+        )
 
 
 if __name__ == "__main__":

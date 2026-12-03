@@ -5,7 +5,9 @@
 never run and nothing said so. This runs the whole suite from the directory listing: every
 `test_*.py` and `check-*.py` here, in sorted order, one child process each, every failure
 reported at the end rather than at the first one. Each child runs inside a `::group::` pair
-named for its file, so the one step CI runs still reads as a section per check.
+named for its file, so the one step CI runs still reads as a section per check; a child
+that exits non-zero also emits an `::error` annotation naming it and its status, because a
+folded group leaves the failure invisible in the annotations.
 
 `NOT_HERE` is the one place a file may be named and not run, and each entry says what it
 needs instead — the network, a container image, a built archive. `Tools/check-workflows.py`
@@ -19,6 +21,7 @@ import subprocess
 import sys
 
 HERE = pathlib.Path(__file__).resolve().parent
+ROOT = HERE.parent
 FAMILIES = ("test_*.py", "check-*.py")
 # Named here and run somewhere else, with what that somewhere has. Anything else in the two
 # families runs below, so a new check or self-test needs no edit here to be run.
@@ -52,18 +55,36 @@ def targets(directory=HERE):
     )
 
 
+def annotate(path, status):
+    """Name a failed child in the run's annotations, where a folded group cannot hide it.
+
+    `file=` makes GitHub link the script itself. A path from outside this repository — the
+    self-test's temporary tree — is named rather than linked, since an absolute path here
+    would point at a file the reader cannot open.
+    """
+    try:
+        shown = path.resolve().relative_to(ROOT).as_posix()
+    except ValueError:
+        shown = path.name
+    print(f"::error file={shown}::{shown} exited with status {status}", flush=True)
+
+
 def run(path):
     """Run one file from the repository root; True when it passed.
 
     The group pair is GitHub's own log syntax, and it is closed in a `finally` so a child
-    that dies still ends its section instead of swallowing every file after it.
+    that dies still ends its section instead of swallowing every file after it. The
+    annotation goes after the group ends: it is what the run's annotations show, and the
+    group is what the log shows.
     """
     print(f"::group::{path.name}", flush=True)
     try:
-        finished = subprocess.run([sys.executable, str(path)], cwd=HERE.parent)
-        return finished.returncode == 0
+        finished = subprocess.run([sys.executable, str(path)], cwd=ROOT)
     finally:
         print("::endgroup::", flush=True)
+    if finished.returncode != 0:
+        annotate(path, finished.returncode)
+    return finished.returncode == 0
 
 
 def main(directory=HERE):

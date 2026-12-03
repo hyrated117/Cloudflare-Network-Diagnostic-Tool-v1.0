@@ -73,7 +73,9 @@ file is malformed, so a typo would silently stop the action updates.
 `ci.yml` names the runner and not the suite; a file that cannot run there is named in its
 `NOT_HERE` table with what it needs instead, and `Tools/check-workflows.py` fails on a
 stale name, an entry without a reason, or a step that names a file the runner already runs
-with no argument of its own.
+with no argument of its own. Each file it runs is one folded `::group::` in the log, and a
+child that exits non-zero also emits an `::error` annotation naming it and its exit status,
+so the failing file is visible where the step's red X is rather than only inside the group.
 
 `Tools/check-workflows.py` uses the same pinned PyYAML and asserts thirteen things that
 fail silently on GitHub. A `branches:` filter on `pull_request` only matches a pull

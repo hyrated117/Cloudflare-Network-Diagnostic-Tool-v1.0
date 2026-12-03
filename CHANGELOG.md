@@ -27,7 +27,10 @@ entries have been removed. The first version in this repository is `1.0.0`.
   coverage and is now a failure. Each file runs inside a `::group::` pair named for it, so
   the single step CI runs still keeps a section per check instead of one wall of output,
   and a `NOT_HERE` this rule cannot read as literals is reported for the shape it has — a
-  call, a comprehension, another name — instead of claiming there is no table at all
+  call, a comprehension, another name — instead of claiming there is no table at all. A
+  child that exits non-zero emits an `::error` annotation naming the script and its exit
+  status, so the one step's red X carries the failing file in the annotations instead of
+  leaving it folded inside its group
 - A twelfth rule in `Tools/check-workflows.py`: no bash `run:` block may pipe a command
   whose failure the step exists to report — `gh` above all — into a second command without
   pipefail. A pipeline reports its last command, so `number=$(gh issue list … |

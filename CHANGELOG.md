@@ -18,6 +18,16 @@ entries have been removed. The first version in this repository is `1.0.0`.
   compare" and passing: rewording that claim fails loudly and names the `SCHEDULED_AUDITS`
   entry to update with it. Both workflows are pinned both ways — the claim dropped, the
   claim ahead of the drill branch, and the claim after it.
+- `Tools/test_retry_drift.py` compares the three copies of `with_retries` and `retrieve` —
+  `check-pins.py`, `check-actionlint-image.py` and `check-ruleset.py` — as source, since
+  each tool runs on its own and cannot import a shared module: the retry bounds
+  (`ATTEMPTS`, `RETRY_DELAY`, `RETRY_STATUSES`), every statement of `with_retries` and the
+  body of `retrieve` must match, so a fix that lands in one copy alone fails the suite
+  naming the file instead of coming back as the same flake in the tools that were not
+  edited. The two intended differences — the pins copy returning the response headers
+  beside the body, and the ruleset copy defaulting its timeout — are reduced to a common
+  shape, while a fourth copy in `Tools/` fails the test's own list rather than being
+  compared with nothing
 - `Tools/check-ruleset.py` judges the stored ruleset's `pull_request` rule as well: a
   ruleset that carries no such rule reopens direct pushes, where a commit never becomes a
   pull request and neither the pin review nor the required checks are ever created for it.

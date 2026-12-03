@@ -244,6 +244,14 @@ say here still runs, and a check added tomorrow needs no entry here to run.
   ruleset-audit issue about a ruleset that is sound. A 403 is read rather than assumed:
   the quota's `x-ratelimit-remaining: 0` or `retry-after` is reported as a rate limit that
   judged nothing, since blaming `RULESET_TOKEN` for it would point at the wrong fix.
+- `Tools/test_retry_drift.py` — the three copies of the retry — `check-pins.py`,
+  `check-actionlint-image.py` and `check-ruleset.py` — are read as source and compared,
+  since a file in `Tools/` runs on its own and a shared module would tie one tool's landing
+  to another's. The bounds, every statement of `with_retries` and the body of `retrieve`
+  must match; the pins copy returning the response headers beside the body and the ruleset
+  copy defaulting its timeout are reduced to a common shape, and type annotations and
+  docstrings are not compared at all. A fourth copy in `Tools/` fails the test's own list
+  of files instead of being compared with nothing.
 - `Tools/test_injection.py` — a fake `traceroute` first on `PATH` records its argv and
   resolver stubs record names; flag-shaped and shell-shaped destinations and domains must
   be refused or arrive as one literal argument, never as extra flags or shell code.

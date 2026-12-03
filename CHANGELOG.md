@@ -13,6 +13,13 @@ entries have been removed. The first version in this repository is `1.0.0`.
 ## [Unreleased]
 
 ### Added
+- The same dispatch-only drill in `.github/workflows/pin-audit.yml`, and both scheduled
+  audits' reporters now ask `simulate_failure` before they print the wording a real failure
+  uses: a drilled run's issue opens by saying no check was judged, so it no longer accuses a
+  pin or a ruleset of a fault that was never found. `Tools/check-workflows.py` holds both
+  workflows to the drill — its boolean input defaulting to false, the log it writes, the
+  `FAIL: ` line it prints, the audit step never gated on the input, and the reporter asking
+  first — and every drill self-test runs against both workflows
 - A dispatch-only drill in `.github/workflows/ruleset-audit.yml`: `workflow_dispatch`
   declares `simulate_failure`, a boolean that defaults to false, and a dispatch that sets
   it writes one canned `FAIL: ` line to the log the reporter reads and fails the job, so the

@@ -19,11 +19,25 @@ name: Pin audit
 # also written where it will be seen: one issue, kept open and refreshed with each new
 # failure rather than a fresh issue per run, carrying the `FAIL` lines the audit printed.
 # That is why this workflow asks for `issues: write` alongside a read-only checkout.
+#
+# The issue steps are the half of this workflow a passing run never reaches, and a real
+# fault is the wrong way to try them: a pin is only reported when a release tag moved or a
+# lookup was refused, and neither is something to stage on purpose. A dispatch can
+# therefore ask for a canned failure instead — `simulate_failure`, a boolean that defaults
+# to false and that nothing but a dispatch can set — which writes one `FAIL` line to the
+# log the reporter reads and fails the job. The reporter asks that input before it claims
+# anything, so a drilled issue says on its first line that no pin was checked, and the next
+# clean run closes it.
 on:
   schedule:
     # 06:43 UTC daily, off the hour: GitHub starts scheduled runs late under load.
     - cron: '43 6 * * *'
   workflow_dispatch:
+    inputs:
+      simulate_failure:
+        description: 'Drill the issue steps: fail with canned output instead of auditing the pins'
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -51,6 +65,16 @@ jobs:
         with:
           python-version: '3.12'
 
+      # The drill goes first so that it fails the job on its own terms: the audit step
+      # below is skipped on that run, no pin is looked up, and the reporter runs because
+      # this step failed. It writes the same file the audit step writes, with the one line
+      # the reporter counts, and says in that line that the failure was asked for.
+      - name: Simulate a failed audit
+        if: ${{ inputs.simulate_failure }}
+        run: |
+          printf 'FAIL: canned pin-audit drill: this failure was asked for with workflow_dispatch (simulate_failure), not found by the audit; no pin was checked and no release tag moved\n' > pin-audit.log
+          exit 1
+
       # Tools/check-pins.py is stdlib only, so there is nothing to install first. The
       # output is kept for the next step, which only runs when this one fails.
       - name: Audit every pin against its release
@@ -77,7 +101,15 @@ jobs:
           output=$(cat pin-audit.log 2>/dev/null || true)
           failures=$(printf '%s\n' "$output" | grep '^FAIL' || true)
           count=$(printf '%s\n' "$failures" | grep -c '^FAIL' || true)
-          if [ -z "$output" ]; then
+          # A drilled run is not a fault, so it must not read like one: this branch comes
+          # first, before any branch that claims the audit found something, and says that
+          # nothing was checked. The input is empty on a scheduled run, so neither claim
+          # below is ever reached by one.
+          if [ "${{ inputs.simulate_failure }}" = 'true' ]; then
+            opening=$(printf 'The pin audit was drilled on run %s by workflow_dispatch (simulate_failure). No pin was checked, so nothing is wrong with any pin: this issue exists to exercise these steps, and the next run without the input closes it.' "$run_url")
+            detail=$failures
+            closing='This run asked for the drill by setting simulate_failure, so there is nothing to fix. The next run without it closes this issue.'
+          elif [ -z "$output" ]; then
             opening=$(printf 'The scheduled pin audit failed on run %s before it printed anything, so it stopped in a step ahead of the audit and no pin was judged.' "$run_url")
             detail='no audit output: the job failed before the audit step ran'
             closing='The failure is in a step ahead of the audit, so the run log names it: checkout, setup-python or the workflow itself.'

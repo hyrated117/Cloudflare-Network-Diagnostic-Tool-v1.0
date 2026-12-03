@@ -95,26 +95,27 @@ checkout, or a `run:` that is not only `echo`, `true` or `exit 0`: Copilot codin
 reads that one job name from that one file, so a deleted file, a renamed job, an empty
 step list, a lone `echo` or nothing but `actions/checkout` is a repository GitHub accepts
 while the agent starts every task in a bare runner. `.github/workflows/macos.yml` must
-keep both its `schedule` and `workflow_dispatch` triggers, a job on a macOS runner and a
-`run:` block for each of its six checks: it is the only macOS run and it sits outside
-every push gate, so an emptied step list would leave every run green. `ci.yml` and
+keep both its `schedule` and `workflow_dispatch` triggers and call
+`.github/workflows/core-checks.yml` with a macOS runner: it is the only macOS run and it
+sits outside every push gate, so a dropped call or a call moved onto another platform
+would leave every run green. `ci.yml` and
 `release.yml` must not call `macos.yml` or add a job on a macOS runner — directly, through
 a matrix value or through an expression nothing there can resolve — nor wait on it with
 `on: workflow_run`, any of which would put that capacity back in front of every push and
-tag. Every `run:` block in `.github/workflows/macos.yml` must also match one in `ci.yml`,
-whitespace aside, because the macOS checks are copies of gated steps and a command edited
-in one file would leave the other on the old one. The remaining
+tag. `.github/workflows/core-checks.yml` must stay callable and keep all six commands —
+the syntax checks, the smoke test, conformance, the differential test, the injection test
+and the session-survival test — because both callers read that one copy. The remaining
 rules are pinned the same way by `Tools/test_check_workflows.py`, both halves of every one
 — a filtered `pull_request`, a job without a timeout, a tag-pinned `uses:` and a
 ref-keyed concurrency group each fail while an unfiltered trigger, a positive timeout, a
 SHA- or digest-pinned `uses:` and a run-keyed group pass, a renamed or emptied Copilot
 setup workflow — a missing file, a renamed job, an emptied step list, a lone `echo`, a
 bare checkout — fails while the file, job and preparing step in place pass, an emptied
-macOS workflow, a dropped schedule or dispatch and a non-macOS runner fail while its six
-checks in place pass, a `uses:`, a macOS runner given only by a matrix or an
-unresolvable expression and a `workflow_run` on the macOS workflow each fail in `ci.yml`
-or `release.yml` while a Linux job stays quiet, a `run:` block in `macos.yml` that no step
-of `ci.yml` runs fails while the copied blocks stay quiet, and a here-document body and a
+shared checks workflow, a dropped schedule or dispatch, a call on another runner and a
+`macos.yml` left without the call fail while the call and its six checks in place pass, a
+`uses:`, a macOS runner given only by a matrix or an unresolvable expression and a
+`workflow_run` on the macOS workflow each fail in `ci.yml` or `release.yml` while a Linux
+job stays quiet, and a here-document body and a
 trailing comment stay quiet while a real continuation break in either shell still fails —
 and the `Validate` job runs it as `Self-test the workflow checks`; it is stdlib-only,
 so it runs before PyYAML is installed.
@@ -224,8 +225,11 @@ python Tools/check-archive.py dist/v0.0.0-ci/mcp-installer-pack.tar.gz --extract
 `.github/workflows/macos.yml` runs on `macos-latest` the checks that need no Linux
 tooling — the syntax checks, the Python smoke test, conformance, the differential test,
 the injection test and the session-survival test — so the macOS support the README and
-installers promise is exercised instead of assumed. It does not run a live traceroute,
-so the `tracepath`/BSD `traceroute` choice is still only covered by the stubs on the
+installers promise is exercised instead of assumed. Those six are not written there: they
+live in `.github/workflows/core-checks.yml`, which `ci.yml` calls from a `core-checks` job
+once per matrix leg and `macos.yml` calls once on macOS, with the runner and runtime pair
+passed in, so neither caller keeps a copy that can drift. The macOS run does not trace
+live, so the `tracepath`/BSD `traceroute` choice is still only covered by the stubs on the
 other runners.
 
 It is a scheduled workflow rather than a job in `ci.yml` because macOS runners are the
@@ -290,7 +294,7 @@ wrong.
 
 Every job carries a `timeout-minutes`, so a hung download or trace fails it instead of
 holding a runner until GitHub's six-hour default: 15 for `validate`, `package` and
-`lint`, 20 for `release.yml`'s release job and the scheduled macOS job, and 30 for the
+`lint`, 20 for the shared checks job and `release.yml`'s release job, and 30 for the
 Windows job, which runs the live trace.
 
 The actions in every workflow are pinned to commit SHAs, with the release they came

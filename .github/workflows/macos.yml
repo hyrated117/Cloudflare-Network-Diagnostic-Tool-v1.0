@@ -2,9 +2,8 @@ name: macOS
 
 # The README and the installers promise macOS, and server/index.py picks its traceroute
 # candidate per platform, but every job in ci.yml, release.yml and verify-release.yml runs
-# on Linux or Windows. These are the checks that need no Linux tooling: syntax, the smoke
-# test, conformance against the stubbed resolver/DoH/traceroute, the differential test,
-# the injection test and the session-survival test.
+# on Linux or Windows. The checks themselves live in core-checks.yml, the one copy ci.yml
+# calls too; this file only schedules them on macOS, so there is nothing to drift.
 #
 # Scheduled rather than a job in ci.yml: macOS runners are the ones GitHub runs short of,
 # and a job inside ci.yml keeps that run from concluding — including the run release.yml
@@ -25,44 +24,11 @@ permissions:
   contents: read
 
 jobs:
-  validate:
+  checks:
     name: Validate on macOS
-    runs-on: macos-latest
-    timeout-minutes: 20
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - name: Set up Node.js
-        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: '20'
-
-      - name: Set up Python
-        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: '3.12'
-
-      - name: Check syntax
-        run: |
-          node --check server/index.js
-          node --check installers/cli.js
-          python -m compileall -q server installers Tools
-          for script in installers/*.sh Tools/*.sh; do
-            bash -n "$script"
-          done
-
-      - name: Run Python MCP smoke test
-        run: python server/smoke_test.py
-
-      - name: Compare the Python and Node servers
-        run: python Tools/check-conformance.py
-
-      - name: Diff the servers on randomized requests
-        run: python Tools/test_parity.py
-
-      - name: Test hostile destinations and domains
-        run: python Tools/test_injection.py
-
-      - name: Test session survival after a failed tool call
-        run: python Tools/test_session_survival.py
+    uses: ./.github/workflows/core-checks.yml
+    with:
+      runner: macos-latest
+      # The pair the release is built with, so macOS is checked against today's runtimes.
+      node-version: '20'
+      python-version: '3.12'

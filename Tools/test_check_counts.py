@@ -192,7 +192,7 @@ class RuleCounts(unittest.TestCase):
 
 
     def test_the_changelog_transition_count_is_claimed_and_checked(self):
-        claim = ("CHANGELOG.md", r"count from \w+ to (\w+)", "workflow checks")
+        claim = ("CHANGELOG.md", r"count (?:from \w+ )?to (\w+)", "workflow checks")
         self.assertIn(claim, check_counts.CLAIMS)
         text = "follows the count from five to six"
         self.assertEqual(
@@ -202,6 +202,14 @@ class RuleCounts(unittest.TestCase):
         self.assertEqual(len(problems), 1, problems)
         self.assertIn("'count from five to six'", problems[0])
         self.assertIn("7 workflow checks", problems[0])
+
+    def test_a_count_that_did_not_move_is_read(self):
+        claim = ("CHANGELOG.md", r"count (?:from \w+ )?to (\w+)", "workflow checks")
+        text = "follows the count to nine, unchanged"
+        self.assertEqual(run([claim], {"workflow checks": 9}, {"CHANGELOG.md": text}), [])
+        problems = run([claim], {"workflow checks": 8}, {"CHANGELOG.md": text})
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("8 workflow checks", problems[0])
 
 
 class Repository(unittest.TestCase):

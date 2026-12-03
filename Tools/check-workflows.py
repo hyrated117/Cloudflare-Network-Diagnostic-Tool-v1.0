@@ -48,18 +48,22 @@ starting every task in a bare runner: no Node, no Python, no PyYAML, and each ch
 `Tools/` failing for a reason that looks like a bug in the change it was asked to make.
 
 macOS checks: `.github/workflows/macos.yml` is the only run on macOS, and it is scheduled
-instead of gating a push or a release, so nothing else would notice it hollowing out. An
-emptied step list still parses and still runs green, a dropped `schedule` means GitHub
-never creates the run at all, and a dropped `workflow_dispatch` leaves no way to ask for
-one when the schedule is off. Both triggers must stay, a job must run on a macOS runner,
-and each of the six checks must keep the command that performs it. The gate must also
-stay clear of it: `ci.yml` and `release.yml` may not call `macos.yml`, run a job on a
-macOS runner — including a label only its matrix or another expression supplies — or wait
-on the macOS workflow through `on: workflow_run`, any of which would put the capacity
-back in front of every push and tag. The six steps there are copies of steps `ci.yml`
-runs, so every `run:` block must match one in `ci.yml`: a command edited in one file
-would otherwise leave the other running the old one, and the drift shows only as a check
-that passes in one place.
+instead of gating a push or a release, so nothing else would notice it hollowing out. A
+dropped `schedule` means GitHub never creates the run at all, a dropped
+`workflow_dispatch` leaves no way to ask for one when the schedule is off, and a call
+moved onto another runner — or replaced by an inline copy of the steps — stops covering
+macOS while every run stays green. Both triggers must stay, and a job must call
+`core-checks.yml` on a macOS runner. The gate must also stay clear of it: `ci.yml` and
+`release.yml` may not call `macos.yml`, run a job on a macOS runner — including a label
+only its matrix or another expression supplies — or wait on the macOS workflow through
+`on: workflow_run`, any of which would put the capacity back in front of every push and
+tag.
+
+Shared checks: `core-checks.yml` is the one copy of the six commands, called by the Linux
+legs of `ci.yml` and by the scheduled `macos.yml` run, with the runner and the runtime pair
+passed in as inputs. That is what replaced a hand-kept parity check: with one copy there
+is nothing to compare. It must stay callable and keep every command, since emptied or
+trimmed it leaves both callers green with those checks gone.
 """
 
 import re
@@ -74,10 +78,12 @@ CONCURRENCY_WORKFLOWS = ("ci.yml", "release.yml", "verify-release.yml")
 COPILOT_WORKFLOW = "copilot-setup-steps.yml"
 COPILOT_JOB = "copilot-setup-steps"
 MACOS_WORKFLOW = "macos.yml"
+# The reusable workflow both callers run the six checks from.
+CHECKS_WORKFLOW = "core-checks.yml"
 # Workflows every push and every tag goes through, which must not reach for macOS capacity.
 GATED_WORKFLOWS = ("ci.yml", "release.yml")
-# Each check the macOS run performs, named for a failure message, with every command whose
-# disappearance retires it.
+# Each check the shared workflow performs, named for a failure message, with every command
+# whose disappearance retires it.
 MACOS_CHECKS = (
     (
         "the syntax checks",
@@ -460,18 +466,20 @@ def check_copilot_setup_steps(label, data):
 
 
 def check_macos_checks(label, data):
-    """The scheduled macOS run must keep its triggers, its runner and its six checks.
+    """The scheduled macOS run must keep its triggers and its call to the shared checks.
 
-    Nothing else watches this workflow: it gates no push or release, so an emptied step
-    list leaves every run green, a dropped `schedule` means GitHub never creates the run,
-    and a dropped `workflow_dispatch` leaves no way to ask for one.
+    Nothing else watches this workflow: it gates no push or release, so a dropped
+    `schedule` means GitHub never creates the run, a dropped `workflow_dispatch` leaves no
+    way to ask for one, and a call moved onto another runner — or replaced by an inline
+    copy of the steps — stops covering macOS while every run stays green.
     """
     if data is None:
         return fail(
-            f"{label} is missing; no other workflow runs the macOS checks, so deleting "
-            "or renaming the file retires them with every push still green"
+            f"{label} is missing; no workflow would run the checks on macOS, and every "
+            "push would stay green"
         )
 
+    before = len(problems)
     # PyYAML resolves the bare key `on` as the boolean True under YAML 1.1.
     spec = data.get("on", data.get(True, MISSING))
     if spec is MISSING:
@@ -499,43 +507,33 @@ def check_macos_checks(label, data):
 
     jobs = data.get("jobs")
     if not isinstance(jobs, dict) or not jobs:
-        return fail(f"{label} has no jobs mapping, so its steps cannot be checked")
+        return fail(f"{label} has no jobs mapping, so its call cannot be checked")
 
-    runners = [
-        str(job.get("runs-on") or "") for job in jobs.values() if isinstance(job, dict)
-    ]
-    if not any("macos" in runner.lower() for runner in runners):
-        fail(
-            f"{label}: no job runs on a macOS runner (runs-on: {runners}), so the checks "
-            "either run on another platform or never start, and the macOS support they "
-            "exist to cover goes untested again"
-        )
-
-    scripts = [
-        step["run"]
+    calls = [
+        job
         for job in jobs.values()
-        if isinstance(job, dict)
-        for step in job.get("steps") or []
-        if isinstance(step, dict) and isinstance(step.get("run"), str)
+        if isinstance(job, dict) and str(job.get("uses") or "").endswith(CHECKS_WORKFLOW)
     ]
-    complete = 0
-    for name, needles in MACOS_CHECKS:
-        missing = [
-            needle
-            for needle in needles
-            if not any(needle in script for script in scripts)
-        ]
-        if not missing:
-            complete += 1
-            continue
+    if not calls:
         fail(
-            f"{label}: nothing runs {' or '.join(repr(needle) for needle in missing)}; "
-            f"that removes {name} from the scheduled macOS run, which is outside every "
-            "push gate, so no run would turn red"
+            f"{label}: no job calls .github/workflows/{CHECKS_WORKFLOW}, so the macOS run "
+            "either checks nothing or carries its own copy of the steps, which is the "
+            "drift the shared workflow exists to prevent"
         )
-    if complete == len(MACOS_CHECKS):
+    else:
+        runners = []
+        for job in calls:
+            inputs = job.get("with") if isinstance(job.get("with"), dict) else {}
+            runners.append(str(inputs.get("runner") or ""))
+        if not any("macos" in runner.lower() for runner in runners):
+            fail(
+                f"{label}: the {CHECKS_WORKFLOW} call passes runner {runners[0]!r}, so the "
+                "checks would run on another platform and the macOS support they exist to "
+                "cover would go untested"
+            )
+    if len(problems) == before:
         print(
-            f"ok {label}: {complete} check(s) kept, with a daily schedule and a "
+            f"ok {label}: calls {CHECKS_WORKFLOW} on macOS, with a daily schedule and a "
             "dispatch trigger"
         )
 
@@ -637,39 +635,39 @@ def check_macos_outside_gate(label, data, macos_name=None):
         print(f"ok {label}: no job calls {MACOS_WORKFLOW} or runs on macOS")
 
 
-def normalized_run(script):
-    """A `run:` block with trailing spaces and blank edges removed, for comparison."""
-    lines = [line.rstrip() for line in script.splitlines()]
-    while lines and not lines[0]:
-        lines.pop(0)
-    while lines and not lines[-1]:
-        lines.pop()
-    return "\n".join(lines)
+def check_shared_checks(label, data):
+    """The shared workflow must stay callable and keep each of its six checks.
 
-
-def check_macos_matches_ci(macos_label, macos, ci_label, ci):
-    """Each command the scheduled macOS run performs must be one `ci.yml` runs too.
-
-    The macOS workflow carries its own copy of six gated steps, so a command edited in
-    one file leaves the other on the old one: the drift shows only as a check that
-    passes in one place and not the other, or nowhere at all once the edited command was
-    the one with teeth. Every `run:` block in `macos.yml` must match a `run:` block in
-    `ci.yml`, whitespace aside.
+    `ci.yml` and `macos.yml` both call it, so it is the only copy of these commands:
+    emptied or trimmed, both callers still run green with those checks gone, on Linux and
+    macOS alike.
     """
     before = len(problems)
-    known = {normalized_run(script) for _, script, _ in run_blocks(ci)}
-    for where, script, _ in run_blocks(macos):
-        body = normalized_run(script)
-        if body in known:
-            continue
-        first = next((line.strip() for line in body.splitlines() if line.strip()), "")
+    # PyYAML resolves the bare key `on` as the boolean True under YAML 1.1.
+    spec = data.get("on", data.get(True, MISSING))
+    mapping = event_map(spec) if spec is not MISSING else None
+    if not isinstance(mapping, dict) or "workflow_call" not in mapping:
         fail(
-            f"{macos_label}: {where} runs {first!r}, which no run: block in {ci_label} "
-            "runs; the scheduled checks must be the same commands as the gated ones, or "
-            "a fix in one file silently misses the other"
+            f"{label} has no on: workflow_call trigger, so neither ci.yml nor macos.yml "
+            "can reach its checks"
+        )
+
+    scripts = [script for _, script, _ in run_blocks(data)]
+    complete = 0
+    for name, needles in MACOS_CHECKS:
+        missing = [
+            needle for needle in needles if not any(needle in script for script in scripts)
+        ]
+        if not missing:
+            complete += 1
+            continue
+        fail(
+            f"{label}: nothing runs {' or '.join(repr(needle) for needle in missing)}; "
+            f"that removes {name} from the only copy of the checks, which `ci.yml` and "
+            "`macos.yml` both call, so no run would turn red"
         )
     if len(problems) == before:
-        print(f"ok {macos_label}: every check matches a run: block in {ci_label}")
+        print(f"ok {label}: {complete} check(s), callable by ci.yml and macos.yml")
 
 
 def main():
@@ -740,12 +738,11 @@ def main():
                 macos.get("name") if isinstance(macos, dict) else None,
             )
 
-    if macos is not None and "ci.yml" in loaded:
-        check_macos_matches_ci(
-            f".github/workflows/{MACOS_WORKFLOW}",
-            macos,
-            ".github/workflows/ci.yml",
-            loaded["ci.yml"],
+    if CHECKS_WORKFLOW not in present:
+        fail(f".github/workflows/{CHECKS_WORKFLOW} is missing")
+    elif CHECKS_WORKFLOW in loaded:
+        check_shared_checks(
+            f".github/workflows/{CHECKS_WORKFLOW}", loaded[CHECKS_WORKFLOW]
         )
 
     if problems:
@@ -754,7 +751,7 @@ def main():
         return (
             f"{len(problems)} problem(s) in the workflows' triggers, timeouts, pins, "
             "continuations, concurrency, Copilot setup steps, scheduled macOS checks, "
-            "macOS calls in a gate or macOS steps that no longer match ci.yml"
+            "macOS calls in a gate or the shared checks workflow"
         )
 
     print(f"ok {len(PR_WORKFLOWS)} pull-request workflows: trigger not filtered by branch")

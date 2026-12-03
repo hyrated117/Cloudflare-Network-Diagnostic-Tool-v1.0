@@ -80,7 +80,7 @@ CLAIMS = [
     (".github/copilot-instructions.md", r"the same (\w+) tools", "tools"),
     ("Tools/check-workflows.py", r"All (\w+) checks", "workflow checks"),
     ("CHANGELOG.md", r"asserting the (\w+) rules", "workflow checks"),
-    ("CHANGELOG.md", r"count from \w+ to (\w+)", "workflow checks"),
+    ("CHANGELOG.md", r"count (?:from \w+ )?to (\w+)", "workflow checks"),
     ("CONTRIBUTING.md", r"asserts (\w+) things", "workflow checks"),
     (".github/workflows/ci.yml", r"The (\w+) scripts are clean", "shell scripts"),
     ("CONTRIBUTING.md", r"The (\w+) scripts are", "shell scripts"),

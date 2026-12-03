@@ -69,10 +69,12 @@ The repository ships two MCP stdio servers, their installers and documentation â
   the packaged server â€” `Tools/check-installers.py` (four installers) on Linux and
   `Tools/check-installers.ps1 -InstallersRoot` on Windows **(automated)**
 - [x] Windows job: PowerShell parser, a real `tracert` trace, installer configs **(automated)**
-- [x] macOS workflow: syntax checks, Python smoke test, conformance, randomized parity,
-  the injection test and the session-survival test on `macos-latest`, scheduled daily
-  rather than gating a release, so the platform the README and installers claim is run
-  and not only assumed, and a macOS runner shortage cannot hold a tag **(automated)**
+- [x] Shared checks workflow: the syntax checks, Python smoke test, conformance,
+  randomized parity, the injection test and the session-survival test live once in
+  `core-checks.yml`, which `ci.yml` calls per matrix leg and `macos.yml` calls on
+  `macos-latest` daily rather than gating a release, so the platform the README and
+  installers claim is run and not only assumed, a macOS runner shortage cannot hold a tag
+  and the copies cannot drift **(automated)**
 - [ ] CodeQL, dependency review and security scan green on the release commit
 
 ## 6. Release

@@ -156,18 +156,22 @@ The Node server needs no dependencies; the unified installers write a
 - `Tools/check-installers.py` / `Tools/check-installers.ps1` — run the shell,
   unified-shell, Python and Node CLI installers (or the two PowerShell installers) into
   a temporary directory and confirm the generated config launches the server.
-- `.github/workflows/ci.yml` — `validate` job (syntax, smoke test, conformance,
-  version consistency, JSON, the pinned PyYAML with the runtime-matrix check and its
+- `.github/workflows/ci.yml` — `validate` job (version consistency, JSON, the pinned
+  PyYAML with the runtime-matrix check and its
   self-test, the Dependabot check and its self-test, the workflow checks and their
   self-test, the version self-tests, the
   archive self-test, documentation links, installer configs) on a matrix that runs the
   release environment (Node 20, Python 3.12) and the floor the README promises
-  (Node 18, Python 3.8), a `package` job (build
+  (Node 18, Python 3.8), a `core-checks` job (the six shared checks, called once per leg
+  from `.github/workflows/core-checks.yml`), a `package` job (build
   the archive, check it, install from the extracted copy), a `lint` job (actionlint
   with its bundled shellcheck, then pinned shellcheck over `installers/*.sh` and
   `Tools/*.sh`), and a `windows` job (PowerShell parser, a real `tracert` trace, and the
   same archive installed with the `.ps1` installers).
-- `.github/workflows/macos.yml` — `validate` on `macos-latest` (syntax checks, smoke
-  test, conformance, differential test, injection test and session-survival test),
-  scheduled daily and dispatchable instead of a job in `ci.yml`: a macOS runner GitHub
-  has no capacity for cannot hold the release gate open.
+- `.github/workflows/core-checks.yml` — a `workflow_call` workflow holding the six checks
+  `ci.yml` and `macos.yml` both run (syntax checks, smoke test, conformance, differential
+  test, injection test and session-survival test), with the runner and runtime pair passed
+  in, so neither caller keeps a copy that can drift.
+- `.github/workflows/macos.yml` — calls `core-checks.yml` on `macos-latest`, scheduled
+  daily and dispatchable instead of a job in `ci.yml`: a macOS runner GitHub has no
+  capacity for cannot hold the release gate open.

@@ -199,7 +199,8 @@ entries have been removed. The first version in this repository is `1.0.0`.
   through an unexecutable file — so neither waits for a push to `main` again
 - `macos.yml`, a scheduled macOS workflow that runs the syntax checks, the Python smoke
   test, conformance, the differential test, the injection test and the session-survival
-  test on `macos-latest` (see Changed for why it is no longer a job in `ci.yml`). macOS
+  test on `macos-latest` through `core-checks.yml` (see Changed for why it is no longer a
+  job in `ci.yml`). macOS
   is claimed support, but every other job runs on Linux or Windows, so the platform the
   README and installers promise was never executed; this run does no live traceroute
 - A seventh rule in `Tools/check-workflows.py`: `.github/workflows/macos.yml` must keep
@@ -217,20 +218,21 @@ entries have been removed. The first version in this repository is `1.0.0`.
   quiet edit that leaves every other rule and every push green until the next tag waits
   on a runner GitHub has not placed.
   `Tools/test_check_workflows.py` pins both halves
-- A ninth rule in `Tools/check-workflows.py`: every `run:` block in
-  `.github/workflows/macos.yml` must match one in `ci.yml`, whitespace aside. The six
-  macOS checks are copies of gated steps, so editing a command in one file left the
-  other running the old one, and the drift showed only as a check that passed in one
-  place and not the other. `Tools/test_check_workflows.py` pins both halves, and
-  `Tools/check-counts.py` follows the count from eight to nine
+- `.github/workflows/core-checks.yml`, a reusable workflow holding the six checks `ci.yml`
+  and `macos.yml` both run, with the runner and runtime pair passed in, so neither caller
+  keeps a copy and the hand-kept parity rule that compared those copies is gone: one rule
+  for the shared workflow takes its place, failing when the workflow stops being callable,
+  loses a check, or when `macos.yml` drops the call or moves it off macOS.
+  `Tools/test_check_workflows.py` pins both halves, and `Tools/check-counts.py` follows
+  the count to nine, unchanged
 - `Tools/test_session_survival.py` plus a `Validate` step, `Test session survival after a
   failed tool call`: it drives both servers through the DoH URLs `http.client` rejects or
   cannot encode, wrong-typed arguments and a deeply nested line, then requires `ping`,
   `tools/list` and a real `export_results` call to be answered, a clean exit at EOF and
   nothing on stderr. It also injects a handler that raises `RuntimeError`/`Error` in
   each runtime and requires `-32602` for that call and a result for the next one, so the
-  dispatcher catch-all is pinned rather than only described. `Validate` and the daily
-  macOS workflow both run it
+  dispatcher catch-all is pinned rather than only described. The `core-checks` job and the
+  daily macOS workflow both run it
 
 ### Removed
 - `Tools/check-stack.py` and its self-test. Every branch in the stack is merged into
@@ -246,6 +248,11 @@ entries have been removed. The first version in this repository is `1.0.0`.
   and annotated the job that ran it with a deprecation warning, so the pin named a
   runtime the action no longer ran on; every workflow, the CodeQL one included, now
   carries the same release of each
+- `ci.yml` and `macos.yml` call `.github/workflows/core-checks.yml` instead of each
+  carrying the six checks: `ci.yml` calls it from a `core-checks` job once per matrix leg,
+  so the Node 18 / Python 3.8 floor still runs those checks, and `macos.yml` calls it on
+  `macos-latest`. A command now lives in one place, which is why the parity rule that
+  compared the two copies is retired rather than kept in step
 - macOS checks moved out of `ci.yml` into `.github/workflows/macos.yml`, scheduled daily
   and dispatchable instead of running on every push, pull request and tag. macOS runners
   are the ones GitHub runs short of: the job has sat queued with no runner assigned while

@@ -72,25 +72,6 @@ jobs:
         with:
           python-version: ${{ matrix.python }}
 
-      - name: Check syntax
-        run: |
-          node --check server/index.js
-          node --check installers/cli.js
-          python -m compileall -q server installers Tools
-          for script in installers/*.sh Tools/*.sh; do
-            bash -n "$script"
-          done
-
-      - name: Run Python MCP smoke test
-        run: python server/smoke_test.py
-
-      # Both servers implement one MCP surface; these fail when they diverge.
-      - name: Compare the Python and Node servers
-        run: python Tools/check-conformance.py
-
-      - name: Diff the servers on randomized requests
-        run: python Tools/test_parity.py
-
       - name: Check version consistency
         run: python Tools/check-version.py
 
@@ -168,16 +149,6 @@ jobs:
       - name: Test the Windows tracert branch
         run: python Tools/test_windows_trace_route.py
 
-      # A caller-supplied destination or domain must never become a flag or a command.
-      - name: Test hostile destinations and domains
-        run: python Tools/test_injection.py
-
-      # A failed tool call is an answer, not the end of the session: `doh_test` used to
-      # raise `http.client.InvalidURL` past the handler and kill the Python server, so
-      # every later request in that run went unanswered while Node answered them all.
-      - name: Test session survival after a failed tool call
-        run: python Tools/test_session_survival.py
-
       # A bump is one edit and one command only if the stamp is all-or-nothing and the
       # checker still fails a drift; both run against a temporary copy of the tree.
       - name: Self-test the version checks
@@ -197,9 +168,32 @@ jobs:
       - name: Check installer MCP configs
         run: python Tools/check-installers.py
 
-  # The README and the installers promise macOS; those checks run in macos.yml on a
-  # schedule instead of here, because a macOS job GitHub cannot place keeps this run —
-  # and everything gated on it, including a tag's release — from concluding.
+  # The six checks that need no Linux tooling, from the one copy in core-checks.yml that
+  # the scheduled macOS run calls too. A job cannot both run steps and call a reusable
+  # workflow, so they are a job of their own, called once per leg so the Node 18 / Python
+  # 3.8 floor runs them as well; macOS is deliberately not a leg and is scheduled instead,
+  # because a macOS runner GitHub cannot place keeps this run — and every tag's release
+  # gated on it — from concluding.
+  core-checks:
+    name: Core checks (${{ matrix.name }})
+    uses: ./.github/workflows/core-checks.yml
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Node 20, Python 3.12
+            runner: ubuntu-latest
+            node: '20'
+            python: '3.12'
+          - name: Node 18, Python 3.8
+            runner: ubuntu-22.04
+            node: '18'
+            python: '3.8'
+    with:
+      runner: ${{ matrix.runner }}
+      node-version: ${{ matrix.node }}
+      python-version: ${{ matrix.python }}
+
   package:
     name: Validate release package
     runs-on: ubuntu-latest

@@ -1,0 +1,75 @@
+name: Core checks
+
+# The six checks that need no Linux tooling, in the one place both callers read them:
+# `ci.yml` calls this from its gated Linux legs and `macos.yml` from its scheduled macOS
+# run, so a command cannot be edited in one caller and forgotten in the other. The runner
+# and the runtime pair are inputs, since the gate runs Linux and the schedule runs macOS.
+on:
+  workflow_call:
+    inputs:
+      runner:
+        description: Runner label the checks run on.
+        required: true
+        type: string
+      node-version:
+        description: Node.js version to install.
+        required: true
+        type: string
+      python-version:
+        description: Python version to install.
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    name: Core checks (${{ inputs.runner }})
+    runs-on: ${{ inputs.runner }}
+    # The macOS checkout and the two setup actions are the slow part, so every caller gets
+    # the ceiling the macOS job used: a hung download fails instead of holding the runner
+    # until GitHub's six-hour default.
+    timeout-minutes: 20
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ inputs.node-version }}
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ inputs.python-version }}
+
+      - name: Check syntax
+        run: |
+          node --check server/index.js
+          node --check installers/cli.js
+          python -m compileall -q server installers Tools
+          for script in installers/*.sh Tools/*.sh; do
+            bash -n "$script"
+          done
+
+      - name: Run Python MCP smoke test
+        run: python server/smoke_test.py
+
+      # Both servers implement one MCP surface; these fail when they diverge.
+      - name: Compare the Python and Node servers
+        run: python Tools/check-conformance.py
+
+      - name: Diff the servers on randomized requests
+        run: python Tools/test_parity.py
+
+      # A caller-supplied destination or domain must never become a flag or a command.
+      - name: Test hostile destinations and domains
+        run: python Tools/test_injection.py
+
+      # A failed tool call is an answer, not the end of the session: `doh_test` used to
+      # raise `http.client.InvalidURL` past the handler and kill the Python server, so
+      # every later request in that run went unanswered while Node answered them all.
+      - name: Test session survival after a failed tool call
+        run: python Tools/test_session_survival.py

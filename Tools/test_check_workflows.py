@@ -7,14 +7,13 @@ pull request based anywhere but `main`, a job that inherits the six-hour default
 followed by whitespace, a `concurrency.group` keyed on the ref, which the next push or
 dispatch replaces so a waiting run is cancelled unseen, and a `copilot-setup-steps` file,
 job or step list that disappeared, or that only prints or checks out, which Copilot reads
-and GitHub runs anyway, and a scheduled `macos.yml` that lost a trigger, its macOS runner
-or one of its six checks, which no push would report because the workflow gates nothing,
-and a `ci.yml` or `release.yml` that calls the macOS workflow, runs a job on a macOS
-runner — directly, through a matrix value or through an expression nothing here can
-resolve — or waits on that workflow with `on: workflow_run`, any of which would put the
-capacity back in the gate it was moved out of, and a `run:` block in `macos.yml` that no
-block of `ci.yml` matches, which is how a command edited in one file leaves the other
-running the old one. Both halves are asserted for every rule — a break that must fail
+and GitHub runs anyway, and a scheduled `macos.yml` that lost a trigger or its call to the shared checks, or a
+`core-checks.yml` that stopped being callable or lost one of its six checks, which no push
+would report because the workflow gates nothing, and a `ci.yml` or `release.yml` that calls
+the macOS workflow, runs a job on a macOS runner — directly, through a matrix value or
+through an expression nothing here can resolve — or waits on that workflow with
+`on: workflow_run`, any of which would put the capacity back in the gate it was moved out
+of. Both halves are asserted for every rule — a break that must fail
 and a sound workflow that must stay quiet — so a change that stops a rule firing, or
 makes it fire on a workflow GitHub would run fine, fails this test.
 
@@ -461,71 +460,58 @@ class MacOSChecksRule(unittest.TestCase):
         quiet(check_workflows.check_macos_checks, "macos.yml", data)
         return check_workflows.problems
 
-    def commands(self):
-        return [
-            needle for _, needles in check_workflows.MACOS_CHECKS for needle in needles
-        ]
-
-    def workflow(self, scripts=None):
+    def workflow(self, runner="macos-latest", uses=None, inputs=None):
+        if uses is None:
+            job = {"runs-on": runner, "steps": [{"run": "echo hi"}]}
+        else:
+            job = {"uses": uses}
+            if inputs is not None:
+                job["with"] = inputs
         return {
             "on": {"schedule": [{"cron": "17 5 * * *"}], "workflow_dispatch": None},
-            "jobs": {
-                "validate": {
-                    "runs-on": "macos-latest",
-                    "steps": [{"run": "\n".join(scripts or self.commands())}],
-                }
-            },
+            "jobs": {"checks": job},
         }
+
+    def call(self, runner="macos-latest"):
+        return self.workflow(
+            uses="./.github/workflows/core-checks.yml", inputs={"runner": runner}
+        )
 
     def assert_fails(self, data, expected):
         problems = self.failures(data)
         self.assertEqual(len(problems), 1, problems)
         self.assertIn(expected, problems[0])
 
-    def test_every_check_on_a_schedule_passes(self):
-        self.assertEqual(self.failures(self.workflow()), [])
+    def test_a_scheduled_macos_call_passes(self):
+        self.assertEqual(self.failures(self.call()), [])
 
-    def test_emptied_steps_fail_every_check(self):
-        data = self.workflow()
-        data["jobs"]["validate"]["steps"] = []
-        problems = self.failures(data)
-        self.assertEqual(len(problems), 6, problems)
-        self.assertTrue(
-            any("python Tools/test_injection.py" in problem for problem in problems),
-            problems,
-        )
-
-    def test_a_dropped_check_fails(self):
-        scripts = self.commands()
-        scripts.remove("python Tools/test_injection.py")
+    def test_missing_call_fails(self):
         self.assert_fails(
-            self.workflow(scripts), "nothing runs 'python Tools/test_injection.py'"
+            self.workflow(), "no job calls .github/workflows/core-checks.yml"
         )
 
-    def test_a_dropped_syntax_command_fails(self):
-        scripts = self.commands()
-        scripts.remove("node --check installers/cli.js")
-        self.assert_fails(self.workflow(scripts), "the syntax checks")
+    def test_call_on_another_runner_fails(self):
+        self.assert_fails(
+            self.call(runner="ubuntu-latest"), "passes runner 'ubuntu-latest'"
+        )
+
+    def test_call_without_a_runner_input_fails(self):
+        self.assert_fails(self.call(runner=""), "passes runner ''")
 
     def test_missing_schedule_fails(self):
-        data = self.workflow()
+        data = self.call()
         del data["on"]["schedule"]
         self.assert_fails(data, "no schedule cron")
 
     def test_schedule_without_a_cron_fails(self):
-        data = self.workflow()
+        data = self.call()
         data["on"]["schedule"] = []
         self.assert_fails(data, "no schedule cron")
 
     def test_missing_dispatch_fails(self):
-        data = self.workflow()
+        data = self.call()
         del data["on"]["workflow_dispatch"]
         self.assert_fails(data, "no longer triggers on workflow_dispatch")
-
-    def test_non_macos_runner_fails(self):
-        data = self.workflow()
-        data["jobs"]["validate"]["runs-on"] = "ubuntu-latest"
-        self.assert_fails(data, "no job runs on a macOS runner")
 
     def test_missing_file_fails(self):
         problems = self.failures(None)
@@ -533,14 +519,65 @@ class MacOSChecksRule(unittest.TestCase):
         self.assertIn("is missing", problems[0])
 
     def test_no_jobs_fails(self):
-        data = self.workflow()
+        data = self.call()
         data["jobs"] = {}
         self.assert_fails(data, "no jobs mapping")
 
     def test_on_must_be_a_mapping(self):
-        data = self.workflow()
+        data = self.call()
         data["on"] = 42
         self.assert_fails(data, "must be a mapping")
+
+
+class SharedChecksRule(unittest.TestCase):
+    def setUp(self):
+        check_workflows.problems.clear()
+
+    def commands(self):
+        return [
+            needle for _, needles in check_workflows.MACOS_CHECKS for needle in needles
+        ]
+
+    def failures(self, on=None, commands=None):
+        if commands is None:
+            commands = self.commands()
+        steps = [{"run": command} for command in commands]
+        data = {
+            "on": {"workflow_call": None} if on is None else on,
+            "jobs": {"checks": {"runs-on": "ubuntu-latest", "steps": steps}},
+        }
+        quiet(check_workflows.check_shared_checks, "core-checks.yml", data)
+        return check_workflows.problems
+
+    def test_callable_workflow_with_every_check_passes(self):
+        self.assertEqual(self.failures(), [])
+
+    def test_missing_workflow_call_fails(self):
+        problems = self.failures(on={"schedule": [{"cron": "17 5 * * *"}]})
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("no on: workflow_call trigger", problems[0])
+
+    def test_emptied_steps_fail_every_check(self):
+        problems = self.failures(commands=[])
+        self.assertEqual(len(problems), 6, problems)
+        self.assertTrue(
+            any("python Tools/test_injection.py" in problem for problem in problems),
+            problems,
+        )
+
+    def test_a_dropped_check_fails(self):
+        commands = [c for c in self.commands() if c != "python Tools/test_parity.py"]
+        problems = self.failures(commands=commands)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("python Tools/test_parity.py", problems[0])
+
+    def test_a_dropped_syntax_command_fails(self):
+        commands = [
+            c for c in self.commands() if c != "node --check installers/cli.js"
+        ]
+        problems = self.failures(commands=commands)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("the syntax checks", problems[0])
 
 
 class MacOSOutsideGateRule(unittest.TestCase):
@@ -655,79 +692,6 @@ class MacOSOutsideGateRule(unittest.TestCase):
         )
 
 
-class MacOSParityRule(unittest.TestCase):
-    def setUp(self):
-        check_workflows.problems.clear()
-
-    def failures(self, mac_scripts, ci_scripts):
-        macos = {
-            "jobs": {
-                "validate": {
-                    "runs-on": "macos-latest",
-                    "steps": [{"run": script} for script in mac_scripts],
-                }
-            }
-        }
-        ci = {
-            "jobs": {
-                "validate": {
-                    "runs-on": "ubuntu-latest",
-                    "steps": [{"run": script} for script in ci_scripts],
-                }
-            }
-        }
-        quiet(check_workflows.check_macos_matches_ci, "macos.yml", macos, "ci.yml", ci)
-        return check_workflows.problems
-
-    def test_same_command_passes(self):
-        self.assertEqual(
-            self.failures(
-                ["python Tools/test_injection.py"],
-                ["python Tools/test_injection.py", "npm ci"],
-            ),
-            [],
-        )
-
-    def test_trailing_whitespace_still_matches(self):
-        self.assertEqual(
-            self.failures(
-                ["python Tools/test_injection.py  \n"],
-                ["python Tools/test_injection.py"],
-            ),
-            [],
-        )
-
-    def test_a_changed_command_fails(self):
-        problems = self.failures(
-            ["python Tools/test_injection.py --strict"],
-            ["python Tools/test_injection.py"],
-        )
-        self.assertEqual(len(problems), 1, problems)
-        self.assertIn("python Tools/test_injection.py --strict", problems[0])
-        self.assertIn("ci.yml", problems[0])
-
-    def test_a_command_ci_does_not_run_fails(self):
-        problems = self.failures(["node --check server/index.js"], ["npm test"])
-        self.assertEqual(len(problems), 1, problems)
-        self.assertIn("node --check server/index.js", problems[0])
-
-    def test_only_the_drifted_block_is_reported(self):
-        problems = self.failures(
-            ["python Tools/test_injection.py", "python Tools/test_parity.py --fast"],
-            ["python Tools/test_injection.py", "python Tools/test_parity.py"],
-        )
-        self.assertEqual(len(problems), 1, problems)
-        self.assertIn("python Tools/test_parity.py --fast", problems[0])
-
-    def test_a_multiline_block_that_gained_a_line_fails(self):
-        problems = self.failures(
-            ["python -m compileall -q server installers Tools\necho extra"],
-            ["python -m compileall -q server installers Tools"],
-        )
-        self.assertEqual(len(problems), 1, problems)
-        self.assertIn("python -m compileall -q server installers Tools", problems[0])
-
-
 class ScriptOnACopy(unittest.TestCase):
     """Run the whole script against a copy of the tree, since main() decides on disk."""
 
@@ -753,7 +717,7 @@ class ScriptOnACopy(unittest.TestCase):
         self.assertIn("copilot-setup-steps.yml is missing", run.stderr)
 
     @unittest.skipUnless(HAVE_YAML, "check-workflows.py imports PyYAML inside main()")
-    def test_emptied_macos_workflow_fails_the_run(self):
+    def test_emptied_shared_checks_fails_the_run(self):
         root = pathlib.Path(__file__).resolve().parent.parent
         with tempfile.TemporaryDirectory() as directory:
             copy = pathlib.Path(directory) / "tree"
@@ -764,7 +728,7 @@ class ScriptOnACopy(unittest.TestCase):
             )
             import yaml
 
-            path = copy / ".github" / "workflows" / "macos.yml"
+            path = copy / ".github" / "workflows" / "core-checks.yml"
             data = yaml.safe_load(path.read_text(encoding="utf-8"))
             next(iter(data["jobs"].values()))["steps"] = []
             path.write_text(yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
@@ -779,7 +743,7 @@ class ScriptOnACopy(unittest.TestCase):
         self.assertIn("nothing runs 'python Tools/test_session_survival.py'", run.stderr)
 
     @unittest.skipUnless(HAVE_YAML, "check-workflows.py imports PyYAML inside main()")
-    def test_ci_calling_the_macos_workflow_fails_the_run(self):
+    def test_macos_without_the_shared_call_fails_the_run(self):
         root = pathlib.Path(__file__).resolve().parent.parent
         with tempfile.TemporaryDirectory() as directory:
             copy = pathlib.Path(directory) / "tree"
@@ -790,9 +754,12 @@ class ScriptOnACopy(unittest.TestCase):
             )
             import yaml
 
-            path = copy / ".github" / "workflows" / "ci.yml"
+            path = copy / ".github" / "workflows" / "macos.yml"
             data = yaml.safe_load(path.read_text(encoding="utf-8"))
-            data["jobs"]["macos"] = {"uses": "./.github/workflows/macos.yml"}
+            data["jobs"]["checks"] = {
+                "runs-on": "macos-latest",
+                "steps": [{"run": "python server/smoke_test.py"}],
+            }
             path.write_text(yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
             run = subprocess.run(
                 [sys.executable, str(copy / "Tools" / "check-workflows.py")],
@@ -802,37 +769,7 @@ class ScriptOnACopy(unittest.TestCase):
                 cwd=str(copy),
             )
         self.assertNotEqual(run.returncode, 0, run.stdout)
-        self.assertIn("uses './.github/workflows/macos.yml'", run.stderr)
-
-    @unittest.skipUnless(HAVE_YAML, "check-workflows.py imports PyYAML inside main()")
-    def test_a_command_edited_only_in_ci_fails_the_run(self):
-        root = pathlib.Path(__file__).resolve().parent.parent
-        with tempfile.TemporaryDirectory() as directory:
-            copy = pathlib.Path(directory) / "tree"
-            shutil.copytree(
-                root,
-                copy,
-                ignore=shutil.ignore_patterns(".git", "dist", "node_modules", "__pycache__"),
-            )
-            import yaml
-
-            path = copy / ".github" / "workflows" / "ci.yml"
-            data = yaml.safe_load(path.read_text(encoding="utf-8"))
-            for job in data["jobs"].values():
-                for step in job.get("steps") or []:
-                    if step.get("run") == "python Tools/test_injection.py":
-                        step["run"] = "python Tools/test_injection.py --strict"
-            path.write_text(yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
-            run = subprocess.run(
-                [sys.executable, str(copy / "Tools" / "check-workflows.py")],
-                capture_output=True,
-                text=True,
-                timeout=120,
-                cwd=str(copy),
-            )
-        self.assertNotEqual(run.returncode, 0, run.stdout)
-        self.assertIn("python Tools/test_injection.py", run.stderr)
-        self.assertIn("no run: block in .github/workflows/ci.yml", run.stderr)
+        self.assertIn("no job calls .github/workflows/core-checks.yml", run.stderr)
 
 
 class Wiring(unittest.TestCase):

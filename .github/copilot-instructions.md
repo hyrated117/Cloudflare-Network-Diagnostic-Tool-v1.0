@@ -72,10 +72,10 @@
   `dns.promises.lookup` with `all`, not `resolve4`/`resolve6`, which only query DNS and so
   could not answer `localhost` or a hosts-file alias. A literal IPv4/IPv6 address is its
   own answer on both, in canonical form for IPv6 (`2001:db8::1` for `2001:DB8::1`).
-- `ci.yml` runs `validate` on Linux, `package`, `lint` and `windows`. The macOS checks
-  (syntax checks, smoke test, conformance, differential test, injection test and
-  session-survival test) run daily in `.github/workflows/macos.yml`; they are not part
-  of the release gate, so a starved macOS runner cannot hold a tag open.
+- `ci.yml` runs `validate` on Linux, `core-checks`, `package`, `lint` and `windows`. The
+  six checks `core-checks` runs come from `.github/workflows/core-checks.yml`, the one
+  copy the daily `.github/workflows/macos.yml` calls too; macOS is not part of the
+  release gate, so a starved macOS runner cannot hold a tag open.
 - Use the standard library only. Do not add dependencies to either server.
 
 ## Installers

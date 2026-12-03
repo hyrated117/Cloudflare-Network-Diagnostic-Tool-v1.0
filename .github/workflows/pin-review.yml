@@ -82,3 +82,5 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: python Tools/check-pins.py
+
+# Temporary comment so this pull request changes a workflow and the audit runs.

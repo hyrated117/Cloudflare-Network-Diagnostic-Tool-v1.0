@@ -6,7 +6,9 @@ that stops a wrong pin failing, or starts failing a sound one, fails this test i
 of only showing up on the next real audit: a matching tag passes while a pin whose tag
 resolves elsewhere fails, an annotated tag is dereferenced before the comparison, a pin
 without a release comment fails while a local workflow is skipped, and an image digest
-passes only when the registry serves it. `Validate` runs this as `Self-test the pin
+passes only when the registry serves it. A skipped pin is printed with its file, line and
+reason, and the count in the summary is tied to those lines, so a skip cannot go back to
+being only a number. `Validate` runs this as `Self-test the pin
 check`; the live audit needs network access and is not part of CI.
 
     python3 Tools/test_check_pins.py
@@ -14,8 +16,11 @@ check`; the live audit needs network access and is not part of CI.
 Stdlib only.
 """
 
+import contextlib
 import importlib.util
+import io
 import pathlib
+import re
 import tempfile
 import unittest
 
@@ -364,6 +369,62 @@ class ImagePins(unittest.TestCase):
         )
         self.assertIs(ok, False)
         self.assertIn("not sha256:", message)
+
+
+SUMMARY = re.compile(r"^(\d+) pin\(s\) audited, (\d+) skipped, (\d+) problem\(s\)$", re.MULTILINE)
+
+
+class SkipReporting(unittest.TestCase):
+    """A skip is named in the log, not only added to a total nobody can check."""
+
+    def audit(self, pins):
+        """Run the whole audit over `pins`, offline, and return (code, stdout, stderr)."""
+        out, err = io.StringIO(), io.StringIO()
+        original = check_pins.pins_from_workflows
+        check_pins.pins_from_workflows = lambda directory=None: pins
+        try:
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                code = check_pins.main([])
+        finally:
+            check_pins.pins_from_workflows = original
+        return code, out.getvalue(), err.getvalue()
+
+    def test_a_skip_is_named_with_its_file_line_and_reason(self):
+        code, out, _ = self.audit(
+            [pin("./.github/workflows/ci.yml", where="probe.yml:7")]
+        )
+        self.assertEqual(code, 0)
+        self.assertIn(
+            "skip ./.github/workflows/ci.yml (probe.yml:7): local workflow, nothing to pin",
+            out.splitlines(),
+        )
+
+    def test_every_skip_is_named_so_the_summary_count_reconciles(self):
+        pins = [
+            pin("./.github/workflows/ci.yml", where="one.yml:3"),
+            pin("./.github/workflows/core-checks.yml", where="two.yml:9"),
+            # An unpinned reference fails on the shape alone, with no registry call, so
+            # the run stays offline while still proving a failure does not swallow a skip.
+            pin("actions/checkout@v4", "v4.4.0", where="one.yml:5"),
+        ]
+        code, out, err = self.audit(pins)
+
+        summary = SUMMARY.search(out)
+        self.assertIsNotNone(summary, out)
+        self.assertEqual(int(summary.group(1)), 1)
+        self.assertEqual(int(summary.group(2)), 2)
+        self.assertEqual(int(summary.group(3)), 1)
+
+        named = [line for line in out.splitlines() if line.startswith("skip ")]
+        # The rule: the total is never the only record of a skip. Drop the printing and
+        # this fails, whatever the count says.
+        self.assertEqual(len(named), int(summary.group(2)))
+        self.assertEqual(
+            [line.split(" (")[1].split(")")[0] for line in named],
+            ["one.yml:3", "two.yml:9"],
+        )
+        self.assertIn("not owner/repo", err)
+        self.assertEqual(code, 1)
 
 
 if __name__ == "__main__":

@@ -25,6 +25,11 @@ Two traps it handles, because each looks like a mismatch when it is not:
 - release tags are often annotated: the ref then points at a tag object whose `object`
   is the commit, so the ref has to be dereferenced once before the comparison.
 
+Every entry is printed, one line each, whether it passed, failed or was skipped. A skip
+is a local reusable workflow (`uses: ./.github/workflows/x.yml`): there is no SHA or tag
+to resolve, so it is not a fault, but it is named with its file, line and reason all the
+same, so the summary's count can be reconciled with the log instead of taken on trust.
+
 Usage:
     python Tools/check-pins.py
 """
@@ -235,11 +240,15 @@ def main(argv):
     checked = skipped = failures = 0
     for pin in pins:
         ok, message = check_pin(pin, cached_tag, cached_image)
+        label = pin.target + (f" # {pin.comment}" if pin.comment else "")
         if ok is None:
             skipped += 1
+            # Named, not just counted: a bare total leaves a reader unable to tell which
+            # line was skipped or whether a new one appeared, so print the entry and its
+            # reason beside the verdicts, in file and line order.
+            print(f"skip {label} ({pin.where}): {message}")
             continue
         checked += 1
-        label = pin.target + (f" # {pin.comment}" if pin.comment else "")
         if ok:
             print(f"ok {label} ({pin.where}): {message}")
         else:

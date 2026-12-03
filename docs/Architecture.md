@@ -212,8 +212,8 @@ say here still runs, and a check added tomorrow needs no entry here to run.
   checks and the shell scripts is compared with the code that defines it, and a claim
   whose sentence no longer matches fails instead of being skipped.
 - `Tools/check-pins.py` and `Tools/test_check_pins.py` — every action's release comment
-  resolves to its pinned commit through the GitHub API, and the actionlint image digest
-  through Docker Hub. A transient registry failure — a connection that does not open, a
+  resolves to its pinned commit through the GitHub API, and a `docker://image@sha256:…`
+  reference's digest through Docker Hub. A transient registry failure — a connection that does not open, a
   timeout, or a 5xx, 429 or the shedding 400 Docker Hub answers — is retried up to three
   times with a doubling pause, while a 404, an unparseable body and a differing digest
   are not, so a flaky registry cannot file a pin-audit issue about a correct pin. A 403
@@ -228,14 +228,6 @@ say here still runs, and a check added tomorrow needs no entry here to run.
   <reason>` — rather than only counted, so every skip in the summary can be read back line
   by line, and `Tools/test_check_pins.py` fails when a skip goes unnamed. The audit needs network access, so
   `Validate` runs its self-test.
-- `Tools/check-actionlint-image.py` and `Tools/test_check_actionlint_image.py` — the
-  image `lint` runs, pulled by its pinned digest and executed from its extracted
-  binaries, so the Docker step is reproducible without a daemon; `lint` runs the script
-  beside the image itself, which is why no file in `Tools/` is left unrun. Its registry
-  requests are retried a bounded number of times on a failure another attempt can
-  survive — a dropped connection, a timeout, a 5xx, 429, or Docker Hub's shedding 400 —
-  while a definite answer, a body that does not parse and a digest that does not match
-  fail at once. Its rules are pinned offline by the self-test.
 - `Tools/check-ruleset.py` and `Tools/test_check_ruleset.py` — the stored ruleset is read
   from the API and compared with the checks `main` pins, since nothing in the tree can see
   a context removed from it; it must also still target branches, since a ruleset moved to
@@ -251,14 +243,14 @@ say here still runs, and a check added tomorrow needs no entry here to run.
   issue about a ruleset that is sound. A 403 is read rather than assumed:
   the quota's `x-ratelimit-remaining: 0` or `retry-after` is reported as a rate limit that
   judged nothing, since blaming `RULESET_TOKEN` for it would point at the wrong fix.
-- `Tools/test_retry_drift.py` — the three copies of the retry — `check-pins.py`,
-  `check-actionlint-image.py` and `check-ruleset.py` — are read as source and compared,
+- `Tools/test_retry_drift.py` — the two copies of the retry — `check-pins.py` and
+  `check-ruleset.py` — are read as source and compared,
   since a file in `Tools/` runs on its own and a shared module would tie one tool's landing
   to another's. The bounds, every statement of `with_retries` and the body of `retrieve`
   must match; the pins copy returning the response headers beside the body and the ruleset
   copy defaulting its timeout are reduced to a common shape, and type annotations and
-  docstrings are not compared at all. A fourth copy in `Tools/` fails the test's own list
-  of files instead of being compared with nothing.
+  docstrings are not compared at all. A copy in `Tools/` that the test's own list does not
+  name fails it instead of being compared with nothing.
 - `Tools/test_injection.py` — a fake `traceroute` first on `PATH` records its argv and
   resolver stubs record names; flag-shaped and shell-shaped destinations and domains must
   be refused or arrive as one literal argument, never as extra flags or shell code.
@@ -280,8 +272,8 @@ say here still runs, and a check added tomorrow needs no entry here to run.
   (Node 18, Python 3.8), a `core-checks` job (the six shared checks, called once per leg
   from `.github/workflows/core-checks.yml`), a `package` job (build
   the archive, check it, install from the extracted copy), a `lint` job (actionlint
-  with its bundled shellcheck, then pinned shellcheck over `installers/*.sh` and
-  `Tools/*.sh`), and a `windows` job (PowerShell parser, a real `tracert` trace, and the
+  and shellcheck, each from a checksum-verified release tarball, over the workflows and
+  then over `installers/*.sh` and `Tools/*.sh`), and a `windows` job (PowerShell parser, a real `tracert` trace, and the
   same archive installed with the `.ps1` installers).
 - `.github/workflows/core-checks.yml` — a `workflow_call` workflow holding the six checks
   `ci.yml` and `macos.yml` both run (syntax checks, smoke test, conformance, differential

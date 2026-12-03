@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Self-test for the three copies of the retry helpers, compared with each other.
+"""Self-test for the copies of the retry helpers, compared with each other.
 
-`Tools/check-pins.py`, `Tools/check-actionlint-image.py` and `Tools/check-ruleset.py` each
+`Tools/check-pins.py` and `Tools/check-ruleset.py` each
 carry their own `with_retries` and `retrieve`, because a file in `Tools/` is run on its
 own — by the suite runner, by a workflow — and importing a shared module would make one
 tool's landing depend on another's. The cost is that a fix reaches one copy and not the
@@ -10,9 +10,9 @@ corrected in one, or a status added to `RETRY_STATUSES` in one, stays green ever
 and comes back as the same flake in the two tools that were not edited.
 
 This compares them instead, read as source rather than imported. The retry bounds —
-`ATTEMPTS`, `RETRY_DELAY`, `RETRY_STATUSES` — must hold the same value in all three, and
+`ATTEMPTS`, `RETRY_DELAY`, `RETRY_STATUSES` — must hold the same value in both, and
 `with_retries` must be the same function down to its statements, defaults included.
-`retrieve` must be the same body, since the three differ in two ways that are not drift:
+`retrieve` must be the same body, since the two differ in one way that is not drift:
 `check-pins.py` returns the response headers beside the body, because its 403
 classification reads `x-ratelimit-remaining` and `retry-after` from them, and
 `check-ruleset.py` defaults the timeout to its own `TIMEOUT` while `check-pins.py` requires
@@ -24,8 +24,8 @@ with a changed attempt count, a retry status dropped from the set, a pause that 
 doubles, a `retrieve` that stops opening with its timeout, a helper that went missing, an
 unparseable copy, and the pins copy returning its headers first are each shown to fail
 with the file named. Two more hold the comparison open: annotations and docstrings of
-their own are not drift, and a fourth copy of either helper in `Tools/` fails the list
-below rather than being compared with nothing.
+their own are not drift, and a copy of either helper in `Tools/` that is not one of the
+two listed below fails the list rather than being compared with nothing.
 
     python3 Tools/test_retry_drift.py
 
@@ -39,12 +39,12 @@ import re
 import unittest
 
 HERE = pathlib.Path(__file__).resolve().parent
-COPIES = ("check-actionlint-image.py", "check-pins.py", "check-ruleset.py")
+COPIES = ("check-pins.py", "check-ruleset.py")
 FUNCTIONS = ("with_retries", "retrieve")
 CONSTANTS = ("ATTEMPTS", "RETRY_DELAY", "RETRY_STATUSES")
 CONSTRAINT = (
-    "The retry helpers are copies in three standalone tools, so one fix has to land in "
-    "all of them"
+    "The retry helpers are copies in two standalone tools, so one fix has to land in "
+    "both of them"
 )
 SOURCES = {name: (HERE / name).read_text(encoding="utf-8") for name in COPIES}
 
@@ -89,8 +89,8 @@ def text_of(node):
 def untyped(node):
     """A copy of a function with its docstring and every type annotation dropped.
 
-    The actionlint copy is annotated and the other two are not, which says nothing about
-    the retry, so the annotations are removed before the three are compared as code. A
+    The copies need not be annotated and are compared as code, which says nothing about
+    the retry, so the annotations are removed before they are compared. A
     docstring belongs to the tool that holds it — each says what its own caller does with
     the body — so it is not compared either.
     """
@@ -266,7 +266,7 @@ class ThisTree(unittest.TestCase):
         self.assertEqual([], found, "\n".join(found))
 
     def test_the_files_compared_are_the_files_that_define_a_copy(self):
-        # A fourth copy, or a renamed one, would otherwise be compared with nothing.
+        # A third copy, or a renamed one, would otherwise be compared with nothing.
         self.assertEqual(list(COPIES), sorted(defining_copies()))
 
     def test_the_comparison_reaches_the_retry_itself(self):
@@ -284,9 +284,9 @@ class Drift(unittest.TestCase):
     """An edited copy is named, so the comparison is what fails and not something else."""
 
     def test_a_changed_attempt_count_is_named(self):
-        found = drift(edited("check-pins.py", "attempts=ATTEMPTS", "attempts=4"))
+        found = drift(edited("check-ruleset.py", "attempts=ATTEMPTS", "attempts=4"))
         self.assertEqual(1, len(found), found)
-        self.assertIn("check-pins.py's with_retries differs", found[0])
+        self.assertIn("check-ruleset.py's with_retries differs", found[0])
 
     def test_a_retry_status_dropped_from_one_copy_is_named(self):
         found = drift(edited("check-ruleset.py", "400, 408, 425", "408, 425"))
@@ -324,7 +324,8 @@ class Drift(unittest.TestCase):
             )
         )
         self.assertEqual(1, len(found), found)
-        self.assertIn("check-pins.py's retrieve differs", found[0])
+        self.assertIn("retrieve differs", found[0])
+        self.assertIn("response.headers, response.read()", found[0])
 
     def test_annotations_and_a_docstring_of_its_own_are_not_drift(self):
         sources = edited(

@@ -26,7 +26,7 @@ python3 Tools/run-tests.py                        # every check and self-test, b
 `Tools/run-tests.py` discovers every `Tools/test_*.py` and `Tools/check-*.py` from the
 directory listing and runs each in its own process, so a check added tomorrow runs
 without an edit to this file: the suite is not listed by hand here, in `README.md` or in
-`ci.yml`. A file that needs the network, a 25 MiB container image or a built archive is
+`ci.yml`. A file that needs the network or a built archive is
 named in its `NOT_HERE` table with what it needs instead, and
 `Tools/check-workflows.py` fails when that table goes stale or when a workflow step or a
 document like this one runs a file the runner already runs with no argument of its own.
@@ -213,24 +213,25 @@ second sentence that repeats a number cannot hide behind a correct first one.
 `Validate` step: it asks the GitHub API whether every `owner/repo[/subpath]@SHA  # vX.Y.Z`
 resolves to that commit — subpaths such as `github/codeql-action/init` are not part of
 the repository name, and an annotated release tag has to be dereferenced before it can
-be compared — and asks Docker Hub whether the actionlint digest, which Dependabot cannot
-update, is the image the tag serves. `Tools/test_check_pins.py` pins those rules offline
-with fake registries and runs in `Validate` as `Self-test the pin check`.
+be compared — and, for a `docker://image[:tag]@sha256:…` reference, asks Docker Hub
+whether the registry serves that digest, which Dependabot cannot update for you.
+`Tools/test_check_pins.py` pins those rules offline with fake registries and runs in
+`Validate` as `Self-test the pin check`.
 Both lookups are retried a bounded five times, with a doubling pause from five seconds,
 when the failure is one another attempt can survive: a connection that does not open, a
 timeout, or a status in `RETRY_STATUSES` — a 5xx, 408, 425, 429, or the bare 400 Docker
-Hub answers instead of 429 while it sheds anonymous load, which is how the image check
-failed once on a sound tree. A 404, a body that does not parse and a digest that differs
+Hub answers instead of 429 while it sheds anonymous load, which is how Docker Hub once
+failed a check on a sound tree. A 404, a body that does not parse and a digest that differs
 are never retried, since a second attempt fails the same way and would only hide the
 reason; a failed run files an issue, so a retry that was skipped there costs an issue
 about nothing. The self-test pins both halves and proves the GitHub and Docker Hub calls go
-through them. `Tools/test_retry_drift.py` holds the three copies of that retry to each
-other — this audit, `Tools/check-actionlint-image.py` and `Tools/check-ruleset.py` —
+through them. `Tools/test_retry_drift.py` holds the two copies of that retry to each
+other — this audit and `Tools/check-ruleset.py` —
 because each file runs on its own and a shared module would tie one tool's landing to
 another's: the bounds, every statement of `with_retries` and the body of `retrieve` must
 match, with the pins copy's headers beside the body and the ruleset copy's defaulted
 timeout the only differences allowed, so a fix that lands in one copy alone fails instead
-of returning as the same flake in the two that were not edited. A 403 is not retried
+of returning as the same flake in the copy that was not edited. A 403 is not retried
 either, because it is the whole answer — but it has
 two meanings. GitHub answers an exhausted request quota with 403 as well (the
 unauthenticated 60-an-hour limit, and a secondary limit), flagged by
@@ -334,22 +335,11 @@ the trigger each fail, while the shipped shape passes.
 Requiring a name by hand is how a repository ends up with a check no run ever creates,
 pending on every pull request with no merge button that goes around it.
 
-`Tools/check-actionlint-image.py` closes the other half of that gap: it pulls the image
-`lint` runs by the digest pinned in `ci.yml`, verifies each layer's sha256, extracts the
-`actionlint` and `shellcheck` files and runs them from the repository root, exactly as
-the image's entrypoint does under `docker://`. That makes the Docker step checkable on a
-machine without a daemon, and `lint` runs the script as a step of its own, so the bytes
-behind the digest are verified on every push rather than by hand;
-`Tools/test_check_actionlint_image.py` pins its rules offline and runs in `Validate` as
-`Self-test the image check`. Its requests to the registry are retried a bounded five
-times, with a doubling pause from five seconds, when the failure is one another attempt
-can survive: a connection that does not open, a timeout, or a status in `RETRY_STATUSES`
-— a 5xx, 429, or the bare 400 Docker Hub answers instead of 429 while it sheds anonymous
-load, which turned `lint` red once on a sound tree. The first window, three attempts from
-two seconds, was six seconds in all and the shed outlasted it, so the pauses now add up to
-a minute and a quarter: the self-test pins that sum at both ends, not only that it
-doubles. A 404, a body that does not parse and a digest that does not match are never
-retried, since a second attempt fails the same way and would only hide the reason.
+`lint` closes the other half of that gap without a container: it downloads `actionlint`
+from its release and checks the tarball against the sha256 written beside its version in
+`ci.yml`, so the bytes that lint the workflows are pinned twice over — by the version in
+the URL and by the digest of the asset it fetches. Nothing else has to reproduce the
+step, since the step itself verifies what it runs.
 
 `Tools/test_windows_trace_route.py` covers the one branch that otherwise runs only on
 Windows: it forces `trace_route` down the `tracert` path in both servers and puts a fake
@@ -501,12 +491,12 @@ workflow; what it cannot exercise is `gh release download`, the `release: publis
 trigger and the Windows job's PowerShell handshake. Staging from `HEAD` also means
 untracked files cannot leak into the archive, so commit an edit before dry-running it.
 
-A `lint` job runs `actionlint` over the workflows — its image bundles `shellcheck`, so
-the shell inside every `run:` block is checked, including the release steps — and
+A `lint` job runs `actionlint` 1.7.12 over the workflows — with `shellcheck` on `PATH`,
+so the shell inside every `run:` block is checked, including the release steps — and
 `shellcheck` 0.11.0 at its default severity over `installers/*.sh` and `Tools/*.sh`.
-The job installs that version from its pinned, checksum-verified release tarball rather
-than using whatever the runner image ships, so the findings only change when someone
-bumps `SHELLCHECK_VERSION` and `SHELLCHECK_SHA256` together. The five scripts are
+The job installs both from their pinned, checksum-verified release tarballs rather than
+from the runner image or a container, so the findings only change when someone bumps a
+`*_VERSION` and its `*_SHA256` together. The five scripts are
 clean today, so a finding there is something you just introduced; suppress it with a
 `# shellcheck disable=SCXXXX` comment and a reason only when the warning is genuinely
 wrong.
@@ -522,20 +512,17 @@ request that moves the SHA and its comment together: take those, rather than edi
 a pin by hand or pointing it back at a tag, so an already cut tag keeps running the
 code it was tested with.
 
-One pin is the exception: the `lint` job runs
-`docker://rhysd/actionlint@sha256:…`. Dependabot's `github-actions` updater only
-rewrites `owner/repo@ref` action references, and
-[GitHub's supported-ecosystems page](https://docs.github.com/en/code-security/reference/supply-chain-security/supported-ecosystems-and-repositories)
-says `docker://` container references are not supported, so nothing will open a pull
-request for that digest and it would otherwise age silently. Bump it by hand:
+Those two linters are the exception: they are release tarballs rather than actions, and
+Dependabot's `github-actions` updater only rewrites `owner/repo@ref` action references, so
+nothing will open a pull request when a new release lands. Bump one by hand:
 
-1. Read the digest of the new multi-arch index, not of one architecture's image, with
-   `docker buildx imagetools inspect rhysd/actionlint:<version>` (or
-   `docker manifest inspect`), and copy the `sha256:` it reports for the index.
-2. Replace the digest in `ci.yml` and the version in the comment above that step, so the
-   two still say the same thing.
-3. Run the `lint` job: it checks the shell actionlint bundles, so a digest that resolves
-   to something other than the image the workflows were linted with shows up there.
+1. Read the sha256 of the asset the step downloads — `actionlint_<version>_linux_amd64.tar.gz`
+   or `shellcheck-v<version>.linux.x86_64.tar.xz` — from the release's checksums file, or
+   with `sha256sum` on a copy you downloaded.
+2. Replace the version and the sha256 in `ci.yml` together, so the two still say the same
+   thing.
+3. Run the `lint` job: a sha256 that does not match the asset fails that step by name,
+   rather than linting with a binary no pin names.
 
 ## Version bumps
 

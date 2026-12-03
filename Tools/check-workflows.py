@@ -3,7 +3,7 @@
 unpinned code, drop half of a command without saying so, discard a command's failure, or
 cancel a run that is waiting for a runner.
 
-All fourteen checks are about failures GitHub reports as nothing at all.
+All fifteen checks are about failures GitHub reports as nothing at all.
 
 Triggers: a `branches:` filter on `pull_request` only matches a pull request whose base
 branch is listed. `main` is the only long-lived branch, so the filter looks harmless,
@@ -58,12 +58,21 @@ text, not a pipeline, so the same masking the continuation rule uses applies her
 
 Skips: a file named in `Tools/run-tests.py`'s `NOT_HERE` table is a check the one step
 does not run, and the reason beside it is prose: "`core-checks.yml` runs it on both
-runtimes" reads the same after that job loses the step. So every skip must be named by
-a workflow's `run:` block — code, not a comment — unless it is in `NOT_IN_CI` with why
+runtimes" reads the same after that job loses the step. So the reason is held to the
+workflow it names — every `.yml` it mentions must exist and must run that file in a
+`run:` block, and a reason that names no workflow fails, because a file some other
+workflow happens to mention backs no claim at all — unless it is in `NOT_IN_CI` with why
 nothing in CI can run it at all, which keeps an exception a visible line instead of a
 reason nobody can check. That table is empty: the image check needs the network and a
-25 MiB download, and the `lint` job pulls that image anyway, so it runs there and every
-file in `Tools/` is run by a workflow.
+25 MiB download, and the `lint` job pulls that image anyway, so it runs there.
+
+Unrun tools: the runner discovers the suite by two filename families, so a script in
+`Tools/` under any other name is run by nothing and reported by nothing — the same gap,
+one naming convention over. Every `Tools/*.py` must therefore be in a family, named in
+`NOT_HERE` with the workflow that runs it instead, or named in `NOT_CHECKS` with what it
+is instead: a module the checks import, or a tool that writes to the tree and belongs in
+the release procedure rather than in CI. The runner itself needs no entry, since it is
+what discovers the rest.
 
 One list: the runner discovers the suite from the directory listing, so nothing may keep
 a second one. A workflow step that names a suite file with nothing after it re-runs what
@@ -156,6 +165,7 @@ their exact filenames, because `release.yml` calls `ci.yml` and both `ci.yml` an
 """
 
 import ast
+import fnmatch
 import re
 import sys
 from pathlib import Path
@@ -1525,6 +1535,19 @@ RECHECKS = {
 NOT_IN_CI = {}
 # A file named in a `run:` block, after masking, so a comment beside a step does not count.
 SUITE_FILE_MENTION = re.compile(r"Tools/([A-Za-z0-9_.-]+\.py)")
+# A workflow a skip's reason names: `core-checks.yml`, `pin-audit.yml`, and a path form.
+WORKFLOW_MENTION = re.compile(r"([A-Za-z0-9_.-]+\.ya?ml)\b")
+# Python in `Tools/` that is not a check. Each is named once with what it is instead,
+# because a script outside both families is run by nothing and nothing else says so.
+NOT_CHECKS = {
+    "stamp-version.py": (
+        "writes a version bump into the tree; the release procedure runs it by hand, "
+        "and a workflow that ran it would rewrite files instead of checking them"
+    ),
+    "version_sites.py": (
+        "a module `check-version.py` and `stamp-version.py` import, not a script"
+    ),
+}
 
 
 # What a `NOT_HERE` that is not a plain dict literal looks like, for the failure message:
@@ -1602,10 +1625,10 @@ def check_suite_runner(loaded, root=None):
     for name, reason in sorted(table.items()):
         if not isinstance(reason, str) or not reason.strip():
             fail(f"Tools/{RUNNER} leaves {name} elsewhere without saying why")
-        elif name not in found:
+        elif not (tools / name).is_file():
             fail(
-                f"Tools/{RUNNER} leaves {name} elsewhere, but no such file is in "
-                f"{' or '.join(SUITE_FAMILIES)} beside it"
+                f"Tools/{RUNNER} leaves {name} elsewhere, but there is no such file "
+                "beside it"
             )
     for workflow, entries in sorted(RECHECKS.items()):
         for name, reason in sorted(entries.items()):
@@ -1668,8 +1691,9 @@ def check_suite_runner(loaded, root=None):
                     "invocation that passes an argument of its own"
                 )
     if len(problems) == before:
+        skipped = sum(1 for name in found if name in table)
         print(
-            f"ok Tools/{RUNNER}: {len(found) - len(table)} of {len(found)} tool file(s) run "
+            f"ok Tools/{RUNNER}: {len(found) - skipped} of {len(found)} tool file(s) run "
             "by discovery, the rest named with what they need, and the documents that "
             "describe the suite point at the runner"
         )
@@ -1681,11 +1705,13 @@ def check_skipped_are_run(loaded, root=None):
     `NOT_HERE` is how a check leaves the one step the suite has, and the reason beside it
     is prose this check cannot judge: "core-checks.yml runs it on both runtimes" reads the
     same whether that job kept the step or lost it a month ago. So the reason is held to
-    the tree instead — some workflow's `run:` block must name the file — and a file no
-    workflow can run is named in `NOT_IN_CI` with why, which keeps the exception one
-    visible line. A name that has since become a real step, or is not a skip at all, fails
-    the other way, so the exception cannot outlive its reason either — which is how the
-    table emptied: the image check became a step in the `lint` job.
+    the workflows it names: every `.yml` in it must exist, and must run that file in a
+    `run:` block — a file some other workflow happens to mention backs no claim, and a
+    reason that names nothing cannot be checked at all. A file no workflow can run is
+    named in `NOT_IN_CI` with why, which keeps the exception one visible line; a name that
+    has since become a real step, or is not a skip at all, fails the other way, so the
+    exception cannot outlive its reason either — which is how the table emptied: the image
+    check became a step in the `lint` job.
     """
     before = len(problems)
     written, table, shape = runner_skips((root or ROOT) / "Tools")
@@ -1693,24 +1719,49 @@ def check_skipped_are_run(loaded, root=None):
         # A missing, unreadable or wrongly typed table is check_suite_runner's failure;
         # reporting it here too would name one problem twice.
         return
-    named = set()
-    for _workflow, data in sorted(loaded.items()):
+    runs = {}
+    for workflow, data in sorted(loaded.items()):
+        mentioned = set()
         for _where, script, _shell in run_blocks(data):
             for line in masked_lines(script.splitlines(), "bash"):
-                named.update(SUITE_FILE_MENTION.findall(line))
+                mentioned.update(SUITE_FILE_MENTION.findall(line))
+        runs[workflow] = mentioned
+    named = set().union(*runs.values()) if runs else set()
     for name in sorted(table):
-        if name in named:
+        if name in NOT_IN_CI:
+            # Its own loop judges the reason, and fails it once if it says nothing.
             continue
-        reason = NOT_IN_CI.get(name)
-        if reason is not None:
-            if not isinstance(reason, str) or not reason.strip():
-                fail(f"NOT_IN_CI names {name} as run nowhere without saying why")
+        text = table[name] if isinstance(table[name], str) else ""
+        workflows = sorted(set(WORKFLOW_MENTION.findall(text)))
+        if not workflows:
+            fail(
+                f"Tools/{RUNNER} leaves {name} elsewhere, but its reason names no "
+                "workflow: name the one that runs it, so the claim can be checked "
+                "against that file rather than against the tree"
+            )
             continue
-        fail(
-            f"Tools/{RUNNER} leaves {name} elsewhere, but no workflow runs Tools/{name}: "
-            "a skip's reason has to be backed by a step that runs it, and a file nothing "
-            "in CI runs belongs in NOT_IN_CI with why"
-        )
+        for workflow in workflows:
+            if workflow not in runs:
+                fail(
+                    f"Tools/{RUNNER} leaves {name} elsewhere and says Tools/{name} is run "
+                    f"by {workflow!r}, which is not a workflow in .github/workflows"
+                )
+            elif name not in runs[workflow]:
+                others = sorted(
+                    other
+                    for other, mentioned in runs.items()
+                    if name in mentioned and other != workflow
+                )
+                where = (
+                    f"; {', '.join(others)} mentions it, which is not the claim"
+                    if others
+                    else ""
+                )
+                fail(
+                    f"Tools/{RUNNER} leaves {name} elsewhere and says Tools/{name} is run "
+                    f"by {workflow}, but that workflow's run: blocks never mention it"
+                    f"{where}"
+                )
     for name, reason in sorted(NOT_IN_CI.items()):
         if not isinstance(reason, str) or not reason.strip():
             fail(f"NOT_IN_CI names {name} as run nowhere without saying why")
@@ -1726,8 +1777,69 @@ def check_skipped_are_run(loaded, root=None):
             )
     if len(problems) == before:
         print(
-            f"ok {len(table)} skipped file(s): every one is run by a workflow or named as "
-            "run nowhere"
+            f"ok {len(table)} skipped file(s): every one is run by the workflow its "
+            "reason names, or named as run nowhere"
+        )
+
+
+def check_every_tool_is_run(root=None):
+    """Every Python file in `Tools/` is a check, a skip, or named as not being one.
+
+    `Tools/run-tests.py` discovers the suite by two filename families, so a script that
+    lands under any other name is run by nothing and reported by nothing — the gap the
+    runner closed, one naming convention over. Each such file must therefore be named in
+    the runner's `NOT_HERE` table, where the workflow its reason names is held to running
+    it, or in `NOT_CHECKS` with what it is instead. A file that is neither fails, and so
+    does an entry for a file that is in a family, where it would hide a check from the
+    suite, or for one that is not there at all.
+    """
+    before = len(problems)
+    tools = (root or ROOT) / "Tools"
+    written, table, shape = runner_skips(tools)
+    if not written or shape is not None or not isinstance(table, dict):
+        # check_suite_runner reports a table that cannot be read as one.
+        return
+    files = {path.name for path in tools.glob("*.py")}
+    for name in sorted(files):
+        if name == RUNNER or name in table or name in NOT_CHECKS:
+            continue
+        if any(fnmatch.fnmatch(name, family) for family in SUITE_FAMILIES):
+            continue
+        fail(
+            f"Tools/{name} is in neither {' nor '.join(SUITE_FAMILIES)}, so "
+            f"Tools/{RUNNER} never runs it and nothing else does: name it in NOT_HERE "
+            "with the workflow that runs it, or in NOT_CHECKS with what it is instead"
+        )
+    for name, reason in sorted(NOT_CHECKS.items()):
+        if not isinstance(reason, str) or not reason.strip():
+            fail(f"NOT_CHECKS names Tools/{name} without saying what it is instead")
+        elif name == RUNNER:
+            fail(
+                f"NOT_CHECKS names Tools/{RUNNER}, which is the runner itself: it needs "
+                "no entry, since it is what discovers the rest"
+            )
+        elif name in table:
+            fail(
+                f"NOT_CHECKS names Tools/{name}, which Tools/{RUNNER} already leaves "
+                "elsewhere: a file is a skip or it is not a check, not both"
+            )
+        elif name not in files:
+            fail(f"NOT_CHECKS names Tools/{name}, which is not a file beside the runner")
+        elif any(fnmatch.fnmatch(name, family) for family in SUITE_FAMILIES):
+            fail(
+                f"NOT_CHECKS names Tools/{name}, which Tools/{RUNNER} discovers as a "
+                "check: an entry here would leave it out of the suite"
+            )
+    if len(problems) == before:
+        outside = sum(
+            1
+            for name in files
+            if name in NOT_CHECKS
+            and not any(fnmatch.fnmatch(name, family) for family in SUITE_FAMILIES)
+        )
+        print(
+            f"ok Tools/: every Python file is a check, a skip, or one of {outside} named "
+            "as not a check"
         )
 
 
@@ -1823,6 +1935,7 @@ def main():
 
     check_suite_runner(loaded)
     check_skipped_are_run(loaded)
+    check_every_tool_is_run()
 
     if problems:
         for message in problems:
@@ -1831,7 +1944,8 @@ def main():
             f"{len(problems)} problem(s) in the workflows' triggers, timeouts, pins, "
             "continuations, piped statuses, concurrency, Copilot setup steps, scheduled "
             "macOS checks, macOS calls in a gate, the shared checks workflow, the "
-            "scheduled pin audit, the suite runner or a skip no workflow backs"
+            "scheduled pin audit, the suite runner, a skip no named workflow backs or a "
+            "tool nothing runs"
         )
 
     print(f"ok {len(PR_WORKFLOWS)} pull-request workflows: trigger not filtered by branch")

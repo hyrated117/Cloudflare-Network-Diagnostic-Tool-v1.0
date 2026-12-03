@@ -125,10 +125,11 @@ python3 Tools/run-tests.py          # every check and self-test, by discovery
 directory listing, so a check added tomorrow runs without an edit here: the suite is not
 listed by hand, in this file or in `ci.yml`. A file that needs the network, a 25 MiB
 container image or a built archive is named in its `NOT_HERE` table with what it needs
-instead, and `Tools/check-workflows.py` fails when that table goes stale, when a skip is
-backed by no workflow, or when a workflow step — or a command in this file or in
-`.github/copilot-instructions.md` — runs a file the runner already runs with no argument
-of its own.
+instead, and `Tools/check-workflows.py` fails when that table goes stale, when a reason
+names a workflow that does not run the file — another workflow mentioning it backs
+nothing — when a script in `Tools/` is in neither family and named nowhere, or when a
+workflow step — or a command in this file or in `.github/copilot-instructions.md` — runs a
+file the runner already runs with no argument of its own.
 
 The `Validate` job runs those lines on Linux in that order, and a `core-checks` job runs
 the six checks that need no Linux tooling — syntax checks, smoke test, conformance,

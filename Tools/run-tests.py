@@ -13,10 +13,13 @@ annotated as a hang, so one stuck file cannot hold the job until its `timeout-mi
 and leave every file after it unrun.
 
 `NOT_HERE` is the one place a file may be named and not run, and each entry says what it
-needs instead — the network, a container image, a built archive. `Tools/check-workflows.py`
-fails when that table goes stale (a name that is not in these two families, or a reason
-that says nothing, or a table it cannot read as literals) and when a workflow names a file
-this runner already runs, because a second list is a list that drifts.
+needs instead — the network, a container image, a built archive, a path on the command
+line. A script in neither family is named there too, since running it takes an argument
+this runner has none of, and naming it is what says so. `Tools/check-workflows.py` fails
+when that table goes stale (a name with no file beside it, a reason that says nothing or
+names no workflow, a table it cannot read as literals), when a workflow names a file this
+runner already runs, because a second list is a list that drifts, and when a script in
+`Tools/` is in neither family and named nowhere.
 """
 
 import os
@@ -36,25 +39,34 @@ TIMEOUT = 300
 # families runs below, so a new check or self-test needs no edit here to be run.
 NOT_HERE = {
     "check-actionlint-image.py": (
-        "pulls and runs the 25 MiB actionlint image; the lint job runs it where that "
-        "image is pulled anyway, and its self-test holds the rules offline"
+        "pulls and runs the 25 MiB actionlint image; ci.yml's lint job runs it, where "
+        "that image is pulled anyway, and its self-test holds the rules offline"
     ),
-    "check-archive.py": "checks a built archive, which the package and Windows jobs pass one",
+    "check-archive.py": "checks a built archive; ci.yml's package and Windows jobs pass one",
     "check-conformance.py": (
-        "compares the two servers; core-checks.yml runs it on both runtimes and on macOS"
+        "compares the two servers; core-checks.yml runs it on both runtimes and, called "
+        "with a macOS runner, on macOS"
     ),
-    "check-pins.py": "asks GitHub and Docker Hub; the pin audit workflow runs it daily",
+    "check-pins.py": "asks GitHub and Docker Hub; pin-audit.yml runs it daily",
     "check-ruleset.py": (
-        "asks the GitHub API for a ruleset; the ruleset audit workflow runs it daily"
+        "asks the GitHub API for a stored ruleset; ruleset-audit.yml runs it daily and "
+        "on demand"
     ),
     "test_injection.py": (
-        "drives the MCP servers; core-checks.yml runs it on both runtimes and on macOS"
+        "drives the MCP servers; core-checks.yml runs it on both runtimes and, called "
+        "with a macOS runner, on macOS"
     ),
     "test_parity.py": (
-        "diffs the two servers; core-checks.yml runs it on both runtimes and on macOS"
+        "diffs the two servers; core-checks.yml runs it on both runtimes and, called "
+        "with a macOS runner, on macOS"
     ),
     "test_session_survival.py": (
-        "drives the MCP servers; core-checks.yml runs it on both runtimes and on macOS"
+        "drives the MCP servers; core-checks.yml runs it on both runtimes and, called "
+        "with a macOS runner, on macOS"
+    ),
+    "validate-json.py": (
+        "validates the JSON under a path given on the command line; ci.yml runs it as "
+        "`Tools/validate-json.py .`"
     ),
 }
 
@@ -64,7 +76,7 @@ def targets(directory=HERE):
     found = sorted({path.name for family in FAMILIES for path in directory.glob(family)})
     return (
         [directory / name for name in found if name not in NOT_HERE],
-        [directory / name for name in found if name in NOT_HERE],
+        [directory / name for name in sorted(NOT_HERE) if (directory / name).is_file()],
     )
 
 

@@ -13,6 +13,17 @@ entries have been removed. The first version in this repository is `1.0.0`.
 ## [Unreleased]
 
 ### Added
+- A second drill in `.github/workflows/ruleset-audit.yml`: `workflow_dispatch` declares
+  `simulate_drift`, another boolean defaulting to false, and a dispatch that sets it writes
+  one canned `FAIL: ` line shaped like a drift finding and fails the job, so the reporter's
+  branch for a real drift is exercised against real GitHub and not only in unit tests. Its
+  issue still opens with the sentence saying the failure was asked for, which the reporter
+  prefixes to that wording rather than replacing it with a branch of its own, and nothing
+  is read from the stored ruleset. `Tools/check-workflows.py` holds the drift step to its
+  input, its log and a `FAIL: ` line, holds the input to a boolean defaulting to false,
+  keeps the audit step ungated on it, and holds the reporter to reading it after the claim
+  and to still printing that honest sentence, with `Tools/test_check_workflows.py` pinning
+  each way.
 - The scheduled-audit rule now fails when the reporter stops printing the wording its
   drill branch is ordered against, instead of treating a missing sentence as "nothing to
   compare" and passing: rewording that claim fails loudly and names the `SCHEDULED_AUDITS`

@@ -290,6 +290,15 @@ Neither the stored ruleset nor a pin is read or changed by the drill, and a sche
 carries no inputs, so it cannot take that path; `Tools/check-workflows.py` holds each
 drill to that input, to that log, to a `FAIL: ` line, to never gating the audit step, to
 the reporter asking first and to the wording it orders that against still being printed.
+The ruleset audit carries a second drill for the branch the first one never reaches: a
+dispatch that sets `simulate_drift`, a boolean that also defaults to false, writes a
+canned `FAIL: ` line shaped like a drift finding and fails, so the wording the reporter
+prints for a real drift is exercised on real GitHub too. That wording still goes in the
+issue, but the honest sentence comes first: the reporter adds it along with the claim
+without taking a branch of its own, since a branch of its own would leave the real wording
+untested. The rule holds the drift step to that input, its log and a `FAIL: ` line, the
+input to a boolean defaulting to false, the audit step ungated on it, and the reporter to
+reading the input after the claim and to still printing that sentence.
 
 `.github/workflows/pin-review.yml` runs the same audit on a pull request that changes a
 workflow, with its own read-only token, so a pin is judged before the review finishes

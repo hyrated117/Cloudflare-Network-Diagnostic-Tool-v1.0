@@ -158,7 +158,11 @@ dispatch skip the read altogether, and a reporter that never asks the input — 
 after the wording it prints for a real failure — files a drilled run's issue as though a
 check had failed, which is a false accusation in the place people read. That wording is
 what the ordering is judged against, so it must still be printed: a reworded sentence
-fails the rule rather than quietly leaving nothing to compare.
+fails the rule rather than quietly leaving nothing to compare. The ruleset audit also
+carries a drift drill, `simulate_drift`: it writes a failure shaped like a finding, so the
+branch that prints the real-failure wording is exercised on a real dispatch, and its guard
+has to sit after that wording — not ahead of it — with the honest sentence still printed,
+or the drill would pass while the branch it exists to reach went untested.
 
 Pin review: `.github/workflows/pin-review.yml` runs the same audit on pull requests that
 change a workflow, because the daily run answers at 06:43 and a pin merged before it would
@@ -346,6 +350,19 @@ SCHEDULED_AUDITS = (
             "marker": "canned ruleset-audit drill",
             "log": "ruleset-audit.log",
             "claim": "The scheduled ruleset audit failed",
+            # A second drill writes a failure shaped like a drift finding, so the branch
+            # that reports a real drift runs on a real dispatch too: the first drill never
+            # reaches it, since its issue must not read as a fault at all. `marker`
+            # identifies its step, `log` is the same log, and `honest` is the sentence its
+            # issue still opens with. The reporter must print that sentence after the
+            # claim above rather than instead of it, because a branch of its own would
+            # skip the wording this drill exists to exercise.
+            "drift": {
+                "input": "simulate_drift",
+                "marker": "canned ruleset-audit drift",
+                "log": "ruleset-audit.log",
+                "honest": "was drilled with drift-shaped output",
+            },
         },
     },
 )
@@ -1340,6 +1357,14 @@ def check_scheduled_audit(label, data, audit):
     ordering is judged against, so the reporter must still print it: a missing claim fails
     the rule, since otherwise a reworded sentence would leave nothing to compare and the
     check would pass by finding nothing rather than by finding the drill first.
+
+    The ruleset audit carries a second drill, `simulate_drift`, whose step writes a failure
+    shaped like a drift finding so the branch that prints the real-failure wording runs on
+    a real dispatch too. Its issue must still open with the sentence saying the failure was
+    asked for, and that sentence must be added to the claim rather than replace it: a guard
+    of its own ahead of the claim would leave the drill green while the wording it exists to
+    exercise stopped running, so the rule holds the drift guard to sitting after the claim
+    and the honest sentence to still being printed.
     """
     if data is None:
         return fail(f"{label} is missing; {audit['missing']}")
@@ -1522,6 +1547,56 @@ def check_scheduled_audit(label, data, audit):
                     f"{label}: {where} does not write {drill['log']}, the log the reporter "
                     "reads, so the issue would say the audit printed nothing"
                 )
+        # The drift drill is a second dispatch-only step: it writes a failure shaped like a
+        # finding, so the branch that reports a real drift runs on a real dispatch. The
+        # first drill never reaches that branch, because its issue must not read as a fault,
+        # so without this one the wording for a drift is only ever pinned by unit tests.
+        # It is held to the same promises, and to one of its own: its branch must sit after
+        # the claim, not beside it, or the drill would skip the wording it exists to reach.
+        drift = drill.get("drift")
+        # One missing drill is one failure: the report above already says the issue steps
+        # have no canned path, and naming a second absent step adds nothing to it.
+        if drift and drills:
+            drift_input = drift["input"]
+            drift_guard = re.compile(r"\binputs\." + re.escape(drift_input) + r"\b")
+            drift_steps = [
+                step for step in steps if drift["marker"] in str(step.get("run") or "")
+            ]
+            if not drift_steps:
+                fail(
+                    f"{label}: no step writes the canned {drift['marker']!r} failure, so "
+                    "the branch that reports a real drift is never exercised"
+                )
+            for step in drift_steps:
+                run = str(step.get("run") or "")
+                name = step.get("name")
+                where = "the drift drill step" + (f" {name!r}" if name else "")
+                if not drift_guard.search(str(step.get("if") or "")):
+                    fail(
+                        f"{label}: {where} is not gated on inputs.{drift_input}, so every "
+                        "scheduled run would fail on the canned output and file and close a "
+                        "drift-shaped issue over nothing"
+                    )
+                if "FAIL: " not in run:
+                    fail(
+                        f"{label}: {where} writes no `FAIL: ` line, so the reporter would "
+                        "take its branch for an audit that stopped before naming a check "
+                        "and the drift wording would go untested"
+                    )
+                if drift["log"] not in run:
+                    fail(
+                        f"{label}: {where} does not write {drift['log']}, the log the "
+                        "reporter reads, so the issue would say the audit printed nothing"
+                    )
+            for step in steps:
+                if invocation.search(str(step.get("run") or "")) and drift_guard.search(
+                    str(step.get("if") or "")
+                ):
+                    fail(
+                        f"{label}: the step running {audit['script']} is gated on "
+                        f"inputs.{drift_input}, so asking for the drift drill would skip "
+                        "the audit instead of failing beside it"
+                    )
         # The drill may fail a run; it may not stand in for the audit. A step that hands
         # the script to an interpreter and is also gated on the input would make a dispatch
         # skip the ruleset read while the run still reported a check-shaped failure.
@@ -1541,29 +1616,41 @@ def check_scheduled_audit(label, data, audit):
         events = event_map(spec_now) if spec_now is not MISSING else None
         dispatch = events.get("workflow_dispatch") if isinstance(events, dict) else None
         # A missing or unreadable trigger is already a failure of its own, so only a
-        # dispatch block that is there is asked what it declares.
+        # dispatch block that is there is asked what it declares. Each drill needs the same
+        # promise for its own input: a non-boolean is the string 'false' read as true by a
+        # plain dispatch, and a default of true drills a dispatch that asked for nothing.
+        asked_for = [(input_name, "the drill", "the issue steps are never exercised")]
+        if drift and drills:
+            asked_for.append(
+                (
+                    drift["input"],
+                    "the drift drill",
+                    "the branch that reports a real drift is never exercised",
+                )
+            )
         if isinstance(dispatch, dict):
             declared_inputs = dispatch.get("inputs")
-            declared = (
-                declared_inputs.get(input_name)
-                if isinstance(declared_inputs, dict)
-                else None
-            )
-            if not isinstance(declared, dict):
-                fail(
-                    f"{label}: workflow_dispatch declares no {input_name!r} input, so "
-                    "nothing can ask for the drill and the issue steps are never exercised"
+            for name, what, never in asked_for:
+                declared = (
+                    declared_inputs.get(name)
+                    if isinstance(declared_inputs, dict)
+                    else None
                 )
-            else:
+                if not isinstance(declared, dict):
+                    fail(
+                        f"{label}: workflow_dispatch declares no {name!r} input, so "
+                        f"nothing can ask for {what} and {never}"
+                    )
+                    continue
                 if str(declared.get("type") or "") != "boolean":
                     fail(
-                        f"{label}: the {input_name!r} input is {declared.get('type')!r}, "
+                        f"{label}: the {name!r} input is {declared.get('type')!r}, "
                         "not 'boolean', so the string 'false' from a plain dispatch reads "
                         "as true and drills the reporter instead of auditing the ruleset"
                     )
                 if declared.get("default") is not False:
                     fail(
-                        f"{label}: the {input_name!r} input defaults to "
+                        f"{label}: the {name!r} input defaults to "
                         f"{declared.get('default')!r} instead of false, so a dispatch that "
                         "asks for nothing files the issue instead of auditing the ruleset"
                     )
@@ -1594,6 +1681,29 @@ def check_scheduled_audit(label, data, audit):
                 f"prints for a real failure ({claim!r}), so a drilled run's issue still "
                 "opens by claiming a failed check"
             )
+        # The drift drill's issue must open the same way, with the sentence saying the
+        # failure was asked for and then the claim, so the claim's branch is the one that
+        # ran. A guard of its own ahead of the claim would pass every test and still leave
+        # the real-failure wording unexercised, which is the one thing this drill is for.
+        if drift and drills and claim in reporter:
+            drift_asked = drift_guard.search(reporter)
+            if not drift_asked:
+                fail(
+                    f"{label}: the reporter never reads inputs.{drift_input}, so a drift "
+                    f"drill's issue files under {claim!r} and reads as a drift nobody found"
+                )
+            elif reporter.index(claim) > drift_asked.start():
+                fail(
+                    f"{label}: the reporter reads inputs.{drift_input} before the claim "
+                    f"it prints for a real failure ({claim!r}), so the drift drill takes a "
+                    "branch of its own and never reaches the wording it exists to exercise"
+                )
+            elif drift["honest"] not in reporter:
+                fail(
+                    f"{label}: the reporter no longer prints {drift['honest']!r}, the "
+                    "sentence that says a drift-shaped failure was asked for; keep it and "
+                    "update honest in SCHEDULED_AUDITS together with it"
+                )
 
     # Both steps find the issue by title and nothing else names it, so the title lives in
     # one job-level variable and each step must read it rather than keep a copy that a

@@ -52,11 +52,12 @@ fails `Validate` instead of the user. Both legs pin PyYAML `6.0.3`, the newest r
 that installs on 3.8 — `6.0.4` requires 3.10. `copilot-setup-steps.yml` mirrors that pin,
 and so does every other file in the tree that states the pin — this file, `README.md`,
 `.github/copilot-instructions.md` and the "needs PyYAML" message in each of the three
-tools. `Tools/check-runtimes.py` finds them by scanning for `pyyaml==` instead of listing
-them, and fails when any states another version, so a bump cannot land in some files only
-and a doc written later cannot escape the check. `CHANGELOG.md` is the one exemption: it
-records what each release shipped with, so a command quoted in an old entry must keep
-that version rather than follow the bump.
+tools. `Tools/check-runtimes.py` finds them by scanning for PyYAML installs instead of
+listing them, and fails when any states another version — or runs `pip install` with no
+pin at all, which resolves to whatever is newest — so a bump cannot land in some files
+only and a doc written later cannot escape the check. `CHANGELOG.md` is the one
+exemption: it records what each release shipped with, so a command quoted in an old entry
+must keep that version rather than follow the bump.
 
 `check-dependabot.py` is the one check that needs a package: `python3 -m pip install
 pyyaml==6.0.3`. CI installs that pinned version before running it, and every other tool

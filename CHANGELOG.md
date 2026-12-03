@@ -54,9 +54,10 @@ entries have been removed. The first version in this repository is `1.0.0`.
   scanning the tree for `pyyaml==` rather than by listing files — `README.md`,
   `CONTRIBUTING.md`, `.github/copilot-instructions.md` and the "needs PyYAML" message in
   `check-runtimes.py`, `check-dependabot.py` and `check-workflows.py` today, and any doc
-  or message written later — so a bump has to reach all of them. This file is the one
-  exemption: it records what each release shipped with, so a command quoted in an old
-  entry must not follow a later bump. `Tools/test_check_runtimes.py` pins the drift in each site, the case
+  or message written later — so a bump has to reach all of them. A command that names the
+  parser with no pin at all fails the same rule, since it resolves to whichever release
+  is newest. This file is the one exemption: it records what each release shipped with,
+  so a command quoted in an old entry must not follow a later bump. `Tools/test_check_runtimes.py` pins the drift in each site, the case
   and spacing that must still match, a site that stops stating a version, and the
   two-pin ambiguity
 - A `Validate` matrix: the job now runs on the runtimes the project promises as well as

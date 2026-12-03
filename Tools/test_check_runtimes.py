@@ -9,10 +9,11 @@ a minimum must each fail, and a matrix that covers both minimums must stay quiet
 Copilot setup is held to the same choices: a pair no leg runs, a pair split across two
 legs, or a setup step that disappears must fail, and a pair one leg runs must stay quiet.
 So is the PyYAML pin both workflows carry by hand, which its comment claims ci.yml owns,
-and every other hand-typed copy of it, found by scanning the tree for `pyyaml==`:
-whatever a doc or a tool message states must be the version ci.yml installs, and a file
-written later is picked up without anything being added to a list. The changelog is the
-exception: it records what each version shipped with, so its text is never compared.
+and every other hand-typed copy of it, found by scanning the tree for PyYAML installs:
+whatever a doc or a tool message states must be the version ci.yml installs, a command
+that names PyYAML with no pin at all fails too, and a file written later is picked up
+without anything being added to a list. The changelog is the exception: it records what
+each version shipped with, so its text is never compared.
 
     python3 Tools/test_check_runtimes.py
 
@@ -361,9 +362,31 @@ class PyYamlPin(Base):
             problems[0],
         )
 
-    def test_copy_that_stops_stating_a_pin_fails(self):
+    def test_unpinned_install_fails(self):
         copies = self.copies()
         copies[0] = ("README.md", "python3 -m pip install --quiet pyyaml")
+        problems = self.pin_failures(scripts(self.PIP), scripts(self.PIP), copies)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("README.md installs PyYAML without pinning it", problems[0])
+        self.assertIn("ci.yml pins 6.0.3", problems[0])
+
+    def test_range_install_fails(self):
+        copies = self.copies()
+        copies[0] = ("README.md", 'python3 -m pip install "pyyaml>=6"')
+        problems = self.pin_failures(scripts(self.PIP), scripts(self.PIP), copies)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("README.md installs PyYAML without pinning it", problems[0])
+
+    def test_an_unrelated_package_is_not_a_pyyaml_install(self):
+        copies = self.copies()
+        copies[0] = ("README.md", "python3 -m pip install pyyaml-stubs")
+        problems = self.pin_failures(scripts(self.PIP), scripts(self.PIP), copies)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("README.md no longer states the PyYAML pin", problems[0])
+
+    def test_copy_that_stops_stating_a_pin_fails(self):
+        copies = self.copies()
+        copies[0] = ("README.md", "the checks need a parser, install it first")
         problems = self.pin_failures(scripts(self.PIP), scripts(self.PIP), copies)
         self.assertEqual(len(problems), 1, problems)
         self.assertIn("README.md no longer states the PyYAML pin", problems[0])
@@ -400,6 +423,10 @@ class Scan(Base):
     def test_a_tool_message_added_later_is_found(self):
         root = self.tree(("Tools/check-thing.py", 'print("pip install pyyaml==6.0.3")'))
         self.assertEqual(self.found(root), ["Tools/check-thing.py"])
+
+    def test_a_doc_with_an_unpinned_install_is_found(self):
+        root = self.tree(("docs/NEW.md", "python3 -m pip install pyyaml"))
+        self.assertEqual(self.found(root), ["docs/NEW.md"])
 
     def test_self_tests_are_skipped(self):
         root = self.tree(

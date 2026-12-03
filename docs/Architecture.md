@@ -112,9 +112,10 @@ The Node server needs no dependencies; the unified installers write a
   cannot drift onto a runtime CI never tests, and carry the same PyYAML pin as `ci.yml`,
   which every file restating it writes by hand — both workflows, `README.md`,
   `CONTRIBUTING.md`, `.github/copilot-instructions.md` and the three tools' "needs
-  PyYAML" messages. Those files are found by scanning the tree for `pyyaml==`, so one
-  written later is compared without being listed; `CHANGELOG.md` is skipped because it
-  records what each release shipped with.
+  PyYAML" messages. Those files are found by scanning the tree for PyYAML installs, so
+  one written later is compared without being listed, and a command with no pin at all
+  fails rather than resolving to the newest release; `CHANGELOG.md` is skipped because
+  it records what each release shipped with.
 - `Tools/check-workflows.py` and `Tools/test_check_workflows.py` — every pull request
   triggers a run, every job sets a timeout, every `uses:` is pinned, no `run:` line
   hides a continuation character behind whitespace, the `concurrency.group` in `ci.yml`,

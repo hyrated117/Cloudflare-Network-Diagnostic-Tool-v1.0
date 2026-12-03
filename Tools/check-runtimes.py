@@ -18,12 +18,12 @@ It asserts six things:
    runs, because Copilot coding agent works on whatever that job installs and would
    otherwise prepare a runtime none of the checks were ever run against;
 6. that workflow installs the same PyYAML `ci.yml` does, which its own comment claims,
-   and so does every other file in the tree that states the pin. Those files are found
-   by scanning for `pyyaml==` rather than listed, so a doc or a tool message written
-   later cannot restate the pin without being compared: a bump landing in some files
-   only leaves a command that installs a version no leg runs, or a parser the agent's
-   checks cannot import. Release notes are the exception and are skipped: they record
-   what a version shipped with, so a command quoted in an old entry must not freeze it.
+   and so does every other file in the tree that installs the parser, pinned or not.
+   Those files are found by scanning rather than listed, so a doc or a tool message
+   written later cannot restate the pin — or name PyYAML with no pin at all, leaving pip
+   to pick a version ci.yml never runs — without being compared. Release notes are the
+   exception and are skipped: they record what a version shipped with, so a command
+   quoted in an old entry must not freeze it.
 
 Every rule is pinned both ways by `Tools/test_check_runtimes.py`, which feeds mappings
 rather than files, so it needs no PyYAML; this tool parses the workflows when it runs and
@@ -47,6 +47,13 @@ MATRIX_PYTHON = "${{ matrix.python }}"
 SETUP = {"node": ("actions/setup-node", "node-version"), "python": ("actions/setup-python", "python-version")}
 # `pyyaml==6.0.3` in a pip line, quoted or not, with arbitrary spacing.
 PYYAML_PIN = re.compile(r"\bpyyaml\s*==\s*([0-9][0-9A-Za-z.+*!_-]*)", re.IGNORECASE)
+# A line running `pip install` and naming the parser with no `==` pin — bare, `>=6`, or a
+# quoted specifier — leaves pip free to take whatever is newest, so no leg's parser is
+# guaranteed. The lookahead keeps the `-stubs` package out of it.
+UNPINNED_INSTALL = re.compile(
+    r"\bpip3?\b[^\n]*\binstall\b[^\n]*\bpyyaml\b(?![0-9A-Za-z._-])(?!\s*==)",
+    re.IGNORECASE,
+)
 # Directories holding vendored, generated or cached files: never part of the repository's
 # own prose, and reading them would only slow the scan down.
 SKIP_DIRS = {".git", ".venv", "__pycache__", "dist", "node_modules", "venv"}
@@ -251,7 +258,7 @@ def pyyaml_pins(workflow):
 
 
 def pyyaml_sites(root=None):
-    """(path, text) for every file in the tree that states a PyYAML pin.
+    """(path, text) for every file in the tree that installs PyYAML, pinned or not.
 
     Scanning rather than listing means a doc or a tool message added later cannot restate
     the pin without being compared. The two workflows are read as YAML by the rules above,
@@ -271,17 +278,18 @@ def pyyaml_sites(root=None):
                 text = path.read_text(encoding="utf-8")
             except (OSError, UnicodeDecodeError):
                 continue
-            if PYYAML_PIN.search(text):
+            if PYYAML_PIN.search(text) or UNPINNED_INSTALL.search(text):
                 sites.append((relative, text))
     return sites
 
 
 def check_pyyaml(ci, copilot, copies):
-    """Copilot's setup and every other site carrying a pin must match `ci.yml`'s.
+    """Copilot's setup and every other site installing PyYAML must match `ci.yml`'s pin.
 
     Every pin is typed by hand and `python -m pip install` accepts any version, so a bump
     reaching only some files leaves the agent importing a parser no leg runs — or a
-    command in the docs that installs another version than the one CI checks against.
+    command in the docs that installs another version than the one CI checks against, or
+    none at all, which resolves to whatever is newest that day.
     """
     wanted = pyyaml_pins(ci)
     if not wanted:
@@ -309,6 +317,12 @@ def check_pyyaml(ci, copilot, copies):
         )
 
     for path, text in copies:
+        if UNPINNED_INSTALL.search(text):
+            fail(
+                f"{path} installs PyYAML without pinning it, so pip is free to pick a "
+                f"version ci.yml never runs; ci.yml pins {wanted[0]}"
+            )
+            continue
         found = sorted(set(PYYAML_PIN.findall(text)))
         if not found:
             fail(

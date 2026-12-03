@@ -66,7 +66,10 @@ and `Tools/check-workflows.py` holds its issue steps in place beside the pin aud
 Those steps are the half a passing run never reaches, so a dispatch may set
 `simulate_failure` and fail the job with a canned `FAIL: ` line instead of reading the
 ruleset — which is how they are exercised against real GitHub without editing it, and why
-the stored ruleset is not what that run tests.
+the stored ruleset is not what that run tests. A second input, `simulate_drift`, writes a
+canned line shaped like one of the findings below, so the reporter's branch for a real
+drift runs too; its issue says first that the failure was asked for, so a drilled one is
+not read as a drift, and it reads nothing from the stored ruleset either.
 
 A flaky response is not a drifted ruleset, and that workflow files an issue when this
 fails, so every read goes through `with_retries`: a connection that does not open, a

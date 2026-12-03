@@ -35,6 +35,15 @@ name: Ruleset audit
 # claims anything, so a drilled issue says on its first line that no check was judged, and
 # the next clean run closes it. The stored ruleset is never read or changed by the drill,
 # and a scheduled run carries no inputs, so it cannot take that path.
+#
+# That drill reaches the reporter's branch for a drilled run, not the one that reads like a
+# real drift, so a second dispatch input, `simulate_drift`, writes a failure shaped like a
+# drift finding: the reporter then prints the wording it prints for a real drift, exercised
+# the same way on real GitHub. The honest sentence stays first — the drill prefixes it to
+# that wording rather than taking a branch of its own, which would leave the real wording
+# untested — so an issue it files says the failure was asked for before it names a check.
+# Like the first drill it is dispatch-only, defaults to false, and never reads or changes
+# the stored ruleset.
 on:
   schedule:
     # 06:27 UTC daily, off the hour and clear of the 06:43 pin audit.
@@ -43,6 +52,10 @@ on:
     inputs:
       simulate_failure:
         description: 'Drill the issue steps: fail with canned output instead of auditing the ruleset'
+        type: boolean
+        default: false
+      simulate_drift:
+        description: 'Drill the drift wording: fail with canned drift-shaped output instead of auditing the ruleset'
         type: boolean
         default: false
 
@@ -76,6 +89,17 @@ jobs:
         if: ${{ inputs.simulate_failure }}
         run: |
           printf 'FAIL: canned ruleset-audit drill: this failure was asked for with workflow_dispatch (simulate_failure), not found in the ruleset; no check was judged and the stored ruleset was not changed\n' > ruleset-audit.log
+          exit 1
+
+      # The second drill, for the branch the one above can never reach: this line is shaped
+      # like a finding the audit prints, so the reporter takes its real-failure branch and
+      # the wording for a drift runs on a real dispatch. The line still says it was asked
+      # for, and the reporter puts its own honest sentence first, so the issue it files is
+      # not read as a fault. Nothing is read from the stored ruleset here either.
+      - name: Simulate a drifted ruleset
+        if: ${{ inputs.simulate_drift }}
+        run: |
+          printf 'FAIL: canned ruleset-audit drift: ruleset 27486599 does not require "Validate (Node 20, Python 3.12)"; this failure was asked for with workflow_dispatch (simulate_drift), no check was judged and the stored ruleset was not changed\n' > ruleset-audit.log
           exit 1
 
       # Stdlib only, so there is nothing to install: the script asks one URL. The output
@@ -124,6 +148,15 @@ jobs:
             opening=$(printf 'The scheduled ruleset audit failed on run %s: %s ruleset check(s) failed.' "$run_url" "$count")
             detail=$failures
             closing='Each line names what the stored ruleset does differently from the checks main pins: a context it dropped (it no longer blocks), a context it carries that nothing pins (it can wait forever), a missing required_status_checks or pull_request rule, a ruleset that is not active, one whose target is not branches (it then enforces on tags while main is blocked by nothing), a bypass actor, or a ref_name condition that no longer covers the default branch. Fix the ruleset, then re-run the audit with workflow_dispatch.'
+            # The drift drill reaches this branch on purpose, so the sentence above is the
+            # one that gets exercised. Its issue still opens by saying the failure was
+            # asked for, which is why this check sits after that sentence and adds to it
+            # instead of taking a branch of its own: a branch of its own would never reach
+            # the wording the drill exists to exercise.
+            if [ "${{ inputs.simulate_drift }}" = 'true' ]; then
+              opening=$(printf 'The ruleset audit was drilled with drift-shaped output on run %s by workflow_dispatch (simulate_drift). No ruleset check was judged, so the stored ruleset is not known to be wrong: the failure below was asked for, and nothing was read from the stored ruleset.\n\n%s' "$run_url" "$opening")
+              closing='This run asked for the drift drill by setting simulate_drift, so there is nothing to fix. The next run without it closes this issue.'
+            fi
           fi
           {
             printf '%s\n\n' "$opening"

@@ -1246,6 +1246,21 @@ class PinAuditRule(unittest.TestCase):
         )
         return check_workflows.problems
 
+    def drift_spec(self):
+        """The second drill, where the audit declares one; None for the pin audit."""
+        return (self.AUDIT.get("drill") or {}).get("drift")
+
+    def drift_branch(self):
+        """The drift guard, which sits inside the claim branch and adds the honest line."""
+        spec = self.drift_spec()
+        if not spec:
+            return ""
+        return (
+            'if [ "${{ inputs.' + spec["input"] + " }}\" = 'true' ]; then\n"
+            "  opening=$(printf '" + spec["honest"] + "\\n\\n%s' \"$opening\")\n"
+            "fi\n"
+        )
+
     def drill_report(self):
         """The reporter's branch for a drilled run, ahead of the wording for a real one."""
         input_name = self.AUDIT["drill"]["input"]
@@ -1255,7 +1270,8 @@ class PinAuditRule(unittest.TestCase):
             "  opening=$(printf 'The run was drilled, so no check was judged')\n"
             "else\n"
             "  opening=$(printf '" + claim + " on run %s' \"$run_url\")\n"
-            "fi"
+            + self.drift_branch()
+            + "fi"
         )
 
     def reporter(self, run=None, guard="failure()", token=None, pipefail=True, drill=None):
@@ -1287,22 +1303,43 @@ class PinAuditRule(unittest.TestCase):
             step["if"] = guard
         return step
 
-    def dispatch(self, default=False, kind="boolean", declared=True):
+    def drift_step(self, guard=None, run=None):
+        """The second dispatch-only step, which writes a drift-shaped failure."""
+        spec = self.drift_spec()
+        if run is None:
+            run = (
+                f"printf 'FAIL: {spec['marker']}: ruleset 27486599 no longer requires it' "
+                f"> {spec['log']}\nexit 1"
+            )
+        step = {"name": "Simulate a drifted ruleset", "run": run}
+        if guard is None:
+            guard = "${{ inputs." + spec["input"] + " }}"
+        if guard is not False:
+            step["if"] = guard
+        return step
+
+    def dispatch(self, default=False, kind="boolean", declared=True, drift=None):
         """The `workflow_dispatch` value: None for an audit that has no drill."""
         spec = self.AUDIT.get("drill")
         if not spec:
             return None
-        if not declared:
-            return {}
-        return {
-            "inputs": {
-                spec["input"]: {
-                    "description": "drill the issue steps",
-                    "type": kind,
-                    "default": default,
-                }
+        inputs = {}
+        if declared:
+            inputs[spec["input"]] = {
+                "description": "drill the issue steps",
+                "type": kind,
+                "default": default,
             }
-        }
+        drift_spec = spec.get("drift")
+        if drift_spec:
+            wanted = drift or {}
+            if wanted.get("declared", True):
+                inputs[drift_spec["input"]] = {
+                    "description": "drill the drift wording",
+                    "type": wanted.get("kind", "boolean"),
+                    "default": wanted.get("default", False),
+                }
+        return {"inputs": inputs}
 
     def closer(self, run=None, token=None, pipefail=True):
         step = {
@@ -1326,6 +1363,7 @@ class PinAuditRule(unittest.TestCase):
         closer=True,
         title=None,
         drill=None,
+        drift=None,
         dispatch=None,
     ):
         step = {
@@ -1337,6 +1375,8 @@ class PinAuditRule(unittest.TestCase):
         steps = [step]
         if self.AUDIT.get("drill") and drill is not False:
             steps.insert(0, self.drill() if drill is None else drill)
+        if self.drift_spec() and drift is not False:
+            steps.insert(0, self.drift_step() if drift is None else drift)
         if reporter is not False:
             steps.append(self.reporter() if reporter is True else reporter)
         if closer is not False:
@@ -1706,7 +1746,8 @@ class PinAuditRule(unittest.TestCase):
         run = (
             "set -o pipefail\n"
             "opening=$(printf '" + claim + " on run %s' \"$run_url\")\n"
-            'if [ "${{ inputs.' + input_name + " }}\" = 'true' ]; then echo drilled; fi\n"
+            + self.drift_branch()
+            + 'if [ "${{ inputs.' + input_name + " }}\" = 'true' ]; then echo drilled; fi\n"
             "gh issue list --state open --json number,title | head -1\n"
             'gh issue create --title "$AUDIT_ISSUE" --body-file body.md\n'
             "gh issue comment 7 --body-file body.md"
@@ -1739,6 +1780,155 @@ class RulesetAuditRule(PinAuditRule):
     def test_a_missing_ruleset_audit_names_the_ruleset(self):
         problems = self.failures(None)
         self.assertIn("nothing would audit the ruleset", problems[0])
+
+
+class DriftDrillRule(PinAuditRule):
+    """The ruleset audit's second drill, whose failure is shaped like a drift finding.
+
+    It has no counterpart in the pin audit: that workflow prints one wording for a failure,
+    so there is no second branch for a drill to reach.
+    """
+
+    AUDIT = check_workflows.SCHEDULED_AUDITS[1]
+    ISSUE = "Ruleset audit: the stored ruleset no longer requires the checks main pins"
+
+    def claim_only_reporter(self):
+        """A reporter that asks the first drill and prints the claim, ignoring the drift."""
+        spec = self.AUDIT["drill"]
+        return (
+            'if [ "${{ inputs.' + spec["input"] + " }}\" = 'true' ]; then\n"
+            "  opening=$(printf 'The run was drilled, so no check was judged')\n"
+            "else\n"
+            "  opening=$(printf '" + spec["claim"] + " on run %s' \"$run_url\")\n"
+            "fi"
+        )
+
+    def test_a_missing_drift_drill_fails(self):
+        self.assert_fails(
+            self.workflow(env=self.token(), drift=False),
+            "so the branch that reports a real drift is never exercised",
+        )
+
+    def test_a_drift_drill_without_a_guard_fails(self):
+        self.assert_fails(
+            self.workflow(env=self.token(), drift=self.drift_step(guard=False)),
+            "is not gated on inputs.simulate_drift",
+        )
+
+    def test_a_drift_drill_gated_on_another_input_fails(self):
+        self.assert_fails(
+            self.workflow(
+                env=self.token(), drift=self.drift_step(guard="${{ inputs.publish }}")
+            ),
+            "is not gated on inputs.simulate_drift",
+        )
+
+    def test_canned_drift_without_a_fail_line_fails(self):
+        spec = self.drift_spec()
+        self.assert_fails(
+            self.workflow(
+                env=self.token(),
+                drift=self.drift_step(
+                    run=f"printf '{spec['marker']}' > {spec['log']}\nexit 1"
+                ),
+            ),
+            "writes no `FAIL: ` line",
+        )
+
+    def test_canned_drift_written_elsewhere_fails(self):
+        spec = self.drift_spec()
+        self.assert_fails(
+            self.workflow(
+                env=self.token(),
+                drift=self.drift_step(
+                    run=f"printf 'FAIL: {spec['marker']}\n' > other.log\nexit 1"
+                ),
+            ),
+            f"does not write {spec['log']}",
+        )
+
+    def test_the_audit_gated_on_the_drift_input_fails(self):
+        data = self.workflow(env=self.token())
+        for step in data["jobs"]["audit"]["steps"]:
+            if self.AUDIT["script"] in str(step.get("run") or ""):
+                step["if"] = "${{ inputs.simulate_drift }}"
+        self.assert_fails(data, "is gated on inputs.simulate_drift")
+
+    def test_an_undeclared_drift_input_fails(self):
+        self.assert_fails(
+            self.workflow(env=self.token(), dispatch={"drift": {"declared": False}}),
+            "declares no 'simulate_drift' input",
+        )
+
+    def test_a_drift_input_of_another_type_fails(self):
+        self.assert_fails(
+            self.workflow(env=self.token(), dispatch={"drift": {"kind": "string"}}),
+            "not 'boolean'",
+        )
+
+    def test_a_drift_input_defaulting_on_fails(self):
+        self.assert_fails(
+            self.workflow(env=self.token(), dispatch={"drift": {"default": True}}),
+            "input defaults to True instead of false",
+        )
+
+    def test_a_reporter_that_ignores_the_drift_fails(self):
+        self.assert_fails(
+            self.workflow(
+                env=self.token(), reporter=self.reporter(drill=self.claim_only_reporter())
+            ),
+            "never reads inputs.simulate_drift",
+        )
+
+    def test_a_reporter_that_takes_the_drift_branch_first_fails(self):
+        # A branch of its own would pass every other test and still leave the wording this
+        # drill exists to exercise unexercised, so the guard has to sit after the claim.
+        claim = self.AUDIT["drill"]["claim"]
+        drift = self.drift_spec()
+        run = (
+            "set -o pipefail\n"
+            'if [ "${{ inputs.'
+            + self.AUDIT["drill"]["input"]
+            + " }}\" = 'true' ]; then echo drilled; fi\n"
+            'if [ "${{ inputs.' + drift["input"] + " }}\" = 'true'; then echo asked; fi\n"
+            "opening=$(printf '" + claim + " on run %s' \"$run_url\")\n"
+            "gh issue list --state open --json number,title | head -1\n"
+            'gh issue create --title "$AUDIT_ISSUE" --body-file body.md\n'
+            "gh issue comment 7 --body-file body.md"
+        )
+        self.assert_fails(
+            self.workflow(env=self.token(), reporter=self.reporter(run=run, drill=False)),
+            "before the claim it prints for a real failure",
+        )
+
+    def test_a_reporter_that_drops_the_drift_wording_fails(self):
+        spec = self.AUDIT["drill"]
+        drift = self.drift_spec()
+        branch = (
+            'if [ "${{ inputs.' + spec["input"] + " }}\" = 'true' ]; then\n"
+            "  opening=$(printf 'The run was drilled, so no check was judged')\n"
+            "else\n"
+            "  opening=$(printf '" + spec["claim"] + " on run %s' \"$run_url\")\n"
+            '  if [ "${{ inputs.' + drift["input"] + " }}\" = 'true' ]; then echo asked; fi\n"
+            "fi"
+        )
+        self.assert_fails(
+            self.workflow(env=self.token(), reporter=self.reporter(drill=branch)),
+            "no longer prints",
+        )
+
+    def test_the_drift_drill_and_its_honest_line_together_pass(self):
+        self.assertEqual(
+            self.failures(
+                self.workflow(
+                    env=self.token(),
+                    drift=self.drift_step(),
+                    reporter=self.reporter(),
+                    dispatch={"drift": {"default": False}},
+                )
+            ),
+            [],
+        )
 
 
 class SharedChecksRule(unittest.TestCase):

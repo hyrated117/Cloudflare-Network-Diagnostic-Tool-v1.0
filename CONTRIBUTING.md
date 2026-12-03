@@ -209,6 +209,23 @@ row in a list nobody watches, and the issue is where it gets seen. Reading each 
 `action.yml` at its pin is what tells you a release still declares `node24`; the audit is
 what tells you the tag still points at the commit the comment names.
 
+`.github/workflows/ruleset-audit.yml` runs `Tools/check-ruleset.py` daily and on demand.
+The ruleset is what makes a check block: it lives in GitHub, not in the tree, so a context
+removed from it — or replaced by a name no workflow reports — leaves every check here
+green and the merge button back. The script reads the checks `main` pins from
+`Tools/check-workflows.py` — `REQUIRED_CONTEXTS`, the checks `ci.yml` reports, plus the pin
+review `REVIEW_CHECK`, which only `pin-review.yml` reports — and compares them with the
+ruleset the API returns, failing on a
+context the ruleset drops (it no longer blocks), a context it carries that nothing pins
+(it can wait forever and block every merge), a missing `required_status_checks` rule, and
+a ruleset whose `enforcement` is not `active`. `Tools/test_check_ruleset.py` pins those
+both ways without the network. The read needs no secret while this repository is public:
+the endpoint answers an unauthenticated request, and `GITHUB_TOKEN` is passed only to lift
+the unauthenticated quota. A private repository would need `Administration: read`, which a
+workflow cannot request — `administration` is not a `permissions:` key — so it would have
+to come from a fine-grained token stored as `RULESET_TOKEN`; the refused-read message says
+exactly that.
+
 `.github/workflows/pin-review.yml` runs the same audit on a pull request that changes a
 workflow, with its own read-only token, so a pin is judged before the review finishes
 rather than at the next scheduled run. Its job is named `Audit the pins a pull request

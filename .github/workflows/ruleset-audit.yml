@@ -1,0 +1,48 @@
+name: Ruleset audit
+
+# `Validate` proves what the tree says; the merge button depends on what GitHub stores.
+# Ruleset 27486599 is what makes the required checks block, and a context removed from it
+# — or replaced by a name no workflow reports — leaves every check in this repository
+# green and the merge button back. Nothing in the tree can notice that, so this run asks
+# the API and compares the answer with the checks `main` pins in Tools/check-workflows.py:
+# REQUIRED_CONTEXTS, plus the pin review, whose name REVIEW_CHECK holds there.
+#
+# Scheduled rather than a job in ci.yml for the same reason as the pin audit: the question
+# is about GitHub's stored state, not about the commit under test, and asking it on every
+# pull request would put a network call inside required checks, where one failed lookup
+# would block a merge. Off the hour because GitHub starts scheduled runs late under load.
+#
+# No secret is needed while this repository is public: the ruleset endpoint answers an
+# unauthenticated request, and `GITHUB_TOKEN` is passed only to lift the 60-an-hour
+# unauthenticated quota. A private repository would need Administration: read, which a
+# workflow's `permissions:` cannot grant — `administration` is not one of its keys — so it
+# would have to come from a fine-grained token stored as `RULESET_TOKEN`.
+# Tools/check-ruleset.py prints that in the message for a refused read instead of blaming
+# the ruleset for not existing.
+on:
+  schedule:
+    # 06:27 UTC daily, off the hour and clear of the 06:43 pin audit.
+    - cron: '27 6 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  ruleset:
+    name: Required checks match the ruleset
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    # No concurrency group: a dispatch and a scheduled run are not two attempts at one
+    # commit, and neither replaces the other while it waits.
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Stdlib only, so there is nothing to install: the script asks one URL.
+      - name: Compare the ruleset with REQUIRED_CONTEXTS
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: python3 Tools/check-ruleset.py

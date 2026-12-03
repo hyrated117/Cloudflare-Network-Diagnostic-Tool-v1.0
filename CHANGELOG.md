@@ -419,15 +419,9 @@ entries have been removed. The first version in this repository is `1.0.0`.
 ### Changed
 - The three jobs in `.github/workflows/macos.yml` are pinned to `macos-15` instead of
   `macos-latest`, including the `runner` input the `checks` job passes to
-  `core-checks.yml`. `macos-latest` resolved to macOS 26 on the first scheduled runs,
-  then three dispatches in a row were created with no runner assigned, stayed queued for
-  the full fifteen minutes and were cancelled, while a `macos-15` run was placed and
-  finished in about forty-six seconds. The pin holds the major version at macOS 15 rather
-  than freezing the image, and 15.8.2 arm64 is what the dispatched run measured. It is a
-  hold, not a new baseline: it gives up the macOS 26 coverage those earlier runs had, and
-  it comes off when `macos-latest` provisions again.
-  `Tools/check-workflows.py` already accepts any macOS label, since its rule is that the
-  vectors and the live trace run on macOS, not which release
+  `core-checks.yml`, because `macos-latest` left three dispatches unplaced and cancelled
+  on 2026-12-03. It is a hold, not a new baseline: the checks give up the macOS 26
+  coverage those earlier runs had until that label is placed again
 - `Tools/check-actionlint-image.py` retries a transient registry failure instead of
   failing the required `lint` job on it: a connection that does not open, a timeout, or a
   status in `RETRY_STATUSES` (5xx, 408, 425, 429 and the bare 400 Docker Hub answers

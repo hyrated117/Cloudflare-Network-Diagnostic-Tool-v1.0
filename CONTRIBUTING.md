@@ -393,14 +393,14 @@ while Linux and Windows still block every change. The schedule runs the default 
 and GitHub disables it after 60 days without repository activity; running the workflow
 once from the Actions tab (`workflow_dispatch`) turns it back on.
 
-Every job in that workflow is pinned to `macos-15` for now. `macos-latest` resolved to
-macOS 26 for the first scheduled runs, then three dispatches in a row were created with
-no runner assigned, stayed queued for the full fifteen minutes and were cancelled, while
-a `macos-15` run was placed and finished in about forty-six seconds. The pin holds the
-major version at macOS 15 rather than freezing the image: updates within that version
-still reach the jobs, and 15.8.2 arm64 is what the dispatched run measured. It is a hold,
-not a new baseline, and it gives up the macOS 26 coverage those earlier runs had; it
-comes off when `macos-latest` provisions again.
+Every job in that workflow is pinned to `macos-15` for now. `macos-latest` is not broken
+— earlier the same day it was placed, on `macos-26-arm64` and macOS 26.7.2 — but the
+three dispatches between 15:07 and 15:47 UTC were created with no runner assigned,
+queued out the full fifteen minutes and were cancelled, while a `macos-15` run was given
+runners for all three jobs after five to ten minutes in the queue. The pin holds the
+major version rather than freezing the image: updates within 15.x still reach the jobs,
+and macOS 15.8.2 arm64 is what the dispatched run measured. It comes off when
+`macos-latest` is placed again; `.github/workflows/macos.yml` names the labels to change.
 
 `release.yml` calls this workflow as its `checks` job and gates the publishing job on
 it, so a tag whose commit fails any of the above cannot release anything. macOS is not

@@ -17,14 +17,10 @@ name: macOS
 # instead of failing a pull request; Linux and Windows still block every change.
 # CONTRIBUTING.md has the full reasoning, including how to re-enable a disabled schedule.
 #
-# Pinned to `macos-15`, not `macos-latest`: earlier runs resolved `macos-latest` to macOS
-# 26, then three dispatches in a row were created with no runner assigned, sat queued for
-# the full fifteen minutes and were cancelled, while a `macos-15` run was placed and
-# finished in about forty-six seconds. The pin holds the major version at macOS 15; the
-# image within that version still moves, and 15.8.2 arm64 is what the dispatched run
-# measured. It is a hold, not a claim that macOS 15 is the platform to support: it gives
-# up the macOS 26 coverage those earlier runs had. Re-open it — the `runner` input below
-# and both `runs-on` labels in this file — when `macos-latest` provisions again.
+# Pinned to `macos-15` rather than `macos-latest`, which left three dispatches unplaced on
+# 2026-12-03. It holds the major version, not a frozen image; CONTRIBUTING.md has the
+# evidence. Re-open it by putting `macos-latest` back in the `runner` input under `checks`
+# and in both `runs-on` labels here.
 #
 # No concurrency group: a dispatch and a scheduled run are not two attempts at one commit.
 on:

@@ -105,7 +105,8 @@ so it runs before PyYAML is installed.
 `Tools/check-counts.py` measures every hand-typed count in the prose from the code that
 defines it. A new prose count of the workflow rules needs its own entry in `CLAIMS`: today
 that count is claimed in the changelog, in the `Tools/check-workflows.py` docstring and in
-the sentence above that states it.
+the sentence above that states it. Every occurrence a pattern matches is checked, so a
+second sentence that repeats a number cannot hide behind a correct first one.
 
 `Tools/check-pins.py` is the one audit that needs the network, so it is not a
 `Validate` step: it asks the GitHub API whether every `owner/repo[/subpath]@SHA  # vX.Y.Z`
@@ -203,15 +204,28 @@ python Tools/check-archive.py dist/v0.0.0-ci/mcp-installer-pack.tar.gz --extract
 ./Tools/check-installers.ps1 -InstallersRoot dist/pack
 ```
 
-A job on `macos-latest` runs the checks that need no Linux tooling — the syntax checks,
-the Python smoke test, conformance, the differential test, the injection test and the
-session-survival test — so the macOS support the README and installers promise is
-exercised instead of assumed. It
-does not run a live traceroute, so the `tracepath`/BSD `traceroute` choice is still only
-covered by the stubs on the other runners.
+`.github/workflows/macos.yml` runs on `macos-latest` the checks that need no Linux
+tooling — the syntax checks, the Python smoke test, conformance, the differential test,
+the injection test and the session-survival test — so the macOS support the README and
+installers promise is exercised instead of assumed. It does not run a live traceroute,
+so the `tracepath`/BSD `traceroute` choice is still only covered by the stubs on the
+other runners.
+
+It is a scheduled workflow rather than a job in `ci.yml` because macOS runners are the
+ones GitHub runs short of: the job has sat queued with no runner assigned while every
+other leg finished, and a job inside `ci.yml` keeps that whole run from concluding. That
+is not only a delay, because `release.yml` gates publishing on that run, so a macOS
+runner GitHub never places can hold a tag's release open. `continue-on-error` does not
+fix it: it softens a conclusion, and a job that never starts never reaches one. Keeping
+macOS out of the gate is the policy that cannot hold a release open; the cost is that a
+macOS-only regression waits for the next daily run instead of failing a pull request,
+while Linux and Windows still block every change. The schedule runs the default branch
+and GitHub disables it after 60 days without repository activity; running the workflow
+once from the Actions tab (`workflow_dispatch`) turns it back on.
 
 `release.yml` calls this workflow as its `checks` job and gates the publishing job on
-it, so a tag whose commit fails any of the above cannot release anything.
+it, so a tag whose commit fails any of the above cannot release anything. macOS is not
+part of that gate by design.
 
 A concurrency group must never become a way to cancel a run. GitHub keeps one working
 and one pending run per group and replaces the pending one when another arrives, even
@@ -259,8 +273,8 @@ wrong.
 
 Every job carries a `timeout-minutes`, so a hung download or trace fails it instead of
 holding a runner until GitHub's six-hour default: 15 for `validate`, `package` and
-`lint`, 20 for the macOS job and `release.yml`'s release job, and 30 for the Windows job,
-which runs the live trace.
+`lint`, 20 for `release.yml`'s release job and the scheduled macOS job, and 30 for the
+Windows job, which runs the live trace.
 
 The actions in every workflow are pinned to commit SHAs, with the release they came
 from in a comment. `.github/dependabot.yml` raises a weekly `github-actions` pull

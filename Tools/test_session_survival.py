@@ -28,8 +28,8 @@ one and the transcript runs with a `traceroute` shim first on `PATH`, which reac
 spawn path without a live trace.
 
 Nothing here needs a network: every request is rejected or fails before anything is
-sent. `Validate` and the `macos` job run this as `Test session survival after a failed
-tool call`.
+sent. `Validate` and the daily macOS workflow run this as `Test session survival after a
+failed tool call`.
 
 Usage: python3 Tools/test_session_survival.py
 """

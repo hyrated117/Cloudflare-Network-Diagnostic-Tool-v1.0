@@ -145,9 +145,10 @@ The `Validate` job runs these on Linux in this order. A `package` job then build
 release archive and installs from the extracted copy, `lint` runs actionlint and the
 pinned shellcheck over the workflows and shell scripts, a Windows job parses the
 PowerShell installers, runs a real `trace_route` through `tracert`, and installs from
-the archive the Linux job built, and a macOS job runs the syntax checks, smoke test,
-conformance, differential test and injection test on `macos-latest` — see
-`.github/workflows/ci.yml`. `Tools/check-pins.py`
+the archive the Linux job built. The macOS checks — syntax checks, smoke test,
+conformance, differential test, injection test and session survival on `macos-latest` —
+run daily in `.github/workflows/macos.yml`, outside the release gate, so a macOS runner
+GitHub cannot place never holds a tag's release open. `Tools/check-pins.py`
 re-runs the pin audit against the GitHub API and Docker Hub, which is why it needs
 network access and only its self-test is part of CI. `Tools/check-actionlint-image.py`
 does the same for the `lint` job's image: it pulls the pinned digest, checks every layer,

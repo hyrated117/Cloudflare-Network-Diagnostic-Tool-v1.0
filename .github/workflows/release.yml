@@ -25,6 +25,8 @@ concurrency:
 jobs:
   # The jobs that gate every push, called rather than copied: a tag cannot publish a
   # commit that fails the smoke test, the conformance comparison, lint, or packaging.
+  # The macOS checks are deliberately not part of this gate; they run in macos.yml on a
+  # schedule, so a macOS runner GitHub cannot place never holds a release open.
   checks:
     name: CI checks for the release commit
     uses: ./.github/workflows/ci.yml

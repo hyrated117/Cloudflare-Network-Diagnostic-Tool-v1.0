@@ -4,8 +4,10 @@
 Each rule is pinned both ways: a claim whose number matches the measurement stays quiet,
 and every way a claim can stop being true — a wrong count, a reworded sentence, a word
 that is not a number, a subject nothing measures, a file that cannot be read — fails with
-a message naming the file and both numbers. The number reader is pinned separately, since
-a claim written as "twelve" and one written as "12" must compare the same.
+a message naming the file and both numbers. A pattern that matches more than once is
+checked at every match, so a correct first sentence cannot cover a stale later one. The
+number reader is pinned separately, since a claim written as "twelve" and one written as
+"12" must compare the same.
 
     python3 Tools/test_check_counts.py
 
@@ -105,6 +107,39 @@ class Rule(unittest.TestCase):
         problems = run(claims, {"tools": 5, "version sites": 12},
                        {"a.md": "the six tools", "b.md": "the eleven sites"})
         self.assertEqual(len(problems), 2, problems)
+
+    def test_a_stale_later_occurrence_fails(self):
+        claims = [("a.md", r"the (\w+) tools", "tools")]
+        problems = run(
+            claims,
+            {"tools": 5},
+            {"a.md": "the five tools are documented, the six tools are shipped"},
+        )
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("'the six tools'", problems[0])
+        self.assertIn("5 tools", problems[0])
+
+    def test_repeated_matching_occurrences_stay_quiet(self):
+        claims = [("a.md", r"the (\w+) tools", "tools")]
+        self.assertEqual(
+            run(
+                claims,
+                {"tools": 5},
+                {"a.md": "the five tools, then again the five tools"},
+            ),
+            [],
+        )
+
+    def test_each_stale_occurrence_is_reported(self):
+        claims = [("a.md", r"the (\w+) tools", "tools")]
+        problems = run(
+            claims,
+            {"tools": 5},
+            {"a.md": "the six tools, then again the seven tools"},
+        )
+        self.assertEqual(len(problems), 2, problems)
+        self.assertIn("'the six tools'", problems[0])
+        self.assertIn("'the seven tools'", problems[1])
 
 
 class RuleCounts(unittest.TestCase):

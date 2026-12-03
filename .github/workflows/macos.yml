@@ -1,0 +1,68 @@
+name: macOS
+
+# The README and the installers promise macOS, and server/index.py picks its traceroute
+# candidate per platform, but every job in ci.yml, release.yml and verify-release.yml runs
+# on Linux or Windows. These are the checks that need no Linux tooling: syntax, the smoke
+# test, conformance against the stubbed resolver/DoH/traceroute, the differential test,
+# the injection test and the session-survival test.
+#
+# Scheduled rather than a job in ci.yml: macOS runners are the ones GitHub runs short of,
+# and a job inside ci.yml keeps that run from concluding — including the run release.yml
+# calls as its `checks` gate, so an unplaced macOS runner could hold a tag's release open.
+# `continue-on-error` cannot fix that: it softens a conclusion, and a job that never starts
+# never reaches one. The trade-off is that a macOS-only regression waits for the next run
+# instead of failing a pull request; Linux and Windows still block every change.
+# CONTRIBUTING.md has the full reasoning, including how to re-enable a disabled schedule.
+#
+# No concurrency group: a dispatch and a scheduled run are not two attempts at one commit.
+on:
+  schedule:
+    # 05:17 UTC daily, off the hour: GitHub starts scheduled runs late under load.
+    - cron: '17 5 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    name: Validate on macOS
+    runs-on: macos-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Set up Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '20'
+
+      - name: Set up Python
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: '3.12'
+
+      - name: Check syntax
+        run: |
+          node --check server/index.js
+          node --check installers/cli.js
+          python -m compileall -q server installers Tools
+          for script in installers/*.sh Tools/*.sh; do
+            bash -n "$script"
+          done
+
+      - name: Run Python MCP smoke test
+        run: python server/smoke_test.py
+
+      - name: Compare the Python and Node servers
+        run: python Tools/check-conformance.py
+
+      - name: Diff the servers on randomized requests
+        run: python Tools/test_parity.py
+
+      - name: Test hostile destinations and domains
+        run: python Tools/test_injection.py
+
+      - name: Test session survival after a failed tool call
+        run: python Tools/test_session_survival.py

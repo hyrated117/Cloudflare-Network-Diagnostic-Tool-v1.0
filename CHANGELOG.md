@@ -195,18 +195,19 @@ entries have been removed. The first version in this repository is `1.0.0`.
   unexecutable one on `PATH` is `unavailable` rather than a trace or an error. Both cases
   failed before the fix — the quoting one through `PureWindowsPath`, the lookup one
   through an unexecutable file — so neither waits for a push to `main` again
-- a `macos` job in `ci.yml` runs the syntax checks, the Python smoke test, conformance,
-  the differential test and the injection test on `macos-latest`. macOS is claimed
-  support, but every other job runs on Linux or Windows, so the platform the README and
-  installers promise was never executed; this job runs no live traceroute
+- `macos.yml`, a scheduled macOS workflow that runs the syntax checks, the Python smoke
+  test, conformance, the differential test, the injection test and the session-survival
+  test on `macos-latest` (see Changed for why it is no longer a job in `ci.yml`). macOS
+  is claimed support, but every other job runs on Linux or Windows, so the platform the
+  README and installers promise was never executed; this run does no live traceroute
 - `Tools/test_session_survival.py` plus a `Validate` step, `Test session survival after a
   failed tool call`: it drives both servers through the DoH URLs `http.client` rejects or
   cannot encode, wrong-typed arguments and a deeply nested line, then requires `ping`,
   `tools/list` and a real `export_results` call to be answered, a clean exit at EOF and
   nothing on stderr. It also injects a handler that raises `RuntimeError`/`Error` in
   each runtime and requires `-32602` for that call and a result for the next one, so the
-  dispatcher catch-all is pinned rather than only described. `Validate` and the `macos`
-  job both run it
+  dispatcher catch-all is pinned rather than only described. `Validate` and the daily
+  macOS workflow both run it
 
 ### Removed
 - `Tools/check-stack.py` and its self-test. Every branch in the stack is merged into
@@ -215,6 +216,20 @@ entries have been removed. The first version in this repository is `1.0.0`.
   `Validate` and the entries that described them are gone
 
 ### Changed
+- macOS checks moved out of `ci.yml` into `.github/workflows/macos.yml`, scheduled daily
+  and dispatchable instead of running on every push, pull request and tag. macOS runners
+  are the ones GitHub runs short of: the job has sat queued with no runner assigned while
+  every other leg finished, and a job inside `ci.yml` keeps that run from concluding, so
+  `release.yml` — which gates publishing on it — could wait on a runner GitHub had not
+  placed. `continue-on-error` cannot fix that, because a job no runner starts never
+  reaches a conclusion; keeping macOS out of the gate is the policy that cannot hold a
+  release open. Linux and Windows still block every change, and a macOS-only regression
+  now waits for the next daily run instead
+- `Tools/check-counts.py` checks every occurrence a claim's pattern matches, not only the
+  first: a file that repeated a count had its second sentence read by nothing, so a
+  correct first statement covered a stale one. `Tools/test_check_counts.py` pins a
+  repeated matching pair staying quiet, a stale later occurrence failing and two stale
+  occurrences each reported
 - `release.yml` calls the `ci.yml` workflow as a `checks` job and gates publishing on it,
   so a tag whose commit fails the smoke test, the Node/Python conformance comparison,
   lint or the packaging checks cannot create a release; the jobs are called, not copied

@@ -8,15 +8,16 @@ or a tool leaves those numbers wrong, and nothing but a person ever reads them, 
 drift stays invisible until someone counts by hand.
 
 Each claim below is a file, a pattern with one capture group around the number, and the
-subject it counts. Every subject is measured from the code instead of written down a
-second time: the conformance cases and version sites by importing their modules, the tool
-count from a `tools/list` request to `server/index.py`, the workflow-rule count from the
-rule functions in `Tools/check-workflows.py` — every prose count of it, wherever it
-appears — and the shell-script count from the paths on disk. Release notes are deliberately not claims: they describe the version they
-shipped, not today's code.
+subject it counts. Every match of a pattern is checked, not only the first, so a repeated
+count cannot hide a stale second statement behind a correct first one; a pattern that
+matches nothing fails too, so rewording cannot quietly retire the claim.
 
-A claim whose pattern no longer matches fails too, so rewording a sentence cannot quietly
-retire the guarantee.
+Every subject is measured from the code instead of written down a second time: the
+conformance cases and version sites by importing their modules, the tool count from a
+`tools/list` request to `server/index.py`, the workflow-rule count from the rule functions
+in `Tools/check-workflows.py`, and the shell-script count from the paths on disk. Release
+notes are deliberately not claims: they describe the version they shipped, not today's
+code.
 
 Stdlib only, and nothing here reaches the network — the tool count comes from the server's
 own `tools/list`.
@@ -136,7 +137,7 @@ def measure(root):
 
 
 def check(claims, measurements, read):
-    """Return one problem per claim that cannot be read or disagrees with its count."""
+    """Return one problem per claim that cannot be read or disagrees, at every match."""
     problems = []
     for path, pattern, subject in claims:
         try:
@@ -144,25 +145,26 @@ def check(claims, measurements, read):
         except OSError as error:
             problems.append(f"{path}: cannot be read ({error.strerror or error})")
             continue
-        match = re.search(pattern, text, re.IGNORECASE)
-        if match is None:
+        matches = list(re.finditer(pattern, text, re.IGNORECASE))
+        if not matches:
             problems.append(
                 f"{path}: no longer states {subject} in a form this check reads "
                 f"(/{pattern}/); update the pattern when the wording changes"
             )
             continue
-        value = number(match.group(1))
-        if value is None:
-            problems.append(f"{path}: {match.group(1)!r} is not a count")
-            continue
         if subject not in measurements:
             problems.append(f"{path}: nothing measures {subject}")
             continue
-        if value != measurements[subject]:
-            problems.append(
-                f"{path}: says {match.group(0).strip()!r} but the code has "
-                f"{measurements[subject]} {subject}"
-            )
+        for match in matches:
+            value = number(match.group(1))
+            if value is None:
+                problems.append(f"{path}: {match.group(1)!r} is not a count")
+                continue
+            if value != measurements[subject]:
+                problems.append(
+                    f"{path}: says {match.group(0).strip()!r} but the code has "
+                    f"{measurements[subject]} {subject}"
+                )
     return problems
 
 

@@ -155,6 +155,9 @@ The Node server needs no dependencies; the unified installers write a
   (Node 18, Python 3.8), a `package` job (build
   the archive, check it, install from the extracted copy), a `lint` job (actionlint
   with its bundled shellcheck, then pinned shellcheck over `installers/*.sh` and
-  `Tools/*.sh`), a `windows` job (PowerShell parser, a real `tracert` trace, and the
-  same archive installed with the `.ps1` installers) and a `macos` job (syntax checks,
-  smoke test, conformance, differential test and injection test on `macos-latest`).
+  `Tools/*.sh`), and a `windows` job (PowerShell parser, a real `tracert` trace, and the
+  same archive installed with the `.ps1` installers).
+- `.github/workflows/macos.yml` — `validate` on `macos-latest` (syntax checks, smoke
+  test, conformance, differential test, injection test and session-survival test),
+  scheduled daily and dispatchable instead of a job in `ci.yml`: a macOS runner GitHub
+  has no capacity for cannot hold the release gate open.

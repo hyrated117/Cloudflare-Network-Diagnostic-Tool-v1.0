@@ -278,7 +278,13 @@ the image's entrypoint does under `docker://`. That makes the Docker step checka
 machine without a daemon, and `lint` runs the script as a step of its own, so the bytes
 behind the digest are verified on every push rather than by hand;
 `Tools/test_check_actionlint_image.py` pins its rules offline and runs in `Validate` as
-`Self-test the image check`.
+`Self-test the image check`. Its requests to the registry are retried a bounded three
+times, with a doubling pause, when the failure is one another attempt can survive: a
+connection that does not open, a timeout, or a status in `RETRY_STATUSES` — a 5xx, 429,
+or the bare 400 Docker Hub answers instead of 429 while it sheds anonymous load, which
+turned `lint` red once on a sound tree. A 404, a body that does not parse and a digest
+that does not match are never retried, since a second attempt fails the same way and
+would only hide the reason; the self-test pins both halves.
 
 `Tools/test_windows_trace_route.py` covers the one branch that otherwise runs only on
 Windows: it forces `trace_route` down the `tracert` path in both servers and puts a fake

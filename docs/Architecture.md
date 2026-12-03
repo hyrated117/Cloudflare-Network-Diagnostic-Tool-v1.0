@@ -203,8 +203,11 @@ say here still runs, and a check added tomorrow needs no entry here to run.
 - `Tools/check-actionlint-image.py` and `Tools/test_check_actionlint_image.py` — the
   image `lint` runs, pulled by its pinned digest and executed from its extracted
   binaries, so the Docker step is reproducible without a daemon; `lint` runs the script
-  beside the image itself, which is why no file in `Tools/` is left unrun, and its rules
-  are pinned offline by the self-test.
+  beside the image itself, which is why no file in `Tools/` is left unrun. Its registry
+  requests are retried a bounded number of times on a failure another attempt can
+  survive — a dropped connection, a timeout, a 5xx, 429, or Docker Hub's shedding 400 —
+  while a definite answer, a body that does not parse and a digest that does not match
+  fail at once. Its rules are pinned offline by the self-test.
 - `Tools/test_injection.py` — a fake `traceroute` first on `PATH` records its argv and
   resolver stubs record names; flag-shaped and shell-shaped destinations and domains must
   be refused or arrive as one literal argument, never as extra flags or shell code.

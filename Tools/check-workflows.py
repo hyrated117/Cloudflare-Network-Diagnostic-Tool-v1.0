@@ -65,7 +65,9 @@ dropped `schedule` or `workflow_dispatch` means it never runs, a dropped timeout
 hung lookup hold a runner for six hours, and a dropped `GITHUB_TOKEN` puts the lookups
 back on the unauthenticated quota, where each pin fails with `HTTP 403` — an error that
 reads like a stale pin. Both triggers must stay, the cron must fire every day, a job must
-keep its timeout, and the step that runs `Tools/check-pins.py` must pass the token.
+keep its timeout, the step must hand `Tools/check-pins.py` to an interpreter rather than
+name it in an `echo`, and that step's `GITHUB_TOKEN` must be `${{ secrets.GITHUB_TOKEN }}`
+— another value authorises different lookups, or none.
 
 Shared checks: `core-checks.yml` is the one copy of the six commands, called by the Linux
 legs of `ci.yml` and by the scheduled `macos.yml` run, with the runner and the runtime pair
@@ -92,6 +94,11 @@ CHECKS_WORKFLOW = "core-checks.yml"
 GATED_WORKFLOWS = ("ci.yml", "release.yml")
 AUDIT_WORKFLOW = "pin-audit.yml"
 AUDIT_SCRIPT = "Tools/check-pins.py"
+# A command that hands the script to an interpreter, not a line that merely names it:
+# `python3.12 -u Tools/check-pins.py` passes, `echo Tools/check-pins.py` does not.
+AUDIT_INVOCATION = re.compile(r"\bpython3?(?:\.\d+)?\b[^\n;&|]*\bTools/check-pins\.py\b")
+# The job's own token, which is what lifts the unauthenticated API quota.
+AUDIT_TOKEN = "${{ secrets.GITHUB_TOKEN }}"
 # Each check the shared workflow performs, named for a failure message, with every command
 # whose disappearance retires it.
 MACOS_CHECKS = (
@@ -751,7 +758,7 @@ def check_pin_audit(label, data):
         for step in job.get("steps") or []:
             if not isinstance(step, dict):
                 continue
-            if AUDIT_SCRIPT not in str(step.get("run") or ""):
+            if not AUDIT_INVOCATION.search(str(step.get("run") or "")):
                 continue
             auditing += 1
             env = step.get("env") if isinstance(step.get("env"), dict) else {}
@@ -761,10 +768,16 @@ def check_pin_audit(label, data):
                     "lookups use the unauthenticated quota and every pin reports HTTP "
                     "403, which reads like a stale pin"
                 )
+            elif str(env["GITHUB_TOKEN"]).strip() != AUDIT_TOKEN:
+                fail(
+                    f"{label}: the step running {AUDIT_SCRIPT} sets GITHUB_TOKEN to "
+                    f"{env['GITHUB_TOKEN']!r} instead of {AUDIT_TOKEN}, so the lookups run "
+                    "on whatever that value authorises, or on no token at all"
+                )
     if not auditing:
         fail(
-            f"{label}: no step runs {AUDIT_SCRIPT}, so the job audits nothing and every "
-            "pin would go unchecked"
+            f"{label}: no step invokes {AUDIT_SCRIPT} through python, so the job audits "
+            "nothing and every pin would go unchecked"
         )
     if len(problems) == before:
         print(f"ok {label}: audits every pin daily and on demand, with its own token")

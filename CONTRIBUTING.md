@@ -106,11 +106,12 @@ tag. `.github/workflows/core-checks.yml` must stay callable and keep all six com
 the syntax checks, the smoke test, conformance, the differential test, the injection test
 and the session-survival test — because both callers read that one copy.
 `.github/workflows/pin-audit.yml` must keep a `schedule` whose cron fires every day, its
-`workflow_dispatch` trigger, a positive `timeout-minutes`, and a step that runs
-`Tools/check-pins.py` with `GITHUB_TOKEN` in its `env`: nothing gates on that workflow, so
-every one of them can go while the runs stay green, and without the token the lookups fall
-back to the unauthenticated quota, where each pin fails with `HTTP 403` and reads like a
-stale pin. The remaining
+`workflow_dispatch` trigger, a positive `timeout-minutes`, and a step that hands
+`Tools/check-pins.py` to a python interpreter with `GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}`
+— the path in an `echo` audits nothing, and a literal or other expression authorises
+different lookups or none. Nothing gates on that workflow, so every one of them can go
+while the runs stay green, and without the token the lookups fall back to the
+unauthenticated quota, where each pin fails with `HTTP 403` and reads like a stale pin. The remaining
 rules are pinned the same way by `Tools/test_check_workflows.py`, both halves of every one
 — a filtered `pull_request`, a job without a timeout, a tag-pinned `uses:` and a
 ref-keyed concurrency group each fail while an unfiltered trigger, a positive timeout, a

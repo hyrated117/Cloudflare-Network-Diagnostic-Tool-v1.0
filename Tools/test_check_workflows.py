@@ -596,7 +596,39 @@ class PinAuditRule(unittest.TestCase):
     def test_missing_command_fails(self):
         self.assert_fails(
             self.workflow(env=self.token(), run="python Tools/check-links.py"),
-            "no step runs Tools/check-pins.py",
+            "no step invokes Tools/check-pins.py",
+        )
+
+    def test_a_command_that_only_names_the_script_fails(self):
+        self.assert_fails(
+            self.workflow(env=self.token(), run="echo Tools/check-pins.py"),
+            "no step invokes Tools/check-pins.py",
+        )
+
+    def test_grepping_the_script_is_not_an_invocation(self):
+        self.assert_fails(
+            self.workflow(env=self.token(), run="grep -c . Tools/check-pins.py"),
+            "no step invokes Tools/check-pins.py",
+        )
+
+    def test_an_interpreter_with_flags_and_a_version_passes(self):
+        self.assertEqual(
+            self.failures(
+                self.workflow(env=self.token(), run="python3.12 -u -B Tools/check-pins.py")
+            ),
+            [],
+        )
+
+    def test_a_literal_token_value_fails(self):
+        self.assert_fails(
+            self.workflow(env={"GITHUB_TOKEN": "ghp_example"}),
+            "instead of ${{ secrets.GITHUB_TOKEN }}",
+        )
+
+    def test_a_token_from_another_context_fails(self):
+        self.assert_fails(
+            self.workflow(env={"GITHUB_TOKEN": "${{ env.MY_TOKEN }}"}),
+            "instead of ${{ secrets.GITHUB_TOKEN }}",
         )
 
     def test_no_jobs_fails(self):

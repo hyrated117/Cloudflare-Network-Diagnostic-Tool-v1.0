@@ -15,11 +15,13 @@ entries have been removed. The first version in this repository is `1.0.0`.
 ### Added
 - A tenth rule in `Tools/check-workflows.py`: `.github/workflows/pin-audit.yml` must keep
   its `schedule` with a cron that fires every day, its `workflow_dispatch` trigger, a
-  positive `timeout-minutes`, and a step that runs `Tools/check-pins.py` with
-  `GITHUB_TOKEN` in its `env`. Nothing gates on that workflow, so any of them can go while
-  every run stays green — and without the token its lookups fall back to the
-  unauthenticated quota, where each pin fails with `HTTP 403` and reads like a stale pin.
-  `Tools/test_check_workflows.py` pins each of the five, a weekly cron included
+  positive `timeout-minutes`, and a step that hands `Tools/check-pins.py` to a python
+  interpreter — `echo`ing the path is not an audit — with `GITHUB_TOKEN` set to exactly
+  `${{ secrets.GITHUB_TOKEN }}`, since any other value authorises different lookups or
+  none. Nothing gates on that workflow, so any of them can go while every run stays green;
+  a token that is wrong or literal puts every pin back on the unauthenticated quota, where
+  each fails with `HTTP 403` and reads like a stale pin. `Tools/test_check_workflows.py`
+  pins each of the five, a weekly cron, an `echo` of the path and a literal token included
 - `.github/workflows/pin-audit.yml` runs `Tools/check-pins.py` daily and on demand with the
   job's own `GITHUB_TOKEN`, which the script reads from the environment. The audit makes a
   dozen lookups across repositories and registries, past the unauthenticated GitHub API

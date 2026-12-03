@@ -73,8 +73,8 @@ file is malformed, so a typo would silently stop the action updates.
 `ci.yml` names the runner and not the suite; a file that cannot run there is named in its
 `NOT_HERE` table with what it needs instead, and `Tools/check-workflows.py` fails on a
 stale name, an entry without a reason, a step that names a file the runner already runs
-with no argument of its own, or a `.github/copilot-instructions.md` that lists the suite
-instead of pointing at the runner — the list Copilot coding agent follows, where a check
+with no argument of its own, or a `README.md` / `.github/copilot-instructions.md` that lists
+the suite instead of pointing at the runner — the list a reader follows, where a check
 added tomorrow would be the one missing. Each file it runs is one folded `::group::` in the log, and a
 child that exits non-zero also emits an `::error` annotation naming it and its exit status,
 so the failing file is visible where the step's red X is rather than only inside the group.

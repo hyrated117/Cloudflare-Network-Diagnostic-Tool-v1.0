@@ -255,6 +255,12 @@ entries have been removed. The first version in this repository is `1.0.0`.
   `Validate` and the entries that described them are gone
 
 ### Changed
+- `Tools/check-runtimes.py` fails when `ci.yml`'s `core-checks` job stops aliasing the
+  `validate` leg list: a copy parses as an equal but separate list, so replacing `*legs`
+  with the same legs would let the two matrices drift again with every other rule quiet.
+  The check compares the two lists by identity, which is what PyYAML returns for an alias,
+  and its self-tests pin an aliased list passing, a copy failing and a real anchor parsing
+  to one object
 - `ci.yml` writes its worker-runtime matrix once: `validate` anchors the leg list with
   `&legs` and the `core-checks` job aliases the same list with `*legs`, instead of the two
   jobs each carrying a copy. Both legs now name their runner with `runner:` so one list

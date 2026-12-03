@@ -9,9 +9,11 @@ a minimum must each fail, and a matrix that covers both minimums must stay quiet
 Copilot setup is held to the same choices: a pair no leg runs, a pair split across two
 legs, or a setup step that disappears must fail, and a pair one leg runs must stay quiet.
 The shared checks are held the same way: the `core-checks` legs must include the README's
-minimums as one pair, or the six checks never run on the floor, and `macos.yml` must ask
-`core-checks.yml` for a pair one of those legs runs, because the scheduled macOS run is the
-only one outside the gate.
+minimums as one pair, or the six checks never run on the floor, `core-checks` must take the
+legs by alias rather than carrying a copy — a copy parses as an equal but separate list, so
+the rule reads identity, and one test parses a real anchor to show PyYAML returns one object
+— and `macos.yml` must ask `core-checks.yml` for a pair one of those legs runs, because the
+scheduled macOS run is the only one outside the gate.
 So is the PyYAML pin both workflows carry by hand, which its comment claims ci.yml owns,
 and every other hand-typed copy of it, found by scanning the tree for PyYAML installs:
 whatever a doc or a tool message states must be the version ci.yml installs, a command
@@ -32,6 +34,11 @@ import pathlib
 import shutil
 import tempfile
 import unittest
+
+try:  # the rest of this file runs without PyYAML; one class parses real YAML when it can
+    import yaml
+except ModuleNotFoundError:  # pragma: no cover - exercised on a stdlib-only interpreter
+    yaml = None
 
 TOOL = pathlib.Path(__file__).resolve().parent / "check-runtimes.py"
 SPEC = importlib.util.spec_from_file_location("check_runtimes", TOOL)
@@ -235,6 +242,137 @@ class CoreLegs(Base):
             self.failures({"node": None, "python": None}, core_workflow(leg("20", "3.12"))),
             [],
         )
+
+
+def leg_workflow(leg_list, shared=True):
+    """A workflow whose two jobs carry the same legs, either aliased or copied."""
+    core_list = leg_list if shared else [dict(item) for item in leg_list]
+    return {
+        "jobs": {
+            "validate": {"strategy": {"matrix": {"include": leg_list}}, "steps": []},
+            "core-checks": {
+                "uses": "./.github/workflows/core-checks.yml",
+                "strategy": {"matrix": {"include": core_list}},
+            },
+        }
+    }
+
+
+class SharedLegs(Base):
+    """core-checks must alias validate's leg list, not carry its own copy."""
+
+    def failures(self, workflow):
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output), contextlib.redirect_stderr(output):
+            check_runtimes.check_shared_legs(workflow)
+        return check_runtimes.problems
+
+    def test_the_alias_passes(self):
+        self.assertEqual(
+            self.failures(leg_workflow([leg("20", "3.12"), leg("18", "3.8")])), []
+        )
+
+    def test_a_copy_fails(self):
+        problems = self.failures(
+            leg_workflow([leg("20", "3.12"), leg("18", "3.8")], shared=False)
+        )
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("carries its own copy of the legs", problems[0])
+        self.assertIn("include: *legs", problems[0])
+
+    def test_a_copy_that_already_differs_fails(self):
+        problems = self.failures(
+            {
+                "jobs": {
+                    "validate": {
+                        "strategy": {
+                            "matrix": {"include": [leg("20", "3.12"), leg("18", "3.8")]}
+                        }
+                    },
+                    "core-checks": {
+                        "uses": "./.github/workflows/core-checks.yml",
+                        "strategy": {"matrix": {"include": [leg("20", "3.12")]}},
+                    },
+                }
+            }
+        )
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("carries its own copy of the legs", problems[0])
+
+    def test_a_missing_matrix_is_left_to_its_own_rule(self):
+        # Neither side having legs is its own rule's failure, not a copy.
+        self.assertEqual(
+            self.failures(
+                {
+                    "jobs": {
+                        "validate": {
+                            "strategy": {"matrix": {"include": [leg("20", "3.12")]}}
+                        },
+                        "core-checks": {"uses": "./.github/workflows/core-checks.yml"},
+                    }
+                }
+            ),
+            [],
+        )
+        self.assertEqual(self.failures({
+            "jobs": {
+                "validate": {"steps": []},
+                "core-checks": {
+                    "uses": "./.github/workflows/core-checks.yml",
+                    "strategy": {"matrix": {"include": [leg("20", "3.12")]}},
+                },
+            }
+        }), [])
+
+
+@unittest.skipUnless(yaml, "PyYAML is needed to parse an anchor")
+class AliasParsing(Base):
+    """A real anchor and its alias come back as one object, which is what the rule reads."""
+
+    ANCHORED = """
+jobs:
+  validate:
+    strategy:
+      matrix:
+        include: &legs
+          - name: Node 20, Python 3.12
+            node: '20'
+            python: '3.12'
+  core-checks:
+    uses: ./.github/workflows/core-checks.yml
+    strategy:
+      matrix:
+        include: *legs
+"""
+
+    COPIED = ANCHORED.replace(
+        "        include: *legs",
+        "        include:\n"
+        "          - name: Node 20, Python 3.12\n"
+        "            node: '20'\n"
+        "            python: '3.12'",
+    )
+
+    def test_an_alias_parses_as_one_list(self):
+        workflow = yaml.safe_load(self.ANCHORED)
+        self.assertIs(
+            check_runtimes.legs(workflow["jobs"]["core-checks"]),
+            check_runtimes.legs(workflow["jobs"]["validate"]),
+        )
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            check_runtimes.check_shared_legs(workflow)
+        self.assertEqual(check_runtimes.problems, [])
+
+    def test_a_copied_list_parses_as_two(self):
+        workflow = yaml.safe_load(self.COPIED)
+        self.assertIsNot(
+            check_runtimes.legs(workflow["jobs"]["core-checks"]),
+            check_runtimes.legs(workflow["jobs"]["validate"]),
+        )
+        check_runtimes.check_shared_legs(workflow)
+        self.assertEqual(len(check_runtimes.problems), 1, check_runtimes.problems)
+        self.assertIn("carries its own copy of the legs", check_runtimes.problems[0])
 
 
 class MacOSScheduledPair(Base):

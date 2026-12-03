@@ -6,7 +6,7 @@ versions. Nothing made the two agree: lowering a leg, deleting it, or editing th
 requirement would leave the promise untested while every workflow stayed green, because
 a matrix naming any versions at all is valid YAML. This check ties the two together.
 
-It asserts eight things:
+It asserts nine things:
 
 1. the README's `## Requirements` list still names a Node.js and a Python minimum;
 2. the `validate` job has a matrix whose legs each set `node` and `python`;
@@ -17,13 +17,16 @@ It asserts eight things:
 5. the `core-checks` job in `ci.yml` — the legs the six shared checks run on — includes
    the README's Node and Python minimums as one pair, so the floor exercises those checks
    too instead of only the runtimes above it;
-6. `.github/workflows/macos.yml` asks `core-checks.yml` for a node and python pair one of
+6. `core-checks` takes that list by alias (`*legs`) rather than carrying a copy: PyYAML
+   hands an alias back as the same object, so a copy that would let the two matrices
+   drift apart again is caught while the legs still look identical;
+7. `.github/workflows/macos.yml` asks `core-checks.yml` for a node and python pair one of
    those legs runs, since the scheduled macOS run is the only one outside the gate and a
    pair nothing else exercises would check macOS on an untested runtime;
-7. `.github/workflows/copilot-setup-steps.yml` installs a Node and Python pair one leg
+8. `.github/workflows/copilot-setup-steps.yml` installs a Node and Python pair one leg
    runs, because Copilot coding agent works on whatever that job installs and would
    otherwise prepare a runtime none of the checks were ever run against;
-8. that workflow installs the same PyYAML `ci.yml` does, which its own comment claims,
+9. that workflow installs the same PyYAML `ci.yml` does, which its own comment claims,
    and so does every other file in the tree that installs the parser, pinned or not.
    Those files are found by scanning rather than listed, so a doc or a tool message
    written later cannot restate the pin — or name PyYAML with no pin at all, in a `pip`
@@ -243,6 +246,33 @@ def check_core_legs(minimums_by_runtime, workflow):
         return
     if len(problems) == before:
         print(f"ok core-checks runs the shared checks on Node {node} / Python {python}")
+
+
+def check_shared_legs(workflow):
+    """`core-checks` must alias `validate`'s leg list, not repeat it.
+
+    One anchored list is what keeps the two jobs on the same runtimes; a copy parses as an
+    equal but separate list, so the legs would look identical until someone edited one of
+    them. PyYAML returns the same object for both uses of an alias, which makes identity
+    the test.
+    """
+    before = len(problems)
+    validate_legs = legs(validate_job(workflow))
+    core_legs = legs(core_job(workflow))
+    # A missing matrix is its own rule's failure, not a copy.
+    if not validate_legs or not core_legs:
+        return
+    if core_legs is not validate_legs:
+        fail(
+            "core-checks carries its own copy of the legs instead of aliasing the "
+            "`validate` list (`include: *legs`), so the two matrices can drift apart"
+        )
+        return
+    if len(problems) == before:
+        print(
+            f"ok core-checks aliases the validate leg list, so the two matrices cannot "
+            f"drift apart ({len(validate_legs)} leg(s))"
+        )
 
 
 def check_macos_pair(matrix_pairs, workflow):
@@ -545,6 +575,7 @@ def main():
     job = validate_job(workflow)
     check(promised, job)
     check_core_legs(promised, workflow)
+    check_shared_legs(workflow)
     check_macos_pair(leg_pairs(legs(core_job(workflow))), macos)
     check_copilot(legs(job), copilot)
     check_pyyaml(workflow, copilot, pyyaml_sites())

@@ -124,8 +124,9 @@ The Node server needs no dependencies; the unified installers write a
 - `ci.yml` defines its two matrices once: `validate` anchors the leg list with `&legs` and
   `core-checks` aliases it with `*legs`, so the six shared checks run on exactly the
   runtimes the other job does. GitHub Actions accepts YAML anchors and aliases (but not
-  the `<<` merge key), and a copy that replaced the alias would drift again — the floor
-  rule in `check-runtimes.py` still holds `core-checks` to the README minimums.
+  the `<<` merge key). PyYAML returns one object for an alias, so `check-runtimes.py` fails
+  when `core-checks` carries a copy instead — equal lists that are separate objects, the
+  state that drifts — and its floor rule still holds `core-checks` to the README minimums.
 - `Tools/check-workflows.py` and `Tools/test_check_workflows.py` — every pull request
   triggers a run, every job sets a timeout, every `uses:` is pinned, no `run:` line
   hides a continuation character behind whitespace, the `concurrency.group` in `ci.yml`,

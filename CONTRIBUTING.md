@@ -216,17 +216,21 @@ writable token.
 
 `ci.yml`'s checks are required on `main` as well: `Validate (Node 20, Python 3.12)`,
 `Validate (Node 18, Python 3.8)`, `Core checks (Node 20, Python 3.12) / Core checks
-(ubuntu-latest)` and `Core checks (Node 18, Python 3.8) / Core checks (ubuntu-22.04)`.
+(ubuntu-latest)`, `Core checks (Node 18, Python 3.8) / Core checks (ubuntu-22.04)`,
+`Validate release package`, `Validate Windows installers` and `Lint workflows and shell`.
 Every job in that workflow reports on every pull request — its `pull_request` trigger
-carries no `paths`, `branches` or `types` filter, neither required job has an `if:`, and
-the matrix legs are the only thing that names them — so requiring them leaves no check
-pending that nothing creates. The two `Core checks` names are the fragile ones: GitHub
-appends the called job's name to the caller's, so each is half `ci.yml` and half
-`core-checks.yml`, and a rename in either file reports a check nothing requires. They are
-therefore written down once, in `REQUIRED_CONTEXTS`, and the rule recomputes all four
-from the matrix legs and the shared job's name: a leg renamed, dropped or added, a
-required job renamed or removed, a job-level `if:` that would report `skipped` instead of
-checking anything, and a filter on the trigger each fail, while the shipped shape passes.
+carries no `paths`, `branches` or `types` filter, no required job has an `if:`, and the
+matrix legs are the only thing that names the matrix ones — so requiring them leaves no
+check pending that nothing creates. `windows` needs `package`, so a failing `package`
+reports it `skipped`, which GitHub counts as success; that is not a way around the check,
+because `package` is required too and `skipped` only arrives beside a red required check.
+The two `Core checks` names are the fragile ones: GitHub appends the called job's name to
+the caller's, so each is half `ci.yml` and half `core-checks.yml`, and a rename in either
+file reports a check nothing requires. They are therefore written down once, in
+`REQUIRED_CONTEXTS`, and the rule recomputes all seven from the jobs, the matrix legs and
+the shared job's name: a leg renamed, dropped or added, a required job renamed or removed,
+a job-level `if:` that would report `skipped` instead of checking anything, and a filter on
+the trigger each fail, while the shipped shape passes.
 Requiring a name by hand is how a repository ends up with a check no run ever creates,
 pending on every pull request with no merge button that goes around it.
 

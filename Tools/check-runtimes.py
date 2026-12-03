@@ -6,7 +6,7 @@ versions. Nothing made the two agree: lowering a leg, deleting it, or editing th
 requirement would leave the promise untested while every workflow stayed green, because
 a matrix naming any versions at all is valid YAML. This check ties the two together.
 
-It asserts ten things:
+It asserts eleven things:
 
 1. the README's `## Requirements` list still names a Node.js and a Python minimum;
 2. the `validate` job has a matrix whose legs each set `node` and `python`;
@@ -44,7 +44,12 @@ It asserts ten things:
    string, so the jobs could drift onto different commits while every pin still read as
    valid — a copy that keeps the same SHA passes every comparison of values, so only the
    arrangement catches it — and a pin bumped in one file but not the others would leave a
-   workflow running an action commit no CI run tested.
+   workflow running an action commit no CI run tested;
+11. `.github/workflows/codeql.yml` pins `github/codeql-action/init` and
+   `github/codeql-action/analyze` to the same commit. The two actions are released
+   together and the analyzer refuses a run whose steps disagree, but the daily pin audit
+   judges each pin against its own release comment — so a pair on two releases passes the
+   audit and fails the next CodeQL run.
 
 Every rule is pinned both ways by `Tools/test_check_runtimes.py`, which feeds mappings
 rather than files, so it needs no PyYAML; this tool parses the workflows when it runs and
@@ -67,6 +72,10 @@ WORKFLOWS = ROOT / ".github" / "workflows"
 # The job that calls the shared checks, and the workflow it calls.
 CORE_JOB = "core-checks"
 CHECKS_WORKFLOW = "core-checks.yml"
+# CodeQL's two steps are released together, so a pair on two releases passes the per-pin
+# audit — each comment resolves — and fails the run.
+CODEQL_WORKFLOW = "codeql.yml"
+CODEQL_ACTIONS = ("github/codeql-action/init", "github/codeql-action/analyze")
 
 # `${{ matrix.node }}` and `${{ matrix.python }}`, spelled exactly as the workflows need.
 MATRIX_NODE = "${{ matrix.node }}"
@@ -398,6 +407,56 @@ def check_pins(ci, workflows):
             )
 
 
+def check_codeql_pair(workflow):
+    """`codeql.yml`'s init and analyze steps must pin one commit.
+
+    The two actions are released together and the analyzer refuses a run whose steps
+    disagree. `check-pins.py` judges each pin against its own release comment, so a pair
+    on two releases passes the daily audit — both comments resolve — and fails the next
+    CodeQL run, which nothing here reported.
+    """
+    before = len(problems)
+    if not isinstance(workflow, dict):
+        fail(f"{CODEQL_WORKFLOW} is missing, so its CodeQL pins cannot be compared")
+        return
+
+    # The action path differs by definition, so only the commit (and its release
+    # comment) is compared: `init@<sha>` and `analyze@<sha>` are the same pin.
+    pins = {action: [] for action in CODEQL_ACTIONS}
+    for _, action, uses in action_steps(workflow):
+        if action in pins:
+            pin = uses.split("@", 1)[1]
+            if pin not in pins[action]:
+                pins[action].append(pin)
+
+    missing = [action for action in CODEQL_ACTIONS if not pins[action]]
+    if missing:
+        fail(
+            f"{CODEQL_WORKFLOW} does not pin {', '.join(missing)}, so its CodeQL steps "
+            "have no pair to compare"
+        )
+        return
+
+    if any(len(values) > 1 for values in pins.values()) or (
+        pins[CODEQL_ACTIONS[0]][0] != pins[CODEQL_ACTIONS[1]][0]
+    ):
+        detail = ", ".join(
+            f"{action.rsplit('/', 1)[1]}: " + ", ".join(pins[action])
+            for action in CODEQL_ACTIONS
+        )
+        fail(
+            f"{CODEQL_WORKFLOW} pins github/codeql-action init and analyze to more than "
+            f"one commit ({detail}); the two are released together, so a run whose steps "
+            "disagree fails even though each pin's release comment resolves"
+        )
+        return
+
+    if len(problems) == before:
+        print(
+            "ok codeql.yml pins github/codeql-action/init and analyze to the same commit"
+        )
+
+
 def check_macos_pair(matrix_pairs, workflow):
     """`macos.yml` must ask the shared checks for a runtime pair a ci.yml leg runs.
 
@@ -714,6 +773,7 @@ def main():
     check_core_legs(promised, workflow)
     check_shared_legs(workflow)
     check_pins(workflow, list(parsed.items()))
+    check_codeql_pair(parsed.get(CODEQL_WORKFLOW))
     check_macos_pair(leg_pairs(legs(core_job(workflow))), macos)
     check_copilot(legs(job), copilot)
     check_pyyaml(workflow, copilot, pyyaml_sites())

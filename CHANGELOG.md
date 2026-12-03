@@ -270,6 +270,15 @@ entries have been removed. The first version in this repository is `1.0.0`.
   each runtime and requires `-32602` for that call and a result for the next one, so the
   dispatcher catch-all is pinned rather than only described. The `core-checks` job and the
   daily macOS workflow both run it
+- An eleventh rule in `Tools/check-runtimes.py`: `.github/workflows/codeql.yml` must pin
+  `github/codeql-action/init` and `github/codeql-action/analyze` to the same commit. The
+  two actions are released together and the analyzer refuses a run whose steps disagree,
+  but `Tools/check-pins.py` judges each pin against its own release comment, so a pair on
+  two releases passes the daily audit — both comments resolve — and fails the next CodeQL
+  run, which nothing in the tree reported. `Tools/test_check_runtimes.py` pins a matching
+  pair passing, an analyze step one release behind failing, either half missing, two
+  analyze steps on different commits, an unrelated CodeQL action ignored, a missing
+  workflow, and the real `codeql.yml` sharing one commit
 
 ### Removed
 - `Tools/check-stack.py` and its self-test. Every branch in the stack is merged into

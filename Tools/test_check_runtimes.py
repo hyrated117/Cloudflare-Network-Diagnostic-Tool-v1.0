@@ -21,6 +21,8 @@ rule reads — and every other workflow pinning an action `ci.yml` pins — `cor
 and `release.yml` included, with the set read from `ci.yml` rather than listed, so
 `actions/upload-artifact` and any pin added later is compared — must pin the commit
 `ci.yml` pins, or a bump reaching one file leaves it on an action no CI run tested.
+`codeql.yml`'s `init` and `analyze` steps are held to one commit too: the two actions are
+released together, so a pair on two releases passes the per-pin audit and fails the run.
 So is the PyYAML pin both workflows carry by hand, which its comment claims ci.yml owns,
 and every other hand-typed copy of it, found by scanning the tree for PyYAML installs:
 whatever a doc or a tool message states must be the version ci.yml installs, a command
@@ -216,6 +218,12 @@ OLDER_SETUP_PYTHON = "actions/setup-python@1111111111111111111111111111111111111
 # A pin outside the three the rule used to name, so the set read from ci.yml is exercised.
 UPLOAD = "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2"
 OLDER_UPLOAD = "actions/upload-artifact@9999999999999999999999999999999999999999 # v7.0.0"
+# CodeQL's two steps, which must carry one commit because the actions ship together.
+CODEQL_INIT = "github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5"
+CODEQL_ANALYZE = "github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5"
+OLDER_CODEQL_ANALYZE = (
+    "github/codeql-action/analyze@aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa # v4.39.4"
+)
 
 
 def copy_of(text):
@@ -471,6 +479,72 @@ class OtherWorkflowPins(Base):
             check_runtimes.check_pins(ci, [("ci.yml", ci), ("quiet.yml", workflow_with())])
         self.assertEqual(check_runtimes.problems, [])
         self.assertIn("no other workflow pins an action ci.yml pins", output.getvalue())
+
+
+class CodeqlPair(Base):
+    """codeql.yml's init and analyze steps must pin one commit."""
+
+    def failures(self, workflow):
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output), contextlib.redirect_stderr(output):
+            check_runtimes.check_codeql_pair(workflow)
+        return check_runtimes.problems
+
+    def test_a_matching_pair_passes(self):
+        self.assertEqual(self.failures(workflow_with(CODEQL_INIT, CODEQL_ANALYZE)), [])
+
+    def test_an_analyze_step_behind_fails(self):
+        problems = self.failures(workflow_with(CODEQL_INIT, OLDER_CODEQL_ANALYZE))
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("more than one commit", problems[0])
+        self.assertIn("init: 915412ff", problems[0])
+        self.assertIn("analyze: aaaaaaaa", problems[0])
+
+    def test_a_missing_analyze_step_fails(self):
+        problems = self.failures(workflow_with(CODEQL_INIT))
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("does not pin github/codeql-action/analyze", problems[0])
+
+    def test_a_missing_init_step_fails(self):
+        problems = self.failures(workflow_with(CODEQL_ANALYZE))
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("does not pin github/codeql-action/init", problems[0])
+
+    def test_two_analyze_steps_on_different_commits_fail(self):
+        problems = self.failures(
+            workflow_with(CODEQL_INIT, CODEQL_ANALYZE, OLDER_CODEQL_ANALYZE)
+        )
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("analyze: 915412ff", problems[0])
+        self.assertIn("aaaaaaaa", problems[0])
+
+    def test_an_unrelated_codeql_action_is_ignored(self):
+        sarif = "github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5"
+        self.assertEqual(
+            self.failures(workflow_with(CODEQL_INIT, CODEQL_ANALYZE, sarif)), []
+        )
+
+    def test_a_workflow_without_either_step_fails(self):
+        problems = self.failures(workflow_with(CHECKOUT))
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("does not pin github/codeql-action/init", problems[0])
+
+    def test_a_missing_workflow_fails(self):
+        problems = self.failures(None)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("codeql.yml is missing", problems[0])
+
+    @unittest.skipUnless(yaml, "PyYAML is needed to parse the real workflow")
+    def test_the_real_codeql_pair_shares_a_commit(self):
+        path = (
+            check_runtimes.ROOT
+            / ".github"
+            / "workflows"
+            / check_runtimes.CODEQL_WORKFLOW
+        )
+        self.assertEqual(
+            self.failures(yaml.safe_load(path.read_text(encoding="utf-8"))), []
+        )
 
 
 class CoreLegs(Base):

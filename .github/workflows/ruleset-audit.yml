@@ -123,7 +123,7 @@ jobs:
           else
             opening=$(printf 'The scheduled ruleset audit failed on run %s: %s ruleset check(s) failed.' "$run_url" "$count")
             detail=$failures
-            closing='Each line names what the stored ruleset does differently from the checks main pins: a context it dropped (it no longer blocks), a context it carries that nothing pins (it can wait forever), a missing rule, a ruleset that is not active, a bypass actor, or a ref_name condition that no longer covers the default branch. Fix the ruleset, then re-run the audit with workflow_dispatch.'
+            closing='Each line names what the stored ruleset does differently from the checks main pins: a context it dropped (it no longer blocks), a context it carries that nothing pins (it can wait forever), a missing required_status_checks or pull_request rule, a ruleset that is not active, one whose target is not branches (it then enforces on tags while main is blocked by nothing), a bypass actor, or a ref_name condition that no longer covers the default branch. Fix the ruleset, then re-run the audit with workflow_dispatch.'
           fi
           {
             printf '%s\n\n' "$opening"

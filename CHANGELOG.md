@@ -18,6 +18,12 @@ entries have been removed. The first version in this repository is `1.0.0`.
   compare" and passing: rewording that claim fails loudly and names the `SCHEDULED_AUDITS`
   entry to update with it. Both workflows are pinned both ways — the claim dropped, the
   claim ahead of the drill branch, and the claim after it.
+- `Tools/check-ruleset.py` judges the stored ruleset's `pull_request` rule as well: a
+  ruleset that carries no such rule reopens direct pushes, where a commit never becomes a
+  pull request and neither the pin review nor the required checks are ever created for it.
+  A rule that is present passes whatever its approval settings, since those only add gates
+  rather than lift one, so the audit holds the push gate and not the review policy; the
+  message names the missing rule, and `Tools/test_check_ruleset.py` pins both halves
 - The same dispatch-only drill in `.github/workflows/pin-audit.yml`, and both scheduled
   audits' reporters now ask `simulate_failure` before they print the wording a real failure
   uses: a drilled run's issue opens by saying no check was judged, so it no longer accuses a
@@ -74,7 +80,9 @@ entries have been removed. The first version in this repository is `1.0.0`.
   `required_status_checks` with the checks `main` pins (`REQUIRED_CONTEXTS` plus the pin
   review) and fails on a context the ruleset
   drops, one it carries that nothing pins (it can wait forever), a missing rule, a ruleset
-  that is not `active`, a `bypass_actors` entry, and a `ref_name` condition that no longer
+  that is not `active`, a ruleset whose `target` is not `branch` (it then enforces on tags
+  while `main` is blocked by nothing, since `~ALL` still covers the default branch), a
+  `bypass_actors` entry, and a `ref_name` condition that no longer
   covers the default branch or excludes it. The read needs no secret on a public repository; a private
   one would need `Administration: read`, which a workflow cannot request and would have to
   come from a fine-grained token stored as `RULESET_TOKEN`. Its self-test pins each failure

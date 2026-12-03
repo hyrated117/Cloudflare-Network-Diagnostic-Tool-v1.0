@@ -9,10 +9,14 @@ failing) without a `Validate` run saying so:
   pin review named by `REVIEW_CHECK`, plus the Copilot review rule the same ruleset
   carries — passes, whatever order the API lists the contexts in;
 - a context the ruleset drops fails, naming it, because that check stops blocking merges;
-- a context the ruleset requires that `REQUIRED_CONTEXTS` does not name fails too: nothing
-  has to report it, so it can wait forever and block every merge;
+- a ruleset without a `pull_request` rule fails, because that absence reopens direct
+  pushes, where the pin review and the required checks never run; a rule that is present
+  passes whatever its approval settings, since those only add gates;
 - a ruleset with no `required_status_checks` rule, and one whose `enforcement` is not
   `active`, each fail while keeping their own message;
+- a ruleset retargeted to tags fails, and so does one with no `target` at all, because
+  `~ALL` still covers the default branch: every other rule in this file passes while the
+  checks enforce on tags and a merge into `main` is blocked by nothing;
 - a `bypass_actors` entry fails, naming the actor, and so does a `ref_name` condition that
   has moved off the default branch or excludes it; a wider glob, the explicit
   `refs/heads/main` and `~DEFAULT_BRANCH` itself still pass, so the rule is about coverage
@@ -86,8 +90,10 @@ def ruleset(
     contexts=None,
     enforcement="active",
     rule=True,
+    pull_request=True,
     extra_rules=(),
     bypass_actors=(),
+    target="branch",
     conditions={"ref_name": {"exclude": [], "include": ["~DEFAULT_BRANCH"]}},
 ):
     """A ruleset shaped like the API's, defaulting to a sound one."""
@@ -96,6 +102,21 @@ def ruleset(
     rules = [
         {"type": "copilot_code_review", "parameters": {"review_on_push": False}},
     ]
+    if pull_request:
+        rules.append(
+            {
+                "type": "pull_request",
+                "parameters": {
+                    "required_approving_review_count": 0,
+                    "dismiss_stale_reviews_on_push": False,
+                    "require_code_owner_review": False,
+                    "require_last_push_approval": False,
+                    "required_review_thread_resolution": False,
+                    "require_extra_approval_for_unattributed_changes": False,
+                    "allowed_merge_methods": ["merge", "squash", "rebase"],
+                },
+            }
+        )
     if rule:
         rules.append(
             {
@@ -111,6 +132,8 @@ def ruleset(
         )
     rules.extend(extra_rules)
     data = {"id": 27486599, "enforcement": enforcement, "rules": rules}
+    if target is not None:
+        data["target"] = target
     data["bypass_actors"] = list(bypass_actors)
     if conditions is not None:
         data["conditions"] = conditions
@@ -282,6 +305,30 @@ class Compare(unittest.TestCase):
             f"requires '{added}', which no workflow here is held to report", problems[0]
         )
 
+    def test_a_ruleset_without_the_pull_request_rule_fails(self):
+        problems = check_ruleset.compare(ruleset(pull_request=False), self.required)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("no pull_request rule", problems[0])
+        self.assertIn("never becomes a pull request", problems[0])
+
+    def test_a_tightened_pull_request_rule_still_passes(self):
+        # Approvals and review settings are policy, not the push gate: raising one must
+        # not fail the audit the way dropping the rule does.
+        tightened = [
+            {
+                "type": "pull_request",
+                "parameters": {
+                    "required_approving_review_count": 2,
+                    "dismiss_stale_reviews_on_push": True,
+                    "require_code_owner_review": True,
+                    "require_last_push_approval": True,
+                    "required_review_thread_resolution": True,
+                },
+            }
+        ]
+        data = ruleset(pull_request=False, extra_rules=tightened)
+        self.assertEqual(check_ruleset.compare(data, self.required), [])
+
     def test_a_ruleset_without_the_rule_fails(self):
         problems = check_ruleset.compare(ruleset(rule=False), self.required)
         self.assertEqual(len(problems), 1, problems)
@@ -291,6 +338,21 @@ class Compare(unittest.TestCase):
         problems = check_ruleset.compare(ruleset(enforcement="evaluate"), self.required)
         self.assertEqual(len(problems), 1, problems)
         self.assertIn("'evaluate', not 'active'", problems[0])
+
+    def test_the_shipped_ruleset_targets_branches(self):
+        self.assertEqual(ruleset()["target"], "branch")
+        self.assertEqual(check_ruleset.compare(ruleset(), self.required), [])
+
+    def test_a_ruleset_retargeted_to_tags_fails(self):
+        problems = check_ruleset.compare(ruleset(target="tag"), self.required)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("targets 'tag', not 'branch'", problems[0])
+        self.assertIn("block no merge into it", problems[0])
+
+    def test_a_ruleset_without_a_target_fails(self):
+        problems = check_ruleset.compare(ruleset(target=None), self.required)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("targets None, not 'branch'", problems[0])
 
     def test_a_bypass_actor_fails(self):
         actor = {

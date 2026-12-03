@@ -67,7 +67,7 @@ as warnings rather than failures (GitHub keeps adding keys), and it exists becau
 GitHub reads `dependabot.yml` only from the default branch and says nothing when the
 file is malformed, so a typo would silently stop the action updates.
 
-`Tools/check-workflows.py` uses the same pinned PyYAML and asserts seven things that
+`Tools/check-workflows.py` uses the same pinned PyYAML and asserts eight things that
 fail silently on GitHub. A `branches:` filter on `pull_request` only matches a pull
 request whose base is listed, so with `main` as the one long-lived branch it still
 skips a pull request opened from a fork against its own branch; in `ci.yml`,
@@ -95,7 +95,9 @@ step list, a lone `echo` or nothing but `actions/checkout` is a repository GitHu
 while the agent starts every task in a bare runner. `.github/workflows/macos.yml` must
 keep both its `schedule` and `workflow_dispatch` triggers, a job on a macOS runner and a
 `run:` block for each of its six checks: it is the only macOS run and it sits outside
-every push gate, so an emptied step list would leave every run green. The remaining
+every push gate, so an emptied step list would leave every run green. `ci.yml` and
+`release.yml` must not call `macos.yml` or add a job on a macOS runner, which would put
+that capacity back in front of every push and tag. The remaining
 rules are pinned the same way by `Tools/test_check_workflows.py`, both halves of every one
 — a filtered `pull_request`, a job without a timeout, a tag-pinned `uses:` and a
 ref-keyed concurrency group each fail while an unfiltered trigger, a positive timeout, a
@@ -103,7 +105,8 @@ SHA- or digest-pinned `uses:` and a run-keyed group pass, a renamed or emptied C
 setup workflow — a missing file, a renamed job, an emptied step list, a lone `echo`, a
 bare checkout — fails while the file, job and preparing step in place pass, an emptied
 macOS workflow, a dropped schedule or dispatch and a non-macOS runner fail while its six
-checks in place pass, and a here-document body and a
+checks in place pass, a `uses:` or a macOS runner in `ci.yml` or `release.yml` fails while
+a Linux job stays quiet, and a here-document body and a
 trailing comment stay quiet while a real continuation break in either shell still fails —
 and the `Validate` job runs it as `Self-test the workflow checks`; it is stdlib-only,
 so it runs before PyYAML is installed.

@@ -3,7 +3,7 @@
 unpinned code, drop half of a command without saying so, or cancel a run that is waiting
 for a runner.
 
-All seven checks are about failures GitHub reports as nothing at all.
+All eight checks are about failures GitHub reports as nothing at all.
 
 Triggers: a `branches:` filter on `pull_request` only matches a pull request whose base
 branch is listed. `main` is the only long-lived branch, so the filter looks harmless,
@@ -52,7 +52,9 @@ instead of gating a push or a release, so nothing else would notice it hollowing
 emptied step list still parses and still runs green, a dropped `schedule` means GitHub
 never creates the run at all, and a dropped `workflow_dispatch` leaves no way to ask for
 one when the schedule is off. Both triggers must stay, a job must run on a macOS runner,
-and each of the six checks must keep the command that performs it.
+and each of the six checks must keep the command that performs it. The gate must also
+stay clear of it: `ci.yml` and `release.yml` may not call `macos.yml` or run a job on a
+macOS runner, which would put the capacity back in front of every push and tag.
 """
 
 import re
@@ -67,6 +69,8 @@ CONCURRENCY_WORKFLOWS = ("ci.yml", "release.yml", "verify-release.yml")
 COPILOT_WORKFLOW = "copilot-setup-steps.yml"
 COPILOT_JOB = "copilot-setup-steps"
 MACOS_WORKFLOW = "macos.yml"
+# Workflows every push and every tag goes through, which must not reach for macOS capacity.
+GATED_WORKFLOWS = ("ci.yml", "release.yml")
 # Each check the macOS run performs, named for a failure message, with every command whose
 # disappearance retires it.
 MACOS_CHECKS = (
@@ -531,6 +535,37 @@ def check_macos_checks(label, data):
         )
 
 
+def check_macos_outside_gate(label, data):
+    """A workflow that gates every push must neither call nor host the macOS run.
+
+    The macOS checks are scheduled precisely so no macOS runner sits in front of a push
+    or a tag. Calling `macos.yml` from a gated workflow, or adding a job that runs on a
+    macOS runner, puts that capacity back in the gate with every other rule still quiet.
+    """
+    before = len(problems)
+    for where, value in uses_entries(data):
+        if MACOS_WORKFLOW not in value:
+            continue
+        fail(
+            f"{label}: {where} uses {value!r}; the macOS run is deliberately outside "
+            "this gate, so calling it puts a macOS runner back in front of every push "
+            "and tag"
+        )
+
+    for name, job in (data.get("jobs") or {}).items():
+        if not isinstance(job, dict):
+            continue
+        runner = str(job.get("runs-on") or "")
+        if "macos" in runner.lower():
+            fail(
+                f"{label}: job {name!r} runs on {runner!r}; a macOS job in this workflow "
+                "holds every push and tag on macOS capacity, which is the policy "
+                "macos.yml exists to keep out of the gate"
+            )
+    if len(problems) == before:
+        print(f"ok {label}: no job calls {MACOS_WORKFLOW} or runs on macOS")
+
+
 def main():
     try:
         import yaml
@@ -590,12 +625,17 @@ def main():
     elif MACOS_WORKFLOW in loaded:
         check_macos_checks(f".github/workflows/{MACOS_WORKFLOW}", loaded[MACOS_WORKFLOW])
 
+    for name in GATED_WORKFLOWS:
+        if name in loaded:
+            check_macos_outside_gate(f".github/workflows/{name}", loaded[name])
+
     if problems:
         for message in problems:
             print(f"FAIL: {message}", file=sys.stderr)
         return (
             f"{len(problems)} problem(s) in the workflows' triggers, timeouts, pins, "
-            "continuations, concurrency, Copilot setup steps or scheduled macOS checks"
+            "continuations, concurrency, Copilot setup steps, scheduled macOS checks or "
+            "macOS calls in a gate"
         )
 
     print(f"ok {len(PR_WORKFLOWS)} pull-request workflows: trigger not filtered by branch")

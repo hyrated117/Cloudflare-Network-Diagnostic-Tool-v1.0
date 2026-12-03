@@ -8,7 +8,9 @@ followed by whitespace, a `concurrency.group` keyed on the ref, which the next p
 dispatch replaces so a waiting run is cancelled unseen, and a `copilot-setup-steps` file,
 job or step list that disappeared, or that only prints or checks out, which Copilot reads
 and GitHub runs anyway, and a scheduled `macos.yml` that lost a trigger, its macOS runner
-or one of its six checks, which no push would report because the workflow gates nothing. Both halves are asserted for every rule — a break that must fail
+or one of its six checks, which no push would report because the workflow gates nothing,
+and a `ci.yml` or `release.yml` that calls the macOS workflow or runs a job on a macOS
+runner, which would put that capacity back in the gate it was moved out of. Both halves are asserted for every rule — a break that must fail
 and a sound workflow that must stay quiet — so a change that stops a rule firing, or
 makes it fire on a workflow GitHub would run fine, fails this test.
 
@@ -537,6 +539,53 @@ class MacOSChecksRule(unittest.TestCase):
         self.assert_fails(data, "must be a mapping")
 
 
+class MacOSOutsideGateRule(unittest.TestCase):
+    def setUp(self):
+        check_workflows.problems.clear()
+
+    def failures(self, data):
+        quiet(check_workflows.check_macos_outside_gate, "ci.yml", data)
+        return check_workflows.problems
+
+    def workflow(self, runner="ubuntu-latest", uses=None, step_uses=None):
+        if uses:
+            job = {"uses": uses}
+        else:
+            steps = [{"run": "python Tools/check-counts.py"}]
+            if step_uses:
+                steps = [{"uses": step_uses}]
+            job = {"runs-on": runner, "steps": steps}
+        return {"jobs": {"validate": job}}
+
+    def assert_fails(self, data, expected):
+        problems = self.failures(data)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn(expected, problems[0])
+
+    def test_linux_job_passes(self):
+        self.assertEqual(self.failures(self.workflow()), [])
+
+    def test_windows_job_passes(self):
+        self.assertEqual(self.failures(self.workflow(runner="windows-latest")), [])
+
+    def test_job_calling_the_macos_workflow_fails(self):
+        self.assert_fails(
+            self.workflow(uses="./.github/workflows/macos.yml"),
+            "uses './.github/workflows/macos.yml'",
+        )
+
+    def test_step_calling_the_macos_workflow_fails(self):
+        self.assert_fails(
+            self.workflow(step_uses="./.github/workflows/macos.yml"), "step 1"
+        )
+
+    def test_macos_runner_fails(self):
+        self.assert_fails(self.workflow(runner="macos-latest"), "runs on 'macos-latest'")
+
+    def test_versioned_macos_runner_fails(self):
+        self.assert_fails(self.workflow(runner="macos-14"), "runs on 'macos-14'")
+
+
 class ScriptOnACopy(unittest.TestCase):
     """Run the whole script against a copy of the tree, since main() decides on disk."""
 
@@ -587,6 +636,32 @@ class ScriptOnACopy(unittest.TestCase):
         self.assertNotEqual(run.returncode, 0, run.stdout)
         self.assertIn("nothing runs 'python Tools/test_session_survival.py'", run.stderr)
 
+    @unittest.skipUnless(HAVE_YAML, "check-workflows.py imports PyYAML inside main()")
+    def test_ci_calling_the_macos_workflow_fails_the_run(self):
+        root = pathlib.Path(__file__).resolve().parent.parent
+        with tempfile.TemporaryDirectory() as directory:
+            copy = pathlib.Path(directory) / "tree"
+            shutil.copytree(
+                root,
+                copy,
+                ignore=shutil.ignore_patterns(".git", "dist", "node_modules", "__pycache__"),
+            )
+            import yaml
+
+            path = copy / ".github" / "workflows" / "ci.yml"
+            data = yaml.safe_load(path.read_text(encoding="utf-8"))
+            data["jobs"]["macos"] = {"uses": "./.github/workflows/macos.yml"}
+            path.write_text(yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
+            run = subprocess.run(
+                [sys.executable, str(copy / "Tools" / "check-workflows.py")],
+                capture_output=True,
+                text=True,
+                timeout=120,
+                cwd=str(copy),
+            )
+        self.assertNotEqual(run.returncode, 0, run.stdout)
+        self.assertIn("uses './.github/workflows/macos.yml'", run.stderr)
+
 
 class Wiring(unittest.TestCase):
     def test_guarded_workflows_are_the_three_that_can_repeat(self):
@@ -594,6 +669,9 @@ class Wiring(unittest.TestCase):
             check_workflows.CONCURRENCY_WORKFLOWS,
             ("ci.yml", "release.yml", "verify-release.yml"),
         )
+
+    def test_gated_workflows_are_the_push_and_release_gates(self):
+        self.assertEqual(check_workflows.GATED_WORKFLOWS, ("ci.yml", "release.yml"))
 
     def test_every_guarded_workflow_keys_on_the_run_id(self):
         root = pathlib.Path(__file__).resolve().parent.parent / ".github" / "workflows"

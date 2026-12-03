@@ -127,7 +127,9 @@ The Node server needs no dependencies; the unified installers write a
   bare runner, and `.github/workflows/macos.yml` keeps its `schedule` and
   `workflow_dispatch` triggers, a macOS runner and a `run:` block for each of its six
   checks, because it is scheduled and gates nothing, so an emptied step list would leave
-  every push green.
+  every push green, and `ci.yml` and `release.yml` neither call it nor run a job on a
+  macOS runner, so the capacity the schedule exists to keep out of the gate cannot come
+  back in unnoticed.
 - `Tools/check-counts.py` and `Tools/test_check_counts.py` — every count the prose states
   about the conformance cases, the version sites and literals, the tools, the workflow
   checks and the shell scripts is compared with the code that defines it, and a claim

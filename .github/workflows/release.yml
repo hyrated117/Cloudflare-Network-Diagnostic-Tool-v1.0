@@ -57,7 +57,7 @@ jobs:
       # and argparse behaviour, so it is pinned here the way ci.yml pins Node and
       # Python, and the way the lint job pins actionlint and shellcheck.
       - name: Set up Python
-        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.12'
 

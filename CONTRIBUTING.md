@@ -82,9 +82,10 @@ child that exits non-zero also emits an `::error` annotation naming it and its e
 so the failing file is visible where the step's red X is rather than only inside the group.
 
 A skip's reason is prose, so the rule holds it to the tree as well: some workflow's
-`run:` block must name the file, and a file no workflow can run — the image check, which
-needs the network — is named in the check's `NOT_IN_CI` with why, so the exception stays
-one visible line instead of a reason nothing verifies.
+`run:` block must name the file, and a file no workflow can run would be named in the
+check's `NOT_IN_CI` with why, so an exception stays one visible line instead of a reason
+nothing verifies. That table is empty: the image check needs the network, and the `lint`
+job pulls that image anyway, so it runs there.
 
 `Tools/check-workflows.py` uses the same pinned PyYAML and asserts fourteen things that
 fail silently on GitHub. A `branches:` filter on `pull_request` only matches a pull
@@ -259,8 +260,10 @@ pending on every pull request with no merge button that goes around it.
 `lint` runs by the digest pinned in `ci.yml`, verifies each layer's sha256, extracts the
 `actionlint` and `shellcheck` files and runs them from the repository root, exactly as
 the image's entrypoint does under `docker://`. That makes the Docker step checkable on a
-machine without a daemon; `Tools/test_check_actionlint_image.py` pins its rules offline
-and runs in `Validate` as `Self-test the image check`.
+machine without a daemon, and `lint` runs the script as a step of its own, so the bytes
+behind the digest are verified on every push rather than by hand;
+`Tools/test_check_actionlint_image.py` pins its rules offline and runs in `Validate` as
+`Self-test the image check`.
 
 `Tools/test_windows_trace_route.py` covers the one branch that otherwise runs only on
 Windows: it forces `trace_route` down the `tracert` path in both servers and puts a fake

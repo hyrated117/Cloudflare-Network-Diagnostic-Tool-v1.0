@@ -15,10 +15,11 @@ on `PATH`. This script reproduces the step from the registry alone:
 4. run `actionlint` with no arguments from the repository root, as the image's
    `ENTRYPOINT` does under `docker://`, and fail if anything is reported.
 
-It needs network access and a 25 MiB download, so it is not part of `Validate`;
-`Tools/test_check_actionlint_image.py` pins its rules offline and `Validate` runs that
-as `Self-test the image check`. Run this alongside `Tools/check-pins.py` when a pin
-changes or periodically.
+It needs network access and a 25 MiB download, so it is not part of `Tools/run-tests.py`;
+the `lint` job runs it, since that job pulls the same image and has the network, so no
+file in `Tools/` is left unrun. `Tools/test_check_actionlint_image.py` pins its rules
+offline and `Validate` runs that as `Self-test the image check`, which is what catches a
+regression on a machine with no daemon or no network.
 
 Usage:
     python3 Tools/check-actionlint-image.py

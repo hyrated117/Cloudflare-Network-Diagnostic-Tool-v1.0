@@ -132,8 +132,14 @@ resolves to that commit — subpaths such as `github/codeql-action/init` are not
 the repository name, and an annotated release tag has to be dereferenced before it can
 be compared — and asks Docker Hub whether the actionlint digest, which Dependabot cannot
 update, is the image the tag serves. `Tools/test_check_pins.py` pins those rules offline
-with fake registries and runs in `Validate` as `Self-test the pin check`; set
-`GITHUB_TOKEN` to lift the unauthenticated API quota when you run the audit itself.
+with fake registries and runs in `Validate` as `Self-test the pin check`.
+
+`.github/workflows/pin-audit.yml` runs the audit itself, daily and on demand, with the
+job's own `GITHUB_TOKEN` in the environment the script reads: a dozen lookups across
+repositories outrun the unauthenticated quota, which fails every pin with `HTTP 403` — an
+error that reads like a stale pin. Reading each action's `action.yml` at its pin is what
+tells you a release still declares `node24`; the audit is what tells you the tag still
+points at the commit the comment names.
 
 `Tools/check-actionlint-image.py` closes the other half of that gap: it pulls the image
 `lint` runs by the digest pinned in `ci.yml`, verifies each layer's sha256, extracts the

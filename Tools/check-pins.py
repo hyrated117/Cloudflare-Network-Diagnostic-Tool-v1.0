@@ -12,9 +12,11 @@ every offline check this repository runs. This script asks the registries:
   and that the tag resolves to it when the reference carries one.
 
 It needs network access, so it is not part of `Validate`. `Tools/test_check_pins.py`
-pins its rules offline and `Validate` runs that as `Self-test the pin check`; run this
-after a pin changes, or periodically, with `GITHUB_TOKEN` set if nine-odd lookups would
-push past the unauthenticated GitHub API quota (60 requests an hour).
+pins its rules offline and `Validate` runs that as `Self-test the pin check`.
+`.github/workflows/pin-audit.yml` runs this file daily and on demand with `GITHUB_TOKEN`
+set, which the script reads: its lookups outrun the unauthenticated GitHub API quota (60
+requests an hour) and every pin would report `HTTP 403` instead of a verdict. Also run it
+by hand after a pin changes, with the same variable set.
 
 Two traps it handles, because each looks like a mismatch when it is not:
 

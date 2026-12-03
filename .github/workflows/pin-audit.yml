@@ -1,0 +1,48 @@
+name: Pin audit
+
+# Tools/check-pins.py asks GitHub and Docker Hub what each pin in the workflows resolves
+# to, so it needs network access and cannot run in `Validate`: the pin format is checked
+# offline there, and the tag the SHA came from is checked here.
+#
+# Scheduled rather than a job in ci.yml for the token: `Validate` runs with the workflow's
+# `GITHUB_TOKEN`, whose unauthenticated quota is 60 requests an hour per runner address,
+# and the audit makes a dozen lookups across repositories. On a shared runner that quota
+# runs out and every pin reports `HTTP 403` — a failure that looks like a stale pin. This
+# job passes its own token instead, which raises the limit to 1,000 requests an hour for
+# the repository and makes the audit answer about the pins rather than about the quota.
+#
+# It is also the only check that can notice a release tag moving under a commit that
+# already passed: everything else in this repository reads the tree, and a re-pointed tag
+# changes nothing in it.
+on:
+  schedule:
+    # 06:43 UTC daily, off the hour: GitHub starts scheduled runs late under load.
+    - cron: '43 6 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  audit:
+    name: Audit pinned actions and images
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    # No concurrency group: a dispatch and a scheduled run are not two attempts at one
+    # commit, and neither cancels the other.
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+
+      # Tools/check-pins.py is stdlib only, so there is nothing to install first.
+      - name: Audit every pin against its release
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: python Tools/check-pins.py

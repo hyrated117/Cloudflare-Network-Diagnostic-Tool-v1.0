@@ -13,6 +13,13 @@ entries have been removed. The first version in this repository is `1.0.0`.
 ## [Unreleased]
 
 ### Added
+- `.github/workflows/pin-audit.yml` runs `Tools/check-pins.py` daily and on demand with the
+  job's own `GITHUB_TOKEN`, which the script reads from the environment. The audit makes a
+  dozen lookups across repositories and registries, past the unauthenticated GitHub API
+  quota on a shared runner, where every pin failed with `HTTP 403` — a message that reads
+  like a stale pin and says nothing about the tree. The token lifts the cap, so the audit
+  answers about the pins, and it is the only check that can see a release tag move under a
+  commit that already passed
 - `Tools/check-counts.py`, run in `Validate` as `Check documented counts match the code`,
   with `Tools/test_check_counts.py` as its self-test. Every hand-typed count in the prose
   — the conformance cases the parity docstring names, the version sites and literals, the

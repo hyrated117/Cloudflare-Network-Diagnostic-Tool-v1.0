@@ -692,6 +692,21 @@ class PinAuditRule(unittest.TestCase):
             "cannot refresh the issue",
         )
 
+    def test_a_dropped_close_step_fails(self):
+        self.assert_fails(
+            self.workflow(env=self.token(), closer=False),
+            "no step closes the issue",
+        )
+
+    def test_a_closer_without_a_success_guard_fails(self):
+        self.assert_fails(
+            self.workflow(
+                env=self.token(),
+                closer={"name": "Close the audit issue", "if": "always()", "run": "gh issue close 7"},
+            ),
+            "has no if: success()",
+        )
+
     def test_the_reporter_and_the_closer_together_pass(self):
         self.assertEqual(
             self.failures(

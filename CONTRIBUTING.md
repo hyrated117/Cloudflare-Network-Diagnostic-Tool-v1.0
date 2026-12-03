@@ -113,7 +113,12 @@ different lookups or none — and, guarded by `if: failure()`, a step that runs 
 `gh issue create` and `gh issue comment`, so the first failure is filed and later ones are
 comments rather than one issue per run; a step that writes the issue without the failure
 guard would file it on a passing run, and `gh issue close` alone is a closer, not a
-report. Nothing gates on that workflow, so every one of them can go
+report — and a step guarded by `if: success()` that runs `gh issue close`, so the issue
+filed for a fixed fault is closed instead of staying open and reading as current, while a
+closer with no such guard would close the issue the failing run just filed. That report
+step must survive a failure ahead of the audit too: a checkout or setup-python failure
+leaves no `pin-audit.log`, and reading a missing file under `set -o errexit` would kill
+the step before it filed anything. Nothing gates on that workflow, so every one of them can go
 while the runs stay green, and without the token the lookups fall back to the
 unauthenticated quota, where each pin fails with `HTTP 403` and reads like a stale pin. The remaining
 rules are pinned the same way by `Tools/test_check_workflows.py`, both halves of every one

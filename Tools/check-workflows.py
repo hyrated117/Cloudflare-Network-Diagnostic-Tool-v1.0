@@ -60,17 +60,19 @@ only its matrix or another expression supplies — or wait on the macOS workflow
 tag.
 
 Pin audit: `.github/workflows/pin-audit.yml` is the only run that asks what a pin
-resolves to, and nothing gates on it, so it can stop working quietly in five ways: a
+resolves to, and nothing gates on it, so it can stop working quietly in six ways: a
 dropped `schedule` or `workflow_dispatch` means it never runs, a dropped timeout lets a
 hung lookup hold a runner for six hours, a dropped `GITHUB_TOKEN` puts the lookups back on
 the unauthenticated quota, where each pin fails with `HTTP 403` — an error that reads like
-a stale pin — and a dropped issue step turns a failure into one red row in a list nobody
-watches. Both triggers must stay, the cron must fire every day, a job must keep its
+a stale pin — a dropped issue step turns a failure into one red row in a list nobody
+watches, and a dropped close step leaves that issue open over a fault already fixed,
+where it reads as current. Both triggers must stay, the cron must fire every day, a job must keep its
 timeout, the step must hand `Tools/check-pins.py` to an interpreter rather than name it in
 an `echo`, that step's `GITHUB_TOKEN` must be `${{ secrets.GITHUB_TOKEN }}` — another
 value authorises different lookups, or none — and a step guarded by `if: failure()` must
 both open and refresh the issue, so the first failure is filed and later ones are
-comments rather than a new issue each.
+comments rather than a new issue each, and a step guarded by `if: success()` must close it
+again, or the issue outlives the fault it describes.
 
 Shared checks: `core-checks.yml` is the one copy of the six commands, called by the Linux
 legs of `ci.yml` and by the scheduled `macos.yml` run, with the runner and the runtime pair
@@ -707,7 +709,9 @@ def check_pin_audit(label, data):
     back to the unauthenticated quota and every pin reports `HTTP 403`, a message that
     reads like a stale pin rather than a missing token. Without a step that runs on
     failure and writes to an issue, a failed run is a red row in a tab nobody opens, so
-    the one check that can notice a moved tag is also the one that never gets read.
+    the one check that can notice a moved tag is also the one that never gets read; and
+    without a step that closes the issue on a pass, the report of a fixed fault stays open
+    and is read as current.
     """
     if data is None:
         return fail(
@@ -822,10 +826,24 @@ def check_pin_audit(label, data):
                 f"{label}: the failure report cannot refresh the issue, since `gh issue "
                 "comment` is gone; every later failure would stack another issue"
             )
+
+    # An issue that outlives its fault is worse than no issue: it reads as a current
+    # failure every time someone looks at the list, so a passing run must close it.
+    closers = [(script, condition) for script, condition in reports if "issue close" in script]
+    if not closers:
+        fail(
+            f"{label}: no step closes the issue when the audit passes, so an issue filed "
+            "for a fixed fault stays open and reads as a current failure"
+        )
+    elif not any("success" in condition for _, condition in closers):
+        fail(
+            f"{label}: the step that closes the issue has no if: success(), so it can close "
+            "the issue the same failed run just filed"
+        )
     if len(problems) == before:
         print(
             f"ok {label}: audits every pin daily and on demand, with its own token, "
-            "reporting a failure as an issue"
+            "reporting its failures as an issue and closing that issue on a pass"
         )
 
 

@@ -64,19 +64,29 @@ jobs:
           set -o errexit
           title='Pin audit: a pin no longer matches its release'
           run_url="${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
-          failures=$(grep '^FAIL' pin-audit.log || true)
+          # The audit may never have run: a failed checkout or setup-python fails this job
+          # with no log at all, and reading a missing file would kill this step under
+          # errexit, filing nothing for the failure that most needs reporting.
+          output=$(cat pin-audit.log 2>/dev/null || true)
+          failures=$(printf '%s\n' "$output" | grep '^FAIL' || true)
           count=$(printf '%s\n' "$failures" | grep -c '^FAIL' || true)
-          if [ "$count" = '0' ]; then
+          if [ -z "$output" ]; then
+            opening=$(printf 'The scheduled pin audit failed on run %s before it printed anything, so it stopped in a step ahead of the audit and no pin was judged.' "$run_url")
+            detail='no audit output: the job failed before the audit step ran'
+            closing='The failure is in a step ahead of the audit, so the run log names it: checkout, setup-python or the workflow itself.'
+          elif [ "$count" = '0' ]; then
             opening=$(printf 'The scheduled pin audit failed on run %s before it could judge every pin; the tail of its output is below.' "$run_url")
-            detail=$(tail -20 pin-audit.log)
+            detail=$(printf '%s\n' "$output" | tail -20)
+            closing='The audit stopped without naming a pin, so the run log and the output above are where the cause is.'
           else
             opening=$(printf 'The scheduled pin audit failed on run %s: %s pin(s) could not be confirmed.' "$run_url" "$count")
             detail=$failures
+            closing='Each line names the pin, the release its comment claims and where it is written. A pin lands here when its tag no longer points at the pinned commit, when the release was deleted, or when the token could not make the lookup at all (HTTP 403). Fix the pin or the tag, then re-run the audit with workflow_dispatch.'
           fi
           {
             printf '%s\n\n' "$opening"
             printf '%s\n' "$detail" | sed 's/^/    /'
-            printf '\nEach line names the pin, the release its comment claims and where it is written. A pin lands here when its tag no longer points at the pinned commit, when the release was deleted, or when the token could not make the lookup at all (HTTP 403). Fix the pin or the tag, then re-run the audit with workflow_dispatch.\n'
+            printf '\n%s\n' "$closing"
           } > pin-audit-issue.md
           number=$(gh issue list --state open --json number,title --jq ".[] | select(.title == \"$title\") | .number" | head -1)
           if [ -n "$number" ]; then

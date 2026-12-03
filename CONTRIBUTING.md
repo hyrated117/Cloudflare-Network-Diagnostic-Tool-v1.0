@@ -230,9 +230,11 @@ green and the merge button back. The script reads the checks `main` pins from
 review `REVIEW_CHECK`, which only `pin-review.yml` reports — and compares them with the
 ruleset the API returns, failing on a
 context the ruleset drops (it no longer blocks), a context it carries that nothing pins
-(it can wait forever and block every merge), a missing `required_status_checks` rule, and
-a ruleset whose `enforcement` is not `active`. `Tools/test_check_ruleset.py` pins those
-both ways without the network. The read needs no secret while this repository is public:
+(it can wait forever and block every merge), a missing `required_status_checks` rule, a
+ruleset whose `enforcement` is not `active`, a `bypass_actors` entry (that actor merges
+past the checks), and a `ref_name` condition that no longer covers the default branch or
+excludes it. `Tools/test_check_ruleset.py` pins those both ways without the network. The
+read needs no secret while this repository is public:
 the endpoint answers an unauthenticated request, and `GITHUB_TOKEN` is passed only to lift
 the unauthenticated quota. A private repository would need `Administration: read`, which a
 workflow cannot request — `administration` is not a `permissions:` key — so it would have

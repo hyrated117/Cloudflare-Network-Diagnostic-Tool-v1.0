@@ -44,8 +44,9 @@ entries have been removed. The first version in this repository is `1.0.0`.
   every check here green and the merge button back. The script compares the stored
   `required_status_checks` with the checks `main` pins (`REQUIRED_CONTEXTS` plus the pin
   review) and fails on a context the ruleset
-  drops, one it carries that nothing pins (it can wait forever), a missing rule and a
-  ruleset that is not `active`. The read needs no secret on a public repository; a private
+  drops, one it carries that nothing pins (it can wait forever), a missing rule, a ruleset
+  that is not `active`, a `bypass_actors` entry, and a `ref_name` condition that no longer
+  covers the default branch or excludes it. The read needs no secret on a public repository; a private
   one would need `Administration: read`, which a workflow cannot request and would have to
   come from a fine-grained token stored as `RULESET_TOKEN`. Its self-test pins each failure
   and each sound shape offline

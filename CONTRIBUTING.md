@@ -28,7 +28,7 @@ python3 Tools/check-dependabot.py                 # .github/dependabot.yml parse
 python3 Tools/test_check_dependabot.py            # each rule fails a bad config, passes a sound one
 python3 Tools/check-counts.py                     # documented counts still match the code
 python3 Tools/test_check_counts.py                # a wrong count fails, a matching one stays quiet
-python3 Tools/check-workflows.py                  # triggers, timeouts, pins, broken continuations, concurrency, Copilot setup, macOS checks
+python3 Tools/check-workflows.py                  # triggers, timeouts, pins, broken continuations, piped status, concurrency, Copilot setup, macOS checks
 python3 Tools/test_check_workflows.py             # each rule fails its break and passes a sound workflow
 python3 Tools/test_check_pins.py                  # every pin-audit rule, offline
 python3 Tools/test_check_actionlint_image.py      # every image-check rule, offline
@@ -86,12 +86,16 @@ whitespace fails too — a backtick in pwsh, a backslash in bash — because the
 the line there and runs the rest of the command as its own statement, which only a
 runner would report, and only at run time; which character to look for comes from the
 shell the block runs in. Only code counts, so quoted text, comments, here-documents and
-here-strings are masked before a match is trusted. A bash `run:` block that pipes `gh` —
-or another command whose failure the step exists to report — into `head`, `tail` or `grep`
-fails too unless it turns on `set -o pipefail` or names `shell: bash`, which GitHub runs
-with `-eo pipefail`: a pipeline reports its last command, so `gh` failing would leave the
-step green with an empty result, which is how a closer passed over an issue it never
-closed. `ci.yml`'s `concurrency.group` must
+here-strings are masked before a match is trusted. A bash `run:` block that pipes one of
+the commands a step's failure depends on — `gh`, `git`, `curl`, `npm`, `node`, `python`,
+`python3` or `pip` — into `head`, `tail` or `grep` fails too: a pipeline reports only its
+last command, so the producer failing leaves the step green with an empty or filtered
+result, which is how a closer passed over an issue it never closed. The block passes when
+it turns pipefail on, either with `set -o pipefail` (or `set -euo pipefail`) anywhere in
+it, or by giving the step `shell: bash`, which GitHub runs as `bash --noprofile --norc
+-eo pipefail {0}`. A shell string that only forwards its own arguments does not count —
+`bash {0}`, or the unnamed default, which Linux runs as `bash -e {0}` — because GitHub
+then decides the arguments and pipefail is not among them. `ci.yml`'s `concurrency.group` must
 name `github.run_id`: a group shared by a ref keeps one pending run, and the next push or
 dispatch replaces it, so a run waiting for a runner is cancelled unseen. In
 `.github/workflows/copilot-setup-steps.yml` must keep its path, its `copilot-setup-steps`

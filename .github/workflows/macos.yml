@@ -39,10 +39,11 @@ jobs:
   # The archive is encrypted with `openssl enc -aes-256-cbc -pbkdf2 -iter 600000 -md
   # sha256`, and macOS's `openssl` is LibreSSL, which does not default to SHA-256 for the
   # key. Whether that binary accepts the flags and derives the key OpenSSL 3 derives is a
-  # claim only a Mac can settle, so the check runs here with `--expect-libressl`: a runner
-  # that stopped shipping LibreSSL fails instead of passing on another openssl. It needs
-  # no setup actions, only the runner's own Python and openssl, so it has no Node or
-  # Python step and a short ceiling.
+  # claim only a Mac can settle, so the check names `/usr/bin/openssl` and passes
+  # `--expect-libressl`: the runner image puts Homebrew's OpenSSL 4 first on PATH, so a
+  # bare `openssl` would test that instead, and a runner that stopped shipping LibreSSL
+  # fails instead of passing on another binary. It needs no setup actions, only the
+  # runner's own Python and openssl, so it has no Node or Python step and a short ceiling.
   libressl:
     name: Check LibreSSL's key derivation
     runs-on: macos-latest
@@ -52,4 +53,4 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Derive the recorded ciphertext with the system LibreSSL
-        run: python Tools/check-libressl-vector.py --expect-libressl
+        run: python Tools/check-libressl-vector.py --openssl /usr/bin/openssl --expect-libressl

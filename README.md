@@ -151,8 +151,9 @@ shell scripts, a Windows job parses the PowerShell installers, runs a real `trac
 through `tracert`, and installs from the archive the Linux job built. The same six checks
 run daily on `macos-latest` through `.github/workflows/macos.yml`, outside the release
 gate, so a macOS runner GitHub cannot place never holds a tag's release open; a `libressl`
-job in that workflow checks that macOS's system LibreSSL accepts the encrypted archive's
-key-derivation flags and derives the OpenSSL 3 key from a fixed test vector.
+job in that workflow checks that macOS's system LibreSSL (`/usr/bin/openssl`) accepts the
+encrypted archive's key-derivation flags and derives the OpenSSL 3 key from a fixed test
+vector.
 `Tools/check-pins.py`
 re-runs the pin audit against the GitHub API and Docker Hub, which is why it needs
 network access and only its self-test is part of CI; `.github/workflows/pin-audit.yml`

@@ -66,8 +66,9 @@ macOS while every run stays green. Both triggers must stay, and a job must call
 `core-checks.yml` on a macOS runner. The run must also keep a job that runs
 `Tools/check-libressl-vector.py --expect-libressl` on a macOS runner: macOS's `openssl`
 is the LibreSSL whose key derivation the encrypted archive depends on, and a job deleted,
-moved to another runner or stripped of the flag would leave the daily run green with that
-claim unchecked. The gate must also stay clear of it: `ci.yml` and
+moved to another runner, stripped of the flag or left to read `openssl` from PATH — where
+the image puts Homebrew's OpenSSL first — would leave the daily run green with that claim
+unchecked. The gate must also stay clear of it: `ci.yml` and
 `release.yml` may not call `macos.yml`, run a job on a macOS runner — including a label
 only its matrix or another expression supplies — or wait on the macOS workflow through
 `on: workflow_run`, any of which would put the capacity back in front of every push and
@@ -142,6 +143,8 @@ CHECKS_WORKFLOW = "core-checks.yml"
 # The macOS-only check of the system LibreSSL, which cannot ride in the shared copy.
 LIBRESSL_SCRIPT = "Tools/check-libressl-vector.py"
 LIBRESSL_FLAG = "--expect-libressl"
+# Apple's own binary, which PATH does not resolve to on the runner image.
+LIBRESSL_BINARY = "/usr/bin/openssl"
 # Workflows every push and every tag goes through, which must not reach for macOS capacity.
 GATED_WORKFLOWS = ("ci.yml", "release.yml")
 AUDIT_WORKFLOW = "pin-audit.yml"
@@ -764,6 +767,12 @@ def check_macos_checks(label, data):
                 f"{label}: job {name!r} runs {LIBRESSL_SCRIPT} without {LIBRESSL_FLAG}, so "
                 "a runner whose openssl is no longer LibreSSL would pass while the claim "
                 "went unchecked"
+            )
+        if LIBRESSL_BINARY not in script:
+            fail(
+                f"{label}: job {name!r} runs {LIBRESSL_SCRIPT} without {LIBRESSL_BINARY}, so "
+                "the check reads `openssl` from PATH; the runner image puts Homebrew's "
+                "OpenSSL there first, and the system LibreSSL goes untested"
             )
         if "macos" not in runner.lower():
             fail(

@@ -597,7 +597,10 @@ class MacOSChecksRule(unittest.TestCase):
         uses=None,
         inputs=None,
         vector_runner="macos-latest",
-        vector_run="python Tools/check-libressl-vector.py --expect-libressl",
+        vector_run=(
+            "python Tools/check-libressl-vector.py --openssl /usr/bin/openssl "
+            "--expect-libressl"
+        ),
     ):
         if uses is None:
             job = {"runs-on": runner, "steps": [{"run": "echo hi"}]}
@@ -649,8 +652,16 @@ class MacOSChecksRule(unittest.TestCase):
 
     def test_libressl_job_without_the_flag_fails(self):
         self.assert_fails(
-            self.call(vector_run="python Tools/check-libressl-vector.py"),
+            self.call(
+                vector_run="python Tools/check-libressl-vector.py --openssl /usr/bin/openssl"
+            ),
             "without --expect-libressl",
+        )
+
+    def test_libressl_job_without_the_system_binary_fails(self):
+        self.assert_fails(
+            self.call(vector_run="python Tools/check-libressl-vector.py --expect-libressl"),
+            "without /usr/bin/openssl",
         )
 
     def test_libressl_job_on_another_runner_fails(self):

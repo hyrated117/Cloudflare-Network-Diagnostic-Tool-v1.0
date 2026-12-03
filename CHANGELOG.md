@@ -273,6 +273,14 @@ entries have been removed. The first version in this repository is `1.0.0`.
   `Validate` and the entries that described them are gone
 
 ### Changed
+- `Tools/check-workflows.py` enumerates `.github/workflows/*.yaml` as well as `*.yml`, so
+  a workflow renamed to the other spelling is still held to the trigger, timeout, pin and
+  line-continuation rules instead of dropping out of the generic half of the check. The
+  named rules still require their exact filenames, because `release.yml` calls `ci.yml`
+  and both `ci.yml` and `macos.yml` call `core-checks.yml` by path. Its self-test finds
+  both spellings in a temporary directory and runs the whole script against a copy of the
+  tree with an extra `.yaml` workflow, once breaking a rule and once satisfying them;
+  `Tools/check-runtimes.py`, which already enumerated both, now has a test for it too
 - `Tools/check-runtimes.py` reads the actions it compares from `ci.yml` instead of a
   hardcoded list of three: every action `ci.yml` pins — `actions/upload-artifact` and
   `actions/download-artifact` today, and any pin added later — must carry the same commit

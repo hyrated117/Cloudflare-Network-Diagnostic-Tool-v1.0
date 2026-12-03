@@ -1200,5 +1200,32 @@ class Scan(Base):
             self.assertIn(path, found)
 
 
+class WorkflowFiles(unittest.TestCase):
+    """Both spellings are enumerated, so a renamed workflow cannot leave the pin rule."""
+
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temporary.cleanup)
+        self.root = pathlib.Path(self.temporary.name)
+        self.workflows = self.root / ".github" / "workflows"
+        self.workflows.mkdir(parents=True)
+
+    def touch(self, name):
+        (self.workflows / name).write_text("jobs: {}\n", encoding="utf-8")
+
+    def test_both_spellings_are_found(self):
+        self.touch("probe.yml")
+        self.touch("probe.yaml")
+        self.assertEqual(
+            [name for name, _ in check_runtimes.workflow_files(self.root)],
+            ["probe.yaml", "probe.yml"],
+        )
+
+    def test_a_missing_directory_is_empty(self):
+        self.assertEqual(
+            check_runtimes.workflow_files(self.root / "absent"), []
+        )
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

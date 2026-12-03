@@ -83,6 +83,12 @@ legs of `ci.yml` and by the scheduled `macos.yml` run, with the runner and the r
 passed in as inputs. That is what replaced a hand-kept parity check: with one copy there
 is nothing to compare. It must stay callable and keep every command, since emptied or
 trimmed it leaves both callers green with those checks gone.
+
+Both workflow spellings GitHub accepts are read (`.yml` and `.yaml`), and every generic
+rule — timeouts, pins, line continuations — runs over all of them, so a file renamed to
+the other spelling cannot drop out with nothing to show it. The named rules still require
+their exact filenames, because `release.yml` calls `ci.yml` and both `ci.yml` and
+`macos.yml` call `core-checks.yml` by path.
 """
 
 import re
@@ -910,6 +916,18 @@ def check_pin_audit(label, data):
         )
 
 
+def workflow_paths(directory=WORKFLOW_DIR):
+    """Every workflow file GitHub accepts there, in name order: `.yml` and `.yaml`.
+
+    Both spellings, because a workflow renamed to `.yaml` would otherwise be missing from
+    the generic rules — timeouts, pins, continuations — with nothing to show it.
+    """
+    directory = Path(directory)
+    if not directory.is_dir():
+        return []
+    return sorted([*directory.glob("*.yml"), *directory.glob("*.yaml")])
+
+
 def main():
     try:
         import yaml
@@ -919,9 +937,9 @@ def main():
             "(CI installs it before running this check)"
         )
 
-    paths = sorted(WORKFLOW_DIR.glob("*.yml")) if WORKFLOW_DIR.is_dir() else []
+    paths = workflow_paths()
     if not paths:
-        return fail(".github/workflows has no .yml files") or "no workflows found"
+        return fail(".github/workflows has no .yml or .yaml files") or "no workflows found"
 
     loaded = {}
     run_block_count = 0

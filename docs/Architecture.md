@@ -134,7 +134,10 @@ The Node server needs no dependencies; the unified installers write a
   pins, so a bump in one file alone cannot leave `core-checks.yml`, `release.yml` or the
   verifier on an action no CI run tested. The set is read from `ci.yml` rather than listed
   in the check, so `actions/upload-artifact` and any pin added later is compared too.
-- `Tools/check-workflows.py` and `Tools/test_check_workflows.py` — every pull request
+- `Tools/check-workflows.py` and `Tools/test_check_workflows.py` — both workflow
+  spellings GitHub accepts, `.yml` and `.yaml`, are enumerated for every generic rule, so
+  a renamed file cannot drop out; the named rules keep requiring their exact filenames,
+  since callers reach them by path; every pull request
   triggers a run, every job sets a timeout, every `uses:` is pinned, no `run:` line
   hides a continuation character behind whitespace, the `concurrency.group` in `ci.yml`,
   `release.yml` and `verify-release.yml` names `github.run_id`, so each group is unique

@@ -1011,6 +1011,64 @@ class ScriptOnACopy(unittest.TestCase):
         self.assertIn("pin-audit.yml is missing", run.stderr)
 
     @unittest.skipUnless(HAVE_YAML, "check-workflows.py imports PyYAML inside main()")
+    def test_an_extra_yaml_workflow_is_checked(self):
+        root = pathlib.Path(__file__).resolve().parent.parent
+        with tempfile.TemporaryDirectory() as directory:
+            copy = pathlib.Path(directory) / "tree"
+            shutil.copytree(
+                root,
+                copy,
+                ignore=shutil.ignore_patterns(".git", "dist", "node_modules", "__pycache__"),
+            )
+            (copy / ".github" / "workflows" / "probe.yaml").write_text(
+                "on: push\n"
+                "jobs:\n"
+                "  probe:\n"
+                "    runs-on: ubuntu-latest\n"
+                "    steps:\n"
+                "      - run: 'true'\n",
+                encoding="utf-8",
+            )
+            run = subprocess.run(
+                [sys.executable, str(copy / "Tools" / "check-workflows.py")],
+                capture_output=True,
+                text=True,
+                timeout=120,
+                cwd=str(copy),
+            )
+        self.assertNotEqual(run.returncode, 0, run.stdout)
+        self.assertIn("probe.yaml: job 'probe' has no timeout-minutes", run.stderr)
+
+    @unittest.skipUnless(HAVE_YAML, "check-workflows.py imports PyYAML inside main()")
+    def test_an_extra_yaml_workflow_that_satisfies_the_rules_passes(self):
+        root = pathlib.Path(__file__).resolve().parent.parent
+        with tempfile.TemporaryDirectory() as directory:
+            copy = pathlib.Path(directory) / "tree"
+            shutil.copytree(
+                root,
+                copy,
+                ignore=shutil.ignore_patterns(".git", "dist", "node_modules", "__pycache__"),
+            )
+            (copy / ".github" / "workflows" / "probe.yaml").write_text(
+                "on: push\n"
+                "jobs:\n"
+                "  probe:\n"
+                "    runs-on: ubuntu-latest\n"
+                "    timeout-minutes: 5\n"
+                "    steps:\n"
+                "      - run: 'true'\n",
+                encoding="utf-8",
+            )
+            run = subprocess.run(
+                [sys.executable, str(copy / "Tools" / "check-workflows.py")],
+                capture_output=True,
+                text=True,
+                timeout=120,
+                cwd=str(copy),
+            )
+        self.assertEqual(run.returncode, 0, run.stderr)
+
+    @unittest.skipUnless(HAVE_YAML, "check-workflows.py imports PyYAML inside main()")
     def test_emptied_shared_checks_fails_the_run(self):
         root = pathlib.Path(__file__).resolve().parent.parent
         with tempfile.TemporaryDirectory() as directory:
@@ -1064,6 +1122,36 @@ class ScriptOnACopy(unittest.TestCase):
             )
         self.assertNotEqual(run.returncode, 0, run.stdout)
         self.assertIn("no job calls .github/workflows/core-checks.yml", run.stderr)
+
+
+class WorkflowFiles(unittest.TestCase):
+    """Both spellings are enumerated, so a renamed workflow is still checked."""
+
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temporary.cleanup)
+        self.directory = pathlib.Path(self.temporary.name)
+
+    def touch(self, name):
+        (self.directory / name).write_text("jobs: {}\n", encoding="utf-8")
+
+    def test_both_spellings_are_found(self):
+        self.touch("probe.yml")
+        self.touch("probe.yaml")
+        self.assertEqual(
+            [path.name for path in check_workflows.workflow_paths(self.directory)],
+            ["probe.yaml", "probe.yml"],
+        )
+
+    def test_other_files_are_ignored(self):
+        self.touch("notes.txt")
+        self.touch("probe.yaml.bak")
+        self.assertEqual(check_workflows.workflow_paths(self.directory), [])
+
+    def test_a_missing_directory_is_empty(self):
+        self.assertEqual(
+            check_workflows.workflow_paths(self.directory / "absent"), []
+        )
 
 
 class Wiring(unittest.TestCase):

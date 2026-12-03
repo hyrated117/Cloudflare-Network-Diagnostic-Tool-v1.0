@@ -14,7 +14,7 @@ Built from repository commit `028eeae288ce254fee1518384c882de987201a85` — `Gua
 `BUILD.txt` at the archive root. The hand-off files are gitignored, so the commit says which
 repository state they were written against; `MANIFEST.sha256` is what pins their bytes.
 
-Page anchor at this publish: artifact revision 154, and the record digest 418a79a6b2b46c1d9069f0e1c21679ac9ccd17ad6df252e673f85210b7906322. A record rewritten in the workspace without a publish disagrees with this line, because the branch is append-only and this README is regenerated only by a build.
+Page anchor at this publish: artifact revision 157, and the record digest ee3d6816174d6fe634065c6569247571f924278c09512de46aba38e8d054a10c. A record rewritten in the workspace without a publish disagrees with this line, because the branch is append-only and this README is regenerated only by a build.
 
 That holds one tree: 29 files with `MANIFEST.sha256` at the archive root, encrypted with
 AES-256-CBC under PBKDF2 at 600,000 iterations and salt. `handoff-2026-11-30.tar.xz.sha256` holds the plaintext

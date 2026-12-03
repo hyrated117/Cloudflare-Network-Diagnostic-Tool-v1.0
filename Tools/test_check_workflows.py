@@ -529,6 +529,87 @@ class MacOSChecksRule(unittest.TestCase):
         self.assert_fails(data, "must be a mapping")
 
 
+class PinAuditRule(unittest.TestCase):
+    def setUp(self):
+        check_workflows.problems.clear()
+
+    def failures(self, data):
+        quiet(check_workflows.check_pin_audit, "pin-audit.yml", data)
+        return check_workflows.problems
+
+    def workflow(self, env=None, run="python Tools/check-pins.py", timeout=15):
+        step = {"name": "Audit every pin against its release", "run": run}
+        if env is not None:
+            step["env"] = env
+        job = {"runs-on": "ubuntu-latest", "steps": [step]}
+        if timeout is not None:
+            job["timeout-minutes"] = timeout
+        return {
+            "on": {"schedule": [{"cron": "43 6 * * *"}], "workflow_dispatch": None},
+            "jobs": {"audit": job},
+        }
+
+    def token(self):
+        return {"GITHUB_TOKEN": "${{ secrets.GITHUB_TOKEN }}"}
+
+    def assert_fails(self, data, expected):
+        problems = self.failures(data)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn(expected, problems[0])
+
+    def test_the_shipped_shape_passes(self):
+        self.assertEqual(self.failures(self.workflow(env=self.token())), [])
+
+    def test_missing_file_fails(self):
+        problems = self.failures(None)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("is missing", problems[0])
+
+    def test_missing_schedule_fails(self):
+        data = self.workflow(env=self.token())
+        del data["on"]["schedule"]
+        self.assert_fails(data, "no schedule cron")
+
+    def test_a_weekly_cron_fails(self):
+        data = self.workflow(env=self.token())
+        data["on"]["schedule"] = [{"cron": "43 6 * * 1"}]
+        self.assert_fails(data, "does not run every day")
+
+    def test_missing_dispatch_fails(self):
+        data = self.workflow(env=self.token())
+        del data["on"]["workflow_dispatch"]
+        self.assert_fails(data, "no longer triggers on workflow_dispatch")
+
+    def test_missing_token_fails(self):
+        self.assert_fails(
+            self.workflow(env={"OTHER": "x"}), "sets no GITHUB_TOKEN"
+        )
+
+    def test_no_env_at_all_fails(self):
+        self.assert_fails(self.workflow(), "sets no GITHUB_TOKEN")
+
+    def test_missing_timeout_fails(self):
+        self.assert_fails(
+            self.workflow(env=self.token(), timeout=None), "no positive timeout-minutes"
+        )
+
+    def test_missing_command_fails(self):
+        self.assert_fails(
+            self.workflow(env=self.token(), run="python Tools/check-links.py"),
+            "no step runs Tools/check-pins.py",
+        )
+
+    def test_no_jobs_fails(self):
+        data = self.workflow(env=self.token())
+        data["jobs"] = {}
+        self.assert_fails(data, "no jobs mapping")
+
+    def test_on_must_be_a_mapping(self):
+        data = self.workflow(env=self.token())
+        data["on"] = 42
+        self.assert_fails(data, "must be a mapping")
+
+
 class SharedChecksRule(unittest.TestCase):
     def setUp(self):
         check_workflows.problems.clear()
@@ -715,6 +796,27 @@ class ScriptOnACopy(unittest.TestCase):
             )
         self.assertNotEqual(run.returncode, 0, run.stdout)
         self.assertIn("copilot-setup-steps.yml is missing", run.stderr)
+
+    @unittest.skipUnless(HAVE_YAML, "check-workflows.py imports PyYAML inside main()")
+    def test_deleted_pin_audit_fails_the_run(self):
+        root = pathlib.Path(__file__).resolve().parent.parent
+        with tempfile.TemporaryDirectory() as directory:
+            copy = pathlib.Path(directory) / "tree"
+            shutil.copytree(
+                root,
+                copy,
+                ignore=shutil.ignore_patterns(".git", "dist", "node_modules", "__pycache__"),
+            )
+            (copy / ".github" / "workflows" / "pin-audit.yml").unlink()
+            run = subprocess.run(
+                [sys.executable, str(copy / "Tools" / "check-workflows.py")],
+                capture_output=True,
+                text=True,
+                timeout=120,
+                cwd=str(copy),
+            )
+        self.assertNotEqual(run.returncode, 0, run.stdout)
+        self.assertIn("pin-audit.yml is missing", run.stderr)
 
     @unittest.skipUnless(HAVE_YAML, "check-workflows.py imports PyYAML inside main()")
     def test_emptied_shared_checks_fails_the_run(self):

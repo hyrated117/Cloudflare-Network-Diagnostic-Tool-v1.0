@@ -69,7 +69,7 @@ as warnings rather than failures (GitHub keeps adding keys), and it exists becau
 GitHub reads `dependabot.yml` only from the default branch and says nothing when the
 file is malformed, so a typo would silently stop the action updates.
 
-`Tools/check-workflows.py` uses the same pinned PyYAML and asserts nine things that
+`Tools/check-workflows.py` uses the same pinned PyYAML and asserts ten things that
 fail silently on GitHub. A `branches:` filter on `pull_request` only matches a pull
 request whose base is listed, so with `main` as the one long-lived branch it still
 skips a pull request opened from a fork against its own branch; in `ci.yml`,
@@ -104,7 +104,13 @@ a matrix value or through an expression nothing there can resolve — nor wait o
 `on: workflow_run`, any of which would put that capacity back in front of every push and
 tag. `.github/workflows/core-checks.yml` must stay callable and keep all six commands —
 the syntax checks, the smoke test, conformance, the differential test, the injection test
-and the session-survival test — because both callers read that one copy. The remaining
+and the session-survival test — because both callers read that one copy.
+`.github/workflows/pin-audit.yml` must keep a `schedule` whose cron fires every day, its
+`workflow_dispatch` trigger, a positive `timeout-minutes`, and a step that runs
+`Tools/check-pins.py` with `GITHUB_TOKEN` in its `env`: nothing gates on that workflow, so
+every one of them can go while the runs stay green, and without the token the lookups fall
+back to the unauthenticated quota, where each pin fails with `HTTP 403` and reads like a
+stale pin. The remaining
 rules are pinned the same way by `Tools/test_check_workflows.py`, both halves of every one
 — a filtered `pull_request`, a job without a timeout, a tag-pinned `uses:` and a
 ref-keyed concurrency group each fail while an unfiltered trigger, a positive timeout, a

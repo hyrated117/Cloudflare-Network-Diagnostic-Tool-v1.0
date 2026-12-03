@@ -13,6 +13,13 @@ entries have been removed. The first version in this repository is `1.0.0`.
 ## [Unreleased]
 
 ### Added
+- A tenth rule in `Tools/check-workflows.py`: `.github/workflows/pin-audit.yml` must keep
+  its `schedule` with a cron that fires every day, its `workflow_dispatch` trigger, a
+  positive `timeout-minutes`, and a step that runs `Tools/check-pins.py` with
+  `GITHUB_TOKEN` in its `env`. Nothing gates on that workflow, so any of them can go while
+  every run stays green — and without the token its lookups fall back to the
+  unauthenticated quota, where each pin fails with `HTTP 403` and reads like a stale pin.
+  `Tools/test_check_workflows.py` pins each of the five, a weekly cron included
 - `.github/workflows/pin-audit.yml` runs `Tools/check-pins.py` daily and on demand with the
   job's own `GITHUB_TOKEN`, which the script reads from the environment. The audit makes a
   dozen lookups across repositories and registries, past the unauthenticated GitHub API
@@ -100,7 +107,7 @@ entries have been removed. The first version in this repository is `1.0.0`.
   which are clean today so any finding fails the job. `shellcheck` is installed in the
   job from its pinned release tarball and checked against the asset's SHA-256, so the
   runner image cannot move it
-- `Tools/check-workflows.py` plus a `Validate` step, asserting the nine rules that
+- `Tools/check-workflows.py` plus a `Validate` step, asserting the ten rules that
   fail silently on GitHub. It fails when `ci.yml`, `codeql.yml`,
   `dependency-review.yml` or `security-scan.yml` puts a `branches`/`branches-ignore`
   filter back on `pull_request` or drops the trigger (a filter only matches a listed
@@ -231,7 +238,7 @@ entries have been removed. The first version in this repository is `1.0.0`.
   for the shared workflow takes its place, failing when the workflow stops being callable,
   loses a check, or when `macos.yml` drops the call or moves it off macOS.
   `Tools/test_check_workflows.py` pins both halves, and `Tools/check-counts.py` follows
-  the count to nine, unchanged
+  the count to ten, unchanged
 - `Tools/test_session_survival.py` plus a `Validate` step, `Test session survival after a
   failed tool call`: it drives both servers through the DoH URLs `http.client` rejects or
   cannot encode, wrong-typed arguments and a deeply nested line, then requires `ping`,

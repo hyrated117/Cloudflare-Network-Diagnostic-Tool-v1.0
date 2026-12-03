@@ -3,7 +3,7 @@
 unpinned code, drop half of a command without saying so, or cancel a run that is waiting
 for a runner.
 
-All nine checks are about failures GitHub reports as nothing at all.
+All ten checks are about failures GitHub reports as nothing at all.
 
 Triggers: a `branches:` filter on `pull_request` only matches a pull request whose base
 branch is listed. `main` is the only long-lived branch, so the filter looks harmless,
@@ -59,6 +59,14 @@ only its matrix or another expression supplies — or wait on the macOS workflow
 `on: workflow_run`, any of which would put the capacity back in front of every push and
 tag.
 
+Pin audit: `.github/workflows/pin-audit.yml` is the only run that asks what a pin
+resolves to, and nothing gates on it, so it can stop working quietly in four ways: a
+dropped `schedule` or `workflow_dispatch` means it never runs, a dropped timeout lets a
+hung lookup hold a runner for six hours, and a dropped `GITHUB_TOKEN` puts the lookups
+back on the unauthenticated quota, where each pin fails with `HTTP 403` — an error that
+reads like a stale pin. Both triggers must stay, the cron must fire every day, a job must
+keep its timeout, and the step that runs `Tools/check-pins.py` must pass the token.
+
 Shared checks: `core-checks.yml` is the one copy of the six commands, called by the Linux
 legs of `ci.yml` and by the scheduled `macos.yml` run, with the runner and the runtime pair
 passed in as inputs. That is what replaced a hand-kept parity check: with one copy there
@@ -82,6 +90,8 @@ MACOS_WORKFLOW = "macos.yml"
 CHECKS_WORKFLOW = "core-checks.yml"
 # Workflows every push and every tag goes through, which must not reach for macOS capacity.
 GATED_WORKFLOWS = ("ci.yml", "release.yml")
+AUDIT_WORKFLOW = "pin-audit.yml"
+AUDIT_SCRIPT = "Tools/check-pins.py"
 # Each check the shared workflow performs, named for a failure message, with every command
 # whose disappearance retires it.
 MACOS_CHECKS = (
@@ -670,6 +680,96 @@ def check_shared_checks(label, data):
         print(f"ok {label}: {complete} check(s), callable by ci.yml and macos.yml")
 
 
+def is_daily(cron):
+    """True when a cron expression fires on some time of every single day."""
+    fields = cron.split()
+    return len(fields) == 5 and all(field == "*" for field in fields[2:])
+
+
+def check_pin_audit(label, data):
+    """The pin audit must keep both triggers, a timeout, its token and its command.
+
+    Nothing gates on this workflow, so each of those can go while every run stays green.
+    Without the schedule or the dispatch it never runs at all; and the fault it exists to
+    catch — a release tag re-pointed under a commit that already passed — changes nothing
+    in the tree, so no other check can see it. Without `GITHUB_TOKEN` the lookups fall
+    back to the unauthenticated quota and every pin reports `HTTP 403`, a message that
+    reads like a stale pin rather than a missing token.
+    """
+    if data is None:
+        return fail(
+            f"{label} is missing; nothing would audit a pin against the release its "
+            "comment names, and every run would stay green"
+        )
+
+    before = len(problems)
+    # PyYAML resolves the bare key `on` as the boolean True under YAML 1.1.
+    spec = data.get("on", data.get(True, MISSING))
+    if spec is MISSING:
+        fail(f"{label} has no on: trigger block, so the audit never runs")
+    else:
+        mapping = event_map(spec)
+        if mapping is None:
+            fail(f"{label}: on: must be a mapping, a list or an event name")
+        else:
+            crons = [
+                str(entry["cron"])
+                for entry in mapping.get("schedule") or []
+                if isinstance(entry, dict) and entry.get("cron")
+            ]
+            if "schedule" not in mapping or not crons:
+                fail(
+                    f"{label} has no schedule cron, so the audit only runs when someone "
+                    "dispatches it and a moved tag goes unnoticed until they do"
+                )
+            elif not any(is_daily(cron) for cron in crons):
+                fail(
+                    f"{label}: schedule cron {crons[0]!r} does not run every day, so a tag "
+                    "that moved could go unnoticed until the next run"
+                )
+            if "workflow_dispatch" not in mapping:
+                fail(
+                    f"{label} no longer triggers on workflow_dispatch, so the audit cannot "
+                    "be asked for after a pin changes without waiting for the schedule"
+                )
+
+    jobs = data.get("jobs")
+    if not isinstance(jobs, dict) or not jobs:
+        return fail(f"{label} has no jobs mapping, so the audit cannot be checked")
+
+    auditing = 0
+    for name, job in jobs.items():
+        if not isinstance(job, dict):
+            fail(f"{label}: job {name!r} must be a mapping")
+            continue
+        timeout = job.get("timeout-minutes")
+        if isinstance(timeout, bool) or not isinstance(timeout, int) or timeout <= 0:
+            fail(
+                f"{label}: job {name!r} has no positive timeout-minutes, so a lookup that "
+                "hangs holds the runner for GitHub's six-hour default"
+            )
+        for step in job.get("steps") or []:
+            if not isinstance(step, dict):
+                continue
+            if AUDIT_SCRIPT not in str(step.get("run") or ""):
+                continue
+            auditing += 1
+            env = step.get("env") if isinstance(step.get("env"), dict) else {}
+            if "GITHUB_TOKEN" not in env:
+                fail(
+                    f"{label}: the step running {AUDIT_SCRIPT} sets no GITHUB_TOKEN, so the "
+                    "lookups use the unauthenticated quota and every pin reports HTTP "
+                    "403, which reads like a stale pin"
+                )
+    if not auditing:
+        fail(
+            f"{label}: no step runs {AUDIT_SCRIPT}, so the job audits nothing and every "
+            "pin would go unchecked"
+        )
+    if len(problems) == before:
+        print(f"ok {label}: audits every pin daily and on demand, with its own token")
+
+
 def main():
     try:
         import yaml
@@ -745,13 +845,19 @@ def main():
             f".github/workflows/{CHECKS_WORKFLOW}", loaded[CHECKS_WORKFLOW]
         )
 
+    if AUDIT_WORKFLOW not in present:
+        check_pin_audit(f".github/workflows/{AUDIT_WORKFLOW}", None)
+    elif AUDIT_WORKFLOW in loaded:
+        check_pin_audit(f".github/workflows/{AUDIT_WORKFLOW}", loaded[AUDIT_WORKFLOW])
+
     if problems:
         for message in problems:
             print(f"FAIL: {message}", file=sys.stderr)
         return (
             f"{len(problems)} problem(s) in the workflows' triggers, timeouts, pins, "
             "continuations, concurrency, Copilot setup steps, scheduled macOS checks, "
-            "macOS calls in a gate or the shared checks workflow"
+            "macOS calls in a gate, the shared checks workflow or the scheduled pin "
+            "audit"
         )
 
     print(f"ok {len(PR_WORKFLOWS)} pull-request workflows: trigger not filtered by branch")

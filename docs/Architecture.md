@@ -137,7 +137,10 @@ The Node server needs no dependencies; the unified installers write a
   `on: workflow_run`, nor run a job that can land on a macOS runner — `runs-on` or a
   matrix value — so the capacity the schedule exists to keep out of the gate cannot come
   back in unnoticed, and every `run:` block there matches one in `ci.yml`, so the
-  scheduled copies cannot drift from the gated steps.
+  scheduled copies cannot drift from the gated steps, and `.github/workflows/pin-audit.yml`
+  keeps a daily cron, its `workflow_dispatch` trigger, a timeout and a step running
+  `Tools/check-pins.py` with `GITHUB_TOKEN`, because nothing gates on it and a lost token
+  would put every pin back on the unauthenticated quota's `HTTP 403`.
 - `Tools/check-counts.py` and `Tools/test_check_counts.py` — every count the prose states
   about the conformance cases, the version sites and literals, the tools, the workflow
   checks and the shell scripts is compared with the code that defines it, and a claim

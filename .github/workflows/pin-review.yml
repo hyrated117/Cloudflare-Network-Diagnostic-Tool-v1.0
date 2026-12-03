@@ -13,6 +13,14 @@ name: Pin review
 # token: the unauthenticated quota is 60 requests an hour against the audit's dozen
 # lookups, so a shared runner would report `HTTP 403` for every pin and read as a stale
 # pin. The paths filter keeps the run to the one directory a pin can change in.
+#
+# Seen to work on a same-repository pull request (a comment-only change to a workflow):
+# the run started within seconds and audited every pin with no problems. A fork pull
+# request has never been exercised, because GitHub will not fork a repository into the
+# account that owns it and this repository has no other account to fork from. That the
+# read-only token a fork's `pull_request` receives is enough is reasoned, not tested: the
+# audit only reads public git refs and spends the token on the rate limit, and a fork's
+# token is still a token.
 on:
   pull_request:
     paths:

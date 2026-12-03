@@ -309,7 +309,11 @@ request reports it — and fails when that run is older than a day and a half
 (`--max-age-hours`, exclusive: a run exactly that old still passes), when the audit has
 never succeeded, or when no `*-audit.yml` is found to watch at all. It is a step of that
 job rather than a job of its own, because a new job would report a check nothing requires
-on `main`. The age is read from when the run concluded, with the trigger time as the
+on `main`. Its `actions: read` is declared in `ci.yml`'s top-level `permissions` block, not
+on the job: `ci.yml` is callable, and for a callable workflow that block is what it
+requests from its caller, so a scope added on a job alone makes GitHub refuse the run
+before any job exists — `requesting 'actions: read', but is only allowed 'actions: none'`
+— which is why `release.yml`'s calling job grants it as well. The age is read from when the run concluded, with the trigger time as the
 fallback, and the event is named in the line: a `workflow_dispatch` proves the audit's
 code, token and issue path still work while a `schedule` proves the cron still fires. A
 refused, unreachable or unreadable answer prints `unknown` and passes, since a merge must

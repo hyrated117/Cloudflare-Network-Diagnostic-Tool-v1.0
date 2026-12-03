@@ -16,7 +16,15 @@ on:
   workflow_call:
 
 permissions:
+  # `actions: read` is what the last step of `validate` needs to read the scheduled
+  # audits' last runs. It is declared here rather than on that job because this workflow
+  # is also callable: for a callable workflow the top-level block is what it requests from
+  # its caller, and a scope a job adds on top of it is not part of that request — GitHub
+  # then refuses to start the run at all, before any job exists, with `requesting
+  # 'actions: read', but is only allowed 'actions: none'`, which is why `release.yml`'s
+  # calling job grants it too.
   contents: read
+  actions: read
 
 # Every run gets a group of its own, keyed on the run id, so nothing can join it. A group
 # keeps one run working and one pending, and the next arrival replaces the *pending* run
@@ -42,12 +50,6 @@ jobs:
     name: Validate (${{ matrix.name }})
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 15
-    # `contents: read` is what checkout needs; `actions: read` is what lets the last step
-    # below ask for the scheduled audits' runs. Nothing here writes, so nothing else is
-    # granted: the workflow-level block sets every unlisted scope to none.
-    permissions:
-      contents: read
-      actions: read
     strategy:
       # A red minimum-version leg is the one nobody expects, so a failure there must not
       # cancel the run that would show which check broke.

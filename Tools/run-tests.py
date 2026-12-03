@@ -7,7 +7,10 @@ never run and nothing said so. This runs the whole suite from the directory list
 reported at the end rather than at the first one. Each child runs inside a `::group::` pair
 named for its file, so the one step CI runs still reads as a section per check; a child
 that exits non-zero also emits an `::error` annotation naming it and its status, because a
-folded group leaves the failure invisible in the annotations.
+folded group leaves the failure invisible in the annotations. Each child is also given a
+timeout and its own session: a check that hangs is killed with everything it started and
+annotated as a hang, so one stuck file cannot hold the job until its `timeout-minutes`
+and leave every file after it unrun.
 
 `NOT_HERE` is the one place a file may be named and not run, and each entry says what it
 needs instead — the network, a container image, a built archive. `Tools/check-workflows.py`
@@ -16,13 +19,19 @@ that says nothing, or a table it cannot read as literals) and when a workflow na
 this runner already runs, because a second list is a list that drifts.
 """
 
+import os
 import pathlib
+import signal
 import subprocess
 import sys
 
 HERE = pathlib.Path(__file__).resolve().parent
 ROOT = HERE.parent
 FAMILIES = ("test_*.py", "check-*.py")
+# Seconds one file may run. The Validate job that calls this allows fifteen minutes for
+# checkout, its packages and the whole suite, so a hung child is cut well inside that and
+# the annotation naming it can still be written.
+TIMEOUT = 300
 # Named here and run somewhere else, with what that somewhere has. Anything else in the two
 # families runs below, so a new check or self-test needs no edit here to be run.
 NOT_HERE = {
@@ -55,7 +64,7 @@ def targets(directory=HERE):
     )
 
 
-def annotate(path, status):
+def annotate(path, outcome):
     """Name a failed child in the run's annotations, where a folded group cannot hide it.
 
     `file=` makes GitHub link the script itself. A path from outside this repository — the
@@ -66,25 +75,67 @@ def annotate(path, status):
         shown = path.resolve().relative_to(ROOT).as_posix()
     except ValueError:
         shown = path.name
-    print(f"::error file={shown}::{shown} exited with status {status}", flush=True)
+    print(f"::error file={shown}::{shown} {outcome}", flush=True)
 
 
-def run(path):
+def stop(child):
+    """Kill a hung child and everything it started.
+
+    A check can start a server of its own, and killing only the Python process would leave
+    that server writing into the step's log — after its group closed and beside the files
+    that follow. `start_new_session` makes the child a session and process-group leader,
+    so one signal to the group takes its children with it: SIGTERM first, SIGKILL for a
+    child that ignores it. Windows starts no session, so there the child itself is killed.
+    """
+    kill_group = getattr(os, "killpg", None)
+    for how in (signal.SIGTERM, signal.SIGKILL):
+        try:
+            if kill_group is None:
+                child.kill()
+            else:
+                kill_group(child.pid, how)
+        except ProcessLookupError:
+            break
+        try:
+            child.wait(timeout=10)
+            break
+        except subprocess.TimeoutExpired:
+            continue
+    return child.returncode is not None
+
+
+def run(path, timeout=TIMEOUT):
     """Run one file from the repository root; True when it passed.
 
     The group pair is GitHub's own log syntax, and it is closed in a `finally` so a child
     that dies still ends its section instead of swallowing every file after it. The
     annotation goes after the group ends: it is what the run's annotations show, and the
-    group is what the log shows.
+    group is what the log shows. A child still running at `timeout` is killed and
+    annotated as a hang, which is the one failure that would otherwise leave no annotation
+    at all and no file after it run.
     """
     print(f"::group::{path.name}", flush=True)
+    hung = False
     try:
-        finished = subprocess.run([sys.executable, str(path)], cwd=ROOT)
+        child = subprocess.Popen(
+            [sys.executable, str(path)],
+            cwd=ROOT,
+            start_new_session=hasattr(os, "killpg"),
+        )
+        try:
+            status = child.wait(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            hung = True
+            stop(child)
+            status = None
     finally:
         print("::endgroup::", flush=True)
-    if finished.returncode != 0:
-        annotate(path, finished.returncode)
-    return finished.returncode == 0
+    if hung:
+        annotate(path, f"timed out after {timeout}s and was killed")
+        return False
+    if status != 0:
+        annotate(path, f"exited with status {status}")
+    return status == 0
 
 
 def main(directory=HERE):

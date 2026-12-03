@@ -77,7 +77,12 @@ with no argument of its own. Each file it runs is one folded `::group::` in the 
 child that exits non-zero also emits an `::error` annotation naming it and its exit status,
 so the failing file is visible where the step's red X is rather than only inside the group.
 
-`Tools/check-workflows.py` uses the same pinned PyYAML and asserts thirteen things that
+A skip's reason is prose, so the rule holds it to the tree as well: some workflow's
+`run:` block must name the file, and a file no workflow can run — the image check, which
+needs the network — is named in the check's `NOT_IN_CI` with why, so the exception stays
+one visible line instead of a reason nothing verifies.
+
+`Tools/check-workflows.py` uses the same pinned PyYAML and asserts fourteen things that
 fail silently on GitHub. A `branches:` filter on `pull_request` only matches a pull
 request whose base is listed, so with `main` as the one long-lived branch it still
 skips a pull request opened from a fork against its own branch; in `ci.yml`,
@@ -212,6 +217,22 @@ filter makes GitHub create no run at all for a pull request that changes anythin
 which would leave the required check pending and the pull request unmergeable. It must
 not use `pull_request_target`, which would run a fork's tree with the base repository's
 writable token.
+
+`ci.yml`'s checks are required on `main` as well: `Validate (Node 20, Python 3.12)`,
+`Validate (Node 18, Python 3.8)`, `Core checks (Node 20, Python 3.12) / Core checks
+(ubuntu-latest)` and `Core checks (Node 18, Python 3.8) / Core checks (ubuntu-22.04)`.
+Every job in that workflow reports on every pull request — its `pull_request` trigger
+carries no `paths`, `branches` or `types` filter, neither required job has an `if:`, and
+the matrix legs are the only thing that names them — so requiring them leaves no check
+pending that nothing creates. The two `Core checks` names are the fragile ones: GitHub
+appends the called job's name to the caller's, so each is half `ci.yml` and half
+`core-checks.yml`, and a rename in either file reports a check nothing requires. They are
+therefore written down once, in `REQUIRED_CONTEXTS`, and the rule recomputes all four
+from the matrix legs and the shared job's name: a leg renamed, dropped or added, a
+required job renamed or removed, a job-level `if:` that would report `skipped` instead of
+checking anything, and a filter on the trigger each fail, while the shipped shape passes.
+Requiring a name by hand is how a repository ends up with a check no run ever creates,
+pending on every pull request with no merge button that goes around it.
 
 `Tools/check-actionlint-image.py` closes the other half of that gap: it pulls the image
 `lint` runs by the digest pinned in `ci.yml`, verifies each layer's sha256, extracts the

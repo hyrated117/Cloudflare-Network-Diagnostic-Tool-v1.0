@@ -31,6 +31,18 @@ entries have been removed. The first version in this repository is `1.0.0`.
   LibreSSL fails rather than passing while the claim goes unchecked. `Tools/check-workflows.py`
   keeps the job in place, on macOS, with the flag and with that path, and its self-test pins
   each of those failures.
+- The `Validate` and `Core checks` checks are required on `main` alongside the pin review.
+  `ci.yml` reports all four on every pull request — its `pull_request` trigger carries no
+  `paths`, `branches` or `types` filter, neither required job has an `if:`, and the matrix
+  legs are the only thing that names them — so requiring them leaves nothing pending. The
+  names are the part worth writing down: each of the two `Core checks` ones is
+  `Core checks (<leg>) / Core checks (<runner>)`, half of it built from `core-checks.yml`,
+  so a rename in either file would report a check nothing requires while every pull
+  request waited on one that is never created. The trigger rule in
+  `Tools/check-workflows.py` now recomputes the four from the matrix legs and the shared
+  job's name, and fails on a leg renamed, dropped or added, a required job renamed or
+  removed, a job-level `if:`, and a filter on the trigger; its self-test pins each failure
+  and each sound case
 - `Tools/run-tests.py`, a discovery runner: every `Tools/test_*.py` and `Tools/check-*.py`
   runs from the directory listing instead of a step named by hand in `ci.yml`, so a check
   added tomorrow runs without an edit, and a file that needs the network, a container image
@@ -48,7 +60,13 @@ entries have been removed. The first version in this repository is `1.0.0`.
   call, a comprehension, another name — instead of claiming there is no table at all. A
   child that exits non-zero emits an `::error` annotation naming the script and its exit
   status, so the one step's red X carries the failing file in the annotations instead of
-  leaving it folded inside its group
+  leaving it folded inside its group. Each child also gets 300 seconds and a session of its
+  own: a hang is killed with the processes it started and annotated as a hang, so one stuck
+  check cannot hold the job to its `timeout-minutes` and leave every file after it unrun. A
+  fourteenth rule holds each skip in that table to the tree, because a reason is prose that
+  reads the same after the step it names is deleted: a workflow's `run:` block must name the
+  file, and a file no workflow can run is named in the check's `NOT_IN_CI` with why, which
+  keeps the exception one visible line
 - The pin review now blocks merges: `Audit the pins a pull request changes` is a required
   status check on `main`, and `.github/workflows/pin-review.yml` reports it on every pull
   request. A `paths` filter on the trigger would have defeated that, because GitHub creates
@@ -191,7 +209,7 @@ entries have been removed. The first version in this repository is `1.0.0`.
   which are clean today so any finding fails the job. `shellcheck` is installed in the
   job from its pinned release tarball and checked against the asset's SHA-256, so the
   runner image cannot move it
-- `Tools/check-workflows.py` plus a `Validate` step, asserting the thirteen rules that
+- `Tools/check-workflows.py` plus a `Validate` step, asserting the fourteen rules that
   fail silently on GitHub. It fails when `ci.yml`, `codeql.yml`,
   `dependency-review.yml` or `security-scan.yml` puts a `branches`/`branches-ignore`
   filter back on `pull_request` or drops the trigger (a filter only matches a listed
@@ -322,7 +340,7 @@ entries have been removed. The first version in this repository is `1.0.0`.
   for the shared workflow takes its place, failing when the workflow stops being callable,
   loses a check, or when `macos.yml` drops the call or moves it off macOS.
   `Tools/test_check_workflows.py` pins both halves, and `Tools/check-counts.py` follows
-  the count to thirteen, unchanged
+  the count to fourteen, unchanged
 - `Tools/test_session_survival.py` plus a `Validate` step, `Test session survival after a
   failed tool call`: it drives both servers through the DoH URLs `http.client` rejects or
   cannot encode, wrong-typed arguments and a deeply nested line, then requires `ping`,

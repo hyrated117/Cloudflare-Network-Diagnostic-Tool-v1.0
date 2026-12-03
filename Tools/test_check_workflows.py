@@ -20,7 +20,10 @@ same pipeline under `set -o pipefail` or `shell: bash` passes, and a pin review 
 check is required on `main`: a trigger-level `paths` filter fails because GitHub then
 creates no run at all for a pull request that changes anything else, while the filter
 inside the job — a step output the audit is gated on, in a job named for the required
-check — passes.
+check — passes, and the four checks `main` requires from `ci.yml`: a `paths`,
+`paths-ignore` or `types` filter on its trigger, a matrix leg renamed, dropped or added, a
+required job renamed or removed, a job that gained an `if:` and a renamed job in
+`core-checks.yml` each fail, while the two jobs and their two legs pass.
 Both halves are asserted for every rule — a break that must fail
 and a sound workflow that must stay quiet — so a change that stops a rule firing, or
 makes it fire on a workflow GitHub would run fine, fails this test.
@@ -41,6 +44,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 TOOL = pathlib.Path(__file__).resolve().parent / "check-workflows.py"
 # The rules import nothing, but main() imports PyYAML, so the run-it-for-real test below
@@ -329,6 +333,104 @@ class SuiteRunnerRule(unittest.TestCase):
         }
         check_workflows.problems.clear()
         quiet(check_workflows.check_suite_runner, loaded)
+        self.assertEqual(check_workflows.problems, [])
+
+
+class SkippedAreRun(unittest.TestCase):
+    """A skip's reason is prose; a workflow running the file is what backs it."""
+
+    def setUp(self):
+        check_workflows.problems.clear()
+
+    def tree(self, table):
+        root = tempfile.TemporaryDirectory()
+        self.addCleanup(root.cleanup)
+        tools = pathlib.Path(root.name) / "Tools"
+        tools.mkdir()
+        (tools / "run-tests.py").write_text(f"NOT_HERE = {table!r}\n", encoding="utf-8")
+        return pathlib.Path(root.name)
+
+    def failures(self, table, run="python Tools/run-tests.py", nowhere=None):
+        # The tree is a temp directory, so the shipped exceptions for files it does not
+        # hold would each read as stale; each test states the ones it means to test.
+        root = self.tree(table)
+        with mock.patch.dict(
+            check_workflows.NOT_IN_CI, nowhere or {}, clear=True
+        ):
+            quiet(check_workflows.check_skipped_are_run, {"ci.yml": document(run)}, root)
+        return check_workflows.problems
+
+    def test_a_skip_a_workflow_runs_passes(self):
+        self.assertEqual(
+            self.failures(
+                {"check-net.py": "the audit runs it"},
+                "python Tools/run-tests.py\npython Tools/check-net.py --live",
+            ),
+            [],
+        )
+
+    def test_a_skip_no_workflow_runs_fails(self):
+        # "core-checks.yml runs it on both runtimes" reads the same after that job lost
+        # the step, so the reason is held to a `run:` block instead.
+        problems = self.failures({"check-net.py": "core-checks.yml runs it"})
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("no workflow runs Tools/check-net.py", problems[0])
+
+    def test_a_skip_named_only_in_a_comment_fails(self):
+        problems = self.failures(
+            {"check-net.py": "the audit runs it"},
+            "# python Tools/check-net.py\npython Tools/run-tests.py",
+        )
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("no workflow runs Tools/check-net.py", problems[0])
+
+    def test_a_file_in_not_in_ci_passes(self):
+        self.assertEqual(
+            self.failures(
+                {"check-image.py": "downloads a 25 MiB image"},
+                nowhere={"check-image.py": "needs the network"},
+            ),
+            [],
+        )
+
+    def test_an_exception_the_workflows_contradict_fails(self):
+        problems = self.failures(
+            {"check-image.py": "downloads a 25 MiB image"},
+            "python Tools/run-tests.py\npython Tools/check-image.py",
+            nowhere={"check-image.py": "needs the network"},
+        )
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("but one does", problems[0])
+
+    def test_an_exception_for_a_file_that_is_not_a_skip_fails(self):
+        problems = self.failures(
+            {"check-net.py": "the audit runs it"},
+            "python Tools/run-tests.py\npython Tools/check-net.py",
+            nowhere={"check-gone.py": "needs the network"},
+        )
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("not a file Tools/run-tests.py leaves elsewhere", problems[0])
+
+    def test_an_exception_without_a_reason_fails(self):
+        problems = self.failures(
+            {"check-net.py": "the audit runs it"},
+            "python Tools/run-tests.py\npython Tools/check-net.py",
+            nowhere={"check-net.py": "  "},
+        )
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("as run nowhere without saying why", problems[0])
+
+    @unittest.skipUnless(HAVE_YAML, "reading the shipped workflows needs PyYAML")
+    def test_the_shipped_tree_passes(self):
+        import yaml
+
+        root = pathlib.Path(__file__).resolve().parent.parent
+        loaded = {
+            path.name: yaml.safe_load(path.read_text(encoding="utf-8"))
+            for path in sorted((root / ".github" / "workflows").glob("*.yml"))
+        }
+        check_workflows.problems.clear()
+        quiet(check_workflows.check_skipped_are_run, loaded)
         self.assertEqual(check_workflows.problems, [])
 
 
@@ -1775,6 +1877,168 @@ class WorkflowFiles(unittest.TestCase):
         self.assertEqual(
             check_workflows.workflow_paths(self.directory / "absent"), []
         )
+
+
+class RequiredContexts(unittest.TestCase):
+    """The four checks `main` requires must be reported for every pull request."""
+
+    def setUp(self):
+        check_workflows.problems.clear()
+
+    def legs(self):
+        return [
+            {
+                "name": "Node 20, Python 3.12",
+                "runner": "ubuntu-latest",
+                "node": "20",
+                "python": "3.12",
+            },
+            {
+                "name": "Node 18, Python 3.8",
+                "runner": "ubuntu-22.04",
+                "node": "18",
+                "python": "3.8",
+            },
+        ]
+
+    def shared(self):
+        return {
+            "jobs": {
+                "checks": {
+                    "name": "Core checks (${{ inputs.runner }})",
+                    "runs-on": "${{ inputs.runner }}",
+                }
+            }
+        }
+
+    def workflow(self):
+        return {
+            "on": {"pull_request": None},
+            "jobs": {
+                "validate": {
+                    "name": "Validate (${{ matrix.name }})",
+                    "runs-on": "${{ matrix.runner }}",
+                    "strategy": {
+                        "matrix": {"include": [dict(leg) for leg in self.legs()]}
+                    },
+                },
+                "core-checks": {
+                    "name": "Core checks (${{ matrix.name }})",
+                    "uses": "./.github/workflows/core-checks.yml",
+                    "strategy": {
+                        "matrix": {"include": [dict(leg) for leg in self.legs()]}
+                    },
+                    "with": {
+                        "runner": "${{ matrix.runner }}",
+                        "node-version": "${{ matrix.node }}",
+                        "python-version": "${{ matrix.python }}",
+                    },
+                },
+            },
+        }
+
+    def failures(self, data, shared=None):
+        quiet(
+            check_workflows.check_triggers,
+            "ci.yml",
+            data,
+            self.shared() if shared is None else shared,
+        )
+        return check_workflows.problems
+
+    def assert_fails(self, data, expected, shared=None):
+        problems = self.failures(data, shared)
+        self.assertTrue(problems, f"expected a failure mentioning {expected}")
+        self.assertIn(expected, " ".join(problems))
+
+    def test_the_shipped_shape_passes(self):
+        self.assertEqual(self.failures(self.workflow()), [])
+
+    def test_the_required_names_are_the_four_required_on_main(self):
+        self.assertEqual(
+            check_workflows.REQUIRED_CONTEXTS,
+            (
+                "Validate (Node 20, Python 3.12)",
+                "Validate (Node 18, Python 3.8)",
+                "Core checks (Node 20, Python 3.12) / Core checks (ubuntu-latest)",
+                "Core checks (Node 18, Python 3.8) / Core checks (ubuntu-22.04)",
+            ),
+        )
+
+    def test_a_paths_filter_fails(self):
+        data = self.workflow()
+        data["on"]["pull_request"] = {"paths": ["docs/**"]}
+        self.assert_fails(data, "filters pull_request by paths")
+
+    def test_a_paths_ignore_filter_fails(self):
+        data = self.workflow()
+        data["on"]["pull_request"] = {"paths-ignore": ["docs/**"]}
+        self.assert_fails(data, "filters pull_request by paths-ignore")
+
+    def test_a_types_filter_fails(self):
+        data = self.workflow()
+        data["on"]["pull_request"] = {"types": ["opened", "synchronize"]}
+        self.assert_fails(data, "filters pull_request by types")
+
+    def test_a_renamed_leg_fails(self):
+        data = self.workflow()
+        data["jobs"]["validate"]["strategy"]["matrix"]["include"][0][
+            "name"
+        ] = "Node 20"
+        self.assert_fails(
+            data, "reports no check named 'Validate (Node 20, Python 3.12)'"
+        )
+
+    def test_a_dropped_leg_fails(self):
+        data = self.workflow()
+        for job in check_workflows.REQUIRED_JOBS:
+            del data["jobs"][job]["strategy"]["matrix"]["include"][1]
+        self.assert_fails(
+            data,
+            "reports no check named 'Core checks (Node 18, Python 3.8) / "
+            "Core checks (ubuntu-22.04)'",
+        )
+
+    def test_an_added_leg_fails(self):
+        data = self.workflow()
+        leg = {
+            "name": "Node 22, Python 3.13",
+            "runner": "ubuntu-latest",
+            "node": "22",
+            "python": "3.13",
+        }
+        for job in check_workflows.REQUIRED_JOBS:
+            data["jobs"][job]["strategy"]["matrix"]["include"].append(dict(leg))
+        self.assert_fails(
+            data, "'Validate (Node 22, Python 3.13)', which is not required on main"
+        )
+
+    def test_a_job_level_condition_fails(self):
+        data = self.workflow()
+        data["jobs"]["validate"]["if"] = "github.event.pull_request.draft == false"
+        self.assert_fails(data, "has a job-level if:")
+
+    def test_a_renamed_shared_job_fails(self):
+        shared = self.shared()
+        shared["jobs"]["checks"]["name"] = "Shared checks (${{ inputs.runner }})"
+        self.assert_fails(
+            self.workflow(),
+            "reports no check named 'Core checks (Node 20, Python 3.12) / "
+            "Core checks (ubuntu-latest)'",
+            shared,
+        )
+
+    def test_a_missing_required_job_fails(self):
+        data = self.workflow()
+        del data["jobs"]["core-checks"]
+        self.assert_fails(data, "has no job 'core-checks'")
+
+    def test_another_workflow_is_left_alone(self):
+        data = self.workflow()
+        del data["jobs"]["core-checks"]
+        check_workflows.problems.clear()
+        quiet(check_workflows.check_triggers, "probe.yml", data)
+        self.assertEqual(check_workflows.problems, [])
 
 
 class Wiring(unittest.TestCase):

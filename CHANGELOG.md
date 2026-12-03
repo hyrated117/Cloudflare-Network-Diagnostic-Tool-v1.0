@@ -389,6 +389,19 @@ entries have been removed. The first version in this repository is `1.0.0`.
   `Validate` and the entries that described them are gone
 
 ### Changed
+- `Tools/check-actionlint-image.py` retries a transient registry failure instead of
+  failing the required `lint` job on it: a connection that does not open, a timeout, or a
+  status in `RETRY_STATUSES` (5xx, 408, 425, 429 and the bare 400 Docker Hub answers
+  instead of 429 while it sheds anonymous load) is tried up to three times, with a pause
+  that doubles from two seconds. The check failed once exactly that way on `main` — a
+  bare `HTTP Error 400: Bad Request` in a quarter of a second on a tree that passed every
+  other run — and a re-run was the only recourse. A 404, a body that does not parse and a
+  digest that does not match are never retried, since a second attempt fails the same way
+  and would only hide the reason, and the last failure is raised unchanged so the message
+  still names the status that never cleared. `Tools/test_check_actionlint_image.py` pins
+  the retries offline: which statuses are retried and which are not, a dropped
+  connection and a timeout, the three-attempt bound and its doubling pause, and that
+  `fetch` and `token_for` go through them
 - A skip's reason is now held to the workflows it names, not to the tree: every `.yml`
   a `NOT_HERE` reason mentions must exist and must run that file in a `run:` block, and a
   reason that names no workflow fails. "core-checks.yml runs it on both runtimes" used to

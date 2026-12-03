@@ -20,9 +20,14 @@ pause, when the failure is one a second attempt can survive: a connection that d
 open, a timeout, or a status in `RETRY_STATUSES`. A real run failed once on a bare `HTTP
 Error 400: Bad Request` from the token endpoint — Docker Hub answers 400 rather than 429
 when it is shedding anonymous load — and that turned the required `lint` job red on a
-tree that was fine. A status outside that set, a body that does not parse and a digest
-that does not match are never retried: they will fail the same way, and a retry there
-would only hide the reason. Nothing else is retried, since a retry cannot fix it.
+tree that was fine. The backoff has to outlast the shed, not just the first attempt: the
+first window was three attempts from two seconds, six seconds in all, every attempt came
+back 400 while the shed was still running, and the job failed anyway. It is five attempts
+from five seconds now — pauses of five, ten, twenty and forty seconds — which is longer
+than a shed lasts and still small beside the job's timeout. A status outside that set, a
+body that does not parse and a digest that does not match are never retried: they will
+fail the same way, and a retry there would only hide the reason. Nothing else is retried,
+since a retry cannot fix it.
 
 It needs network access and a 25 MiB download, so it is not part of `Tools/run-tests.py`;
 the `lint` job runs it, since that job pulls the same image and has the network, so no
@@ -57,8 +62,10 @@ AUTH = "https://auth.docker.io/token?service=registry.docker.io&scope=repository
 PLATFORM = {"os": "linux", "architecture": "amd64"}
 PROGRAMS = ("actionlint", "shellcheck")
 USER_AGENT = "check-actionlint-image"
-ATTEMPTS = 3
-RETRY_DELAY = 2.0
+# The pause doubles from `RETRY_DELAY`, so these two set the window the docstring above
+# explains: long enough to outlast an anonymous-load shed, short enough for the job.
+ATTEMPTS = 5
+RETRY_DELAY = 5.0
 # 400 is here on purpose: Docker Hub's token endpoint answers it instead of 429 when it
 # is shedding anonymous load, which is what failed this check once with nothing wrong.
 RETRY_STATUSES = frozenset({400, 408, 425, 429, 500, 502, 503, 504})

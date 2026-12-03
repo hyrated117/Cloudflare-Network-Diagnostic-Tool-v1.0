@@ -455,15 +455,17 @@ entries have been removed. The first version in this repository is `1.0.0`.
   `Validate` and the entries that described them are gone
 
 ### Changed
-- `Tools/check-actionlint-image.py` waits long enough for Docker Hub to stop shedding
-  anonymous load instead of giving up inside the shed. The bare 400 that endpoint answers
-  turned `lint` red on `b01f932` on a sound tree: three attempts from a two-second pause
-  covered six seconds, all three came back 400, and the job failed. The window is five
-  attempts from five seconds now, so the pauses are five, ten, twenty and forty seconds —
-  longer than a shed lasts and still small beside the job's timeout.
-  `Tools/test_check_actionlint_image.py` pins the window itself, the sum of the pauses at
-  both ends, rather than only that each pause doubles, so shortening it again has to fail
-  a test instead of passing review.
+- `Tools/check-actionlint-image.py`, `Tools/check-pins.py` and `Tools/check-ruleset.py`
+  wait long enough for a shed to pass instead of giving up inside it. The bare 400 Docker
+  Hub answers while it sheds anonymous load turned `lint` red on `b01f932` on a sound
+  tree: three attempts from a two-second pause covered six seconds, all three came back
+  400, and the job failed. All three copies of that retry now use five attempts from five
+  seconds, so the pauses are five, ten, twenty and forty seconds — longer than a shed
+  lasts and still small beside a job's timeout. Their self-tests pin the window itself,
+  the sum of the pauses at both ends, rather than only that each pause doubles, so
+  shortening one again has to fail a test instead of passing review; three files that
+  each carry the helper is why `Tools/test_retry_drift.py` compares them, and it was its
+  failure that showed the first attempt to widen only the image check was half a fix.
 - `Tools/check-ruleset.py` and `Tools/check-pins.py` now tell a rate-limited 403 apart from
   a permission 403. GitHub answers an exhausted request quota with 403 — the
   unauthenticated 60-an-hour limit and a secondary limit — so the ruleset audit used to

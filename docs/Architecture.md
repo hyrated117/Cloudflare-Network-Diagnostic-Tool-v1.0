@@ -237,11 +237,11 @@ say here still runs, and a check added tomorrow needs no entry here to run.
   also be there: it is what keeps a commit from being pushed straight to the default
   branch, the one route where neither the pin review nor the required checks are ever
   created. Its approval settings are policy and only add gates, so they are not compared.
-  The read is retried a bounded three times with a doubling
-  pause on a failure another attempt can survive — a connection that does not open, a
-  timeout, a 5xx, 429 or the shedding 400 — while a 401, 403, 404, a body that does not
-  parse and a ruleset that differs fail at once, so a flaky response cannot file a
-  ruleset-audit issue about a ruleset that is sound. A 403 is read rather than assumed:
+  The read is retried a bounded five times with a doubling pause from five seconds on a
+  failure another attempt can survive — a connection that does not open, a timeout, a
+  5xx, 429 or the shedding 400 — while a 401, 403, 404, a body that does not parse and a
+  ruleset that differs fail at once, so a flaky response cannot file a ruleset-audit
+  issue about a ruleset that is sound. A 403 is read rather than assumed:
   the quota's `x-ratelimit-remaining: 0` or `retry-after` is reported as a rate limit that
   judged nothing, since blaming `RULESET_TOKEN` for it would point at the wrong fix.
 - `Tools/test_retry_drift.py` — the three copies of the retry — `check-pins.py`,

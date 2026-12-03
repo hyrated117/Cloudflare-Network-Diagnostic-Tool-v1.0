@@ -13,6 +13,18 @@ entries have been removed. The first version in this repository is `1.0.0`.
 ## [Unreleased]
 
 ### Added
+- The `Validate` and `Core checks` checks are required on `main` alongside the pin review.
+  `ci.yml` reports all four on every pull request — its `pull_request` trigger carries no
+  `paths`, `branches` or `types` filter, neither required job has an `if:`, and the matrix
+  legs are the only thing that names them — so requiring them leaves nothing pending. The
+  names are the part worth writing down: each of the two `Core checks` ones is
+  `Core checks (<leg>) / Core checks (<runner>)`, half of it built from `core-checks.yml`,
+  so a rename in either file would report a check nothing requires while every pull
+  request waited on one that is never created. The trigger rule in
+  `Tools/check-workflows.py` now recomputes the four from the matrix legs and the shared
+  job's name, and fails on a leg renamed, dropped or added, a required job renamed or
+  removed, a job-level `if:`, and a filter on the trigger; its self-test pins each failure
+  and each sound case
 - `Tools/run-tests.py`, a discovery runner: every `Tools/test_*.py` and `Tools/check-*.py`
   runs from the directory listing instead of a step named by hand in `ci.yml`, so a check
   added tomorrow runs without an edit, and a file that needs the network, a container image

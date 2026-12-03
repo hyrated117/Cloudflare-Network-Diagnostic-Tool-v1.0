@@ -35,13 +35,15 @@ It asserts ten things:
    all three shapes, so the pin, the unpinned command and the bare line cannot drift
    apart. Release notes are the exception and are skipped: they record what a version
    shipped with, so a command quoted in an old entry must not freeze it;
-10. `ci.yml` and `.github/workflows/verify-release.yml` write an action more than one of
-   their jobs uses once, as an anchored `uses:` value the other jobs alias; the value
-   `verify-release.yml` reads must also be the commit `ci.yml` pins. A copy parses as an
-   equal but separate string, so the jobs could drift onto different commits while every
-   pin still read as valid — a copy that keeps the same SHA passes every comparison of
-   values, so only the arrangement catches it — and a pin bumped in one file but not the
-   other would leave the verifier running an action CI never ran.
+10. every workflow in `.github/workflows` that pins `actions/checkout`,
+   `actions/setup-node` or `actions/setup-python` pins the commit `ci.yml` pins — the
+   verifier, `core-checks.yml` and `release.yml` included — and `ci.yml` and
+   `verify-release.yml` write an action more than one of their jobs uses once, as an
+   anchored `uses:` value the other jobs alias. A copy parses as an equal but separate
+   string, so the jobs could drift onto different commits while every pin still read as
+   valid — a copy that keeps the same SHA passes every comparison of values, so only the
+   arrangement catches it — and a pin bumped in one file but not the others would leave a
+   workflow running an action commit no CI run tested.
 
 Every rule is pinned both ways by `Tools/test_check_runtimes.py`, which feeds mappings
 rather than files, so it needs no PyYAML; this tool parses the workflows when it runs and
@@ -60,6 +62,10 @@ COPILOT_WORKFLOW = ROOT / ".github" / "workflows" / "copilot-setup-steps.yml"
 COPILOT_JOB = "copilot-setup-steps"
 MACOS_WORKFLOW = ROOT / ".github" / "workflows" / "macos.yml"
 VERIFY_WORKFLOW = ROOT / ".github" / "workflows" / "verify-release.yml"
+WORKFLOWS = ROOT / ".github" / "workflows"
+# Pinned by hand in every workflow that runs them, so a bump reaching only some files
+# leaves a workflow on a commit no CI run has tested.
+SHARED_ACTIONS = ("actions/checkout", "actions/setup-node", "actions/setup-python")
 # The job that calls the shared checks, and the workflow it calls.
 CORE_JOB = "core-checks"
 CHECKS_WORKFLOW = "core-checks.yml"
@@ -315,56 +321,73 @@ def check_aliased_pins(workflow, label):
             )
 
 
-def check_verify_pins(workflow, ci):
-    """Repeated pins in ci.yml and verify-release.yml are written once and shared.
+def check_pins(ci, workflows):
+    """Every workflow pins ci.yml's commits, and a repeated pin is written once.
 
-    `ci.yml` uses checkout, setup-node and setup-python in several jobs, and both jobs
-    of the verifier verify the same archive, so each of those pins is written once as an
-    anchored `uses:` value and aliased elsewhere (`uses: *checkout`), the way
-    `core-checks` takes `*legs`. A copy that keeps the same SHA would pass every
-    comparison of values, so identity is the test here, and two jobs on separate pins
-    drift apart the first time one of them is bumped. The value the verifier reads at the
-    anchor must also carry the commit `ci.yml` pins, since a bump reaching one file but
-    not the other leaves the verifier running an action no CI run has tested. An action
-    only the verifier uses has nothing in ci.yml to compare against and is left to the
-    pin audit.
+    `ci.yml` and the verifier use checkout, setup-node and setup-python in several jobs,
+    so each of those pins is written once as an anchored `uses:` value and aliased
+    elsewhere (`uses: *checkout`), the way `core-checks` takes `*legs`. A copy that keeps
+    the same SHA would pass every comparison of values, so identity is the test there,
+    and two jobs on separate pins drift apart the first time one of them is bumped.
+
+    Every other workflow is typed by hand too: `core-checks.yml` runs the shared checks,
+    `release.yml` publishes what they passed, and the verifier attests to it, so a pin of
+    one of those three actions must carry the commit `ci.yml` pins. A bump reaching one
+    file but not the others leaves a workflow running an action commit no CI run has
+    tested. A workflow that pins none of the three, or an action `ci.yml` does not pin,
+    has nothing here to compare against and is left to the pin audit.
     """
     before = len(problems)
-    steps = action_steps(workflow)
-    if not steps:
+    check_aliased_pins(ci, "ci.yml")
+    verifier = dict(workflows).get("verify-release.yml")
+    if verifier is not None:
+        if not action_steps(verifier):
+            fail(
+                "verify-release.yml pins no action, so no pin is shared between its jobs"
+            )
+        else:
+            check_aliased_pins(verifier, "verify-release.yml")
+
+    # Aliasing is what leaves one value per action, so the first one read is the pin.
+    pins = {}
+    for _, action, uses in action_steps(ci):
+        if action in SHARED_ACTIONS:
+            pins.setdefault(action, uses)
+    if not pins:
         fail(
-            "verify-release.yml pins no action, so no pin is shared between its jobs"
+            f"ci.yml pins none of {', '.join(SHARED_ACTIONS)}, so the other workflows "
+            "have no commit to mirror"
         )
         return
 
-    check_aliased_pins(workflow, "verify-release.yml")
-    check_aliased_pins(ci, "ci.yml")
-
-    # Aliasing is what leaves one value per action, so the first one read is the pin.
-    ci_pins = {}
-    for _, action, uses in action_steps(ci):
-        ci_pins.setdefault(action, uses)
-
-    compared = set()
-    for _, action, uses in steps:
-        # Every job's alias of the anchor is the same value: compare it once.
-        if action in compared:
+    mirrored = []
+    for label, workflow in workflows:
+        if label == "ci.yml":
             continue
-        compared.add(action)
-        expected = ci_pins.get(action)
-        if expected is not None and uses != expected:
+        found = False
+        reported = set()
+        for _, action, uses in action_steps(workflow):
+            expected = pins.get(action)
+            if expected is None:
+                continue
+            found = True
+            # One message per distinct wrong value, however many jobs carry it.
+            if uses == expected or (action, uses) in reported:
+                continue
+            reported.add((action, uses))
             fail(
-                f"verify-release.yml pins {action} to {uses.split('@', 1)[1]}, but "
-                f"ci.yml pins {expected.split('@', 1)[1]}, so the verifier runs an "
-                "action commit no CI run has tested"
+                f"{label} pins {action} to {uses.split('@', 1)[1]}, but ci.yml pins "
+                f"{expected.split('@', 1)[1]}, so the workflow runs an action commit "
+                "no CI run has tested"
             )
+        if found:
+            mirrored.append(label)
 
     if len(problems) == before:
-        shared = sorted({action for _, action, _ in steps if action in ci_pins})
         print(
-            "ok the repeated pins in ci.yml and verify-release.yml are each written "
-            f"once, and verify-release.yml's {len(shared)} pinned action(s) share "
-            f"ci.yml's commit: {', '.join(shared)}"
+            "ok ci.yml and verify-release.yml write their repeated pins once, and the "
+            f"{len(mirrored)} other workflow(s) pinning {', '.join(sorted(pins))} use "
+            "ci.yml's commits"
         )
 
 
@@ -618,6 +641,13 @@ def check_pyyaml(ci, copilot, copies):
         )
 
 
+def workflow_files(root=None):
+    """(name, path) for every workflow in `.github/workflows`, in name order."""
+    directory = Path(ROOT if root is None else root) / ".github" / "workflows"
+    paths = [*directory.glob("*.yml"), *directory.glob("*.yaml")]
+    return [(path.name, path) for path in sorted(paths)]
+
+
 def parse(path):
     """(the parsed workflow, None), or (None, a message) when it will not read."""
     import yaml
@@ -660,24 +690,23 @@ def main():
         )
 
     promised = minimums(README.read_text(encoding="utf-8"))
-    workflow, error = parse(WORKFLOW)
-    if error:
-        return error
-    copilot, error = parse(COPILOT_WORKFLOW)
-    if error:
-        return error
-    macos, error = parse(MACOS_WORKFLOW)
-    if error:
-        return error
-    verify, error = parse(VERIFY_WORKFLOW)
-    if error:
-        return error
+    files = workflow_files()
+    if not files:
+        return ".github/workflows holds no workflow, so no pin can be compared"
+    parsed = {}
+    for label, path in files:
+        parsed[label], error = parse(path)
+        if error:
+            return error
+    workflow = parsed[WORKFLOW.name]
+    copilot = parsed[COPILOT_WORKFLOW.name]
+    macos = parsed[MACOS_WORKFLOW.name]
 
     job = validate_job(workflow)
     check(promised, job)
     check_core_legs(promised, workflow)
     check_shared_legs(workflow)
-    check_verify_pins(verify, workflow)
+    check_pins(workflow, list(parsed.items()))
     check_macos_pair(leg_pairs(legs(core_job(workflow))), macos)
     check_copilot(legs(job), copilot)
     check_pyyaml(workflow, copilot, pyyaml_sites())

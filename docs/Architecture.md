@@ -130,8 +130,10 @@ The Node server needs no dependencies; the unified installers write a
   `ci.yml`'s own repeated pins and `verify-release.yml`'s two are read the same way: an
   action more than one job uses has to be anchored once and aliased elsewhere, a copy
   fails — including one that keeps the same SHA, which no comparison of values can see —
-  and the value the verifier reads must carry the commit `ci.yml` pins, so a bump in one
-  file alone cannot leave the verifier on an action no CI run tested.
+  and every other workflow pinning `actions/checkout`, `actions/setup-node` or
+  `actions/setup-python` must carry the commit `ci.yml` pins, so a bump in one file alone
+  cannot leave `core-checks.yml`, `release.yml` or the verifier on an action no CI run
+  tested.
 - `Tools/check-workflows.py` and `Tools/test_check_workflows.py` — every pull request
   triggers a run, every job sets a timeout, every `uses:` is pinned, no `run:` line
   hides a continuation character behind whitespace, the `concurrency.group` in `ci.yml`,

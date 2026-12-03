@@ -288,13 +288,13 @@ entries have been removed. The first version in this repository is `1.0.0`.
   once and aliased, because a copy parses as an equal but separate string and the jobs
   would drift apart the first time one was bumped — and a copy that keeps the same SHA
   passes every comparison of values, so the arrangement is what the rule reads, which
-  closed the same gap in `ci.yml`'s three pins.
-  The value read at the anchor must also carry the commit `ci.yml` pins, so a bump
-  reaching one file but not the other cannot leave the verifier on an action no CI run
-  tested, and two different commits for one action in `ci.yml` fail as ambiguous rather
-  than being compared against whichever came first. `Tools/test_check_runtimes.py` pins an
+  closed the same gap in `ci.yml`'s three pins. The same three pins are compared by commit
+  in every other workflow that carries them — `core-checks.yml`, `release.yml`, the
+  verifier and the rest — so a bump reaching one file but not the others cannot leave a
+  workflow on an action commit no CI run tested. `Tools/test_check_runtimes.py` pins an
   aliased pair passing, a copy of either pin failing, a drift from `ci.yml` failing on
-  both pinned actions, and a real anchor parsing to one object
+  each shared action, a stale pin in another workflow failing, and a real anchor parsing
+  to one object
 - `Tools/check-runtimes.py` fails when `ci.yml`'s `core-checks` job stops aliasing the
   `validate` leg list: a copy parses as an equal but separate list, so replacing `*legs`
   with the same legs would let the two matrices drift again with every other rule quiet.

@@ -8,7 +8,7 @@ Ciphertext only: the plaintext archive stays in the workspace, because this repo
 | file | bytes | sha256 |
 | --- | --- | --- |
 | `handoff-2026-11-30.tar.xz` (plaintext, not stored here) | 171,632 | `ea1321acf7a698b5d1285d47c0729d77ff25135cbb4d038b24cef5705762d646` |
-| `handoff-2026-11-30.tar.xz.enc4` (the only ciphertext, stored here) | 171,664 | `3384315a07fbc4cd5bdbec2eab327b57c31fe3e187cf2181b87be99ba1bf5dbf` |
+| `handoff-2026-11-30.tar.xz.enc4` (the only ciphertext, stored here) | 171,664 | `eb330cb2f68aa89bc98018fb0799b6daf90c5a7cc0816809d69e11410f46bc1b` |
 
 Built from repository commit `028eeae288ce254fee1518384c882de987201a85` — `Guard the three cd calls in the ish GitHub CLI installer.`, committed 2026-11-30T03:28:27+00:00 — recorded in
 `BUILD.txt` at the archive root. The hand-off files are gitignored, so the commit says which

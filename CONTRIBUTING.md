@@ -69,7 +69,13 @@ as warnings rather than failures (GitHub keeps adding keys), and it exists becau
 GitHub reads `dependabot.yml` only from the default branch and says nothing when the
 file is malformed, so a typo would silently stop the action updates.
 
-`Tools/check-workflows.py` uses the same pinned PyYAML and asserts twelve things that
+`Tools/run-tests.py` runs every `Tools/test_*.py` and `Tools/check-*.py` by discovery, so
+`ci.yml` names the runner and not the suite; a file that cannot run there is named in its
+`NOT_HERE` table with what it needs instead, and `Tools/check-workflows.py` fails on a
+stale name, an entry without a reason, or a step that names a file the runner already runs
+with no argument of its own.
+
+`Tools/check-workflows.py` uses the same pinned PyYAML and asserts thirteen things that
 fail silently on GitHub. A `branches:` filter on `pull_request` only matches a pull
 request whose base is listed, so with `main` as the one long-lived branch it still
 skips a pull request opened from a fork against its own branch; in `ci.yml`,

@@ -13,6 +13,18 @@ entries have been removed. The first version in this repository is `1.0.0`.
 ## [Unreleased]
 
 ### Added
+- `Tools/run-tests.py`, a discovery runner: every `Tools/test_*.py` and `Tools/check-*.py`
+  runs from the directory listing instead of a step named by hand in `ci.yml`, so a check
+  added tomorrow runs without an edit, and a file that needs the network, a container image
+  or a built archive is named in its `NOT_HERE` table with what it needs instead. A
+  thirteenth rule in `Tools/check-workflows.py` holds that table to the tree — no stale
+  name, no entry without a reason — requires a step to call the runner, and fails when a
+  workflow names a file the runner already runs unless it passes an argument of its own,
+  because a second list of the suite is the list that drifts; `release.yml`'s re-check of
+  the tagged commit is the one named exception. Its self-test pins each failure and each
+  sound case, and a further test reads `check-workflows.py` itself: every `check_`
+  function must be called from `main()`, so a rule defined and never wired reads as
+  coverage and is now a failure
 - A twelfth rule in `Tools/check-workflows.py`: no bash `run:` block may pipe a command
   whose failure the step exists to report — `gh` above all — into a second command without
   pipefail. A pipeline reports its last command, so `number=$(gh issue list … |
@@ -144,7 +156,7 @@ entries have been removed. The first version in this repository is `1.0.0`.
   which are clean today so any finding fails the job. `shellcheck` is installed in the
   job from its pinned release tarball and checked against the asset's SHA-256, so the
   runner image cannot move it
-- `Tools/check-workflows.py` plus a `Validate` step, asserting the twelve rules that
+- `Tools/check-workflows.py` plus a `Validate` step, asserting the thirteen rules that
   fail silently on GitHub. It fails when `ci.yml`, `codeql.yml`,
   `dependency-review.yml` or `security-scan.yml` puts a `branches`/`branches-ignore`
   filter back on `pull_request` or drops the trigger (a filter only matches a listed
@@ -275,7 +287,7 @@ entries have been removed. The first version in this repository is `1.0.0`.
   for the shared workflow takes its place, failing when the workflow stops being callable,
   loses a check, or when `macos.yml` drops the call or moves it off macOS.
   `Tools/test_check_workflows.py` pins both halves, and `Tools/check-counts.py` follows
-  the count to twelve, unchanged
+  the count to thirteen, unchanged
 - `Tools/test_session_survival.py` plus a `Validate` step, `Test session survival after a
   failed tool call`: it drives both servers through the DoH URLs `http.client` rejects or
   cannot encode, wrong-typed arguments and a deeply nested line, then requires `ping`,

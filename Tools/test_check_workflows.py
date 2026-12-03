@@ -27,6 +27,7 @@ Stdlib only. The tool imports PyYAML inside main(), so every rule here runs with
 only the test that runs the script against a copy of the tree needs it, and skips without.
 """
 
+import ast
 import contextlib
 import importlib.util
 import io
@@ -218,6 +219,112 @@ class TimeoutRule(unittest.TestCase):
         problems = self.failures({"probe": "oops"})
         self.assertEqual(len(problems), 1, problems)
         self.assertIn("must be a mapping", problems[0])
+
+
+class SuiteRunnerRule(unittest.TestCase):
+    """`Tools/run-tests.py` runs the suite by discovery, and nobody keeps a second list."""
+
+    # One file left elsewhere, with a reason, as the runner's own table writes it.
+    RUNNER = 'NOT_HERE = {"check-net.py": "asks the network; the audit runs it"}\n'
+
+    def setUp(self):
+        check_workflows.problems.clear()
+
+    def tree(self, runner=RUNNER, files=("test_a.py", "check-version.py"), runner_file=True):
+        root = tempfile.TemporaryDirectory()
+        self.addCleanup(root.cleanup)
+        tools = pathlib.Path(root.name) / "Tools"
+        tools.mkdir()
+        if runner_file:
+            (tools / "run-tests.py").write_text(runner, encoding="utf-8")
+            (tools / "check-net.py").write_text("", encoding="utf-8")
+        for name in files:
+            (tools / name).write_text("", encoding="utf-8")
+        return pathlib.Path(root.name)
+
+    def problems_for(self, root, run="python Tools/run-tests.py"):
+        quiet(
+            check_workflows.check_suite_runner,
+            {"ci.yml": document(run)},
+            root,
+        )
+        return check_workflows.problems
+
+    def test_a_discovered_file_and_the_runner_step_pass(self):
+        self.assertEqual(self.problems_for(self.tree()), [])
+
+    def test_a_missing_runner_fails(self):
+        problems = self.problems_for(self.tree(runner_file=False))
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("Tools/run-tests.py is missing", problems[0])
+
+    def test_no_step_running_the_runner_fails(self):
+        problems = self.problems_for(self.tree(), "python Tools/validate-json.py .")
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("no step runs Tools/run-tests.py", problems[0])
+
+    def test_a_skip_without_a_reason_fails(self):
+        root = self.tree(runner='NOT_HERE = {"check-net.py": "  "}\n')
+        problems = self.problems_for(root)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("leaves check-net.py elsewhere without saying why", problems[0])
+
+    def test_a_skip_naming_a_file_that_is_not_there_fails(self):
+        root = self.tree(runner='NOT_HERE = {"check-gone.py": "it moved"}\n')
+        problems = self.problems_for(root)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("no such file", problems[0])
+
+    def test_a_step_naming_a_suite_file_by_hand_fails(self):
+        run = "python Tools/run-tests.py\npython Tools/test_a.py"
+        problems = self.problems_for(self.tree(), run)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("runs Tools/test_a.py by hand", problems[0])
+
+    def test_a_step_passing_its_own_argument_passes(self):
+        run = "python Tools/run-tests.py\npython Tools/test_a.py --deep"
+        self.assertEqual(self.problems_for(self.tree(), run), [])
+
+    def test_a_comment_naming_a_file_is_not_a_step(self):
+        run = "# python Tools/test_a.py\npython Tools/run-tests.py"
+        self.assertEqual(self.problems_for(self.tree(), run), [])
+
+    @unittest.skipUnless(HAVE_YAML, "reading the shipped workflows needs PyYAML")
+    def test_the_shipped_tree_passes(self):
+        import yaml
+
+        root = pathlib.Path(__file__).resolve().parent.parent
+        loaded = {
+            path.name: yaml.safe_load(path.read_text(encoding="utf-8"))
+            for path in sorted((root / ".github" / "workflows").glob("*.yml"))
+        }
+        check_workflows.problems.clear()
+        quiet(check_workflows.check_suite_runner, loaded)
+        self.assertEqual(check_workflows.problems, [])
+
+
+class EveryRuleIsWired(unittest.TestCase):
+    def test_every_check_function_is_called_from_main(self):
+        # A rule defined and never called reads like coverage and is none: the suite stays
+        # green and nothing reports the break it was written for.
+        source = pathlib.Path(check_workflows.__file__).read_text(encoding="utf-8")
+        tree = ast.parse(source)
+        defined = {
+            node.name
+            for node in tree.body
+            if isinstance(node, ast.FunctionDef) and node.name.startswith("check_")
+        }
+        main = next(
+            node
+            for node in tree.body
+            if isinstance(node, ast.FunctionDef) and node.name == "main"
+        )
+        called = {
+            node.func.id
+            for node in ast.walk(main)
+            if isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
+        }
+        self.assertEqual(sorted(defined - called), [])
 
 
 class PipedStatusRule(unittest.TestCase):

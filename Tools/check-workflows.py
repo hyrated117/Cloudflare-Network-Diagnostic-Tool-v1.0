@@ -3,7 +3,7 @@
 unpinned code, drop half of a command without saying so, discard a command's failure, or
 cancel a run that is waiting for a runner.
 
-All twelve checks are about failures GitHub reports as nothing at all.
+All thirteen checks are about failures GitHub reports as nothing at all.
 
 Triggers: a `branches:` filter on `pull_request` only matches a pull request whose base
 branch is listed. `main` is the only long-lived branch, so the filter looks harmless,
@@ -116,6 +116,7 @@ their exact filenames, because `release.yml` calls `ci.yml` and both `ci.yml` an
 `macos.yml` call `core-checks.yml` by path.
 """
 
+import ast
 import re
 import sys
 from pathlib import Path
@@ -1228,6 +1229,103 @@ def check_pin_review(label, data):
         )
 
 
+RUNNER = "run-tests.py"
+SUITE_FAMILIES = ("test_*.py", "check-*.py")
+# A workflow naming one of those files with no argument of its own: the runner already runs
+# it, so the step is a second list of what the suite is.
+BARE_SUITE_ENTRY = re.compile(
+    r"Tools/(test_[A-Za-z0-9_]+\.py|check-[A-Za-z0-9-]+\.py)(?=\s*(?:$|[|;&)#]))"
+)
+# A step that re-runs one check against the artifact it publishes is not a second list of
+# the suite: `release.yml` re-checks the version on the tag after the CI gate, because the
+# stamped sites are the artifact's own claim.
+RECHECKS = {
+    "release.yml": {"check-version.py": "re-checks the version on the tag it publishes"}
+}
+
+
+def runner_skips(tools):
+    """The runner's `NOT_HERE` table as name -> reason, read without running it."""
+    source = (tools / RUNNER).read_text(encoding="utf-8")
+    for node in ast.walk(ast.parse(source)):
+        if isinstance(node, ast.Assign) and any(
+            isinstance(target, ast.Name) and target.id == "NOT_HERE"
+            for target in node.targets
+        ):
+            try:
+                return ast.literal_eval(node.value)
+            except ValueError:
+                return None
+    return None
+
+
+def check_suite_runner(loaded, root=None):
+    """Every tool check and self-test is run, and no workflow keeps a second list.
+
+    `Tools/run-tests.py` discovers the suite from the directory listing, so a check or a
+    self-test added to `Tools/` runs the moment it lands; a file that needs the network, a
+    container image or a built archive is named in its `NOT_HERE` table with the reason.
+    The rule holds that table to the tree — no stale names, no silent entries — requires a
+    step to call the runner, and fails when a workflow names a file the runner already runs
+    with no argument of its own: that step is a second list of the suite, and a second list
+    is the one that drifts.
+    """
+    before = len(problems)
+    tools = (root or ROOT) / "Tools"
+    if not (tools / RUNNER).is_file():
+        fail(f"Tools/{RUNNER} is missing, so nothing runs the tool checks and self-tests")
+        return
+    table = runner_skips(tools)
+    if not isinstance(table, dict) or not table:
+        fail(f"Tools/{RUNNER} has no NOT_HERE table of the files it leaves elsewhere")
+        return
+    found = {path.name for family in SUITE_FAMILIES for path in tools.glob(family)}
+    for name, reason in sorted(table.items()):
+        if not isinstance(reason, str) or not reason.strip():
+            fail(f"Tools/{RUNNER} leaves {name} elsewhere without saying why")
+        elif name not in found:
+            fail(
+                f"Tools/{RUNNER} leaves {name} elsewhere, but no such file is in "
+                f"{' or '.join(SUITE_FAMILIES)} beside it"
+            )
+    for workflow, entries in sorted(RECHECKS.items()):
+        for name, reason in sorted(entries.items()):
+            if not isinstance(reason, str) or not reason.strip():
+                fail(f"{workflow} re-runs {name} without saying what it re-checks")
+            elif name not in found:
+                fail(f"{workflow} re-runs {name}, which is not a file the runner has")
+    calls = 0
+    for workflow, data in sorted(loaded.items()):
+        for where, script, _ in run_blocks(data):
+            for line in masked_lines(script.splitlines(), "bash"):
+                if f"Tools/{RUNNER}" in line:
+                    calls += 1
+                for match in BARE_SUITE_ENTRY.finditer(line):
+                    name = match.group(1)
+                    if (
+                        name in table
+                        or name not in found
+                        or name in RECHECKS.get(workflow, {})
+                    ):
+                        continue
+                    fail(
+                        f".github/workflows/{workflow}: {where} runs Tools/{name} by hand, "
+                        f"which Tools/{RUNNER} already runs: a second list of the suite is "
+                        "the list that drifts, so drop the step and add an argument here "
+                        "only if it needs one"
+                    )
+    if not calls:
+        fail(
+            f"no step runs Tools/{RUNNER}, so the tool checks and self-tests are only run "
+            "where a workflow names them"
+        )
+    if len(problems) == before:
+        print(
+            f"ok Tools/{RUNNER}: {len(found) - len(table)} of {len(found)} tool file(s) run "
+            "by discovery, the rest named with what they need"
+        )
+
+
 def main():
     try:
         import yaml
@@ -1314,14 +1412,16 @@ def main():
     elif REVIEW_WORKFLOW in loaded:
         check_pin_review(f".github/workflows/{REVIEW_WORKFLOW}", loaded[REVIEW_WORKFLOW])
 
+    check_suite_runner(loaded)
+
     if problems:
         for message in problems:
             print(f"FAIL: {message}", file=sys.stderr)
         return (
             f"{len(problems)} problem(s) in the workflows' triggers, timeouts, pins, "
             "continuations, piped statuses, concurrency, Copilot setup steps, scheduled "
-            "macOS checks, macOS calls in a gate, the shared checks workflow or the "
-            "scheduled pin audit"
+            "macOS checks, macOS calls in a gate, the shared checks workflow, the "
+            "scheduled pin audit or the suite runner"
         )
 
     print(f"ok {len(PR_WORKFLOWS)} pull-request workflows: trigger not filtered by branch")

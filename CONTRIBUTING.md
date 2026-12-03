@@ -360,7 +360,7 @@ python Tools/check-archive.py dist/v0.0.0-ci/mcp-installer-pack.tar.gz --extract
 ./Tools/check-installers.ps1 -InstallersRoot dist/pack
 ```
 
-`.github/workflows/macos.yml` runs on `macos-latest` the checks that need no Linux
+`.github/workflows/macos.yml` runs on `macos-15` the checks that need no Linux
 tooling — the syntax checks, the Python smoke test, conformance, the differential test,
 the injection test and the session-survival test — so the macOS support the README and
 installers promise is exercised instead of assumed. Those six are not written there: they
@@ -382,6 +382,14 @@ macOS-only regression waits for the next daily run instead of failing a pull req
 while Linux and Windows still block every change. The schedule runs the default branch
 and GitHub disables it after 60 days without repository activity; running the workflow
 once from the Actions tab (`workflow_dispatch`) turns it back on.
+
+Every job in that workflow is pinned to `macos-15` for now. `macos-latest` resolved to
+macOS 26 for the first scheduled runs, then three dispatches in a row were created with
+no runner assigned, stayed queued for the full fifteen minutes and were cancelled, while
+a `macos-15` run started in under a minute and finished in about forty-six seconds. The
+pin is a hold, not a new baseline: it freezes the checks at macOS 15.8.2 arm64 and gives
+up the macOS 26 coverage those earlier runs had, and it comes off when `macos-latest`
+provisions again.
 
 `release.yml` calls this workflow as its `checks` job and gates the publishing job on
 it, so a tag whose commit fails any of the above cannot release anything. macOS is not

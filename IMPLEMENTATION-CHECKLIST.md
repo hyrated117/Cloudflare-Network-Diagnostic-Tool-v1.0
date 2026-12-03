@@ -69,9 +69,9 @@ The repository ships two MCP stdio servers, their installers and documentation â
 - [x] Shared checks workflow: the syntax checks, Python smoke test, conformance,
   randomized parity, the injection test and the session-survival test live once in
   `core-checks.yml`, which `ci.yml` calls per matrix leg and `macos.yml` calls on
-  `macos-latest` daily rather than gating a release, so the platform the README and
-  installers claim is run and not only assumed, a macOS runner shortage cannot hold a tag
-  and the copies cannot drift **(automated)**
+  `macos-15` daily rather than gating a release, pinned there while `macos-latest` gets
+  no runner, so the platform the README and installers claim is run and not only assumed,
+  a macOS runner shortage cannot hold a tag and the copies cannot drift **(automated)**
 - [ ] CodeQL, dependency review and security scan green on the release commit
 
 ## 6. Release

@@ -233,10 +233,12 @@ say here still runs, and a check added tomorrow needs no entry here to run.
   `ci.yml` and `macos.yml` both run (syntax checks, smoke test, conformance, differential
   test, injection test and session-survival test), with the runner and runtime pair passed
   in, so neither caller keeps a copy that can drift.
-- `.github/workflows/macos.yml` — calls `core-checks.yml` on `macos-latest`, scheduled
+- `.github/workflows/macos.yml` — calls `core-checks.yml` on `macos-15`, scheduled
   daily and dispatchable instead of a job in `ci.yml`: a macOS runner GitHub has no
-  capacity for cannot hold the release gate open. Two jobs beside that call run what only
-  macOS can: `libressl` derives the archive's key with the system `/usr/bin/openssl`, and
+  capacity for cannot hold the release gate open. The three jobs are pinned to
+  `macos-15` because `macos-latest` stopped being assigned a runner; the pin is a hold
+  that gives up macOS 26 coverage until that label provisions again. Two jobs beside
+  that call run what only macOS can: `libressl` derives the archive's key with the system `/usr/bin/openssl`, and
   `trace` runs `--live-trace 127.0.0.1`, so the BSD `traceroute` is executed instead of
   stubbed.
 - `.github/workflows/pin-audit.yml` — runs `Tools/check-pins.py` daily and on demand with

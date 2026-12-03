@@ -14,8 +14,8 @@ the macOS workflow, runs a job on a macOS runner — directly, through a matrix 
 through an expression nothing here can resolve — or waits on that workflow with
 `on: workflow_run`, any of which would put the capacity back in the gate it was moved out
 of, and a bash `run:` block that pipes `gh` — or another command whose failure the step
-exists to report — into `head`, `tail`, `grep` or `tee` without pipefail, where the pipeline
-reports the consumer's status and a failed lookup reads as an empty result, while the
+exists to report — into a second command without pipefail, where the pipeline reports that
+command's status and a failed lookup reads as an empty result, while the
 same pipeline under `set -o pipefail` or `shell: bash` passes.
 Both halves are asserted for every rule — a break that must fail
 and a sound workflow that must stay quiet — so a change that stops a rule firing, or
@@ -319,18 +319,41 @@ class PipedStatusRule(unittest.TestCase):
         self.assertEqual(self.failures("printf '%s\\n' \"$output\" | head -1"), [])
         self.assertEqual(self.failures("cat pin-audit.log | tail -20"), [])
 
-    def test_a_piped_consumer_that_is_not_a_swallower_passes(self):
-        # A consumer that fails on degraded input reports the failure itself, which is why
-        # the rule watches only the consumers that succeed on whatever they read.
+    def test_every_consumer_loses_the_status(self):
+        # A pipeline reports its last command whatever that command is, so a consumer's own
+        # success says nothing about the command that produced its input.
+        for consumer in (
+            "jq -r .number",
+            "awk '{print $1}'",
+            "sed -n 1p",
+            "wc -l",
+            'python -c "import json,sys; json.load(sys.stdin)"',
+        ):
+            with self.subTest(consumer=consumer):
+                check_workflows.problems.clear()
+                self.assert_fails(
+                    f"gh issue list --json number | {consumer}",
+                    f"pipes gh into {consumer.split()[0]} with no pipefail",
+                )
+
+    def test_a_condition_pipeline_fails(self):
+        # `grep -q` in an `if` reads a refused lookup as "no match", which is the closer's
+        # bug in another costume: the consumer's status is still the pipeline's.
+        self.assert_fails(
+            "if gh issue list --json number | grep -q 7; then\n  echo found\nfi",
+            "pipes gh into grep with no pipefail",
+        )
+
+    def test_a_guarded_condition_pipeline_passes(self):
         self.assertEqual(
             self.failures(
-                "gh issue list --json number "
-                '| python -c "import json,sys; json.load(sys.stdin)"'
+                "set -o pipefail\nif gh issue list --json number | grep -q 7; then\n"
+                "  echo found\nfi"
             ),
             [],
         )
 
-    def test_tee_is_a_swallower_too(self):
+    def test_tee_into_a_log_fails(self):
         # pin-audit.yml's own pipeline: `tee` reports its own write, so a failed
         # check-pins.py would leave the step green with the failure only in the log.
         self.assert_fails(

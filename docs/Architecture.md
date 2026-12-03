@@ -142,9 +142,10 @@ The Node server needs no dependencies; the unified installers write a
   since callers reach them by path; every pull request
   triggers a run, every job sets a timeout, every `uses:` is pinned, no `run:` line
   hides a continuation character behind whitespace, no bash `run:` block pipes `gh` — or
-  another command whose failure the step exists to report — into `head`, `tail`, `grep` or
-  `tee` without pipefail, since such a pipeline reports only the consumer's success and a
-  refused lookup would read as an empty result, unless the block turns on
+  another command whose failure the step exists to report — into any second command,
+  `head` or `jq`, `wc` or the `grep -q` an `if` branches on — without pipefail, since such
+  a pipeline reports only the consumer's success and a refused lookup would read as an
+  empty result, unless the block turns on
   `set -o pipefail` or the step names `shell: bash`, which GitHub runs with `-eo pipefail`,
   the `concurrency.group` in `ci.yml`,
   `release.yml` and `verify-release.yml` names `github.run_id`, so each group is unique

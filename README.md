@@ -130,9 +130,10 @@ python3 Tools/test_check_counts.py  # a wrong count fails, a matching one stays 
 python3 Tools/check-workflows.py    # triggers, timeouts, pins, broken continuations, piped
                                     # status, concurrency, Copilot setup, macOS checks
                                     # piped status: gh, git, curl, npm, node, python,
-                                    # python3, pip or a script run by path into
-                                    # head/tail/grep/tee needs pipefail — `shell: bash`
-                                    # counts, `bash {0}` does not
+                                    # python3, pip or a script run by path into any
+                                    # second command (head, jq, wc, `if … | grep -q`)
+                                    # needs pipefail — `shell: bash` counts, `bash {0}`
+                                    # does not
 python3 Tools/test_check_workflows.py          # each rule, the break and the sound case
 python3 Tools/test_check_pins.py               # the pin audit's rules, offline
 python3 Tools/test_check_actionlint_image.py   # the image check's rules, offline

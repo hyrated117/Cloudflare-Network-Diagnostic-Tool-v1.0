@@ -34,8 +34,9 @@ here-string is literal text, so the line is masked before the match is trusted.
 Pipelines: a pipeline reports the status of its last command, so `gh issue list | head
 -1` says nothing about `gh` — a refused lookup leaves `head` exiting 0 on empty input,
 and the step carries on as though the answer were "no issue". Any bash `run:` block that
-pipes a command whose failure the step exists to report into `head`, `tail`, `grep` or `tee`
-must therefore turn pipefail on, either with `set -o pipefail` in the block or through
+pipes a command whose failure the step exists to report into a second command — whatever
+it is, `head` at one end and `jq` at the other — must therefore turn pipefail on, either
+with `set -o pipefail` in the block or through
 `shell: bash`, which GitHub runs as `bash --noprofile --norc -eo pipefail {0}`. The
 unnamed default shell is `bash -e {0}` and `bash {0}` is the full-control form, so
 neither counts. A `|` inside a jq expression, a comment or a here-document is literal
@@ -184,11 +185,9 @@ STATUS_COMMANDS = ("gh", "git", "curl", "npm", "node", "python", "python3", "pip
 # A script reports a failure of its own, run by path (`./Tools/check-links.py`) or handed
 # to a shell (`bash Tools/check-links.py`), so both shapes are watched as well.
 STATUS_SHELLS = ("bash", "sh", "dash", "zsh")
-# Consumers that report themselves rather than the command that produced their input:
-# `head` and `tail` exit 0 on whatever they are given, `grep` exits 0 on a match and 1 on a
-# miss, and `tee` exits 0 whenever its write succeeds — either way the producer's status is
-# gone, which is why `python Tools/check-pins.py 2>&1 | tee pin-audit.log` needs pipefail.
-STATUS_SWALLOWERS = ("head", "tail", "grep", "tee")
+# What can stand in front of a command without being it: a shell keyword that opens a
+# command list. `if gh … | grep -q 7` still reads a refused lookup as "no match".
+KEYWORDS = ("if", "elif", "while", "until")
 # A pipeline ends where its neighbours begin: `;`, `&&` and `||` separate commands whose
 # statuses stand or fall on their own, so each is split off before the pipes are read.
 SEQUENCES = re.compile(r";|&&|\|\|")
@@ -443,7 +442,8 @@ def segment_words(segment):
         if not match:
             break
         text = text[match.end() :]
-    return text.lstrip("(${!").split()
+    words = text.lstrip("(${!").split()
+    return words[1:] if words and words[0] in KEYWORDS else words
 
 
 def command_name(segment):
@@ -497,15 +497,16 @@ def pipelines(script):
 
 
 def check_piped_status(label, data):
-    """A pipeline must not hand a status-carrying command to `head`, `tail`, `grep` or `tee`.
+    """A pipeline must not hand a status-carrying command to a second command.
 
     `gh issue list … | head -1` reports `head`'s status. When `gh` is refused or fails,
     `head` exits 0 on the empty input, the variable it fills is empty and the step carries
     on as if the answer were "no issue" — which is exactly how a closer stayed green over
     an issue it never closed. Any command whose failure the step exists to report has the
     same problem, a script run by path or handed to a shell included, so a bash block that
-    pipes one into a consumer succeeding on whatever it reads must turn pipefail on: `set -o pipefail` in the block, or `shell: bash`, which
-    GitHub runs as `bash --noprofile --norc -eo pipefail {0}`.
+    pipes one into any second command must turn pipefail on: `set -o pipefail` in the block,
+    or `shell: bash`, which GitHub runs as `bash --noprofile --norc -eo pipefail {0}`. That
+    includes a condition, `if gh … | grep -q 7`, where a refused lookup reads as "no match".
     """
     before = len(problems)
     checked = 0
@@ -524,9 +525,8 @@ def check_piped_status(label, data):
             name = step.get("name")
             where = f"job {job_name!r} step {number}" + (f" ({name!r})" if name else "")
             for line, segments in pipelines(script):
-                consumer = command_name(segments[-1])
-                if consumer not in STATUS_SWALLOWERS:
-                    continue
+                # A pipeline reports its last command whatever that command is, so any
+                # consumer at all keeps a failing producer from failing the step.
                 producer = next(
                     (
                         found
@@ -537,6 +537,7 @@ def check_piped_status(label, data):
                 )
                 if producer is None:
                     continue
+                consumer = command_name(segments[-1]) or "a second command"
                 fail(
                     f"{label}: {where} line {line} of its bash run: block pipes "
                     f"{producer} into {consumer} with no pipefail, so the pipeline "

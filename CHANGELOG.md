@@ -69,7 +69,9 @@ entries have been removed. The first version in this repository is `1.0.0`.
   `required_status_checks` with the checks `main` pins (`REQUIRED_CONTEXTS` plus the pin
   review) and fails on a context the ruleset
   drops, one it carries that nothing pins (it can wait forever), a missing rule, a ruleset
-  that is not `active`, a `bypass_actors` entry, and a `ref_name` condition that no longer
+  that is not `active`, a ruleset whose `target` is not `branch` (it then enforces on tags
+  while `main` is blocked by nothing, since `~ALL` still covers the default branch), a
+  `bypass_actors` entry, and a `ref_name` condition that no longer
   covers the default branch or excludes it. The read needs no secret on a public repository; a private
   one would need `Administration: read`, which a workflow cannot request and would have to
   come from a fine-grained token stored as `RULESET_TOKEN`. Its self-test pins each failure

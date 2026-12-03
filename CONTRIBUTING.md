@@ -54,7 +54,9 @@ and so does every other file in the tree that states the pin — this file, `REA
 `.github/copilot-instructions.md` and the "needs PyYAML" message in each of the three
 tools. `Tools/check-runtimes.py` finds them by scanning for `pyyaml==` instead of listing
 them, and fails when any states another version, so a bump cannot land in some files only
-and a doc written later cannot escape the check.
+and a doc written later cannot escape the check. `CHANGELOG.md` is the one exemption: it
+records what each release shipped with, so a command quoted in an old entry must keep
+that version rather than follow the bump.
 
 `check-dependabot.py` is the one check that needs a package: `python3 -m pip install
 pyyaml==6.0.3`. CI installs that pinned version before running it, and every other tool

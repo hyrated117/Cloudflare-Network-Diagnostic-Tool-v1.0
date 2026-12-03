@@ -11,7 +11,8 @@ legs, or a setup step that disappears must fail, and a pair one leg runs must st
 So is the PyYAML pin both workflows carry by hand, which its comment claims ci.yml owns,
 and every other hand-typed copy of it, found by scanning the tree for `pyyaml==`:
 whatever a doc or a tool message states must be the version ci.yml installs, and a file
-written later is picked up without anything being added to a list.
+written later is picked up without anything being added to a list. The changelog is the
+exception: it records what each version shipped with, so its text is never compared.
 
     python3 Tools/test_check_runtimes.py
 
@@ -423,6 +424,17 @@ class Scan(Base):
             (".github/workflows/other.yml", "pyyaml==6.0.3"),
         )
         self.assertEqual(self.found(root), [".github/workflows/other.yml"])
+
+    def test_the_changelog_is_skipped(self):
+        root = self.tree(
+            ("CHANGELOG.md", "## 1.2.3\n\n- pip install pyyaml==6.0.1\n"),
+            ("README.md", "pyyaml==6.0.3"),
+        )
+        self.assertEqual(self.found(root), ["README.md"])
+
+    def test_a_doc_with_the_changelog_name_is_still_a_site(self):
+        root = self.tree(("docs/CHANGELOG.md", "pyyaml==6.0.1"))
+        self.assertEqual(self.found(root), ["docs/CHANGELOG.md"])
 
     def test_a_file_without_the_pin_is_not_a_site(self):
         root = self.tree(("README.md", "PyYAML is installed before the checks run"))

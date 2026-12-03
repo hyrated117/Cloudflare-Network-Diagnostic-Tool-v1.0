@@ -22,7 +22,8 @@ It asserts six things:
    by scanning for `pyyaml==` rather than listed, so a doc or a tool message written
    later cannot restate the pin without being compared: a bump landing in some files
    only leaves a command that installs a version no leg runs, or a parser the agent's
-   checks cannot import.
+   checks cannot import. Release notes are the exception and are skipped: they record
+   what a version shipped with, so a command quoted in an old entry must not freeze it.
 
 Every rule is pinned both ways by `Tools/test_check_runtimes.py`, which feeds mappings
 rather than files, so it needs no PyYAML; this tool parses the workflows when it runs and
@@ -53,6 +54,9 @@ SKIP_DIRS = {".git", ".venv", "__pycache__", "dist", "node_modules", "venv"}
 TEST_FILE = re.compile(r"(^|/)test_[^/]*\.py$")
 # The workflows are read as YAML by the rules above, so the scan leaves them to them.
 YAML_SITES = {".github/workflows/ci.yml", ".github/workflows/copilot-setup-steps.yml"}
+# Release notes record what a version shipped with: a command quoted in an old entry must
+# keep that version, so a bump cannot be made to rewrite history.
+HISTORY = {"CHANGELOG.md"}
 
 problems = []
 
@@ -250,8 +254,9 @@ def pyyaml_sites(root=None):
     """(path, text) for every file in the tree that states a PyYAML pin.
 
     Scanning rather than listing means a doc or a tool message added later cannot restate
-    the pin without being compared. The two workflows are read as YAML by the rules above
-    and the self-tests pin other versions on purpose, so both are skipped.
+    the pin without being compared. The two workflows are read as YAML by the rules above,
+    the self-tests pin other versions on purpose, and the release notes record what each
+    version shipped with, so all three are skipped.
     """
     root = Path(ROOT if root is None else root)
     sites = []
@@ -260,7 +265,7 @@ def pyyaml_sites(root=None):
         for name in sorted(files):
             path = Path(directory) / name
             relative = path.relative_to(root).as_posix()
-            if relative in YAML_SITES or TEST_FILE.search(relative):
+            if relative in YAML_SITES or relative in HISTORY or TEST_FILE.search(relative):
                 continue
             try:
                 text = path.read_text(encoding="utf-8")

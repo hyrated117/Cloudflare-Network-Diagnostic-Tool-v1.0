@@ -23,7 +23,8 @@ real network happened to go. Each stub names the outcome it handed back on stder
 and the check counts those markers, so a changed probe target fails instead of
 silently falling back to the network.
 `--live-trace DEST` adds one real trace and asserts it succeeds on both servers,
-which is how Windows CI exercises the tracert path.
+which is how the Windows job exercises the tracert path and the macOS `trace` job the
+traceroute macOS ships.
 
 The DoH cases are served by a loopback HTTP fixture listening on 127.0.0.1:0: it
 returns JSON bodies of exactly 64 KiB and one byte more, so the shared body cap is
@@ -446,7 +447,7 @@ def live_trace(destination):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--live-trace", metavar="DESTINATION", help="also assert a real trace succeeds on both servers (Windows CI uses 127.0.0.1)")
+    parser.add_argument("--live-trace", metavar="DESTINATION", help="also assert a real trace succeeds on both servers (CI uses 127.0.0.1)")
     args = parser.parse_args()
 
     doh_fixture = start_doh_fixture()

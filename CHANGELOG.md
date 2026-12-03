@@ -274,6 +274,15 @@ entries have been removed. The first version in this repository is `1.0.0`.
   Linux job anchors `checkout` and `setup-python` with `&checkout` and `&setup-python` and
   the Windows job aliases them, so a bump is one edit instead of one per job. `setup-node`
   appears in only one job, so it stays a plain pin
+- `Tools/check-runtimes.py` fails when `verify-release.yml` stops sharing those pins: an
+  action both jobs use must be written once and aliased, because a copy parses as an equal
+  but separate string and the two jobs would drift apart the first time one was bumped.
+  The value read at the anchor must also carry the commit `ci.yml` pins, so a bump
+  reaching one file but not the other cannot leave the verifier on an action no CI run
+  tested, and two different commits for one action in `ci.yml` fail as ambiguous rather
+  than being compared against whichever came first. `Tools/test_check_runtimes.py` pins an
+  aliased pair passing, a copy of either pin failing, a drift from `ci.yml` failing on
+  both pinned actions, and a real anchor parsing to one object
 - `Tools/check-runtimes.py` fails when `ci.yml`'s `core-checks` job stops aliasing the
   `validate` leg list: a copy parses as an equal but separate list, so replacing `*legs`
   with the same legs would let the two matrices drift again with every other rule quiet.

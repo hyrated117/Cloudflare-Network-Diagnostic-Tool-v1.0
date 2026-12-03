@@ -127,6 +127,10 @@ The Node server needs no dependencies; the unified installers write a
   the `<<` merge key). PyYAML returns one object for an alias, so `check-runtimes.py` fails
   when `core-checks` carries a copy instead — equal lists that are separate objects, the
   state that drifts — and its floor rule still holds `core-checks` to the README minimums.
+  `verify-release.yml`'s two repeated pins are read the same way: an action both jobs use
+  has to be anchored in one and aliased in the other, a copy fails, and the anchored value
+  must carry the commit `ci.yml` pins, so a bump in one file alone cannot leave the
+  verifier on an action no CI run tested.
 - `Tools/check-workflows.py` and `Tools/test_check_workflows.py` — every pull request
   triggers a run, every job sets a timeout, every `uses:` is pinned, no `run:` line
   hides a continuation character behind whitespace, the `concurrency.group` in `ci.yml`,

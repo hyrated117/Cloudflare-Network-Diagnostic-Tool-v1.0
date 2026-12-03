@@ -6,7 +6,7 @@ versions. Nothing made the two agree: lowering a leg, deleting it, or editing th
 requirement would leave the promise untested while every workflow stayed green, because
 a matrix naming any versions at all is valid YAML. This check ties the two together.
 
-It asserts nine things:
+It asserts ten things:
 
 1. the README's `## Requirements` list still names a Node.js and a Python minimum;
 2. the `validate` job has a matrix whose legs each set `node` and `python`;
@@ -34,7 +34,12 @@ It asserts nine things:
    ci.yml never runs — without being compared. One pass over each file's lines decides
    all three shapes, so the pin, the unpinned command and the bare line cannot drift
    apart. Release notes are the exception and are skipped: they record what a version
-   shipped with, so a command quoted in an old entry must not freeze it.
+   shipped with, so a command quoted in an old entry must not freeze it;
+10. `.github/workflows/verify-release.yml` writes an action both of its jobs use once, as
+   an anchored `uses:` value the other job aliases, and pins the commit `ci.yml` pins. A
+   copy parses as an equal but separate string, so the two jobs could drift onto
+   different commits while every pin still read as valid, and a pin bumped in one file
+   but not the other would leave the verifier running an action CI never ran.
 
 Every rule is pinned both ways by `Tools/test_check_runtimes.py`, which feeds mappings
 rather than files, so it needs no PyYAML; this tool parses the workflows when it runs and
@@ -52,6 +57,7 @@ WORKFLOW = ROOT / ".github" / "workflows" / "ci.yml"
 COPILOT_WORKFLOW = ROOT / ".github" / "workflows" / "copilot-setup-steps.yml"
 COPILOT_JOB = "copilot-setup-steps"
 MACOS_WORKFLOW = ROOT / ".github" / "workflows" / "macos.yml"
+VERIFY_WORKFLOW = ROOT / ".github" / "workflows" / "verify-release.yml"
 # The job that calls the shared checks, and the workflow it calls.
 CORE_JOB = "core-checks"
 CHECKS_WORKFLOW = "core-checks.yml"
@@ -272,6 +278,84 @@ def check_shared_legs(workflow):
         print(
             f"ok core-checks aliases the validate leg list, so the two matrices cannot "
             f"drift apart ({len(validate_legs)} leg(s))"
+        )
+
+
+def action_steps(workflow):
+    """(job name, action, `uses` value) for every step using an action, in file order."""
+    found = []
+    jobs = (workflow or {}).get("jobs")
+    for name, job in jobs.items() if isinstance(jobs, dict) else []:
+        steps = job.get("steps") if isinstance(job, dict) else None
+        for step in steps if isinstance(steps, list) else []:
+            uses = step.get("uses") if isinstance(step, dict) else None
+            if isinstance(uses, str) and "@" in uses:
+                found.append((str(name), uses.split("@", 1)[0], uses))
+    return found
+
+
+def check_verify_pins(workflow, ci):
+    """`verify-release.yml` must alias a repeated pin, and pin the commit `ci.yml` does.
+
+    Both jobs verify the same archive, so an action they both use has one pin: written
+    once as an anchored `uses:` value and aliased (`uses: *checkout`) by the other job,
+    the way `core-checks` takes `*legs`. A copy parses as an equal but separate string,
+    so identity is the test, and two jobs on separate pins drift apart the first time one
+    of them is bumped. The value read at the anchor must also carry the commit `ci.yml`
+    pins, since a bump reaching one file but not the other leaves the verifier running an
+    action no CI run has tested. An action only the verifier uses has nothing in ci.yml
+    to compare against and is left to the pin audit.
+    """
+    before = len(problems)
+    steps = action_steps(workflow)
+    if not steps:
+        fail(
+            "verify-release.yml pins no action, so no pin is shared between its jobs"
+        )
+        return
+
+    ci_pins = {}
+    for _, action, uses in action_steps(ci):
+        known = ci_pins.setdefault(action, [])
+        if uses not in known:
+            known.append(uses)
+
+    anchors = {}
+    compared = set()
+    for job_name, action, uses in steps:
+        anchor_job, anchor_uses = anchors.setdefault(action, (job_name, uses))
+        if anchor_uses is not uses:
+            fail(
+                f"verify-release.yml's {job_name} job writes its own {action} pin "
+                f"instead of aliasing the one written once in the {anchor_job} job, so "
+                "the two jobs can drift apart and a bump is two edits"
+            )
+            continue
+        # Every job's alias of the anchor is the same value: compare it once.
+        if action in compared:
+            continue
+        compared.add(action)
+        known = ci_pins.get(action)
+        if not known:
+            continue
+        if len(known) > 1:
+            fail(
+                f"ci.yml pins {action} to {len(known)} different commits, so which one "
+                "verify-release.yml should mirror is ambiguous"
+            )
+            continue
+        if uses != known[0]:
+            fail(
+                f"verify-release.yml pins {action} to {uses.split('@', 1)[1]}, but "
+                f"ci.yml pins {known[0].split('@', 1)[1]}, so the verifier runs an "
+                "action commit no CI run has tested"
+            )
+
+    if len(problems) == before:
+        shared = sorted({action for _, action, _ in steps if action in ci_pins})
+        print(
+            f"ok verify-release.yml's {len(shared)} pinned action(s) share ci.yml's "
+            f"commit, each repeated pin written once: {', '.join(shared)}"
         )
 
 
@@ -560,6 +644,11 @@ def main():
             f"{COPILOT_WORKFLOW.relative_to(ROOT)} is missing, so the Copilot setup "
             "installs nothing"
         )
+    if not VERIFY_WORKFLOW.is_file():
+        return (
+            f"{VERIFY_WORKFLOW.relative_to(ROOT)} is missing, so the pins it shares "
+            "with ci.yml cannot be read"
+        )
 
     promised = minimums(README.read_text(encoding="utf-8"))
     workflow, error = parse(WORKFLOW)
@@ -571,11 +660,15 @@ def main():
     macos, error = parse(MACOS_WORKFLOW)
     if error:
         return error
+    verify, error = parse(VERIFY_WORKFLOW)
+    if error:
+        return error
 
     job = validate_job(workflow)
     check(promised, job)
     check_core_legs(promised, workflow)
     check_shared_legs(workflow)
+    check_verify_pins(verify, workflow)
     check_macos_pair(leg_pairs(legs(core_job(workflow))), macos)
     check_copilot(legs(job), copilot)
     check_pyyaml(workflow, copilot, pyyaml_sites())

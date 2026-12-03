@@ -13,7 +13,10 @@ minimums as one pair, or the six checks never run on the floor, `core-checks` mu
 legs by alias rather than carrying a copy — a copy parses as an equal but separate list, so
 the rule reads identity, and one test parses a real anchor to show PyYAML returns one object
 — and `macos.yml` must ask `core-checks.yml` for a pair one of those legs runs, because the
-scheduled macOS run is the only one outside the gate.
+scheduled macOS run is the only one outside the gate. The verifier's pins are held the
+same way: `verify-release.yml` must write an action both jobs use once and alias it, since
+a copy parses as an equal but separate string, and must pin the commit `ci.yml` pins, or a
+bump reaching one file leaves the verifier on an action no CI run tested.
 So is the PyYAML pin both workflows carry by hand, which its comment claims ci.yml owns,
 and every other hand-typed copy of it, found by scanning the tree for PyYAML installs:
 whatever a doc or a tool message states must be the version ci.yml installs, a command
@@ -199,6 +202,107 @@ def macos_workflow(node="20", python="3.12", uses="./.github/workflows/core-chec
     return {"jobs": {"checks": job}}
 
 
+CHECKOUT = "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1"
+SETUP_PYTHON = "actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0"
+# The same actions at the release before: the SHAs a drift test pins.
+OLDER_CHECKOUT = "actions/checkout@0000000000000000000000000000000000000000 # v7.0.0"
+OLDER_SETUP_PYTHON = "actions/setup-python@1111111111111111111111111111111111111111 # v7.0.0"
+
+
+def copy_of(text):
+    """An equal string that is a different object, which is how a repeated pin parses."""
+    return "".join([text[:-1], text[-1]])
+
+
+def ci_pins(checkout=CHECKOUT, setup_python=SETUP_PYTHON):
+    return {
+        "jobs": {
+            "validate": {"steps": [{"uses": checkout}, {"uses": setup_python}]},
+            "package": {"steps": [{"uses": checkout}]},
+        }
+    }
+
+
+def verifier(checkout=CHECKOUT, windows_checkout=None, setup_python=SETUP_PYTHON, extra=None):
+    """verify-release.yml shaped like the real one: two jobs sharing two actions."""
+    windows = checkout if windows_checkout is None else windows_checkout
+    # Separate steps sharing the same `uses` strings, which is what an alias parses as.
+    linux = [{"uses": checkout}, {"uses": setup_python}]
+    other = [{"uses": windows}, {"uses": setup_python}]
+    if extra is not None:
+        # The same object in both jobs, so only the ci.yml half of the rule can fire.
+        linux.append(extra)
+        other.append(extra)
+    return {"jobs": {"verify": {"steps": linux}, "verify-windows": {"steps": other}}}
+
+
+class VerifyReleasePins(Base):
+    """verify-release.yml must alias its repeated pins and pin ci.yml's commits."""
+
+    def failures(self, workflow, ci=None):
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output), contextlib.redirect_stderr(output):
+            check_runtimes.check_verify_pins(workflow, ci_pins() if ci is None else ci)
+        return check_runtimes.problems
+
+    def test_aliased_pins_shared_with_ci_pass(self):
+        self.assertEqual(self.failures(verifier()), [])
+
+    def test_a_copied_checkout_fails(self):
+        problems = self.failures(verifier(windows_checkout=copy_of(CHECKOUT)))
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("verify-windows job writes its own actions/checkout pin", problems[0])
+        self.assertIn("the one written once in the verify job", problems[0])
+
+    def test_a_copy_that_already_differs_fails(self):
+        problems = self.failures(verifier(windows_checkout=OLDER_CHECKOUT))
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("verify-windows job writes its own actions/checkout pin", problems[0])
+
+    def test_a_copied_python_setup_fails(self):
+        workflow = verifier()
+        workflow["jobs"]["verify-windows"]["steps"][1]["uses"] = copy_of(SETUP_PYTHON)
+        problems = self.failures(workflow)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("writes its own actions/setup-python pin", problems[0])
+
+    def test_a_checkout_commit_ci_does_not_pin_fails(self):
+        problems = self.failures(verifier(), ci_pins(checkout=OLDER_CHECKOUT))
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn(
+            "verify-release.yml pins actions/checkout to 3d3c42e5", problems[0]
+        )
+        self.assertIn("ci.yml pins 0000000", problems[0])
+
+    def test_a_python_commit_ci_does_not_pin_fails(self):
+        problems = self.failures(verifier(), ci_pins(setup_python=OLDER_SETUP_PYTHON))
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn(
+            "verify-release.yml pins actions/setup-python to 6d4fd22b", problems[0]
+        )
+        self.assertIn("ci.yml pins 1111111", problems[0])
+
+    def test_two_commits_in_ci_are_ambiguous(self):
+        # Anchoring is what keeps ci.yml on one commit; a second pin makes the mirror
+        # undefined, so the rule says so instead of comparing against whichever came first.
+        ci = ci_pins()
+        ci["jobs"]["package"]["steps"][0]["uses"] = OLDER_CHECKOUT
+        problems = self.failures(verifier(), ci)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn(
+            "ci.yml pins actions/checkout to 2 different commits", problems[0]
+        )
+
+    def test_an_action_ci_does_not_pin_is_left_to_the_audit(self):
+        extra = {"uses": "actions/github-script@2222222222222222222222222222222222222222"}
+        self.assertEqual(self.failures(verifier(extra=extra)), [])
+
+    def test_a_workflow_without_pins_fails(self):
+        problems = self.failures({"jobs": {"verify": {"steps": [{"run": "true"}]}}})
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("pins no action, so no pin is shared", problems[0])
+
+
 class CoreLegs(Base):
     """The shared checks must include the README floor pair as one leg."""
 
@@ -373,6 +477,61 @@ jobs:
         check_runtimes.check_shared_legs(workflow)
         self.assertEqual(len(check_runtimes.problems), 1, check_runtimes.problems)
         self.assertIn("carries its own copy of the legs", check_runtimes.problems[0])
+
+
+@unittest.skipUnless(yaml, "PyYAML is needed to parse an anchor")
+class VerifyPinParsing(Base):
+    """A real anchored `uses:` and its alias come back as one object, which the rule reads."""
+
+    ANCHORED = """
+jobs:
+  verify:
+    steps:
+      - uses: &checkout {checkout}
+  verify-windows:
+    steps:
+      - uses: *checkout
+""".format(checkout=CHECKOUT)
+
+    COPIED = ANCHORED.replace("- uses: *checkout", "- uses: " + CHECKOUT)
+
+    CI = """
+jobs:
+  validate:
+    steps:
+      - uses: {checkout}
+""".format(checkout=CHECKOUT)
+
+    def test_an_alias_parses_as_one_pin(self):
+        workflow = yaml.safe_load(self.ANCHORED)
+        self.assertIs(
+            workflow["jobs"]["verify"]["steps"][0]["uses"],
+            workflow["jobs"]["verify-windows"]["steps"][0]["uses"],
+        )
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            check_runtimes.check_verify_pins(workflow, yaml.safe_load(self.CI))
+        self.assertEqual(check_runtimes.problems, [])
+
+    def test_a_copied_pin_parses_as_two(self):
+        workflow = yaml.safe_load(self.COPIED)
+        self.assertIsNot(
+            workflow["jobs"]["verify"]["steps"][0]["uses"],
+            workflow["jobs"]["verify-windows"]["steps"][0]["uses"],
+        )
+        check_runtimes.check_verify_pins(workflow, yaml.safe_load(self.CI))
+        self.assertEqual(len(check_runtimes.problems), 1, check_runtimes.problems)
+        self.assertIn("writes its own actions/checkout pin", check_runtimes.problems[0])
+
+    def test_the_real_workflows_share_their_pins(self):
+        ci = yaml.safe_load(check_runtimes.WORKFLOW.read_text(encoding="utf-8"))
+        verify = yaml.safe_load(
+            check_runtimes.VERIFY_WORKFLOW.read_text(encoding="utf-8")
+        )
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            check_runtimes.check_verify_pins(verify, ci)
+        self.assertEqual(check_runtimes.problems, [])
 
 
 class MacOSScheduledPair(Base):

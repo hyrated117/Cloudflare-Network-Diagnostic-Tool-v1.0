@@ -9,7 +9,7 @@ success never happened fails rather than passing as fresh, and a run whose times
 not parse is unknown rather than either. `--max-age-hours` is shown to be the number that
 decides, so the default cannot be hard-wired past the flag.
 
-The watched list is held to the tree and to the rules: both audits are found, a
+The watched list is held to the tree and to the rules: every audit is found, a
 `-audit.yml` or `-audit.yaml` added beside them is picked up rather than ignored, a
 workflow outside that spelling is not watched, and the set is asserted equal to the
 `workflow` of every entry in `SCHEDULED_AUDITS` in `Tools/check-workflows.py`, so a third
@@ -85,10 +85,10 @@ def run_main(argv=(), request=None, now=NOW, environ=None):
 class Watched(unittest.TestCase):
     """Which workflows are watched, and that nothing is quietly left out."""
 
-    def test_both_audits_in_the_tree_are_watched(self):
+    def test_every_audit_in_the_tree_is_watched(self):
         self.assertEqual(
             check_audit_runs.audits(),
-            ["pin-audit.yml", "ruleset-audit.yml"],
+            ["main-health-audit.yml", "pin-audit.yml", "ruleset-audit.yml"],
         )
 
     def test_the_list_is_the_one_the_rules_call_scheduled_audits(self):
@@ -209,15 +209,17 @@ class Verdicts(unittest.TestCase):
 class Running(unittest.TestCase):
     """The whole run: what it asks, what it prints and what it exits with."""
 
-    def test_two_fresh_audits_pass_and_each_is_named(self):
+    def test_every_fresh_audit_passes_and_each_is_named(self):
         status, out, err = run_main(
             request=replies({"pin-audit.yml": (answer(2), None),
-                             "ruleset-audit.yml": (answer(3), None)})
+                             "ruleset-audit.yml": (answer(3), None),
+                             "main-health-audit.yml": (answer(1), None)})
         )
         self.assertEqual(status, 0)
         self.assertIn("ok pin-audit.yml last succeeded 2.0h ago", out)
         self.assertIn("ok ruleset-audit.yml last succeeded 3.0h ago", out)
-        self.assertIn("2 of 2 audit(s) fresh, 0 stale, 0 unknown", out)
+        self.assertIn("ok main-health-audit.yml last succeeded 1.0h ago", out)
+        self.assertIn("3 of 3 audit(s) fresh, 0 stale, 0 unknown", out)
         self.assertEqual(err, "")
 
     def test_the_lookup_asks_for_the_newest_success_and_passes_the_token(self):
@@ -231,7 +233,7 @@ class Running(unittest.TestCase):
             request=request, environ={"GITHUB_TOKEN": "a-token"}
         )
         self.assertEqual(status, 0)
-        self.assertEqual(len(seen), 2)
+        self.assertEqual(len(seen), 3)
         for url, token in seen:
             self.assertIn("/repos/owner/name/actions/workflows/", url)
             self.assertIn("/runs?status=success&per_page=1", url)
@@ -240,17 +242,20 @@ class Running(unittest.TestCase):
     def test_one_stale_audit_fails_the_run_and_is_named(self):
         status, out, err = run_main(
             request=replies({"pin-audit.yml": (answer(2), None),
-                             "ruleset-audit.yml": (answer(50), None)})
+                             "ruleset-audit.yml": (answer(50), None),
+                             "main-health-audit.yml": (answer(4), None)})
         )
         self.assertEqual(status, 1)
         self.assertIn("ok pin-audit.yml", out)
+        self.assertIn("ok main-health-audit.yml", out)
         self.assertIn("FAIL: ruleset-audit.yml last succeeded 50.0h ago", err)
-        self.assertIn("1 of 2 audit(s) fresh, 1 stale, 0 unknown", out)
+        self.assertIn("2 of 3 audit(s) fresh, 1 stale, 0 unknown", out)
 
     def test_an_audit_that_never_succeeded_fails_the_run(self):
         status, _, err = run_main(
             request=replies({"pin-audit.yml": (answer(), None),
-                             "ruleset-audit.yml": ({"total_count": 0, "workflow_runs": []}, None)})
+                             "ruleset-audit.yml": ({"total_count": 0, "workflow_runs": []}, None),
+                             "main-health-audit.yml": (answer(), None)})
         )
         self.assertEqual(status, 1)
         self.assertIn("no successful run at all", err)
@@ -258,11 +263,12 @@ class Running(unittest.TestCase):
     def test_an_unanswerable_request_is_unknown_and_does_not_fail_the_run(self):
         status, out, err = run_main(
             request=replies({"pin-audit.yml": (answer(), None),
-                             "ruleset-audit.yml": (None, "api.github.com answered HTTP 403")})
+                             "ruleset-audit.yml": (None, "api.github.com answered HTTP 403"),
+                             "main-health-audit.yml": (answer(), None)})
         )
         self.assertEqual(status, 0)
         self.assertIn("unknown ruleset-audit.yml: api.github.com answered HTTP 403", out)
-        self.assertIn("1 of 2 audit(s) fresh, 0 stale, 1 unknown", out)
+        self.assertIn("2 of 3 audit(s) fresh, 0 stale, 1 unknown", out)
         self.assertEqual(err, "")
 
     def test_the_flag_decides_the_age_not_the_constant(self):
@@ -279,6 +285,7 @@ class Running(unittest.TestCase):
         self.assertEqual(status, 0)
         self.assertIn("unknown pin-audit.yml", out)
         self.assertIn("unknown ruleset-audit.yml", out)
+        self.assertIn("unknown main-health-audit.yml", out)
 
 
 if __name__ == "__main__":

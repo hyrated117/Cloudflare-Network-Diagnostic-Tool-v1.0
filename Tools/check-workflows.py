@@ -123,8 +123,10 @@ tag.
 Scheduled audits: `.github/workflows/pin-audit.yml` asks whether a release tag still
 resolves to the commit its comment names, and `.github/workflows/ruleset-audit.yml`
 whether the stored ruleset still requires the checks `main` pins and still carries the
-`pull_request` rule that keeps a direct push off the default branch. Neither is gated by any
-other run, and each asks GitHub rather than reading the tree, so either can stop working
+`pull_request` rule that keeps a direct push off the default branch, and
+`.github/workflows/main-health-audit.yml` whether the tip of `main` currently passes those
+checks. None is gated by any other run, and each asks GitHub rather than reading the tree,
+so any of them can stop working
 quietly in six ways: a dropped `schedule` or `workflow_dispatch` means it never runs, a
 dropped timeout lets a hung request hold a runner for six hours, a dropped `GITHUB_TOKEN`
 puts the requests back on the unauthenticated quota, where each one fails with `HTTP 403`
@@ -132,8 +134,9 @@ puts the requests back on the unauthenticated quota, where each one fails with `
 failure into one red row in a list nobody watches, and a dropped close step leaves that
 issue open over a fault already fixed,
 where it reads as current. Both triggers must stay, the cron must fire every day, a job must keep its
-timeout, the step must hand the audit script (`Tools/check-pins.py` in one,
-`Tools/check-ruleset.py` in the other) to an interpreter rather than name it in
+timeout, the step must hand the audit script (`Tools/check-pins.py`,
+`Tools/check-ruleset.py` and `Tools/check-main-health.py`, one each) to an interpreter
+rather than name it in
 an `echo`, that step's `GITHUB_TOKEN` must be `${{ secrets.GITHUB_TOKEN }}` — another
 value authorises different requests, or none — and a step guarded by `if: failure()` must
 both open and refresh the issue, so the first failure is filed and later ones are
@@ -146,7 +149,7 @@ Both steps must also set `GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}` in their own en
 and both must run under `set -o pipefail`, because each reads the issue number through
 `gh issue list | head -1` and a pipeline reports only its last command's status: a `gh`
 that failed would otherwise look like "no issue open" and the step would pass with the
-issue left exactly as it was. The issue steps are also the half of either workflow a
+issue left exactly as it was. The issue steps are also the half of each workflow a
 passing run never reaches, and the only other way to reach them is the fault they report,
 so each carries a drill: a step that writes a canned `FAIL` line to the log the reporter
 reads and fails, which a dispatch asks for with `simulate_failure`. It is held here
@@ -255,6 +258,10 @@ AUDIT_SCRIPT = "Tools/check-pins.py"
 # The other scheduled audit, held to the same triggers, token and issue as the pin one.
 RULESET_AUDIT_WORKFLOW = "ruleset-audit.yml"
 RULESET_AUDIT_SCRIPT = "Tools/check-ruleset.py"
+# The third scheduled audit: the checks required on `main`, judged against its tip, which
+# no other run watches once a pull request has merged.
+MAIN_HEALTH_WORKFLOW = "main-health-audit.yml"
+MAIN_HEALTH_SCRIPT = "Tools/check-main-health.py"
 # The pull-request review of a changed pin, and the only directory one can change in.
 REVIEW_WORKFLOW = "pin-review.yml"
 REVIEW_PATHS = ".github/workflows/**"
@@ -281,7 +288,7 @@ def audit_invocation(script):
 
 # A command that hands the pin script to an interpreter, for the pull-request review.
 AUDIT_INVOCATION = audit_invocation(AUDIT_SCRIPT)
-# The two scheduled audits: each asks GitHub what it stores, nothing gates on either, so
+# The scheduled audits: each asks GitHub what it stores, nothing gates on any of them, so
 # each must keep its triggers, its timeout, its token, its command and — since a red
 # scheduled row is read by nobody — one issue that its failures open, refresh and close.
 # The rule is the same for both; only the phrases that name what is audited differ, so
@@ -363,6 +370,42 @@ SCHEDULED_AUDITS = (
                 "log": "ruleset-audit.log",
                 "honest": "was drilled with drift-shaped output",
             },
+        },
+    },
+    {
+        "workflow": MAIN_HEALTH_WORKFLOW,
+        "script": MAIN_HEALTH_SCRIPT,
+        "request": "read",
+        "missing": (
+            "nothing would judge the checks required on `main` against its tip, and a red "
+            "`main` would sit there until a reader of the Actions tab noticed"
+        ),
+        "unscheduled": "a red tip goes unnoticed until they do",
+        "not_daily": "so a red tip could go unnoticed until the next run",
+        "undispatched": (
+            "so the audit cannot be asked for after a red tip without waiting for the "
+            "schedule"
+        ),
+        "no_token": (
+            "so the reads share the unauthenticated quota and a refused read looks like "
+            "`main` having no checks at all"
+        ),
+        "unchecked": "the job judges nothing and the tip of `main` would go unchecked",
+        "resolves": "the tip of `main` is green",
+        "summary": (
+            "judges every check required on `main` against its tip, every fifteen minutes "
+            "and on demand"
+        ),
+        # The dispatch-only drill, for the issue steps a passing run never reaches: a red
+        # `main` is not something to stage. `input` is what a dispatch sets, `marker`
+        # identifies the step that writes the canned failure, `log` is the file the
+        # reporter reads, and `claim` is the wording the reporter prints for a real
+        # failure, which a drill must never be filed under.
+        "drill": {
+            "input": "simulate_failure",
+            "marker": "canned main-health drill",
+            "log": "main-health.log",
+            "claim": "The scheduled main health audit failed",
         },
     },
 )
@@ -1372,11 +1415,11 @@ def check_scheduled_audit(label, data, audit):
     """A scheduled audit must keep both triggers, a timeout, its token, its command and
     its issue.
 
-    Nothing gates on either scheduled audit, so each of those can go while every run stays
+    Nothing gates on a scheduled audit, so each of those can go while every run stays
     green. Without the schedule or the dispatch it never runs at all; and the fault each
-    exists to catch — a release tag re-pointed under a commit that already passed, or a
-    stored ruleset edited so a check no longer blocks — changes nothing in the tree, so no
-    other check can see it. Without `GITHUB_TOKEN` the requests fall back to the
+    exists to catch — a release tag re-pointed under a commit that already passed, a
+    stored ruleset edited so a check no longer blocks, or a required check that concluded
+    red on the tip of `main` — changes nothing in the tree, so no other check can see it. Without `GITHUB_TOKEN` the requests fall back to the
     unauthenticated quota, where a refusal reads like a stale pin or a missing ruleset
     rather than a missing token. Without a step that runs on failure and writes to an
     issue, a failed run is a red row in a tab nobody opens, so the one check that can

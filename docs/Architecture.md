@@ -188,11 +188,13 @@ say here still runs, and a check added tomorrow needs no entry here to run.
   hands `Tools/check-ruleset.py` to an interpreter with
   `GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}`; one issue whose title is the job-level
   `AUDIT_ISSUE`; a reporter guarded by `if: failure()` that both opens and refreshes it,
-  and a closer guarded by `if: success()`, both with `GH_TOKEN` and `set -o pipefail`, and a
-  drill gated on its `boolean` `simulate_failure` input, which defaults to false: it writes
-  a canned `FAIL: ` line to the log its reporter reads and fails, so the issue steps are
-  exercised against real GitHub without editing the ruleset, and it never gates the audit
-  step, so a dispatch cannot skip the read. It
+  and a closer guarded by `if: success()`, both with `GH_TOKEN` and `set -o pipefail`, and
+  each of the two carries a drill gated on its `boolean` `simulate_failure` input, which
+  defaults to false: it writes a canned `FAIL: ` line to the log its reporter reads and
+  fails, so the issue steps are exercised against real GitHub without needing a real fault,
+  and it never gates the audit step, so a dispatch cannot skip the read, and both reporters
+  ask that input before the wording they print for a real failure, so a drilled issue says
+  on its first line that nothing was checked. It
   also holds
   `.github/workflows/pin-review.yml` to a `pull_request` trigger filtered to the workflow
   directory, never `pull_request_target`, an interpreter invocation of the audit, its own
@@ -224,10 +226,13 @@ say here still runs, and a check added tomorrow needs no entry here to run.
   fail at once. Its rules are pinned offline by the self-test.
 - `Tools/check-ruleset.py` and `Tools/test_check_ruleset.py` — the stored ruleset is read
   from the API and compared with the checks `main` pins, since nothing in the tree can see
-  a context removed from it. The `pull_request` rule must also be there: it is what keeps
-  a commit from being pushed straight to the default branch, the one route where neither
-  the pin review nor the required checks are ever created. Its approval settings are
-  policy and only add gates, so they are not compared. The read is retried a bounded three times with a doubling
+  a context removed from it; it must also still target branches, since a ruleset moved to
+  `tag` keeps every context and a `~ALL` condition that covers the default branch while
+  enforcing on tags, so `main` would be blocked by nothing. The `pull_request` rule must
+  also be there: it is what keeps a commit from being pushed straight to the default
+  branch, the one route where neither the pin review nor the required checks are ever
+  created. Its approval settings are policy and only add gates, so they are not compared.
+  The read is retried a bounded three times with a doubling
   pause on a failure another attempt can survive — a connection that does not open, a
   timeout, a 5xx, 429 or the shedding 400 — while a 401, 403, 404, a body that does not
   parse and a ruleset that differs fail at once, so a flaky response cannot file a

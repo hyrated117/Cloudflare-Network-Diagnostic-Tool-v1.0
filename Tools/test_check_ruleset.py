@@ -14,6 +14,9 @@ failing) without a `Validate` run saying so:
   passes whatever its approval settings, since those only add gates;
 - a ruleset with no `required_status_checks` rule, and one whose `enforcement` is not
   `active`, each fail while keeping their own message;
+- a ruleset retargeted to tags fails, and so does one with no `target` at all, because
+  `~ALL` still covers the default branch: every other rule in this file passes while the
+  checks enforce on tags and a merge into `main` is blocked by nothing;
 - a `bypass_actors` entry fails, naming the actor, and so does a `ref_name` condition that
   has moved off the default branch or excludes it; a wider glob, the explicit
   `refs/heads/main` and `~DEFAULT_BRANCH` itself still pass, so the rule is about coverage
@@ -90,6 +93,7 @@ def ruleset(
     pull_request=True,
     extra_rules=(),
     bypass_actors=(),
+    target="branch",
     conditions={"ref_name": {"exclude": [], "include": ["~DEFAULT_BRANCH"]}},
 ):
     """A ruleset shaped like the API's, defaulting to a sound one."""
@@ -128,6 +132,8 @@ def ruleset(
         )
     rules.extend(extra_rules)
     data = {"id": 27486599, "enforcement": enforcement, "rules": rules}
+    if target is not None:
+        data["target"] = target
     data["bypass_actors"] = list(bypass_actors)
     if conditions is not None:
         data["conditions"] = conditions
@@ -332,6 +338,21 @@ class Compare(unittest.TestCase):
         problems = check_ruleset.compare(ruleset(enforcement="evaluate"), self.required)
         self.assertEqual(len(problems), 1, problems)
         self.assertIn("'evaluate', not 'active'", problems[0])
+
+    def test_the_shipped_ruleset_targets_branches(self):
+        self.assertEqual(ruleset()["target"], "branch")
+        self.assertEqual(check_ruleset.compare(ruleset(), self.required), [])
+
+    def test_a_ruleset_retargeted_to_tags_fails(self):
+        problems = check_ruleset.compare(ruleset(target="tag"), self.required)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("targets 'tag', not 'branch'", problems[0])
+        self.assertIn("block no merge into it", problems[0])
+
+    def test_a_ruleset_without_a_target_fails(self):
+        problems = check_ruleset.compare(ruleset(target=None), self.required)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("targets None, not 'branch'", problems[0])
 
     def test_a_bypass_actor_fails(self):
         actor = {

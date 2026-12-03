@@ -19,6 +19,13 @@ entries have been removed. The first version in this repository is `1.0.0`.
   A rule that is present passes whatever its approval settings, since those only add gates
   rather than lift one, so the audit holds the push gate and not the review policy; the
   message names the missing rule, and `Tools/test_check_ruleset.py` pins both halves
+- The same dispatch-only drill in `.github/workflows/pin-audit.yml`, and both scheduled
+  audits' reporters now ask `simulate_failure` before they print the wording a real failure
+  uses: a drilled run's issue opens by saying no check was judged, so it no longer accuses a
+  pin or a ruleset of a fault that was never found. `Tools/check-workflows.py` holds both
+  workflows to the drill — its boolean input defaulting to false, the log it writes, the
+  `FAIL: ` line it prints, the audit step never gated on the input, and the reporter asking
+  first — and every drill self-test runs against both workflows
 - A dispatch-only drill in `.github/workflows/ruleset-audit.yml`: `workflow_dispatch`
   declares `simulate_failure`, a boolean that defaults to false, and a dispatch that sets
   it writes one canned `FAIL: ` line to the log the reporter reads and fails the job, so the
@@ -68,7 +75,9 @@ entries have been removed. The first version in this repository is `1.0.0`.
   `required_status_checks` with the checks `main` pins (`REQUIRED_CONTEXTS` plus the pin
   review) and fails on a context the ruleset
   drops, one it carries that nothing pins (it can wait forever), a missing rule, a ruleset
-  that is not `active`, a `bypass_actors` entry, and a `ref_name` condition that no longer
+  that is not `active`, a ruleset whose `target` is not `branch` (it then enforces on tags
+  while `main` is blocked by nothing, since `~ALL` still covers the default branch), a
+  `bypass_actors` entry, and a `ref_name` condition that no longer
   covers the default branch or excludes it. The read needs no secret on a public repository; a private
   one would need `Administration: read`, which a workflow cannot request and would have to
   come from a fine-grained token stored as `RULESET_TOKEN`. Its self-test pins each failure

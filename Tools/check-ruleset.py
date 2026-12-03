@@ -27,6 +27,12 @@ Two failures are reported for that reason, and they are opposites:
 A ruleset that is not `active` — `evaluate` or `disabled` — keeps every context and
 enforces none of them, so it is reported too.
 
+So is one retargeted to tags. `target` is `branch` or `tag`, and a ruleset moved to `tag`
+still satisfies every rule above: its contexts are intact, `enforcement` is `active`, and
+an `include` of `~ALL` still covers the default branch, so nothing here fails while the
+checks enforce on tags and a merge into `main` is blocked by nothing. A `target` other
+than `branch` — including one the API omits — is reported for that reason.
+
 Two more changes unblock a merge without touching a context, so they are reported as
 well: an entry in `bypass_actors` can merge past the ruleset, and a `conditions.ref_name`
 that no longer covers `~DEFAULT_BRANCH` leaves the checks applying to some other branch.
@@ -156,6 +162,13 @@ def contexts_in(data):
 def compare(data, required):
     """Every way this ruleset stops `required` from blocking a merge, as messages."""
     messages = []
+    target = data.get("target")
+    if target != "branch":
+        messages.append(
+            f"the ruleset targets {target!r}, not 'branch', so it enforces on tags rather "
+            "than on `main` and its required checks block no merge into it; target must "
+            "be 'branch'"
+        )
     enforcement = data.get("enforcement")
     if enforcement != "active":
         messages.append(
@@ -315,7 +328,7 @@ def main(argv=None):
         return 1
 
     print(
-        f"ok ruleset {args.ruleset} on {args.repo} requires exactly the "
+        f"ok ruleset {args.ruleset} on {args.repo} targets branches, requires exactly the "
         f"{len(expected_contexts())} check(s) main pins and a pull request before merging, "
         "is enforced, covers the default branch and has no bypass actor"
     )

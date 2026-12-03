@@ -13,6 +13,17 @@ entries have been removed. The first version in this repository is `1.0.0`.
 ## [Unreleased]
 
 ### Added
+- `Tools/check-ruleset.py` and `.github/workflows/ruleset-audit.yml`, daily and on
+  demand: the ruleset that makes the required checks block lives in GitHub, not in the
+  tree, so a context removed from it — or replaced by a name no workflow reports — left
+  every check here green and the merge button back. The script compares the stored
+  `required_status_checks` with the checks `main` pins (`REQUIRED_CONTEXTS` plus the pin
+  review) and fails on a context the ruleset
+  drops, one it carries that nothing pins (it can wait forever), a missing rule and a
+  ruleset that is not `active`. The read needs no secret on a public repository; a private
+  one would need `Administration: read`, which a workflow cannot request and would have to
+  come from a fine-grained token stored as `RULESET_TOKEN`. Its self-test pins each failure
+  and each sound shape offline
 - `Validate` installs PyYAML from two wheels committed under `Tools/wheels` with
   `--no-index`, instead of fetching the pinned `pyyaml==6.0.3` from PyPI on every pull
   request. `Validate` is a required check, so an index outage would have blocked a merge

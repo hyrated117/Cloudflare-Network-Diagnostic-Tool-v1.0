@@ -242,7 +242,13 @@ context the ruleset drops (it no longer blocks), a context it carries that nothi
 (it can wait forever and block every merge), a missing `required_status_checks` rule, a
 ruleset whose `enforcement` is not `active`, a `bypass_actors` entry (that actor merges
 past the checks), and a `ref_name` condition that no longer covers the default branch or
-excludes it. `Tools/test_check_ruleset.py` pins those both ways without the network. The
+excludes it. The read is retried a bounded three times, with a doubling pause, when the
+failure is one another attempt can survive — a connection that does not open, a timeout,
+or a status in `RETRY_STATUSES` (5xx, 408, 425, 429 and the bare 400 GitHub answers while
+it sheds load) — because a failed run files an issue, so a flaky response would open one
+about a ruleset that is sound. A 401, 403, 404 and a body that does not parse are not
+retried: the refusal is the whole answer, and the `Administration: read` message would
+only be delayed. `Tools/test_check_ruleset.py` pins those both ways without the network. The
 read needs no secret while this repository is public:
 the endpoint answers an unauthenticated request, and `GITHUB_TOKEN` is passed only to lift
 the unauthenticated quota. A private repository would need `Administration: read`, which a

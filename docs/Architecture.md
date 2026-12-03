@@ -218,6 +218,13 @@ say here still runs, and a check added tomorrow needs no entry here to run.
   survive — a dropped connection, a timeout, a 5xx, 429, or Docker Hub's shedding 400 —
   while a definite answer, a body that does not parse and a digest that does not match
   fail at once. Its rules are pinned offline by the self-test.
+- `Tools/check-ruleset.py` and `Tools/test_check_ruleset.py` — the stored ruleset is read
+  from the API and compared with the checks `main` pins, since nothing in the tree can see
+  a context removed from it. The read is retried a bounded three times with a doubling
+  pause on a failure another attempt can survive — a connection that does not open, a
+  timeout, a 5xx, 429 or the shedding 400 — while a 401, 403, 404, a body that does not
+  parse and a ruleset that differs fail at once, so a flaky response cannot file a
+  ruleset-audit issue about a ruleset that is sound.
 - `Tools/test_injection.py` — a fake `traceroute` first on `PATH` records its argv and
   resolver stubs record names; flag-shaped and shell-shaped destinations and domains must
   be refused or arrive as one literal argument, never as extra flags or shell code.

@@ -240,7 +240,9 @@ review `REVIEW_CHECK`, which only `pin-review.yml` reports — and compares them
 ruleset the API returns, failing on a
 context the ruleset drops (it no longer blocks), a context it carries that nothing pins
 (it can wait forever and block every merge), a missing `required_status_checks` rule, a
-ruleset whose `enforcement` is not `active`, a `bypass_actors` entry (that actor merges
+ruleset whose `enforcement` is not `active`, one whose `target` is not `branch` (it then
+enforces on tags while `main` is blocked by nothing, because `~ALL` still covers the
+default branch), a `bypass_actors` entry (that actor merges
 past the checks), and a `ref_name` condition that no longer covers the default branch or
 excludes it. The read is retried a bounded three times, with a doubling pause, when the
 failure is one another attempt can survive — a connection that does not open, a timeout,

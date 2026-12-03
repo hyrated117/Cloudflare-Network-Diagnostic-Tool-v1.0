@@ -118,11 +118,15 @@ the commands a step's failure depends on — `gh`, `git`, `curl`, `npm`, `node`,
 `python3` or `pip`, or a script run by path — into any second command fails too — `head`
 or `jq`, `wc`, or the `grep -q` an `if` branches on — because a pipeline reports only its
 last command: the producer failing leaves the step green with an empty or filtered result,
-which is how a closer passed over an issue it never closed. The block passes when it turns pipefail on, either with `set -o pipefail`
-(or `set -euo pipefail`) anywhere in it, or by giving the step `shell: bash`, which GitHub
-runs as `bash --noprofile --norc -eo pipefail {0}`. A shell string that only forwards its
-own arguments does not count — `bash {0}`, or the unnamed default, which Linux runs as
-`bash -e {0}` — because GitHub then decides the arguments and pipefail is not among them.
+which is how a closer passed over an issue it never closed. The block passes when it turns pipefail on with a `set -o pipefail`
+(or `set -euo pipefail`) that runs before the pipeline — one quoted into a here-document,
+or left below the pipeline, is not a setting that pipeline can use — or by giving the step
+`shell: bash`, which GitHub runs as `bash --noprofile --norc -eo pipefail {0}`. A shell
+string that only forwards its own arguments does not count — `bash {0}`, or the unnamed
+default, which Linux runs as `bash -e {0}` — because GitHub then decides the arguments and
+pipefail is not among them; the default at least keeps `-e`, so pipefail alone is enough
+there, while a block under `bash {0}` must ask for `errexit` too (`set -eo pipefail`),
+since with pipefail alone the command after a failed pipeline still decides the step.
 `ci.yml`'s `concurrency.group` must
 name `github.run_id`: a group shared by a ref keeps one pending run, and the next push or
 dispatch replaces it, so a run waiting for a runner is cancelled unseen. In

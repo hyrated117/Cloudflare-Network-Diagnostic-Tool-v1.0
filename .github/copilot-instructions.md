@@ -94,8 +94,8 @@
 
 - Document only what exists. Planned work belongs in `ROADMAP.md`,
   `docs/ROADMAP.md`, or an explicitly labelled "Planned (not implemented)" section.
-- Run `python3 Tools/check-links.py` after editing Markdown; CI fails on broken
-  relative links and on unsupported schemes such as `ca://`.
+- Run `python3 Tools/run-tests.py` after editing Markdown; the link check it runs fails
+  on a broken relative link and on an unsupported scheme such as `ca://`.
 - Keep paths, timeouts, command lines and example output accurate — quote real output
   rather than inventing it.
 - Keep `README.md`, `CONTRIBUTING.md`, both roadmaps and the `docs/` pages consistent
@@ -103,49 +103,41 @@
 
 ## Testing and verification
 
-Run the same checks as CI:
+Run `python3 Tools/run-tests.py` for the suite. It discovers every `Tools/test_*.py`
+and `Tools/check-*.py` from the directory listing and runs each in its own process, so
+a check that lands tomorrow is run without an edit here: do not add its name to this
+file. A file it cannot run is named in its `NOT_HERE` table with what it needs instead,
+and `Tools/check-workflows.py` holds both that table and this section to the tree.
+
+What the suite does not cover is the syntax, the JSON file and the one package:
 
 ```bash
 node --check server/index.js
 node --check installers/cli.js
 python3 -m compileall -q server installers Tools
 bash -n installers/*.sh Tools/*.sh
-python3 server/smoke_test.py
-python3 Tools/check-conformance.py
-python3 Tools/test_parity.py
-python3 Tools/check-version.py
-python3 Tools/validate-json.py .
+python3 server/smoke_test.py                   # protocol smoke test, no network access
+python3 Tools/validate-json.py .               # JSON syntax
 python3 -m pip install --quiet pyyaml==6.0.3   # check-runtimes, check-dependabot, check-workflows
-python3 Tools/check-runtimes.py
-python3 Tools/test_check_runtimes.py
-python3 Tools/check-dependabot.py
-python3 Tools/test_check_dependabot.py
-python3 Tools/check-counts.py
-python3 Tools/test_check_counts.py
-python3 Tools/check-workflows.py
-python3 Tools/test_check_workflows.py
-python3 Tools/test_check_pins.py
-python3 Tools/test_check_actionlint_image.py
-python3 Tools/test_windows_trace_route.py
-python3 Tools/test_injection.py
-python3 Tools/test_session_survival.py
-python3 Tools/test_check_version.py
-python3 Tools/test_stamp_version.py
-python3 Tools/check-links.py
-python3 Tools/check-installers.py
+python3 Tools/run-tests.py
+```
+
+`node --check` validates one file at a time, so list each file on its own line.
+
+The release archive is built, checked and installed from here, because each of these
+takes an argument the runner has no path for:
+
+```bash
 Tools/build-package.sh v0.0.0-ci
 python3 Tools/check-archive.py dist/v0.0.0-ci/mcp-installer-pack.tar.gz --extract-to dist/pack
-python3 Tools/test_check_archive.py
 python3 Tools/check-installers.py --installers-root dist/pack
 ./Tools/check-installers.ps1 -InstallersRoot dist/pack   # Windows installers
 ```
 
-The last three build the release archive with the same script `release.yml` runs,
-check its contents, then install from the extracted copy and handshake with the
-packaged server. The archive's file list lives only in `Tools/check-archive.py`; do
-not duplicate it in a workflow.
-
-`node --check` validates one file at a time, so list each file on its own line.
+They build the archive with the same script `release.yml` runs, check its contents,
+then install from the extracted copy and handshake with the packaged server. The
+archive's file list lives only in `Tools/check-archive.py`; do not duplicate it in a
+workflow.
 
 - For PowerShell or Windows installer changes, also run
   `Tools/check-installers.ps1` in PowerShell; if no PowerShell host is available,

@@ -62,6 +62,15 @@ a workflow's `run:` block — code, not a comment — unless it is in `NOT_IN_CI
 nothing in CI can run it at all, which keeps the one exception a visible line instead of
 a reason nobody can check.
 
+One list: the runner discovers the suite from the directory listing, so nothing may keep
+a second one. A workflow step that names a suite file with nothing after it re-runs what
+the runner already runs, and `.github/copilot-instructions.md` doing the same is that
+second list in the guide Copilot coding agent follows: a check that lands tomorrow is run
+by CI and absent from the list, with nothing to show it. The instructions must name the
+runner, and may name a suite file only when the runner leaves it elsewhere — its
+`NOT_HERE` table — or the line passes an argument of its own, which the runner has no
+path for.
+
 Concurrency: a group holds one working run and one pending run, and the pending one is
 replaced by whatever arrives next, even with `cancel-in-progress: false`. A group keyed on
 the ref — or on the tag, which `release.yml` and `verify-release.yml` used — is therefore
@@ -1477,6 +1486,9 @@ def check_pin_review(label, data):
 
 
 RUNNER = "run-tests.py"
+# The guide Copilot coding agent reads, which must point at the runner rather than keep a
+# list of the suite: that list is the one a check added tomorrow is missing from.
+COPILOT_INSTRUCTIONS = ".github/copilot-instructions.md"
 SUITE_FAMILIES = ("test_*.py", "check-*.py")
 # A workflow naming one of those files with no argument of its own: the runner already runs
 # it, so the step is a second list of what the suite is.
@@ -1541,7 +1553,11 @@ def check_suite_runner(loaded, root=None):
     The rule holds that table to the tree — no stale names, no silent entries — requires a
     step to call the runner, and fails when a workflow names a file the runner already runs
     with no argument of its own: that step is a second list of the suite, and a second list
-    is the one that drifts.
+    is the one that drifts. `.github/copilot-instructions.md` is held to the same shape: it
+    must point at the runner, because the list an agent follows is exactly where a check
+    added tomorrow goes missing, and a suite file it names with nothing after it is that
+    second list again, unless the runner leaves the file elsewhere or the line passes an
+    argument of its own.
     """
     before = len(problems)
     tools = (root or ROOT) / "Tools"
@@ -1608,10 +1624,40 @@ def check_suite_runner(loaded, root=None):
             f"no step runs Tools/{RUNNER}, so the tool checks and self-tests are only run "
             "where a workflow names them"
         )
+    guide = (root or ROOT) / COPILOT_INSTRUCTIONS
+    try:
+        written_guide = guide.read_text(encoding="utf-8")
+    except OSError:
+        written_guide = None
+    if written_guide is None:
+        fail(
+            f"{COPILOT_INSTRUCTIONS} is missing, so the checks Copilot coding agent runs "
+            f"are whatever it infers from the tree instead of Tools/{RUNNER}"
+        )
+    else:
+        if f"Tools/{RUNNER}" not in written_guide:
+            fail(
+                f"{COPILOT_INSTRUCTIONS} never names Tools/{RUNNER}, so the checks it "
+                "tells the agent to run are a list of their own, and a check that lands "
+                "tomorrow is missing from it; point it at the runner instead of listing "
+                "the suite"
+            )
+        for number, line in enumerate(written_guide.splitlines(), 1):
+            for match in BARE_SUITE_ENTRY.finditer(line):
+                name = match.group(1)
+                if name in table or name not in found:
+                    continue
+                fail(
+                    f"{COPILOT_INSTRUCTIONS}: line {number} runs Tools/{name} by hand, "
+                    f"which Tools/{RUNNER} already runs: the list an agent follows is the "
+                    "list that drifts, so point at the runner and keep only an invocation "
+                    "that passes an argument of its own"
+                )
     if len(problems) == before:
         print(
             f"ok Tools/{RUNNER}: {len(found) - len(table)} of {len(found)} tool file(s) run "
-            "by discovery, the rest named with what they need"
+            "by discovery, the rest named with what they need, and the Copilot "
+            "instructions point at the runner"
         )
 
 

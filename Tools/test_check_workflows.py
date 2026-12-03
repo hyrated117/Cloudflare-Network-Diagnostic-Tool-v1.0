@@ -234,11 +234,13 @@ class SuiteRunnerRule(unittest.TestCase):
 
     # One file left elsewhere, with a reason, as the runner's own table writes it.
     RUNNER = 'NOT_HERE = {"check-net.py": "asks the network; the audit runs it"}\n'
+    # The guide Copilot coding agent reads: the runner, not a list of the suite.
+    GUIDE = "Run `python3 Tools/run-tests.py` for the suite.\n"
 
     def setUp(self):
         check_workflows.problems.clear()
 
-    def tree(self, runner=RUNNER, files=("test_a.py", "check-version.py"), runner_file=True):
+    def tree(self, runner=RUNNER, files=("test_a.py", "check-version.py"), runner_file=True, guide=GUIDE):
         root = tempfile.TemporaryDirectory()
         self.addCleanup(root.cleanup)
         tools = pathlib.Path(root.name) / "Tools"
@@ -248,6 +250,10 @@ class SuiteRunnerRule(unittest.TestCase):
             (tools / "check-net.py").write_text("", encoding="utf-8")
         for name in files:
             (tools / name).write_text("", encoding="utf-8")
+        if guide is not None:
+            guide_file = pathlib.Path(root.name) / ".github" / "copilot-instructions.md"
+            guide_file.parent.mkdir()
+            guide_file.write_text(guide, encoding="utf-8")
         return pathlib.Path(root.name)
 
     def problems_for(self, root, run="python Tools/run-tests.py"):
@@ -321,6 +327,35 @@ class SuiteRunnerRule(unittest.TestCase):
     def test_a_comment_naming_a_file_is_not_a_step(self):
         run = "# python Tools/test_a.py\npython Tools/run-tests.py"
         self.assertEqual(self.problems_for(self.tree(), run), [])
+
+    def test_a_guide_pointing_at_the_runner_passes(self):
+        self.assertEqual(self.problems_for(self.tree()), [])
+
+    def test_a_missing_guide_fails(self):
+        problems = self.problems_for(self.tree(guide=None))
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("copilot-instructions.md is missing", problems[0])
+
+    def test_a_guide_that_never_names_the_runner_fails(self):
+        # The list the agent follows is the one a check added tomorrow goes missing from,
+        # so a guide naming some of the suite is not the same as one naming the runner.
+        problems = self.problems_for(self.tree(guide="Run the checks in Tools.\n"))
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("never names Tools/run-tests.py", problems[0])
+
+    def test_a_guide_listing_a_suite_file_by_hand_fails(self):
+        guide = "```bash\npython3 Tools/run-tests.py\npython3 Tools/test_a.py\n```\n"
+        problems = self.problems_for(self.tree(guide=guide))
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("line 3 runs Tools/test_a.py by hand", problems[0])
+
+    def test_a_guide_passing_an_argument_of_its_own_passes(self):
+        guide = "```bash\npython3 Tools/run-tests.py\npython3 Tools/test_a.py --deep\n```\n"
+        self.assertEqual(self.problems_for(self.tree(guide=guide)), [])
+
+    def test_a_guide_naming_a_file_the_runner_leaves_elsewhere_passes(self):
+        guide = "python3 Tools/run-tests.py\npython3 Tools/check-net.py\n"
+        self.assertEqual(self.problems_for(self.tree(guide=guide)), [])
 
     @unittest.skipUnless(HAVE_YAML, "reading the shipped workflows needs PyYAML")
     def test_the_shipped_tree_passes(self):

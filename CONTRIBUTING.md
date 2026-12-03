@@ -49,7 +49,11 @@ CI runs that list twice: on the release environment (Node 20, Python 3.12) and o
 floor `README.md` promises (Node 18, Python 3.8). A tool that quietly needs a newer
 runtime, a stdlib function that only exists from 3.9 or a runtime-specific output now
 fails `Validate` instead of the user. Both legs pin PyYAML `6.0.3`, the newest release
-that installs on 3.8 — `6.0.4` requires 3.10. `copilot-setup-steps.yml` mirrors that pin,
+that installs on 3.8 — `6.0.4` requires 3.10 — and install it from the two wheels
+committed under `Tools/wheels`, one for `cp38` on `ubuntu-22.04` and one for `cp312` on
+`ubuntu-latest`, with `--no-index`. `Validate` is required, so a command that consulted an
+index would turn a registry outage into a blocked merge; `Tools/check-runtimes.py` fails
+when the flag is dropped. `copilot-setup-steps.yml` mirrors that pin,
 and so does every other file in the tree that states the pin — this file, `README.md`,
 `.github/copilot-instructions.md` and the "needs PyYAML" message in each of the three
 tools. `Tools/check-runtimes.py` finds them by scanning for PyYAML installs instead of
@@ -63,8 +67,8 @@ exemption: it records what each release shipped with, so a command quoted in an 
 must keep that version rather than follow the bump.
 
 `check-dependabot.py` is the one check that needs a package: `python3 -m pip install
-pyyaml==6.0.3`. CI installs that pinned version before running it, and every other tool
-here is stdlib-only. It checks the keys Dependabot needs and reports unrecognized ones
+pyyaml==6.0.3`. CI installs that version from the committed wheels before running it, and
+every other tool here is stdlib-only. It checks the keys Dependabot needs and reports unrecognized ones
 as warnings rather than failures (GitHub keeps adding keys), and it exists because
 GitHub reads `dependabot.yml` only from the default branch and says nothing when the
 file is malformed, so a typo would silently stop the action updates.
@@ -73,8 +77,8 @@ file is malformed, so a typo would silently stop the action updates.
 `ci.yml` names the runner and not the suite; a file that cannot run there is named in its
 `NOT_HERE` table with what it needs instead, and `Tools/check-workflows.py` fails on a
 stale name, an entry without a reason, a step that names a file the runner already runs
-with no argument of its own, or a `.github/copilot-instructions.md` that lists the suite
-instead of pointing at the runner — the list Copilot coding agent follows, where a check
+with no argument of its own, or a `README.md` / `.github/copilot-instructions.md` that lists
+the suite instead of pointing at the runner — the list a reader follows, where a check
 added tomorrow would be the one missing. Each file it runs is one folded `::group::` in the log, and a
 child that exits non-zero also emits an `::error` annotation naming it and its exit status,
 so the failing file is visible where the step's red X is rather than only inside the group.

@@ -34,7 +34,9 @@ It asserts eleven things:
    ci.yml never runs — without being compared. One pass over each file's lines decides
    all three shapes, so the pin, the unpinned command and the bare line cannot drift
    apart. Release notes are the exception and are skipped: they record what a version
-   shipped with, so a command quoted in an old entry must not freeze it;
+   shipped with, so a command quoted in an old entry must not freeze it. `ci.yml`'s own
+   install must also pass `--no-index`: `Validate` is required, so reaching an index on
+   every pull request would let a registry outage block a merge nothing was wrong with;
 10. every workflow in `.github/workflows` that pins an action `ci.yml` pins uses the
    commit `ci.yml` pins — the verifier, `core-checks.yml` and `release.yml` included —
    and `ci.yml` and `verify-release.yml` write an action more than one of their jobs uses
@@ -599,6 +601,11 @@ def workflow_findings(workflow):
     return findings
 
 
+def offline_installs(workflow):
+    """Every `run:` script that installs PyYAML, for the flag keeping it off an index."""
+    return [script for script in run_scripts(workflow) if pyyaml_findings(script)]
+
+
 def pyyaml_problems(path, text, wanted):
     """The messages a file's PyYAML installs deserve, empty when they all match.
 
@@ -657,6 +664,11 @@ def check_pyyaml(ci, copilot, copies):
     reaching only some files leaves the agent importing a parser no leg runs — or a
     command in the docs that installs another version than the one CI checks against, or
     none at all, which resolves to whatever is newest that day.
+
+    `ci.yml` must also install its PyYAML with `--no-index`: `Validate` is a required
+    check, so a command that consults an index turns a registry outage into a red merge
+    box on a change nothing was wrong with. Dropping the flag is one word and every other
+    assertion here still passes, which is why it is held separately.
     """
     ci_findings = workflow_findings(ci)
     if None in ci_findings:
@@ -675,6 +687,15 @@ def check_pyyaml(ci, copilot, copies):
             "the other files should mirror is ambiguous"
         )
         return
+
+    for script in offline_installs(ci):
+        if "--no-index" not in script:
+            fail(
+                "ci.yml installs PyYAML without --no-index, so the required `Validate` "
+                "checks consult an index on every pull request and a registry outage "
+                "blocks merges; install the wheels committed under Tools/wheels with "
+                "--no-index --find-links"
+            )
 
     before = len(problems)
     copilot_findings = workflow_findings(copilot)

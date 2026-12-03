@@ -41,6 +41,15 @@ entries have been removed. The first version in this repository is `1.0.0`.
   request waited on one that is never created. The trigger rule in
   `Tools/check-workflows.py` now recomputes the four from the matrix legs and the shared
   job's name, and fails on a leg renamed, dropped or added, a required job renamed or
+- `Validate` installs PyYAML from two wheels committed under `Tools/wheels` with
+  `--no-index`, instead of fetching the pinned `pyyaml==6.0.3` from PyPI on every pull
+  request. `Validate` is a required check, so an index outage would have blocked a merge
+  over a change with nothing wrong in it; the wheels carry the interpreter and platform
+  tags of the two matrix legs (`cp38` on `ubuntu-22.04`, `cp312` on `ubuntu-latest`, both
+  manylinux x86_64), and pip is told not to consult an index at all. `Tools/check-runtimes.py`
+  grew the other half of the rule — `ci.yml`'s PyYAML install must pass `--no-index` —
+  with a case for the flag and one for its absence, so the dependency cannot come back by
+  dropping a single option
 - The `Validate` and `Core checks` checks are required on `main` alongside the pin review,
   and so are `Validate release package`, `Validate Windows installers` and `Lint workflows
   and shell`. `ci.yml` reports all seven on every pull request — its `pull_request` trigger
@@ -390,6 +399,14 @@ entries have been removed. The first version in this repository is `1.0.0`.
   `Validate` and the entries that described them are gone
 
 ### Changed
+- `README.md`'s Checks section points at `Tools/run-tests.py` too, for the same reason the
+  Copilot instructions do: the hand-kept list was the other place a check added tomorrow
+  went missing. The syntax, JSON and package commands stay, and so does anything the runner
+  cannot make on its own — `check-installers.py` without `--installers-root` is now the
+  runner's job and gone from the list. The `check_suite_runner` rule holds both documents
+  the way it holds a workflow step, names the file and line in its message, and
+  `Tools/test_check_workflows.py` pins a README listing a file by hand, a README without the
+  runner, a missing README, and an invocation with an argument of its own
 - `.github/copilot-instructions.md` points its testing section at `Tools/run-tests.py`
   instead of naming every check by hand. The hand-kept list was the other place a check
   added tomorrow went missing: CI ran it and the agent following the instructions did not.

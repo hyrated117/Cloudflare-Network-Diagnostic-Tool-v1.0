@@ -933,7 +933,7 @@ class CopilotSetup(Base):
 class PyYamlPin(Base):
     """Both workflows and every copied command must carry CI's PyYAML pin."""
 
-    PIP = "python -m pip install --quiet pyyaml==6.0.3"
+    PIP = "python -m pip install --quiet --no-index --find-links Tools/wheels pyyaml==6.0.3"
     SITES = (
         "README.md",
         "CONTRIBUTING.md",
@@ -957,12 +957,11 @@ class PyYamlPin(Base):
         ]
 
     def test_same_pin_passes(self):
-        pip = "python -m pip install --quiet pyyaml==6.0.3"
-        self.assertEqual(self.pin_failures(scripts(pip), scripts(pip)), [])
+        self.assertEqual(self.pin_failures(scripts(self.PIP), scripts(self.PIP)), [])
 
     def test_drift_fails(self):
         problems = self.pin_failures(
-            scripts("python -m pip install pyyaml==6.0.3"),
+            scripts("python -m pip install --no-index --find-links Tools/wheels pyyaml==6.0.3"),
             scripts("python -m pip install pyyaml==6.0.4"),
         )
         self.assertEqual(len(problems), 1, problems)
@@ -971,7 +970,7 @@ class PyYamlPin(Base):
     def test_spacing_and_case_still_match(self):
         self.assertEqual(
             self.pin_failures(
-                scripts("pip install pyyaml==6.0.3"),
+                scripts("pip install --no-index --find-links Tools/wheels pyyaml==6.0.3"),
                 scripts("python -m pip install PyYAML == 6.0.3"),
             ),
             [],
@@ -980,8 +979,8 @@ class PyYamlPin(Base):
     def test_quoted_pin_is_read(self):
         self.assertEqual(
             self.pin_failures(
-                scripts('python -m pip install "pyyaml==6.0.3"'),
-                scripts("python -m pip install pyyaml==6.0.3"),
+                scripts('python -m pip install --no-index --find-links Tools/wheels "pyyaml==6.0.3"'),
+                scripts("python -m pip install --no-index --find-links Tools/wheels pyyaml==6.0.3"),
             ),
             [],
         )
@@ -989,8 +988,11 @@ class PyYamlPin(Base):
     def test_pin_inside_a_longer_script_is_found(self):
         self.assertEqual(
             self.pin_failures(
-                scripts("python -m pip install requests\npython -m pip install pyyaml==6.0.3"),
-                scripts("python -m pip install pyyaml==6.0.3"),
+                scripts(
+                    "python -m pip install requests\n"
+                    "python -m pip install --no-index --find-links Tools/wheels pyyaml==6.0.3"
+                ),
+                scripts("python -m pip install --no-index --find-links Tools/wheels pyyaml==6.0.3"),
             ),
             [],
         )
@@ -998,14 +1000,14 @@ class PyYamlPin(Base):
     def test_ci_with_an_unpinned_install_fails(self):
         problems = self.pin_failures(
             scripts("python -m pip install pyyaml"),
-            scripts("python -m pip install pyyaml==6.0.3"),
+            scripts("python -m pip install --no-index --find-links Tools/wheels pyyaml==6.0.3"),
         )
         self.assertEqual(len(problems), 1, problems)
         self.assertIn("ci.yml installs PyYAML without a version", problems[0])
 
     def test_copilot_with_an_unpinned_install_fails(self):
         problems = self.pin_failures(
-            scripts("python -m pip install pyyaml==6.0.3"),
+            scripts("python -m pip install --no-index --find-links Tools/wheels pyyaml==6.0.3"),
             scripts("python -m pip install pyyaml"),
         )
         self.assertEqual(len(problems), 1, problems)
@@ -1015,7 +1017,7 @@ class PyYamlPin(Base):
 
     def test_copilot_without_pyyaml_fails(self):
         problems = self.pin_failures(
-            scripts("python -m pip install pyyaml==6.0.3"), scripts("echo nothing")
+            scripts("python -m pip install --no-index --find-links Tools/wheels pyyaml==6.0.3"), scripts("echo nothing")
         )
         self.assertEqual(len(problems), 1, problems)
         self.assertIn("copilot-setup-steps.yml installs no PyYAML", problems[0])
@@ -1025,21 +1027,30 @@ class PyYamlPin(Base):
         self.assertEqual(len(problems), 1, problems)
         self.assertIn("ci.yml installs no PyYAML", problems[0])
 
+    def test_ci_reaching_an_index_fails(self):
+        problems = self.pin_failures(
+            scripts("python -m pip install --quiet pyyaml==6.0.3"),
+            scripts(self.PIP),
+        )
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("ci.yml installs PyYAML without --no-index", problems[0])
+
     def test_two_pins_in_ci_fail(self):
         problems = self.pin_failures(
             scripts(
-                "python -m pip install pyyaml==6.0.3",
+                "python -m pip install --no-index --find-links Tools/wheels pyyaml==6.0.3",
                 "python -m pip install pyyaml==6.0.4",
             ),
-            scripts("python -m pip install pyyaml==6.0.3"),
+            scripts("python -m pip install --no-index --find-links Tools/wheels pyyaml==6.0.3"),
         )
         self.assertEqual(len(problems), 1, problems)
         self.assertIn("more than one PyYAML", problems[0])
 
 
     def test_every_copy_matching_passes(self):
-        pip = "python -m pip install --quiet pyyaml==6.0.3"
-        self.assertEqual(self.pin_failures(scripts(pip), scripts(pip), self.copies()), [])
+        self.assertEqual(
+            self.pin_failures(scripts(self.PIP), scripts(self.PIP), self.copies()), []
+        )
 
     def test_readme_drift_fails(self):
         problems = self.pin_failures(scripts(self.PIP), scripts(self.PIP), self.copies("README.md"))

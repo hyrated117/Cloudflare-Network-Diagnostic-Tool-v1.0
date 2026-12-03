@@ -145,7 +145,15 @@ Both steps must also set `GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}` in their own en
 and both must run under `set -o pipefail`, because each reads the issue number through
 `gh issue list | head -1` and a pipeline reports only its last command's status: a `gh`
 that failed would otherwise look like "no issue open" and the step would pass with the
-issue left exactly as it was.
+issue left exactly as it was. The issue steps are also the half of either workflow a
+passing run never reaches, and the only other way to reach them is the fault they report,
+so the ruleset audit carries a drill: a step that writes a canned `FAIL` line to the log
+the reporter reads and fails, which a dispatch asks for with `simulate_failure`. It is
+held here because each way it can go wrong is silent: a drill that a schedule can reach
+files and closes an issue every night over nothing, one whose input is not a boolean
+defaulting to false drills a dispatch that asked for nothing, one that writes another file
+or no `FAIL` line exercises the branch that names nothing, and a drill the audit step is
+gated on lets a dispatch skip the ruleset read altogether.
 
 Pin review: `.github/workflows/pin-review.yml` runs the same audit on pull requests that
 change a workflow, because the daily run answers at 06:43 and a pin merged before it would
@@ -313,6 +321,16 @@ SCHEDULED_AUDITS = (
         "unchecked": "the job audits nothing and the stored ruleset would go unchecked",
         "resolves": "the stored ruleset matches",
         "summary": "audits the stored ruleset daily and on demand",
+        # The dispatch-only drill for the issue steps, which a passing run never reaches: a
+        # real drift is the wrong way to try them, since un-requiring a check reopens merges
+        # to `main`. `input` is what a dispatch sets, `marker` is what identifies the step
+        # that writes the canned failure, and `log` is the file the reporter reads, which
+        # the drill must write so the issue carries its line instead of "no output".
+        "drill": {
+            "input": "simulate_failure",
+            "marker": "canned ruleset-audit drill",
+            "log": "ruleset-audit.log",
+        },
     },
 )
 # The job's own token, which is what lifts the unauthenticated API quota.
@@ -1431,6 +1449,96 @@ def check_scheduled_audit(label, data, audit):
             "the issue the same failed run just filed"
         )
         return
+
+    # The issue steps are the half of the audit a passing run never reaches, and the only
+    # other way to run them is the fault they report, so the ruleset audit carries a drill
+    # that writes a canned `FAIL` line and fails. It is held here because every way it can
+    # go wrong is silent: a drill a schedule can reach files and closes an issue every
+    # night over nothing, one that writes another file or no `FAIL` line exercises the
+    # branch that names nothing, and one the audit step is gated on skips the read.
+    drill = audit.get("drill")
+    if drill:
+        input_name = drill["input"]
+        guard = re.compile(r"\binputs\." + re.escape(input_name) + r"\b")
+        steps = [
+            step
+            for job in jobs.values()
+            if isinstance(job, dict)
+            for step in job.get("steps") or []
+            if isinstance(step, dict)
+        ]
+        drills = [step for step in steps if drill["marker"] in str(step.get("run") or "")]
+        if not drills:
+            fail(
+                f"{label}: no step writes the canned {drill['marker']!r} failure, so the "
+                "issue steps can only be exercised by the drift they report"
+            )
+        for step in drills:
+            run = str(step.get("run") or "")
+            name = step.get("name")
+            where = "the drill step" + (f" {name!r}" if name else "")
+            if not guard.search(str(step.get("if") or "")):
+                fail(
+                    f"{label}: {where} is not gated on inputs.{input_name}, so every "
+                    "scheduled run would fail on the canned output and file and close an "
+                    "issue over nothing"
+                )
+            if "FAIL: " not in run:
+                fail(
+                    f"{label}: {where} writes no `FAIL: ` line, so the reporter would take "
+                    "its branch for an audit that stopped before naming a check, and the "
+                    "drill would not exercise the one that reports what failed"
+                )
+            if drill["log"] not in run:
+                fail(
+                    f"{label}: {where} does not write {drill['log']}, the log the reporter "
+                    "reads, so the issue would say the audit printed nothing"
+                )
+        # The drill may fail a run; it may not stand in for the audit. A step that hands
+        # the script to an interpreter and is also gated on the input would make a dispatch
+        # skip the ruleset read while the run still reported a check-shaped failure.
+        for step in steps:
+            if invocation.search(str(step.get("run") or "")) and guard.search(
+                str(step.get("if") or "")
+            ):
+                fail(
+                    f"{label}: the step running {audit['script']} is gated on "
+                    f"inputs.{input_name}, so asking for the drill would skip the audit "
+                    "instead of failing beside it"
+                )
+        # A drill a plain dispatch takes is the same fault: `inputs.<name>` is empty on a
+        # scheduled run, but a dispatch is a dispatch, so the input's declaration is what
+        # decides whether asking for nothing means the audit.
+        spec_now = data.get("on", data.get(True, MISSING))
+        events = event_map(spec_now) if spec_now is not MISSING else None
+        dispatch = events.get("workflow_dispatch") if isinstance(events, dict) else None
+        # A missing or unreadable trigger is already a failure of its own, so only a
+        # dispatch block that is there is asked what it declares.
+        if isinstance(dispatch, dict):
+            declared_inputs = dispatch.get("inputs")
+            declared = (
+                declared_inputs.get(input_name)
+                if isinstance(declared_inputs, dict)
+                else None
+            )
+            if not isinstance(declared, dict):
+                fail(
+                    f"{label}: workflow_dispatch declares no {input_name!r} input, so "
+                    "nothing can ask for the drill and the issue steps are never exercised"
+                )
+            else:
+                if str(declared.get("type") or "") != "boolean":
+                    fail(
+                        f"{label}: the {input_name!r} input is {declared.get('type')!r}, "
+                        "not 'boolean', so the string 'false' from a plain dispatch reads "
+                        "as true and drills the reporter instead of auditing the ruleset"
+                    )
+                if declared.get("default") is not False:
+                    fail(
+                        f"{label}: the {input_name!r} input defaults to "
+                        f"{declared.get('default')!r} instead of false, so a dispatch that "
+                        "asks for nothing files the issue instead of auditing the ruleset"
+                    )
 
     # Both steps find the issue by title and nothing else names it, so the title lives in
     # one job-level variable and each step must read it rather than keep a copy that a

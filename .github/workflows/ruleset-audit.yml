@@ -26,11 +26,25 @@ name: Ruleset audit
 # and closed again when the audit passes. That is why this workflow asks for
 # `issues: write` alongside a read-only checkout, and `Tools/check-workflows.py` holds
 # these steps in place beside the pin audit's for the same reasons.
+#
+# Those two steps are the half of this workflow a passing run never reaches, and a real
+# drift is the wrong way to try them: un-requiring a check reopens merges to `main`. So a
+# dispatch can ask for a canned failure instead — `simulate_failure`, a boolean that
+# defaults to false and that nothing but a dispatch can set — which writes one `FAIL` line
+# to the log the reporter reads and fails the job, so the issue is filed from text that
+# says it was requested, and the next clean run closes it. The stored ruleset is never
+# read or changed by the drill, and a scheduled run carries no inputs, so it cannot take
+# that path.
 on:
   schedule:
     # 06:27 UTC daily, off the hour and clear of the 06:43 pin audit.
     - cron: '27 6 * * *'
   workflow_dispatch:
+    inputs:
+      simulate_failure:
+        description: 'Drill the issue steps: fail with canned output instead of auditing the ruleset'
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -52,6 +66,17 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+
+      # The drill goes first so that it fails the job on its own terms: the audit step
+      # below is skipped on that run, nothing is read from the ruleset, and the reporter
+      # runs because this step failed. It writes the same file the audit step writes, with
+      # the one line the reporter counts, so the issue body names a check-shaped failure
+      # the detail makes clear was requested rather than found.
+      - name: Simulate a failed audit
+        if: ${{ inputs.simulate_failure }}
+        run: |
+          printf 'FAIL: canned ruleset-audit drill: this failure was asked for with workflow_dispatch (simulate_failure), not found in the ruleset; no check was judged and the stored ruleset was not changed\n' > ruleset-audit.log
+          exit 1
 
       # Stdlib only, so there is nothing to install: the script asks one URL. The output
       # is kept for the next step, which only runs when this one fails.

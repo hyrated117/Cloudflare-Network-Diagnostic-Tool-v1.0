@@ -309,6 +309,28 @@ untested. The rule holds the drift step to that input, its log and a `FAIL: ` li
 input to a boolean defaulting to false, the audit step ungated on it, and the reporter to
 reading the input after the claim and to still printing that sentence.
 
+Neither audit can report that it stopped happening: GitHub disables a `schedule` in a
+public repository after sixty days without activity and drops scheduled runs when their
+minute is busy, and the Actions tab keeps the last green row either way. So
+`Tools/check-audit-runs.py` asks the Actions API for each audit's newest *successful* run
+from inside `ci.yml`'s `validate` job — a check required on `main`, so the next pull
+request reports it — and fails when that run is older than a day and a half
+(`--max-age-hours`, exclusive: a run exactly that old still passes), when the audit has
+never succeeded, or when no `*-audit.yml` is found to watch at all. It is a step of that
+job rather than a job of its own, because a new job would report a check nothing requires
+on `main`. Its `actions: read` is declared in `ci.yml`'s top-level `permissions` block, not
+on the job: `ci.yml` is callable, and for a callable workflow that block is what it
+requests from its caller, so a scope added on a job alone makes GitHub refuse the call,
+before any job exists, with `requesting 'actions: read', but is only allowed 'actions:
+none'` — which is why `release.yml`'s calling job grants it as well. The age is read from when the run concluded, with the trigger time as the
+fallback, and the event is named in the line: a `workflow_dispatch` proves the audit's
+code, token and issue path still work while a `schedule` proves the cron still fires. A
+refused, unreachable or unreadable answer prints `unknown` and passes, since a merge must
+not be blocked by an outage in the API that reports on the audits when nothing in the
+change is wrong. `Tools/test_check_audit_runs.py` pins both sides of the bound, the
+never-succeeded and unknown paths, and the watched list, which it holds equal to the
+`SCHEDULED_AUDITS` entries above, so a third scheduled audit cannot land unwatched.
+
 `.github/workflows/pin-review.yml` runs the same audit on a pull request that changes a
 workflow, with its own read-only token, so a pin is judged before the review finishes
 rather than at the next scheduled run. Its job is named `Audit the pins a pull request

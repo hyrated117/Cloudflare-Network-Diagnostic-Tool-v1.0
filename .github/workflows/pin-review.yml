@@ -1,0 +1,45 @@
+name: Pin review
+
+# Tools/check-pins.py asks GitHub and Docker Hub what each pin resolves to, so it cannot
+# run in `Validate`. `.github/workflows/pin-audit.yml` asks daily, which leaves a pin
+# merged in a pull request unjudged until 06:43 the next morning — long after the review
+# that could have caught it. This workflow asks the same question on the pull request that
+# changes a workflow, while a wrong SHA or a comment naming another release is still one
+# edit away from fixed.
+#
+# `pull_request`, never `pull_request_target`: the target event would run this repository's
+# code against a fork's tree with the base repository's writable token. A fork's
+# `pull_request` token is read-only, which is all the lookups need, and it is still a
+# token: the unauthenticated quota is 60 requests an hour against the audit's dozen
+# lookups, so a shared runner would report `HTTP 403` for every pin and read as a stale
+# pin. The paths filter keeps the run to the one directory a pin can change in.
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/**'
+
+permissions:
+  contents: read
+
+jobs:
+  audit:
+    name: Audit the pins a pull request changes
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out the pull request
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+
+      # Tools/check-pins.py is stdlib only, so nothing is installed first. It reads
+      # GITHUB_TOKEN from the environment; without it every lookup is a 403.
+      - name: Audit every pin against its release
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: python Tools/check-pins.py

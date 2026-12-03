@@ -168,7 +168,10 @@ The Node server needs no dependencies; the unified installers write a
   `gh` refuses the write and the issue would be neither filed nor closed, and both must run
   under `set -o pipefail`, since each reads the issue number through `gh issue list |
   head -1` and a pipeline reports its last command's status: a failed listing would read as
-  "no issue open" and leave the step green with the issue untouched.
+  "no issue open" and leave the step green with the issue untouched. It also holds
+  `.github/workflows/pin-review.yml` to a `pull_request` trigger filtered to the workflow
+  directory, never `pull_request_target`, an interpreter invocation of the audit, its own
+  `GITHUB_TOKEN` and `contents: read` only.
 - `Tools/check-counts.py` and `Tools/test_check_counts.py` — every count the prose states
   about the conformance cases, the version sites and literals, the tools, the workflow
   checks and the shell scripts is compared with the code that defines it, and a claim
@@ -221,3 +224,8 @@ The Node server needs no dependencies; the unified installers write a
   that goes red is easy to miss in the Actions tab. It is the only check that can see a
   release tag move under a commit that already passed: everything else reads the tree,
   which such a move does not change.
+- `.github/workflows/pin-review.yml` — runs `Tools/check-pins.py` on a pull request that
+  changes a workflow, filtered to `.github/workflows/**`, with its own `GITHUB_TOKEN` and
+  only `contents: read`, so a pin is judged at review instead of at the next daily run.
+  It triggers on `pull_request`, not `pull_request_target`, which would run a fork's tree
+  with the base repository's writable token.

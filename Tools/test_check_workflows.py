@@ -1011,6 +1011,128 @@ class MacOSOutsideGateRule(unittest.TestCase):
         )
 
 
+class PinReviewRule(unittest.TestCase):
+    """The pull-request pin review must keep its trigger, script, token and read scope."""
+
+    def setUp(self):
+        check_workflows.problems.clear()
+
+    def failures(self, data):
+        quiet(check_workflows.check_pin_review, "pin-review.yml", data)
+        return check_workflows.problems
+
+    def workflow(self):
+        return {
+            "on": {"pull_request": {"paths": [".github/workflows/**"]}},
+            "permissions": {"contents": "read"},
+            "jobs": {
+                "audit": {
+                    "runs-on": "ubuntu-latest",
+                    "timeout-minutes": 15,
+                    "steps": [
+                        {
+                            "name": "Audit every pin",
+                            "run": "python Tools/check-pins.py",
+                            "env": {"GITHUB_TOKEN": "${{ secrets.GITHUB_TOKEN }}"},
+                        }
+                    ],
+                }
+            },
+        }
+
+    def assert_fails(self, data, expected):
+        problems = self.failures(data)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn(expected, problems[0])
+
+    def test_the_shipped_shape_passes(self):
+        self.assertEqual(self.failures(self.workflow()), [])
+
+    def test_missing_file_fails(self):
+        problems = self.failures(None)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("is missing", problems[0])
+
+    def test_a_workflow_without_pull_request_fails(self):
+        data = self.workflow()
+        data["on"] = {"push": None}
+        self.assert_fails(data, "does not trigger on pull_request")
+
+    def test_pull_request_target_fails(self):
+        data = self.workflow()
+        data["on"]["pull_request_target"] = None
+        self.assert_fails(data, "pull_request_target")
+
+    def test_missing_paths_fails(self):
+        data = self.workflow()
+        del data["on"]["pull_request"]["paths"]
+        self.assert_fails(data, "does not filter pull_request")
+
+    def test_paths_as_a_string_fails(self):
+        data = self.workflow()
+        data["on"]["pull_request"]["paths"] = ".github/workflows/**"
+        self.assert_fails(data, "does not filter pull_request")
+
+    def test_another_directory_fails(self):
+        data = self.workflow()
+        data["on"]["pull_request"]["paths"] = ["docs/**"]
+        self.assert_fails(data, "does not filter pull_request")
+
+    def test_missing_script_fails(self):
+        data = self.workflow()
+        data["jobs"]["audit"]["steps"][0]["run"] = "python Tools/check-links.py"
+        self.assert_fails(data, "no step running Tools/check-pins.py")
+
+    def test_naming_the_script_in_an_echo_fails(self):
+        data = self.workflow()
+        data["jobs"]["audit"]["steps"][0]["run"] = "echo Tools/check-pins.py"
+        self.assert_fails(data, "no step running Tools/check-pins.py")
+
+    def test_missing_token_fails(self):
+        data = self.workflow()
+        data["jobs"]["audit"]["steps"][0]["env"] = {"OTHER": "x"}
+        self.assert_fails(data, "sets GITHUB_TOKEN to")
+
+    def test_a_literal_token_fails(self):
+        data = self.workflow()
+        data["jobs"]["audit"]["steps"][0]["env"] = {"GITHUB_TOKEN": "literal"}
+        self.assert_fails(data, "sets GITHUB_TOKEN to")
+
+    def test_a_job_level_token_passes(self):
+        data = self.workflow()
+        step = data["jobs"]["audit"]["steps"][0]
+        data["jobs"]["audit"]["env"] = step.pop("env")
+        self.assertEqual(self.failures(data), [])
+
+    def test_missing_permissions_fails(self):
+        data = self.workflow()
+        del data["permissions"]
+        self.assert_fails(data, "does not set permissions: contents: read")
+
+    def test_a_write_permission_fails(self):
+        data = self.workflow()
+        data["permissions"]["issues"] = "write"
+        self.assert_fails(data, "permissions grant write access (issues)")
+
+    def test_no_jobs_fails(self):
+        data = self.workflow()
+        data["jobs"] = {}
+        self.assert_fails(data, "has no jobs mapping")
+
+    @unittest.skipUnless(HAVE_YAML, "the shipped workflow is parsed from disk")
+    def test_the_shipped_workflow_passes(self):
+        import yaml
+
+        path = (
+            pathlib.Path(__file__).resolve().parent.parent
+            / ".github"
+            / "workflows"
+            / check_workflows.REVIEW_WORKFLOW
+        )
+        data = yaml.safe_load(path.read_text(encoding="utf-8"))
+        self.assertEqual(self.failures(data), [])
+
+
 class ScriptOnACopy(unittest.TestCase):
     """Run the whole script against a copy of the tree, since main() decides on disk."""
 

@@ -130,7 +130,7 @@ entries have been removed. The first version in this repository is `1.0.0`.
   which are clean today so any finding fails the job. `shellcheck` is installed in the
   job from its pinned release tarball and checked against the asset's SHA-256, so the
   runner image cannot move it
-- `Tools/check-workflows.py` plus a `Validate` step, asserting the ten rules that
+- `Tools/check-workflows.py` plus a `Validate` step, asserting the eleven rules that
   fail silently on GitHub. It fails when `ci.yml`, `codeql.yml`,
   `dependency-review.yml` or `security-scan.yml` puts a `branches`/`branches-ignore`
   filter back on `pull_request` or drops the trigger (a filter only matches a listed
@@ -261,7 +261,7 @@ entries have been removed. The first version in this repository is `1.0.0`.
   for the shared workflow takes its place, failing when the workflow stops being callable,
   loses a check, or when `macos.yml` drops the call or moves it off macOS.
   `Tools/test_check_workflows.py` pins both halves, and `Tools/check-counts.py` follows
-  the count to ten, unchanged
+  the count to eleven, unchanged
 - `Tools/test_session_survival.py` plus a `Validate` step, `Test session survival after a
   failed tool call`: it drives both servers through the DoH URLs `http.client` rejects or
   cannot encode, wrong-typed arguments and a deeply nested line, then requires `ping`,
@@ -279,6 +279,16 @@ entries have been removed. The first version in this repository is `1.0.0`.
   pair passing, an analyze step one release behind failing, either half missing, two
   analyze steps on different commits, an unrelated CodeQL action ignored, a missing
   workflow, and the real `codeql.yml` sharing one commit
+- `.github/workflows/pin-review.yml`, which runs `Tools/check-pins.py` on a pull request
+  that changes a workflow, with the job's own `GITHUB_TOKEN` and only `contents: read`.
+  The daily audit answers at 06:43, so a pin merged in a pull request was on `main` before
+  anything asked what its SHA resolves to; the review asks on the pull request itself,
+  and the paths filter keeps it off pull requests that cannot change a pin. It triggers
+  on `pull_request`, never `pull_request_target`, which would run a fork's tree with a
+  writable token. An eleventh rule in `Tools/check-workflows.py` keeps the trigger, the
+  paths filter, the interpreter invocation, the token and the read-only scope, and
+  `Tools/test_check_workflows.py` pins each of them — a changed path, a literal token,
+  `pull_request_target`, a write scope and the shipped file included
 
 ### Removed
 - `Tools/check-stack.py` and its self-test. Every branch in the stack is merged into

@@ -69,7 +69,7 @@ as warnings rather than failures (GitHub keeps adding keys), and it exists becau
 GitHub reads `dependabot.yml` only from the default branch and says nothing when the
 file is malformed, so a typo would silently stop the action updates.
 
-`Tools/check-workflows.py` uses the same pinned PyYAML and asserts ten things that
+`Tools/check-workflows.py` uses the same pinned PyYAML and asserts eleven things that
 fail silently on GitHub. A `branches:` filter on `pull_request` only matches a pull
 request whose base is listed, so with `main` as the one long-lived branch it still
 skips a pull request opened from a fork against its own branch; in `ci.yml`,
@@ -130,7 +130,13 @@ closer green over an issue it never closed. That report step must survive a fail
 audit too: a checkout or setup-python failure leaves no `pin-audit.log`, and reading a
 missing file under `set -o errexit` would kill the step before it filed anything. Nothing gates on that workflow, so every one of them can go
 while the runs stay green, and without the token the lookups fall back to the
-unauthenticated quota, where each pin fails with `HTTP 403` and reads like a stale pin. The remaining
+unauthenticated quota, where each pin fails with `HTTP 403` and reads like a stale pin.
+`.github/workflows/pin-review.yml` must keep a `pull_request` trigger filtered to
+`.github/workflows/**` — never `pull_request_target`, which would run a fork's tree with
+the base repository's writable token — a step that hands `Tools/check-pins.py` to an
+interpreter with `GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}`, and only `contents: read`,
+so a pin changed in a pull request is judged at review instead of at the next daily run.
+The remaining
 rules are pinned the same way by `Tools/test_check_workflows.py`, both halves of every one
 — a filtered `pull_request`, a job without a timeout, a tag-pinned `uses:` and a
 ref-keyed concurrency group each fail while an unfiltered trigger, a positive timeout, a
@@ -168,6 +174,12 @@ open one it already filed, with the `FAIL` lines in the body: a scheduled failur
 row in a list nobody watches, and the issue is where it gets seen. Reading each action's
 `action.yml` at its pin is what tells you a release still declares `node24`; the audit is
 what tells you the tag still points at the commit the comment names.
+
+`.github/workflows/pin-review.yml` runs the same audit on a pull request that changes a
+workflow, with its own read-only token and a `paths` filter for `.github/workflows/**`, so
+a pin is judged before the review finishes rather than at the next scheduled run. It
+must not use `pull_request_target`, which would run a fork's tree with the base
+repository's writable token.
 
 `Tools/check-actionlint-image.py` closes the other half of that gap: it pulls the image
 `lint` runs by the digest pinned in `ci.yml`, verifies each layer's sha256, extracts the

@@ -3,13 +3,13 @@
 unpinned code, drop half of a command without saying so, or cancel a run that is waiting
 for a runner.
 
-All ten checks are about failures GitHub reports as nothing at all.
+All eleven checks are about failures GitHub reports as nothing at all.
 
 Triggers: a `branches:` filter on `pull_request` only matches a pull request whose base
 branch is listed. `main` is the only long-lived branch, so the filter looks harmless,
 but a pull request from a fork targets the fork's own branch, and the filter skips
 exactly the review it should catch: the file still parses, GitHub just never creates the
-run. The four pull-request workflows must therefore carry no branch filter. The push
+run. The five pull-request workflows must therefore carry no branch filter. The push
 trigger is not checked: it stays filtered so a branch is scanned once, when it lands.
 
 Timeouts: a job without `timeout-minutes` inherits GitHub's six-hour default, so a hung
@@ -82,6 +82,16 @@ and both must run under `set -o pipefail`, because each reads the issue number t
 that failed would otherwise look like "no issue open" and the step would pass with the
 issue left exactly as it was.
 
+Pin review: `.github/workflows/pin-review.yml` runs the same audit on pull requests that
+change a workflow, because the daily run answers at 06:43 and a pin merged before it would
+be on `main` with nobody having asked what its SHA resolves to. It must trigger on
+`pull_request` filtered to `.github/workflows/**`, and never on `pull_request_target`,
+which would run against a fork's tree with the base repository's writable token; run the
+script through an interpreter rather than name it in an `echo`; set `GITHUB_TOKEN` to
+`${{ secrets.GITHUB_TOKEN }}` in the step's own env or the job's, since the unauthenticated
+quota fails every lookup with `HTTP 403`; and hold only `contents: read`, because the
+lookups need nothing else.
+
 Shared checks: `core-checks.yml` is the one copy of the six commands, called by the Linux
 legs of `ci.yml` and by the scheduled `macos.yml` run, with the runner and the runtime pair
 passed in as inputs. That is what replaced a hand-kept parity check: with one copy there
@@ -101,7 +111,13 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 WORKFLOW_DIR = ROOT / ".github" / "workflows"
-PR_WORKFLOWS = ("ci.yml", "codeql.yml", "dependency-review.yml", "security-scan.yml")
+PR_WORKFLOWS = (
+    "ci.yml",
+    "codeql.yml",
+    "dependency-review.yml",
+    "security-scan.yml",
+    "pin-review.yml",
+)
 # Workflows that can be triggered twice for one commit or tag, so a shared group loses runs.
 CONCURRENCY_WORKFLOWS = ("ci.yml", "release.yml", "verify-release.yml")
 COPILOT_WORKFLOW = "copilot-setup-steps.yml"
@@ -113,6 +129,9 @@ CHECKS_WORKFLOW = "core-checks.yml"
 GATED_WORKFLOWS = ("ci.yml", "release.yml")
 AUDIT_WORKFLOW = "pin-audit.yml"
 AUDIT_SCRIPT = "Tools/check-pins.py"
+# The pull-request review of a changed pin, and the only directory one can change in.
+REVIEW_WORKFLOW = "pin-review.yml"
+REVIEW_PATHS = ".github/workflows/**"
 # A command that hands the script to an interpreter, not a line that merely names it:
 # `python3.12 -u Tools/check-pins.py` passes, `echo Tools/check-pins.py` does not.
 AUDIT_INVOCATION = re.compile(r"\bpython3?(?:\.\d+)?\b[^\n;&|]*\bTools/check-pins\.py\b")
@@ -949,6 +968,95 @@ def workflow_paths(directory=WORKFLOW_DIR):
     return sorted([*directory.glob("*.yml"), *directory.glob("*.yaml")])
 
 
+def check_pin_review(label, data):
+    """The pull-request pin review must keep its trigger, script, token and read scope.
+
+    Nothing gates on this workflow either, and its fault is the quiet kind: without the
+    trigger or the paths filter it runs nowhere or everywhere, without the interpreter it
+    names the script and audits nothing, without the token every lookup is a `403` that
+    reads like a stale pin, and with a write scope a fork's code would run against it.
+    """
+    if data is None:
+        return fail(
+            f"{label} is missing; a pin changed in a pull request would be judged only "
+            "by the next daily audit"
+        )
+
+    before = len(problems)
+    spec = data.get("on", data.get(True, MISSING))
+    mapping = event_map(spec) if spec is not MISSING else None
+    if not isinstance(mapping, dict) or "pull_request" not in mapping:
+        fail(
+            f"{label} does not trigger on pull_request, so a changed pin is not judged "
+            "before it merges"
+        )
+    else:
+        if "pull_request_target" in mapping:
+            fail(
+                f"{label} also triggers on pull_request_target, which runs against a "
+                "fork's code with the base repository's writable token"
+            )
+        config = mapping["pull_request"]
+        paths = config.get("paths") if isinstance(config, dict) else None
+        if not isinstance(paths, list) or REVIEW_PATHS not in paths:
+            fail(
+                f"{label} does not filter pull_request to {REVIEW_PATHS!r}, so the "
+                "review also runs on pull requests that cannot change a pin"
+            )
+
+    permissions = data.get("permissions")
+    if not isinstance(permissions, dict) or permissions.get("contents") != "read":
+        fail(
+            f"{label} does not set permissions: contents: read, so a pull-request run "
+            "holds more than the read-only lookups need"
+        )
+    else:
+        writes = sorted(
+            name
+            for name, value in permissions.items()
+            if str(value) in ("write", "write-all")
+        )
+        if writes:
+            fail(
+                f"{label}: permissions grant write access ({', '.join(writes)}), so a "
+                "pull-request run holds more than the lookups need"
+            )
+
+    jobs = data.get("jobs")
+    if not isinstance(jobs, dict) or not jobs:
+        return fail(f"{label} has no jobs mapping, so the review cannot run")
+
+    auditing = 0
+    for name, job in jobs.items():
+        if not isinstance(job, dict):
+            fail(f"{label}: job {name!r} must be a mapping")
+            continue
+        job_env = job.get("env") if isinstance(job.get("env"), dict) else {}
+        for step in job.get("steps") or []:
+            if not isinstance(step, dict) or not isinstance(step.get("run"), str):
+                continue
+            if not AUDIT_INVOCATION.search(step["run"]):
+                continue
+            auditing += 1
+            step_env = step.get("env") if isinstance(step.get("env"), dict) else {}
+            value = step_env.get("GITHUB_TOKEN", job_env.get("GITHUB_TOKEN"))
+            if str(value).strip() != AUDIT_TOKEN:
+                fail(
+                    f"{label}: the step running {AUDIT_SCRIPT} sets GITHUB_TOKEN to "
+                    f"{value!r} instead of {AUDIT_TOKEN}, so its lookups run on the "
+                    "unauthenticated quota or not at all"
+                )
+    if not auditing:
+        fail(
+            f"{label} has no step running {AUDIT_SCRIPT}, so nothing judges the pins a "
+            "pull request changes"
+        )
+    if len(problems) == before:
+        print(
+            f"ok {label}: reviews a pull request's pins with its own read-only token"
+        )
+
+
 def main():
     try:
         import yaml
@@ -1028,6 +1136,11 @@ def main():
         check_pin_audit(f".github/workflows/{AUDIT_WORKFLOW}", None)
     elif AUDIT_WORKFLOW in loaded:
         check_pin_audit(f".github/workflows/{AUDIT_WORKFLOW}", loaded[AUDIT_WORKFLOW])
+
+    if REVIEW_WORKFLOW not in present:
+        check_pin_review(f".github/workflows/{REVIEW_WORKFLOW}", None)
+    elif REVIEW_WORKFLOW in loaded:
+        check_pin_review(f".github/workflows/{REVIEW_WORKFLOW}", loaded[REVIEW_WORKFLOW])
 
     if problems:
         for message in problems:

@@ -3,7 +3,7 @@
 unpinned code, drop half of a command without saying so, discard a command's failure, or
 cancel a run that is waiting for a runner.
 
-All twelve checks are about failures GitHub reports as nothing at all.
+All thirteen checks are about failures GitHub reports as nothing at all.
 
 Triggers: a `branches:` filter on `pull_request` only matches a pull request whose base
 branch is listed. `main` is the only long-lived branch, so the filter looks harmless,
@@ -34,8 +34,9 @@ here-string is literal text, so the line is masked before the match is trusted.
 Pipelines: a pipeline reports the status of its last command, so `gh issue list | head
 -1` says nothing about `gh` — a refused lookup leaves `head` exiting 0 on empty input,
 and the step carries on as though the answer were "no issue". Any bash `run:` block that
-pipes a command whose failure the step exists to report into `head`, `tail` or `grep`
-must therefore turn pipefail on, either with `set -o pipefail` in the block or through
+pipes a command whose failure the step exists to report into a second command — whatever
+it is, `head` at one end and `jq` at the other — must therefore turn pipefail on, either
+with `set -o pipefail` in the block or through
 `shell: bash`, which GitHub runs as `bash --noprofile --norc -eo pipefail {0}`. The
 unnamed default shell is `bash -e {0}` and `bash {0}` is the full-control form, so
 neither counts. A `|` inside a jq expression, a comment or a here-document is literal
@@ -99,10 +100,17 @@ issue left exactly as it was.
 
 Pin review: `.github/workflows/pin-review.yml` runs the same audit on pull requests that
 change a workflow, because the daily run answers at 06:43 and a pin merged before it would
-be on `main` with nobody having asked what its SHA resolves to. It must trigger on
-`pull_request` filtered to `.github/workflows/**`, and never on `pull_request_target`,
-which would run against a fork's tree with the base repository's writable token; run the
-script through an interpreter rather than name it in an `echo`; set `GITHUB_TOKEN` to
+be on `main` with nobody having asked what its SHA resolves to. Its job is named
+`Audit the pins a pull request changes`, and that name is a required status check on
+`main`, so the workflow must trigger on `pull_request` with no `paths` filter: a filtered
+workflow creates no run at all for a pull request that changes something else, and a
+required check that is never created stays pending, blocking every merge. The filter
+belongs in the job — one step reads the changed files with `git diff`, the audit step is
+gated on its output, and the job carries no `if:` of its own — and that gate step must
+still name `.github/workflows/**`, since it is now the only thing limiting the audit to a
+workflow change. It must never trigger on `pull_request_target`, which would run against a
+fork's tree with the base repository's writable token; run the script through an
+interpreter rather than name it in an `echo`; set `GITHUB_TOKEN` to
 `${{ secrets.GITHUB_TOKEN }}` in the step's own env or the job's, since the unauthenticated
 quota fails every lookup with `HTTP 403`; and hold only `contents: read`, because the
 lookups need nothing else.
@@ -120,6 +128,7 @@ their exact filenames, because `release.yml` calls `ci.yml` and both `ci.yml` an
 `macos.yml` call `core-checks.yml` by path.
 """
 
+import ast
 import re
 import sys
 from pathlib import Path
@@ -152,6 +161,15 @@ AUDIT_SCRIPT = "Tools/check-pins.py"
 # The pull-request review of a changed pin, and the only directory one can change in.
 REVIEW_WORKFLOW = "pin-review.yml"
 REVIEW_PATHS = ".github/workflows/**"
+# The check required on `main`. The job name is the check's name, so the workflow and the
+# required context are held to the same string: a renamed job reports a check nothing
+# requires, and the required one waits forever.
+REVIEW_CHECK = "Audit the pins a pull request changes"
+# Trigger-level filters that would stop GitHub creating the required check's run at all.
+REVIEW_FILTERS = ("paths", "paths-ignore")
+# `steps.<id>.outputs.<name>` in the audit step's `if:`, which is the gate the paths
+# filter became once it moved out of the trigger.
+REVIEW_GATE = re.compile(r"steps\.([\w-]+)\.outputs\.")
 # A command that hands the script to an interpreter, not a line that merely names it:
 # `python3.12 -u Tools/check-pins.py` passes, `echo Tools/check-pins.py` does not.
 AUDIT_INVOCATION = re.compile(r"\bpython3?(?:\.\d+)?\b[^\n;&|]*\bTools/check-pins\.py\b")
@@ -191,10 +209,12 @@ CONTINUATIONS = {"pwsh": ("`", "backtick"), "bash": ("\\", "backslash")}
 # status that mattered. A command a workflow starts piping is added here rather than
 # guessed at in advance.
 STATUS_COMMANDS = ("gh", "git", "curl", "npm", "node", "python", "python3", "pip")
-# Consumers that report themselves rather than the command that produced their input:
-# `head` and `tail` exit 0 on whatever they are given, and `grep` exits 0 on a match and 1
-# on a miss — either way the producer's status is gone.
-STATUS_SWALLOWERS = ("head", "tail", "grep")
+# A script reports a failure of its own, run by path (`./Tools/check-links.py`) or handed
+# to a shell (`bash Tools/check-links.py`), so both shapes are watched as well.
+STATUS_SHELLS = ("bash", "sh", "dash", "zsh")
+# What can stand in front of a command without being it: a shell keyword that opens a
+# command list. `if gh … | grep -q 7` still reads a refused lookup as "no match".
+KEYWORDS = ("if", "elif", "while", "until")
 # A pipeline ends where its neighbours begin: `;`, `&&` and `||` separate commands whose
 # statuses stand or fall on their own, so each is split off before the pipes are read.
 SEQUENCES = re.compile(r";|&&|\|\|")
@@ -440,8 +460,8 @@ def pipefail_on(step, job, data, script):
     return bool(PIPEFAIL_SET.search(script))
 
 
-def command_name(segment):
-    """The command a pipeline segment runs: a `VAR=` prefix and `$(`, `(` or `!` are not."""
+def segment_words(segment):
+    """The words a pipeline segment runs, without its `VAR=` and `$(`, `(` or `!` prefixes."""
     text = segment
     while True:
         text = text.lstrip()
@@ -450,11 +470,37 @@ def command_name(segment):
             break
         text = text[match.end() :]
     words = text.lstrip("(${!").split()
+    return words[1:] if words and words[0] in KEYWORDS else words
+
+
+def command_name(segment):
+    """The command a pipeline segment runs, as bash would resolve it."""
+    words = segment_words(segment)
     return words[0].strip(";\"'()").rsplit("/", 1)[-1] if words else ""
 
 
+def status_command(segment):
+    """The command in a segment whose failure the step exists to report, or None.
+
+    That is a command from `STATUS_COMMANDS`, a script run by path, and a script handed to
+    a shell: all three fail the way a step needs to hear about, and a consumer that exits
+    0 over their silence loses it. `printf` and `cat` report nothing to fail over, which
+    is why each segment's own words are read instead of failing every pipeline.
+    """
+    words = segment_words(segment)
+    if not words:
+        return None
+    name = words[0].strip(";\"'()")
+    if name in STATUS_SHELLS and len(words) > 1:
+        script = words[1].strip(";\"'()")
+        return script if "/" in script else None
+    if "/" in name or name.rsplit("/", 1)[-1] in STATUS_COMMANDS:
+        return name
+    return None
+
+
 def pipelines(script):
-    """Yield (line number, [command, …]) for every pipeline in a bash `run:` block.
+    """Yield (line number, [segment, …]) for every pipeline in a bash `run:` block.
 
     Continuations are joined first, so a pipeline broken over two lines is one pipeline,
     and the block is masked as the continuation rule masks it: a `|` inside a quoted jq
@@ -472,21 +518,22 @@ def pipelines(script):
             index += 1
         index += 1
         for piece in SEQUENCES.split(text.replace("|&", "|")):
-            commands = [command_name(part) for part in piece.split("|")]
-            if len(commands) > 1:
-                yield first, commands
+            segments = piece.split("|")
+            if len(segments) > 1:
+                yield first, segments
 
 
 def check_piped_status(label, data):
-    """A pipeline must not hand a status-carrying command to `head`, `tail` or `grep`.
+    """A pipeline must not hand a status-carrying command to a second command.
 
     `gh issue list … | head -1` reports `head`'s status. When `gh` is refused or fails,
     `head` exits 0 on the empty input, the variable it fills is empty and the step carries
     on as if the answer were "no issue" — which is exactly how a closer stayed green over
     an issue it never closed. Any command whose failure the step exists to report has the
-    same problem, so a bash block that pipes one into a consumer succeeding on whatever it
-    reads must turn pipefail on: `set -o pipefail` in the block, or `shell: bash`, which
-    GitHub runs as `bash --noprofile --norc -eo pipefail {0}`.
+    same problem, a script run by path or handed to a shell included, so a bash block that
+    pipes one into any second command must turn pipefail on: `set -o pipefail` in the block,
+    or `shell: bash`, which GitHub runs as `bash --noprofile --norc -eo pipefail {0}`. That
+    includes a condition, `if gh … | grep -q 7`, where a refused lookup reads as "no match".
     """
     before = len(problems)
     checked = 0
@@ -504,19 +551,24 @@ def check_piped_status(label, data):
                 continue
             name = step.get("name")
             where = f"job {job_name!r} step {number}" + (f" ({name!r})" if name else "")
-            for line, commands in pipelines(script):
-                if commands[-1] not in STATUS_SWALLOWERS:
-                    continue
+            for line, segments in pipelines(script):
+                # A pipeline reports its last command whatever that command is, so any
+                # consumer at all keeps a failing producer from failing the step.
                 producer = next(
-                    (command for command in commands[:-1] if command in STATUS_COMMANDS),
+                    (
+                        found
+                        for found in map(status_command, segments[:-1])
+                        if found is not None
+                    ),
                     None,
                 )
                 if producer is None:
                     continue
+                consumer = command_name(segments[-1]) or "a second command"
                 fail(
                     f"{label}: {where} line {line} of its bash run: block pipes "
-                    f"{producer} into {commands[-1]} with no pipefail, so the pipeline "
-                    f"reports {commands[-1]}'s status: `{producer}` failing reads as an "
+                    f"{producer} into {consumer} with no pipefail, so the pipeline "
+                    f"reports {consumer}'s status: `{producer}` failing reads as an "
                     "empty or filtered result and the step stays green; add "
                     "`set -o pipefail` or give the step `shell: bash`, which GitHub runs "
                     "with -eo pipefail"
@@ -1156,12 +1208,17 @@ def workflow_paths(directory=WORKFLOW_DIR):
 
 
 def check_pin_review(label, data):
-    """The pull-request pin review must keep its trigger, script, token and read scope.
+    """The pin review must always report, and judge only a pull request's workflow change.
 
-    Nothing gates on this workflow either, and its fault is the quiet kind: without the
-    trigger or the paths filter it runs nowhere or everywhere, without the interpreter it
-    names the script and audits nothing, without the token every lookup is a `403` that
-    reads like a stale pin, and with a write scope a fork's code would run against it.
+    Its check is required on `main`, so its quiet failure is the opposite of the others':
+    a `paths` filter on the trigger means GitHub creates no run at all for a pull request
+    that changes something else, and a required check that is never created stays pending
+    and blocks a merge over a pin nobody touched. The filter therefore lives in the job —
+    one step reads the changed files with `git diff` and the audit is gated on its output
+    — and the job keeps the exact name that is required, because a renamed job reports a
+    check nothing requires. A job-level `if:` can skip the check outright, and a gate step
+    that no longer names `.github/workflows/**` leaves no filter at all. The script, its
+    token and the read-only scope are held for the reasons they always were.
     """
     if data is None:
         return fail(
@@ -1184,11 +1241,18 @@ def check_pin_review(label, data):
                 "fork's code with the base repository's writable token"
             )
         config = mapping["pull_request"]
-        paths = config.get("paths") if isinstance(config, dict) else None
-        if not isinstance(paths, list) or REVIEW_PATHS not in paths:
+        filters = [
+            key
+            for key in REVIEW_FILTERS
+            if key in (config if isinstance(config, dict) else {})
+        ]
+        if filters:
             fail(
-                f"{label} does not filter pull_request to {REVIEW_PATHS!r}, so the "
-                "review also runs on pull requests that cannot change a pin"
+                f"{label} filters pull_request by {', '.join(filters)} at the trigger, "
+                "so GitHub creates no run at all for a pull request that changes "
+                f"anything else — and {REVIEW_CHECK!r} is a required check on main, so "
+                "it would stay pending and block every merge; filter inside the job "
+                "instead"
             )
 
     permissions = data.get("permissions")
@@ -1212,15 +1276,38 @@ def check_pin_review(label, data):
     jobs = data.get("jobs")
     if not isinstance(jobs, dict) or not jobs:
         return fail(f"{label} has no jobs mapping, so the review cannot run")
+    for name, job in jobs.items():
+        if not isinstance(job, dict):
+            fail(f"{label}: job {name!r} must be a mapping")
+
+    # The name is the check the repository requires, so it is not free to change.
+    reviews = [
+        name
+        for name, job in jobs.items()
+        if isinstance(job, dict) and str(job.get("name") or "").strip() == REVIEW_CHECK
+    ]
+    if not reviews:
+        return fail(
+            f"{label} has no job named {REVIEW_CHECK!r}, which is the check required on "
+            "main; a required check no job reports is never satisfied, so every pull "
+            "request would wait on it"
+        )
 
     auditing = 0
     for name, job in jobs.items():
         if not isinstance(job, dict):
-            fail(f"{label}: job {name!r} must be a mapping")
             continue
         job_env = job.get("env") if isinstance(job.get("env"), dict) else {}
-        for step in job.get("steps") or []:
-            if not isinstance(step, dict) or not isinstance(step.get("run"), str):
+        steps = [step for step in job.get("steps") or [] if isinstance(step, dict)]
+        review = name in reviews
+        if review and "if" in job:
+            fail(
+                f"{label}: job {name!r} has a job-level if:, so the check required on "
+                "main can be skipped instead of reporting on the pins; gate the audit "
+                "step, not the job"
+            )
+        for step in steps:
+            if not isinstance(step.get("run"), str):
                 continue
             if not AUDIT_INVOCATION.search(step["run"]):
                 continue
@@ -1233,6 +1320,44 @@ def check_pin_review(label, data):
                     f"{value!r} instead of {AUDIT_TOKEN}, so its lookups run on the "
                     "unauthenticated quota or not at all"
                 )
+            if not review:
+                fail(
+                    f"{label}: job {name!r} runs {AUDIT_SCRIPT} but is not named "
+                    f"{REVIEW_CHECK!r}, so the required check reports a job that audits "
+                    "nothing and the audit itself is never required"
+                )
+                continue
+            gate = REVIEW_GATE.search(str(step.get("if") or ""))
+            if gate is None:
+                fail(
+                    f"{label}: the step running {AUDIT_SCRIPT} has no if: on a step "
+                    "output, so it audits every pull request; the trigger carries no "
+                    "paths filter any more, since the required check must be created "
+                    "for every pull request, so the filter has to be this gate"
+                )
+                continue
+            gate_id = gate.group(1)
+            source = next(
+                (
+                    step
+                    for step in steps
+                    if str(step.get("id") or "").strip() == gate_id
+                ),
+                None,
+            )
+            if source is None:
+                fail(
+                    f"{label}: the audit step is gated on step {gate_id!r}, which the "
+                    "job does not define, so its output is empty and the audit never "
+                    "runs"
+                )
+            elif REVIEW_PATHS not in str(source.get("run") or ""):
+                fail(
+                    f"{label}: the step gating the audit on {gate_id!r} never names "
+                    f"{REVIEW_PATHS!r}, so nothing limits the audit to a pull request "
+                    "that changes a workflow: the filter that moved out of the trigger "
+                    "is gone"
+                )
     if not auditing:
         fail(
             f"{label} has no step running {AUDIT_SCRIPT}, so nothing judges the pins a "
@@ -1240,7 +1365,137 @@ def check_pin_review(label, data):
         )
     if len(problems) == before:
         print(
-            f"ok {label}: reviews a pull request's pins with its own read-only token"
+            f"ok {label}: always reports, and audits only a pull request that changes a "
+            "workflow"
+        )
+
+
+RUNNER = "run-tests.py"
+SUITE_FAMILIES = ("test_*.py", "check-*.py")
+# A workflow naming one of those files with no argument of its own: the runner already runs
+# it, so the step is a second list of what the suite is.
+BARE_SUITE_ENTRY = re.compile(
+    r"Tools/(test_[A-Za-z0-9_]+\.py|check-[A-Za-z0-9-]+\.py)(?=\s*(?:$|[|;&)#]))"
+)
+# A step that re-runs one check against the artifact it publishes is not a second list of
+# the suite: `release.yml` re-checks the version on the tag after the CI gate, because the
+# stamped sites are the artifact's own claim.
+RECHECKS = {
+    "release.yml": {"check-version.py": "re-checks the version on the tag it publishes"}
+}
+
+
+# What a `NOT_HERE` that is not a plain dict literal looks like, for the failure message:
+# naming the shape is the difference between "the table is wrong" and "the table is gone".
+TABLE_SHAPES = {
+    ast.Call: "a call",
+    ast.DictComp: "a comprehension",
+    ast.Name: "another name",
+    ast.Attribute: "another object's attribute",
+    ast.BinOp: "an expression",
+    ast.Dict: "a dict whose values are not literals",
+}
+
+
+def runner_skips(tools):
+    """The runner's `NOT_HERE` table as name -> reason, read without running it.
+
+    Returns `(written, table, shape)`: whether the assignment is in the file at all, the dict
+    it holds, and — when this reader cannot take it literally — what the value is instead.
+    """
+    source = (tools / RUNNER).read_text(encoding="utf-8")
+    for node in ast.walk(ast.parse(source)):
+        if isinstance(node, ast.Assign) and any(
+            isinstance(target, ast.Name) and target.id == "NOT_HERE"
+            for target in node.targets
+        ):
+            try:
+                return True, ast.literal_eval(node.value), None
+            except ValueError:
+                return True, None, TABLE_SHAPES.get(type(node.value), "an expression")
+    return False, None, None
+
+
+def check_suite_runner(loaded, root=None):
+    """Every tool check and self-test is run, and no workflow keeps a second list.
+
+    `Tools/run-tests.py` discovers the suite from the directory listing, so a check or a
+    self-test added to `Tools/` runs the moment it lands; a file that needs the network, a
+    container image or a built archive is named in its `NOT_HERE` table with the reason.
+    The rule holds that table to the tree — no stale names, no silent entries — requires a
+    step to call the runner, and fails when a workflow names a file the runner already runs
+    with no argument of its own: that step is a second list of the suite, and a second list
+    is the one that drifts.
+    """
+    before = len(problems)
+    tools = (root or ROOT) / "Tools"
+    if not (tools / RUNNER).is_file():
+        fail(f"Tools/{RUNNER} is missing, so nothing runs the tool checks and self-tests")
+        return
+    written, table, shape = runner_skips(tools)
+    if not written:
+        fail(
+            f"Tools/{RUNNER} assigns no NOT_HERE table, so this check cannot tell which "
+            "files it leaves elsewhere or why"
+        )
+        return
+    if shape is not None:
+        fail(
+            f"Tools/{RUNNER} assigns NOT_HERE {shape}, not a dict literal of file name to "
+            "reason, so the files it leaves elsewhere can be neither read nor held to "
+            "their reason; write the table out as literals"
+        )
+        return
+    if not isinstance(table, dict):
+        fail(
+            f"Tools/{RUNNER} assigns NOT_HERE a {type(table).__name__} where a dict of "
+            "file name to reason belongs, so its skips cannot be read"
+        )
+        return
+    found = {path.name for family in SUITE_FAMILIES for path in tools.glob(family)}
+    for name, reason in sorted(table.items()):
+        if not isinstance(reason, str) or not reason.strip():
+            fail(f"Tools/{RUNNER} leaves {name} elsewhere without saying why")
+        elif name not in found:
+            fail(
+                f"Tools/{RUNNER} leaves {name} elsewhere, but no such file is in "
+                f"{' or '.join(SUITE_FAMILIES)} beside it"
+            )
+    for workflow, entries in sorted(RECHECKS.items()):
+        for name, reason in sorted(entries.items()):
+            if not isinstance(reason, str) or not reason.strip():
+                fail(f"{workflow} re-runs {name} without saying what it re-checks")
+            elif name not in found:
+                fail(f"{workflow} re-runs {name}, which is not a file the runner has")
+    calls = 0
+    for workflow, data in sorted(loaded.items()):
+        for where, script, _ in run_blocks(data):
+            for line in masked_lines(script.splitlines(), "bash"):
+                if f"Tools/{RUNNER}" in line:
+                    calls += 1
+                for match in BARE_SUITE_ENTRY.finditer(line):
+                    name = match.group(1)
+                    if (
+                        name in table
+                        or name not in found
+                        or name in RECHECKS.get(workflow, {})
+                    ):
+                        continue
+                    fail(
+                        f".github/workflows/{workflow}: {where} runs Tools/{name} by hand, "
+                        f"which Tools/{RUNNER} already runs: a second list of the suite is "
+                        "the list that drifts, so drop the step and add an argument here "
+                        "only if it needs one"
+                    )
+    if not calls:
+        fail(
+            f"no step runs Tools/{RUNNER}, so the tool checks and self-tests are only run "
+            "where a workflow names them"
+        )
+    if len(problems) == before:
+        print(
+            f"ok Tools/{RUNNER}: {len(found) - len(table)} of {len(found)} tool file(s) run "
+            "by discovery, the rest named with what they need"
         )
 
 
@@ -1330,14 +1585,16 @@ def main():
     elif REVIEW_WORKFLOW in loaded:
         check_pin_review(f".github/workflows/{REVIEW_WORKFLOW}", loaded[REVIEW_WORKFLOW])
 
+    check_suite_runner(loaded)
+
     if problems:
         for message in problems:
             print(f"FAIL: {message}", file=sys.stderr)
         return (
             f"{len(problems)} problem(s) in the workflows' triggers, timeouts, pins, "
             "continuations, piped statuses, concurrency, Copilot setup steps, scheduled "
-            "macOS checks, macOS calls in a gate, the shared checks workflow or the "
-            "scheduled pin audit"
+            "macOS checks, macOS calls in a gate, the shared checks workflow, the "
+            "scheduled pin audit or the suite runner"
         )
 
     print(f"ok {len(PR_WORKFLOWS)} pull-request workflows: trigger not filtered by branch")

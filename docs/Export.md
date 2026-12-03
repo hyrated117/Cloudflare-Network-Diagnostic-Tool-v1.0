@@ -36,11 +36,11 @@ trace,2
 ```
 
 Both servers build the CSV by hand, not with a CSV library: a cell containing a comma,
-a double quote, LF or CR is wrapped in quotes and its `"` doubled. A string cell
-therefore comes out identical on both servers (a non-string cell is still rendered by
-each runtime's JSON writer, so those can differ — see the known differences at the end
-of [docs/Modules.md](./Modules.md)). Both flatten only the top level, so nested
-structures arrive as JSON text in a single cell.
+a double quote, LF or CR is wrapped in quotes and its `"` doubled. Strings go in
+verbatim and every other value is rendered the way `JSON.stringify` renders it — a
+number with its shortest round-tripping digits and no `.0` tail, a nested object as
+compact JSON — so the two servers produce the same document, cell for cell. Both
+flatten only the top level, so a nested structure arrives as JSON text in one cell.
 
 ## Constraints
 

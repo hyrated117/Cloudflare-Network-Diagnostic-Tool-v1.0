@@ -12,11 +12,26 @@ name: Pin review
 # `pull_request` token is read-only, which is all the lookups need, and it is still a
 # token: the unauthenticated quota is 60 requests an hour against the audit's dozen
 # lookups, so a shared runner would report `HTTP 403` for every pin and read as a stale
-# pin. The paths filter keeps the run to the one directory a pin can change in.
+# pin.
+#
+# The job's name is the name of the check, and that check is required on `main`, so it has
+# to be created for every pull request. That is why the trigger carries no `paths` filter:
+# a filtered workflow creates no run at all for a pull request that changes anything else,
+# and a required check that is never created stays pending, blocking a merge over a pin
+# nobody touched. The filter lives in the job instead. One step asks git which files the
+# pull request changes, the audit runs only when one of them is under `.github/workflows/`,
+# and the job reports either way. The job keeps no `if:` of its own, since a skipped job is
+# a check that says nothing about the pins.
+#
+# Seen to work on a same-repository pull request (a comment-only change to a workflow):
+# the run started within seconds and audited every pin with no problems. A fork pull
+# request has never been exercised, because GitHub will not fork a repository into the
+# account that owns it and this repository has no other account to fork from. That the
+# read-only token a fork's `pull_request` receives is enough is reasoned, not tested: the
+# audit only reads public git refs and spends the token on the rate limit, and a fork's
+# token is still a token.
 on:
   pull_request:
-    paths:
-      - '.github/workflows/**'
 
 permissions:
   contents: read
@@ -27,12 +42,35 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
+      # Full history, because the gate below diffs the merge base against the head: a
+      # shallow clone leaves `github.event.pull_request.base.sha` out of the repository
+      # and the diff fails before the audit is reached.
       - name: Check out the pull request
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-depth: 0
           persist-credentials: false
 
+      # The paths filter the trigger cannot carry. It only reads the diff, so the job
+      # reports a result on every pull request: when nothing under `.github/workflows/`
+      # changed, the audit steps are skipped and the check passes over pins that are
+      # already what `main` has.
+      - name: Check whether the pull request changes a workflow
+        id: changed
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -o errexit
+          set -o pipefail
+          if git diff --name-only --diff-filter=ACMR "$BASE...$HEAD" -- '.github/workflows/**' | grep -q .; then
+            echo 'workflows=true' >> "$GITHUB_OUTPUT"
+          else
+            echo 'workflows=false' >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Set up Python
+        if: steps.changed.outputs.workflows == 'true'
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.12'
@@ -40,6 +78,7 @@ jobs:
       # Tools/check-pins.py is stdlib only, so nothing is installed first. It reads
       # GITHUB_TOKEN from the environment; without it every lookup is a 403.
       - name: Audit every pin against its release
+        if: steps.changed.outputs.workflows == 'true'
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: python Tools/check-pins.py

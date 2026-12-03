@@ -28,7 +28,7 @@ python3 Tools/check-dependabot.py                 # .github/dependabot.yml parse
 python3 Tools/test_check_dependabot.py            # each rule fails a bad config, passes a sound one
 python3 Tools/check-counts.py                     # documented counts still match the code
 python3 Tools/test_check_counts.py                # a wrong count fails, a matching one stays quiet
-python3 Tools/check-workflows.py                  # triggers, timeouts, pins, broken continuations, concurrency, Copilot setup, macOS checks
+python3 Tools/check-workflows.py                  # triggers, timeouts, pins, broken continuations, piped status, concurrency, Copilot setup, macOS checks
 python3 Tools/test_check_workflows.py             # each rule fails its break and passes a sound workflow
 python3 Tools/test_check_pins.py                  # every pin-audit rule, offline
 python3 Tools/test_check_actionlint_image.py      # every image-check rule, offline
@@ -69,7 +69,15 @@ as warnings rather than failures (GitHub keeps adding keys), and it exists becau
 GitHub reads `dependabot.yml` only from the default branch and says nothing when the
 file is malformed, so a typo would silently stop the action updates.
 
-`Tools/check-workflows.py` uses the same pinned PyYAML and asserts twelve things that
+`Tools/run-tests.py` runs every `Tools/test_*.py` and `Tools/check-*.py` by discovery, so
+`ci.yml` names the runner and not the suite; a file that cannot run there is named in its
+`NOT_HERE` table with what it needs instead, and `Tools/check-workflows.py` fails on a
+stale name, an entry without a reason, or a step that names a file the runner already runs
+with no argument of its own. Each file it runs is one folded `::group::` in the log, and a
+child that exits non-zero also emits an `::error` annotation naming it and its exit status,
+so the failing file is visible where the step's red X is rather than only inside the group.
+
+`Tools/check-workflows.py` uses the same pinned PyYAML and asserts thirteen things that
 fail silently on GitHub. A `branches:` filter on `pull_request` only matches a pull
 request whose base is listed, so with `main` as the one long-lived branch it still
 skips a pull request opened from a fork against its own branch; in `ci.yml`,
@@ -86,12 +94,17 @@ whitespace fails too — a backtick in pwsh, a backslash in bash — because the
 the line there and runs the rest of the command as its own statement, which only a
 runner would report, and only at run time; which character to look for comes from the
 shell the block runs in. Only code counts, so quoted text, comments, here-documents and
-here-strings are masked before a match is trusted. A bash `run:` block that pipes `gh` —
-or another command whose failure the step exists to report — into `head`, `tail` or `grep`
-fails too unless it turns on `set -o pipefail` or names `shell: bash`, which GitHub runs
-with `-eo pipefail`: a pipeline reports its last command, so `gh` failing would leave the
-step green with an empty result, which is how a closer passed over an issue it never
-closed. `ci.yml`'s `concurrency.group` must
+here-strings are masked before a match is trusted. A bash `run:` block that pipes one of
+the commands a step's failure depends on — `gh`, `git`, `curl`, `npm`, `node`, `python`,
+`python3` or `pip`, or a script run by path — into any second command fails too — `head`
+or `jq`, `wc`, or the `grep -q` an `if` branches on — because a pipeline reports only its
+last command: the producer failing leaves the step green with an empty or filtered result,
+which is how a closer passed over an issue it never closed. The block passes when it turns pipefail on, either with `set -o pipefail`
+(or `set -euo pipefail`) anywhere in it, or by giving the step `shell: bash`, which GitHub
+runs as `bash --noprofile --norc -eo pipefail {0}`. A shell string that only forwards its
+own arguments does not count — `bash {0}`, or the unnamed default, which Linux runs as
+`bash -e {0}` — because GitHub then decides the arguments and pipefail is not among them.
+`ci.yml`'s `concurrency.group` must
 name `github.run_id`: a group shared by a ref keeps one pending run, and the next push or
 dispatch replaces it, so a run waiting for a runner is cancelled unseen. In
 `.github/workflows/copilot-setup-steps.yml` must keep its path, its `copilot-setup-steps`
@@ -140,10 +153,16 @@ audit too: a checkout or setup-python failure leaves no `pin-audit.log`, and rea
 missing file under `set -o errexit` would kill the step before it filed anything. Nothing gates on that workflow, so every one of them can go
 while the runs stay green, and without the token the lookups fall back to the
 unauthenticated quota, where each pin fails with `HTTP 403` and reads like a stale pin.
-`.github/workflows/pin-review.yml` must keep a `pull_request` trigger filtered to
-`.github/workflows/**` — never `pull_request_target`, which would run a fork's tree with
-the base repository's writable token — a step that hands `Tools/check-pins.py` to an
-interpreter with `GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}`, and only `contents: read`,
+`.github/workflows/pin-review.yml` must keep a `pull_request` trigger with no `paths`
+filter — never `pull_request_target`, which would run a fork's tree with the base
+repository's writable token — a job named exactly `Audit the pins a pull request changes`,
+the check required on `main`, and no job-level `if:` that could skip it. The filter lives
+in the job instead: one step reads the changed files with `git diff`, the audit step is
+gated on that step's output, and the job reports either way. A trigger-level `paths`
+filter is the one shape that must not come back, because GitHub then creates no run at all
+for a pull request that changes something else and the required check stays pending,
+blocking the merge. The job must also hand `Tools/check-pins.py` to an interpreter with
+`GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}`, and the workflow keeps only `contents: read`,
 so a pin changed in a pull request is judged at review instead of at the next daily run.
 The remaining
 rules are pinned the same way by `Tools/test_check_workflows.py`, both halves of every one
@@ -185,10 +204,14 @@ row in a list nobody watches, and the issue is where it gets seen. Reading each 
 what tells you the tag still points at the commit the comment names.
 
 `.github/workflows/pin-review.yml` runs the same audit on a pull request that changes a
-workflow, with its own read-only token and a `paths` filter for `.github/workflows/**`, so
-a pin is judged before the review finishes rather than at the next scheduled run. It
-must not use `pull_request_target`, which would run a fork's tree with the base
-repository's writable token.
+workflow, with its own read-only token, so a pin is judged before the review finishes
+rather than at the next scheduled run. Its job is named `Audit the pins a pull request
+changes`, and that name is a required status check on `main`, so the workflow runs on
+every pull request and the changed-file filter sits in the job: a trigger-level `paths`
+filter makes GitHub create no run at all for a pull request that changes anything else,
+which would leave the required check pending and the pull request unmergeable. It must
+not use `pull_request_target`, which would run a fork's tree with the base repository's
+writable token.
 
 `Tools/check-actionlint-image.py` closes the other half of that gap: it pulls the image
 `lint` runs by the digest pinned in `ci.yml`, verifies each layer's sha256, extracts the

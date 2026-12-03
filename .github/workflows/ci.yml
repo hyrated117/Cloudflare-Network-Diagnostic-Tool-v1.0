@@ -76,101 +76,30 @@ jobs:
         with:
           python-version: ${{ matrix.python }}
 
-      - name: Check version consistency
-        run: python Tools/check-version.py
-
+      # JSON syntax is the one tool that takes an argument of its own, so it stays a step.
       - name: Validate JSON files
         run: python Tools/validate-json.py .
 
-      # Counts in the docs are typed by hand, so an added conformance case, version site
-      # or tool leaves them saying the old number, and nothing but a person reads them.
-      # Each documented total is compared with the code that defines it, and a sentence
-      # that no longer matches its pattern fails instead of dropping the claim silently.
-      - name: Check documented counts match the code
-        run: python Tools/check-counts.py
-
-      # Every rule fails its drift and stays quiet on a matching count, so a later
-      # simplification cannot retire a claim.
-      - name: Self-test the count check
-        run: python Tools/test_check_counts.py
-
-      # GitHub only reads dependabot.yml from the default branch and reports nothing
-      # when it is wrong, so the config is parsed here instead of on the next update.
-      # 6.0.4 requires Python 3.10, so the newest release that installs on the 3.8 floor
-      # above is pinned; both legs use it rather than carrying two pins. The Copilot
-      # setup mirrors this pin by hand, and check-runtimes.py fails when they differ.
+      # GitHub only reads dependabot.yml from the default branch and reports nothing when
+      # it is wrong, so the checks below parse it here instead of on the next update. 6.0.4
+      # requires Python 3.10, so the newest release that installs on the 3.8 floor above is
+      # pinned; both legs use it rather than carrying two pins. The Copilot setup mirrors
+      # this pin by hand, and check-runtimes.py fails when they differ.
       - name: Install PyYAML
         run: python -m pip install --disable-pip-version-check --quiet pyyaml==6.0.3
 
-      # The matrix is the only thing that runs the floor README.md promises, and a leg
-      # naming any versions at all is valid YAML: without this, dropping the 18/3.8 leg
-      # would leave the promise untested with every workflow still green. The Copilot
-      # setup installs one pair from the same matrix, so it is held to a leg too.
-      - name: Check the runtime matrix covers the README minimums
-        run: python Tools/check-runtimes.py
-
-      # A matrix that names 18 and a setup step that hardcodes 20 tests neither, so the
-      # wiring is pinned as tightly as the versions.
-      - name: Self-test the runtime matrix check
-        run: python Tools/test_check_runtimes.py
-
-      - name: Check the Dependabot config
-        run: python Tools/check-dependabot.py
-
-      # Every rule has to reject a broken entry and accept a sound one, so a later
-      # simplification cannot quietly widen what passes.
-      - name: Self-test the Dependabot check
-        run: python Tools/test_check_dependabot.py
-
-      # Triggers, timeouts, pins and concurrency all fail silently on GitHub, so each is
-      # asserted: a `branches:` filter skips a pull request based anywhere but `main`, a
-      # job without a timeout inherits six hours, a tag-pinned action can move under a
-      # passing commit, and a concurrency group shared by a ref replaces its waiting run,
-      # so `ci.yml` keys its group on `github.run_id`. The Copilot setup workflow is
-      # checked the same way: the agent reads one job name from one file, so deleting the
-      # file, renaming the job, emptying its steps or reducing them to an `echo` or a bare
-      # checkout would leave every task on a bare runner with nothing red.
-      - name: Check workflow triggers, timeouts, pins, continuations, concurrency, Copilot setup
-        run: python Tools/check-workflows.py
-
-      # Every rule has to fail the break GitHub would not report and stay quiet on a
-      # workflow GitHub runs fine; this pins both halves per rule so a simplification
-      # cannot give up either one.
-      - name: Self-test the workflow checks
-        run: python Tools/test_check_workflows.py
-
-      # The audit needs the network, so it is not a CI step; its rules run here, offline,
-      # so a change cannot quietly stop a wrong pin from failing.
-      - name: Self-test the pin check
-        run: python Tools/test_check_pins.py
-
-      # The image itself is a 25 MiB download, so CI pins the check's rules, not the run.
-      - name: Self-test the image check
-        run: python Tools/test_check_actionlint_image.py
-
-      # The Windows job was the only place the tracert branch ran; this forces it on
-      # Linux with a shim, so the flags and the three outcomes are checked every PR.
-      - name: Test the Windows tracert branch
-        run: python Tools/test_windows_trace_route.py
-
-      # A bump is one edit and one command only if the stamp is all-or-nothing and the
-      # checker still fails a drift; both run against a temporary copy of the tree.
-      - name: Self-test the version checks
-        run: |
-          python Tools/test_check_version.py
-          python Tools/test_stamp_version.py
-
-      # The archive is the release artifact, so its contract is tested against built
-      # packs: a missing file, build junk, a half-bumped stamp or a bad SHA256SUMS
-      # must each fail, and a sound pack must pass.
-      - name: Self-test the archive check
-        run: python Tools/test_check_archive.py
-
-      - name: Check documentation links
-        run: python Tools/check-links.py
-
-      - name: Check installer MCP configs
-        run: python Tools/check-installers.py
+      # The whole tool suite, discovered from the directory rather than named here, so a
+      # check or a self-test added tomorrow runs without an edit to this file. A file that
+      # cannot run here is named in the runner's NOT_HERE table with what it needs instead,
+      # and check-workflows.py holds that table to the tree: a stale name, a silent entry,
+      # or a step that names a file the runner already runs is a failure, because a second
+      # list is the list that drifts. The rules still assert what the old per-file comments
+      # said — a branch filter skips a pull request, a job without a timeout inherits six
+      # hours, a tag-pinned action can move under a passing commit, a group shared by a ref
+      # replaces its waiting run, a pipeline that ends anywhere reports its consumer — and
+      # every rule is self-tested both ways, so a simplification cannot give up either half.
+      - name: Run every tool check and self-test
+        run: python Tools/run-tests.py
 
   # The six checks that need no Linux tooling, from the one copy in core-checks.yml that
   # the scheduled macOS run calls too. A job cannot both run steps and call a reusable

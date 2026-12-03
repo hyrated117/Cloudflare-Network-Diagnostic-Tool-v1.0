@@ -22,9 +22,38 @@ entries have been removed. The first version in this repository is `1.0.0`.
   LibreSSL fails rather than passing while the claim goes unchecked. `Tools/check-workflows.py`
   keeps the job in place, on macOS, with the flag and with that path, and its self-test pins
   each of those failures.
+- `Tools/run-tests.py`, a discovery runner: every `Tools/test_*.py` and `Tools/check-*.py`
+  runs from the directory listing instead of a step named by hand in `ci.yml`, so a check
+  added tomorrow runs without an edit, and a file that needs the network, a container image
+  or a built archive is named in its `NOT_HERE` table with what it needs instead. A
+  thirteenth rule in `Tools/check-workflows.py` holds that table to the tree — no stale
+  name, no entry without a reason — requires a step to call the runner, and fails when a
+  workflow names a file the runner already runs unless it passes an argument of its own,
+  because a second list of the suite is the list that drifts; `release.yml`'s re-check of
+  the tagged commit is the one named exception. Its self-test pins each failure and each
+  sound case, and a further test reads `check-workflows.py` itself: every `check_`
+  function must be called from `main()`, so a rule defined and never wired reads as
+  coverage and is now a failure. Each file runs inside a `::group::` pair named for it, so
+  the single step CI runs still keeps a section per check instead of one wall of output,
+  and a `NOT_HERE` this rule cannot read as literals is reported for the shape it has — a
+  call, a comprehension, another name — instead of claiming there is no table at all. A
+  child that exits non-zero emits an `::error` annotation naming the script and its exit
+  status, so the one step's red X carries the failing file in the annotations instead of
+  leaving it folded inside its group
+- The pin review now blocks merges: `Audit the pins a pull request changes` is a required
+  status check on `main`, and `.github/workflows/pin-review.yml` reports it on every pull
+  request. A `paths` filter on the trigger would have defeated that, because GitHub creates
+  no run at all for a pull request that changes something else, leaving the required check
+  pending forever — so the filter moved into the job: one step asks `git diff` which files
+  the pull request changes, the audit and its Python setup are gated on that step's output,
+  and the job has no `if:` of its own to skip it. The audit therefore runs only where a pin
+  can change. The pin-review rule in `Tools/check-workflows.py` was rewritten for that shape:
+  a trigger-level `paths` or `paths-ignore`, a job not named for the required check, a
+  job-level `if:`, an ungated audit, an audit in another job and a gate step that no longer
+  names `.github/workflows/**` each fail, while the shipped job and gate pass
 - A twelfth rule in `Tools/check-workflows.py`: no bash `run:` block may pipe a command
-  whose failure the step exists to report — `gh` above all — into `head`, `tail` or `grep`
-  without pipefail. A pipeline reports its last command, so `number=$(gh issue list … |
+  whose failure the step exists to report — `gh` above all — into a second command without
+  pipefail. A pipeline reports its last command, so `number=$(gh issue list … |
   head -1)` reported `head`'s success: a refused or failed lookup left the variable empty
   and the step green, which is how the pin audit's closer passed over an issue it never
   closed. The guard is `set -o pipefail` in the block, or the `shell: bash` keyword, which
@@ -32,9 +61,10 @@ entries have been removed. The first version in this repository is `1.0.0`.
   (`bash -e {0}`) and a template such as `bash {0}` do not count, and a `|` inside a quoted
   jq expression, a comment or a here-document is literal text rather than a pipeline. Its
   self-test pins both halves: `gh`, `git` and the other watched commands piped into `head`,
-  `tail` or `grep` fail, over a split continuation line or after a `&&` too, while the same
-  pipeline under `set -o pipefail`, `set -euo pipefail` or `shell: bash` passes, and so
-  does one whose producer is `printf`/`cat` or whose consumer is `tee`
+  `jq`, `wc` or an `if`'s `grep -q` fail, over a split continuation line or after a `&&`
+  too, as does a script run by path (`./Tools/x.py`) or handed to a shell (`bash
+  Tools/x.py`), while the same pipeline under `set -o pipefail`, `set -euo pipefail` or
+  `shell: bash` passes, and so does one whose producer is `printf`/`cat`
 - A tenth rule in `Tools/check-workflows.py`: `.github/workflows/pin-audit.yml` must keep
   its `schedule` with a cron that fires every day, its `workflow_dispatch` trigger, a
   positive `timeout-minutes`, and a step that hands `Tools/check-pins.py` to a python
@@ -152,7 +182,7 @@ entries have been removed. The first version in this repository is `1.0.0`.
   which are clean today so any finding fails the job. `shellcheck` is installed in the
   job from its pinned release tarball and checked against the asset's SHA-256, so the
   runner image cannot move it
-- `Tools/check-workflows.py` plus a `Validate` step, asserting the twelve rules that
+- `Tools/check-workflows.py` plus a `Validate` step, asserting the thirteen rules that
   fail silently on GitHub. It fails when `ci.yml`, `codeql.yml`,
   `dependency-review.yml` or `security-scan.yml` puts a `branches`/`branches-ignore`
   filter back on `pull_request` or drops the trigger (a filter only matches a listed
@@ -283,7 +313,7 @@ entries have been removed. The first version in this repository is `1.0.0`.
   for the shared workflow takes its place, failing when the workflow stops being callable,
   loses a check, or when `macos.yml` drops the call or moves it off macOS.
   `Tools/test_check_workflows.py` pins both halves, and `Tools/check-counts.py` follows
-  the count to twelve, unchanged
+  the count to thirteen, unchanged
 - `Tools/test_session_survival.py` plus a `Validate` step, `Test session survival after a
   failed tool call`: it drives both servers through the DoH URLs `http.client` rejects or
   cannot encode, wrong-typed arguments and a deeply nested line, then requires `ping`,
@@ -305,10 +335,11 @@ entries have been removed. The first version in this repository is `1.0.0`.
   that changes a workflow, with the job's own `GITHUB_TOKEN` and only `contents: read`.
   The daily audit answers at 06:43, so a pin merged in a pull request was on `main` before
   anything asked what its SHA resolves to; the review asks on the pull request itself,
-  and the paths filter keeps it off pull requests that cannot change a pin. It triggers
-  on `pull_request`, never `pull_request_target`, which would run a fork's tree with a
-  writable token. An eleventh rule in `Tools/check-workflows.py` keeps the trigger, the
-  paths filter, the interpreter invocation, the token and the read-only scope, and
+  and the filter for `.github/workflows/**` keeps it off pull requests that cannot change
+  a pin. It triggers on `pull_request`, never `pull_request_target`, which would run a
+  fork's tree with a writable token. An eleventh rule in `Tools/check-workflows.py` keeps
+  the trigger, the changed-file filter, the interpreter invocation, the token and the
+  read-only scope, and
   `Tools/test_check_workflows.py` pins each of them — a changed path, a literal token,
   `pull_request_target`, a write scope and the shipped file included
 
@@ -605,6 +636,13 @@ entries have been removed. The first version in this repository is `1.0.0`.
   successful or not — carries `returnCode` and the captured `output` on both servers, and
   only a utility that could not run gives `error`. The parity corpus runs a shim
   traceroute that succeeds for one destination and exits 1 for another, and asserts both
+- `export_results` wrote numbers in CSV cells differently: Python used `json.dumps`, so
+  `1230.0` came out as `1230.0` where the Node server's `JSON.stringify` gives `1230`,
+  and a nested `1.0` differed the same way. Python now renders every non-string cell
+  itself — shortest round-tripping digits, with `JSON.stringify`'s rule for the plain
+  and exponent forms — so the two CSV documents match. `Tools/check-conformance.py`
+  exports a result holding floats and a lone surrogate and asserts no numeric row
+  keeps a `.0`
 
 ## [1.0.1] - 2026-11-25
 

@@ -121,13 +121,20 @@ python3 Tools/test_parity.py        # ...and on 300 seeded random requests too
 python3 Tools/check-version.py      # VERSION, the stamped sites and the changelog agree
 python3 Tools/validate-json.py .    # JSON syntax
 python3 -m pip install --quiet pyyaml==6.0.3   # needed by the checks below
+python3 Tools/run-tests.py          # every check and self-test below, by discovery
 python3 Tools/check-runtimes.py     # the anchored matrix covers the floor, macOS a leg
 python3 Tools/test_check_runtimes.py           # that check's rules, both ways
 python3 Tools/check-dependabot.py   # .github/dependabot.yml parses and is accepted
 python3 Tools/test_check_dependabot.py         # that check's rules, both ways
 python3 Tools/check-counts.py       # documented counts still match the code
 python3 Tools/test_check_counts.py  # a wrong count fails, a matching one stays quiet
-python3 Tools/check-workflows.py    # triggers, timeouts, pins, broken continuations, concurrency, Copilot setup, macOS checks
+python3 Tools/check-workflows.py    # triggers, timeouts, pins, broken continuations, piped
+                                    # status, concurrency, Copilot setup, macOS checks
+                                    # piped status: gh, git, curl, npm, node, python,
+                                    # python3, pip or a script run by path into any
+                                    # second command (head, jq, wc, `if … | grep -q`)
+                                    # needs pipefail — `shell: bash` counts, `bash {0}`
+                                    # does not
 python3 Tools/test_check_workflows.py          # each rule, the break and the sound case
 python3 Tools/test_check_pins.py               # the pin audit's rules, offline
 python3 Tools/test_check_actionlint_image.py   # the image check's rules, offline
@@ -164,7 +171,11 @@ red scheduled row is not the only sign — including when the job fails before t
 itself runs, where the issue points at the run log instead of a pin; a passing run closes
 it again. A pull request that changes a workflow runs the same audit through
 `.github/workflows/pin-review.yml` with its own read-only token, so a pin is judged at
-review instead of at the next scheduled run. `Tools/check-actionlint-image.py`
+review instead of at the next scheduled run — and that job's check, `Audit the pins a pull
+request changes`, is required on `main`, so it reports on every pull request (the filter
+for `.github/workflows/**` sits in the job, since a path-filtered workflow creates no run
+at all and a required check that never appears stays pending) and a pin change cannot
+merge unaudited. `Tools/check-actionlint-image.py`
 does the same for the `lint` job's image: it pulls the pinned digest, checks every layer,
 extracts the actionlint and shellcheck binaries and runs them, so the lint step is
 reproduced without a Docker daemon. `Tools/test_windows_trace_route.py` forces the

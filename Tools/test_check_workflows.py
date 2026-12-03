@@ -14,9 +14,13 @@ the macOS workflow, runs a job on a macOS runner — directly, through a matrix 
 through an expression nothing here can resolve — or waits on that workflow with
 `on: workflow_run`, any of which would put the capacity back in the gate it was moved out
 of, and a bash `run:` block that pipes `gh` — or another command whose failure the step
-exists to report — into `head`, `tail` or `grep` without pipefail, where the pipeline
-reports the consumer's status and a failed lookup reads as an empty result, while the
-same pipeline under `set -o pipefail` or `shell: bash` passes.
+exists to report — into a second command without pipefail, where the pipeline reports that
+command's status and a failed lookup reads as an empty result, while the
+same pipeline under `set -o pipefail` or `shell: bash` passes, and a pin review whose
+check is required on `main`: a trigger-level `paths` filter fails because GitHub then
+creates no run at all for a pull request that changes anything else, while the filter
+inside the job — a step output the audit is gated on, in a job named for the required
+check — passes.
 Both halves are asserted for every rule — a break that must fail
 and a sound workflow that must stay quiet — so a change that stops a rule firing, or
 makes it fire on a workflow GitHub would run fine, fails this test.
@@ -27,6 +31,7 @@ Stdlib only. The tool imports PyYAML inside main(), so every rule here runs with
 only the test that runs the script against a copy of the tree needs it, and skips without.
 """
 
+import ast
 import contextlib
 import importlib.util
 import io
@@ -220,6 +225,137 @@ class TimeoutRule(unittest.TestCase):
         self.assertIn("must be a mapping", problems[0])
 
 
+class SuiteRunnerRule(unittest.TestCase):
+    """`Tools/run-tests.py` runs the suite by discovery, and nobody keeps a second list."""
+
+    # One file left elsewhere, with a reason, as the runner's own table writes it.
+    RUNNER = 'NOT_HERE = {"check-net.py": "asks the network; the audit runs it"}\n'
+
+    def setUp(self):
+        check_workflows.problems.clear()
+
+    def tree(self, runner=RUNNER, files=("test_a.py", "check-version.py"), runner_file=True):
+        root = tempfile.TemporaryDirectory()
+        self.addCleanup(root.cleanup)
+        tools = pathlib.Path(root.name) / "Tools"
+        tools.mkdir()
+        if runner_file:
+            (tools / "run-tests.py").write_text(runner, encoding="utf-8")
+            (tools / "check-net.py").write_text("", encoding="utf-8")
+        for name in files:
+            (tools / name).write_text("", encoding="utf-8")
+        return pathlib.Path(root.name)
+
+    def problems_for(self, root, run="python Tools/run-tests.py"):
+        quiet(
+            check_workflows.check_suite_runner,
+            {"ci.yml": document(run)},
+            root,
+        )
+        return check_workflows.problems
+
+    def test_a_discovered_file_and_the_runner_step_pass(self):
+        self.assertEqual(self.problems_for(self.tree()), [])
+
+    def test_a_missing_runner_fails(self):
+        problems = self.problems_for(self.tree(runner_file=False))
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("Tools/run-tests.py is missing", problems[0])
+
+    def test_no_step_running_the_runner_fails(self):
+        problems = self.problems_for(self.tree(), "python Tools/validate-json.py .")
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("no step runs Tools/run-tests.py", problems[0])
+
+    def test_no_table_at_all_says_the_table_is_missing(self):
+        root = self.tree(runner="FAMILIES = ('test_*.py', 'check-*.py')\n")
+        problems = self.problems_for(root)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("assigns no NOT_HERE table", problems[0])
+
+    def test_a_table_that_is_not_a_literal_says_what_it_is(self):
+        # "the table is missing" over a table that is right there sends the reader to add
+        # a second one; the shape it actually has is what has to be reported.
+        root = self.tree(runner="NOT_HERE = dict(skips)\n")
+        problems = self.problems_for(root)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("assigns NOT_HERE a call, not a dict literal", problems[0])
+        self.assertNotIn("assigns no NOT_HERE table", problems[0])
+
+    def test_a_table_of_the_wrong_type_says_which_type(self):
+        root = self.tree(runner='NOT_HERE = ["check-net.py"]\n')
+        problems = self.problems_for(root)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("assigns NOT_HERE a list where a dict", problems[0])
+
+    def test_an_empty_table_runs_every_file(self):
+        root = self.tree(runner="NOT_HERE = {}\n")
+        self.assertEqual(self.problems_for(root), [])
+
+    def test_a_skip_without_a_reason_fails(self):
+        root = self.tree(runner='NOT_HERE = {"check-net.py": "  "}\n')
+        problems = self.problems_for(root)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("leaves check-net.py elsewhere without saying why", problems[0])
+
+    def test_a_skip_naming_a_file_that_is_not_there_fails(self):
+        root = self.tree(runner='NOT_HERE = {"check-gone.py": "it moved"}\n')
+        problems = self.problems_for(root)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("no such file", problems[0])
+
+    def test_a_step_naming_a_suite_file_by_hand_fails(self):
+        run = "python Tools/run-tests.py\npython Tools/test_a.py"
+        problems = self.problems_for(self.tree(), run)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("runs Tools/test_a.py by hand", problems[0])
+
+    def test_a_step_passing_its_own_argument_passes(self):
+        run = "python Tools/run-tests.py\npython Tools/test_a.py --deep"
+        self.assertEqual(self.problems_for(self.tree(), run), [])
+
+    def test_a_comment_naming_a_file_is_not_a_step(self):
+        run = "# python Tools/test_a.py\npython Tools/run-tests.py"
+        self.assertEqual(self.problems_for(self.tree(), run), [])
+
+    @unittest.skipUnless(HAVE_YAML, "reading the shipped workflows needs PyYAML")
+    def test_the_shipped_tree_passes(self):
+        import yaml
+
+        root = pathlib.Path(__file__).resolve().parent.parent
+        loaded = {
+            path.name: yaml.safe_load(path.read_text(encoding="utf-8"))
+            for path in sorted((root / ".github" / "workflows").glob("*.yml"))
+        }
+        check_workflows.problems.clear()
+        quiet(check_workflows.check_suite_runner, loaded)
+        self.assertEqual(check_workflows.problems, [])
+
+
+class EveryRuleIsWired(unittest.TestCase):
+    def test_every_check_function_is_called_from_main(self):
+        # A rule defined and never called reads like coverage and is none: the suite stays
+        # green and nothing reports the break it was written for.
+        source = pathlib.Path(check_workflows.__file__).read_text(encoding="utf-8")
+        tree = ast.parse(source)
+        defined = {
+            node.name
+            for node in tree.body
+            if isinstance(node, ast.FunctionDef) and node.name.startswith("check_")
+        }
+        main = next(
+            node
+            for node in tree.body
+            if isinstance(node, ast.FunctionDef) and node.name == "main"
+        )
+        called = {
+            node.func.id
+            for node in ast.walk(main)
+            if isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
+        }
+        self.assertEqual(sorted(defined - called), [])
+
+
 class PipedStatusRule(unittest.TestCase):
     def setUp(self):
         check_workflows.problems.clear()
@@ -251,6 +387,28 @@ class PipedStatusRule(unittest.TestCase):
 
     def test_another_status_command_fails(self):
         self.assert_fails("git log --oneline | head -1", "pipes git into head")
+
+    def test_a_script_run_by_path_fails(self):
+        # A script's failure is the step's own to report, whether or not its name is a
+        # command this repository drives.
+        self.assert_fails(
+            "./Tools/check-links.py | head -1",
+            "pipes ./Tools/check-links.py into head with no pipefail",
+        )
+
+    def test_a_script_handed_to_a_shell_fails(self):
+        self.assert_fails(
+            "bash Tools/check-links.py | head -1",
+            "pipes Tools/check-links.py into head with no pipefail",
+        )
+
+    def test_a_guarded_script_pipeline_passes(self):
+        self.assertEqual(
+            self.failures("set -o pipefail\nbash Tools/check-links.py | head -1"), []
+        )
+
+    def test_a_path_that_is_only_an_argument_passes(self):
+        self.assertEqual(self.failures("cat ./build/report.txt | head -1"), [])
 
     def test_pipefail_in_the_block_passes(self):
         self.assertEqual(
@@ -297,9 +455,54 @@ class PipedStatusRule(unittest.TestCase):
         self.assertEqual(self.failures("printf '%s\\n' \"$output\" | head -1"), [])
         self.assertEqual(self.failures("cat pin-audit.log | tail -20"), [])
 
-    def test_a_piped_consumer_that_is_not_a_swallower_passes(self):
+    def test_every_consumer_loses_the_status(self):
+        # A pipeline reports its last command whatever that command is, so a consumer's own
+        # success says nothing about the command that produced its input.
+        for consumer in (
+            "jq -r .number",
+            "awk '{print $1}'",
+            "sed -n 1p",
+            "wc -l",
+            'python -c "import json,sys; json.load(sys.stdin)"',
+        ):
+            with self.subTest(consumer=consumer):
+                check_workflows.problems.clear()
+                self.assert_fails(
+                    f"gh issue list --json number | {consumer}",
+                    f"pipes gh into {consumer.split()[0]} with no pipefail",
+                )
+
+    def test_a_condition_pipeline_fails(self):
+        # `grep -q` in an `if` reads a refused lookup as "no match", which is the closer's
+        # bug in another costume: the consumer's status is still the pipeline's.
+        self.assert_fails(
+            "if gh issue list --json number | grep -q 7; then\n  echo found\nfi",
+            "pipes gh into grep with no pipefail",
+        )
+
+    def test_a_guarded_condition_pipeline_passes(self):
         self.assertEqual(
-            self.failures("python Tools/check-pins.py 2>&1 | tee pin-audit.log"), []
+            self.failures(
+                "set -o pipefail\nif gh issue list --json number | grep -q 7; then\n"
+                "  echo found\nfi"
+            ),
+            [],
+        )
+
+    def test_tee_into_a_log_fails(self):
+        # pin-audit.yml's own pipeline: `tee` reports its own write, so a failed
+        # check-pins.py would leave the step green with the failure only in the log.
+        self.assert_fails(
+            "python Tools/check-pins.py 2>&1 | tee pin-audit.log",
+            "pipes python into tee with no pipefail",
+        )
+
+    def test_the_pin_audit_tee_pipeline_passes_under_pipefail(self):
+        self.assertEqual(
+            self.failures(
+                "set -o pipefail\npython Tools/check-pins.py 2>&1 | tee pin-audit.log"
+            ),
+            [],
         )
 
     def test_a_command_with_no_pipe_passes(self):
@@ -1187,7 +1390,7 @@ class MacOSOutsideGateRule(unittest.TestCase):
 
 
 class PinReviewRule(unittest.TestCase):
-    """The pull-request pin review must keep its trigger, script, token and read scope."""
+    """The pin review must always report, and judge only a workflow change."""
 
     def setUp(self):
         check_workflows.problems.clear()
@@ -1198,18 +1401,29 @@ class PinReviewRule(unittest.TestCase):
 
     def workflow(self):
         return {
-            "on": {"pull_request": {"paths": [".github/workflows/**"]}},
+            "on": {"pull_request": None},
             "permissions": {"contents": "read"},
             "jobs": {
                 "audit": {
+                    "name": check_workflows.REVIEW_CHECK,
                     "runs-on": "ubuntu-latest",
                     "timeout-minutes": 15,
                     "steps": [
                         {
+                            "name": "Check whether the pull request changes a workflow",
+                            "id": "changed",
+                            "run": (
+                                "set -o pipefail\n"
+                                'git diff --name-only "$BASE...$HEAD" -- '
+                                "'.github/workflows/**' | grep -q ."
+                            ),
+                        },
+                        {
                             "name": "Audit every pin",
+                            "if": "steps.changed.outputs.workflows == 'true'",
                             "run": "python Tools/check-pins.py",
                             "env": {"GITHUB_TOKEN": "${{ secrets.GITHUB_TOKEN }}"},
-                        }
+                        },
                     ],
                 }
             },
@@ -1238,44 +1452,85 @@ class PinReviewRule(unittest.TestCase):
         data["on"]["pull_request_target"] = None
         self.assert_fails(data, "pull_request_target")
 
-    def test_missing_paths_fails(self):
+    def test_a_trigger_paths_filter_fails(self):
         data = self.workflow()
-        del data["on"]["pull_request"]["paths"]
-        self.assert_fails(data, "does not filter pull_request")
+        data["on"]["pull_request"] = {"paths": [".github/workflows/**"]}
+        self.assert_fails(data, "filters pull_request by paths at the trigger")
 
-    def test_paths_as_a_string_fails(self):
+    def test_a_trigger_paths_ignore_filter_fails(self):
         data = self.workflow()
-        data["on"]["pull_request"]["paths"] = ".github/workflows/**"
-        self.assert_fails(data, "does not filter pull_request")
+        data["on"]["pull_request"] = {"paths-ignore": ["docs/**"]}
+        self.assert_fails(data, "filters pull_request by paths-ignore at the trigger")
 
-    def test_another_directory_fails(self):
+    def test_a_trigger_paths_filter_as_a_string_fails(self):
         data = self.workflow()
-        data["on"]["pull_request"]["paths"] = ["docs/**"]
-        self.assert_fails(data, "does not filter pull_request")
+        data["on"]["pull_request"] = {"paths": ".github/workflows/**"}
+        self.assert_fails(data, "filters pull_request by paths at the trigger")
+
+    def test_a_renamed_job_fails(self):
+        data = self.workflow()
+        data["jobs"]["audit"]["name"] = "Audit pins"
+        self.assert_fails(data, "has no job named 'Audit the pins a pull request changes'")
+
+    def test_a_job_level_condition_fails(self):
+        data = self.workflow()
+        data["jobs"]["audit"]["if"] = "github.event.pull_request.draft == false"
+        self.assert_fails(data, "has a job-level if:")
+
+    def test_an_ungated_audit_fails(self):
+        data = self.workflow()
+        del data["jobs"]["audit"]["steps"][1]["if"]
+        self.assert_fails(data, "has no if: on a step output")
+
+    def test_a_gate_on_a_missing_step_fails(self):
+        data = self.workflow()
+        data["jobs"]["audit"]["steps"][1]["if"] = (
+            "steps.absent.outputs.workflows == 'true'"
+        )
+        self.assert_fails(data, "gated on step 'absent', which the job does not define")
+
+    def test_a_gate_without_the_workflow_directory_fails(self):
+        data = self.workflow()
+        data["jobs"]["audit"]["steps"][0]["run"] = (
+            'git diff --name-only "$BASE...$HEAD" | grep -q .'
+        )
+        self.assert_fails(data, "never names '.github/workflows/**'")
+
+    def test_an_audit_in_another_job_fails(self):
+        data = self.workflow()
+        step = data["jobs"]["audit"]["steps"][1]
+        data["jobs"]["extra"] = {
+            "name": "Extra checks",
+            "runs-on": "ubuntu-latest",
+            "steps": [dict(step)],
+        }
+        problems = self.failures(data)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("is not named", problems[0])
 
     def test_missing_script_fails(self):
         data = self.workflow()
-        data["jobs"]["audit"]["steps"][0]["run"] = "python Tools/check-links.py"
+        data["jobs"]["audit"]["steps"][1]["run"] = "python Tools/check-links.py"
         self.assert_fails(data, "no step running Tools/check-pins.py")
 
     def test_naming_the_script_in_an_echo_fails(self):
         data = self.workflow()
-        data["jobs"]["audit"]["steps"][0]["run"] = "echo Tools/check-pins.py"
+        data["jobs"]["audit"]["steps"][1]["run"] = "echo Tools/check-pins.py"
         self.assert_fails(data, "no step running Tools/check-pins.py")
 
     def test_missing_token_fails(self):
         data = self.workflow()
-        data["jobs"]["audit"]["steps"][0]["env"] = {"OTHER": "x"}
+        data["jobs"]["audit"]["steps"][1]["env"] = {"OTHER": "x"}
         self.assert_fails(data, "sets GITHUB_TOKEN to")
 
     def test_a_literal_token_fails(self):
         data = self.workflow()
-        data["jobs"]["audit"]["steps"][0]["env"] = {"GITHUB_TOKEN": "literal"}
+        data["jobs"]["audit"]["steps"][1]["env"] = {"GITHUB_TOKEN": "literal"}
         self.assert_fails(data, "sets GITHUB_TOKEN to")
 
     def test_a_job_level_token_passes(self):
         data = self.workflow()
-        step = data["jobs"]["audit"]["steps"][0]
+        step = data["jobs"]["audit"]["steps"][1]
         data["jobs"]["audit"]["env"] = step.pop("env")
         self.assertEqual(self.failures(data), [])
 

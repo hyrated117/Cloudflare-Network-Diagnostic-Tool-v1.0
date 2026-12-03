@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 """Cloudflare network diagnostics over newline-delimited JSON-RPC on stdio."""
 
+import decimal
 import http.client
 import json
 import logging
+import math
 import os
 import socket
 import subprocess
@@ -105,6 +107,75 @@ def csv_cell(text):
     if any(ch in text for ch in (",", '"', "\n", "\r")):
         return '"' + text.replace('"', '""') + '"'
     return text
+
+
+def js_string(text):
+    """A JSON string body escaped the way `JSON.stringify` escapes it.
+
+    `json.dumps` escapes the same characters JSON does — quote, backslash and the C0
+    controls — and leaves everything else raw with `ensure_ascii=False`. The one gap is a
+    lone surrogate, which `JSON.stringify` writes into the string as an escape while
+    `dumps` would emit the raw character. `DiagnosticServer.run` serializes each response
+    with `ensure_ascii` still at its default, so a raw surrogate would give a valid line
+    all the same; escaping it here is not about avoiding a crash, it is so the cell text
+    matches Node's, which carries the escape.
+    """
+    escaped = json.dumps(text, ensure_ascii=False)[1:-1]
+    if not any(0xD800 <= ord(ch) <= 0xDFFF for ch in escaped):
+        return escaped
+    return "".join(
+        f"\\u{ord(ch):04x}" if 0xD800 <= ord(ch) <= 0xDFFF else ch for ch in escaped
+    )
+
+
+def js_number(value):
+    """A number rendered the way `JSON.stringify` renders it.
+
+    `repr` supplies the shortest round-tripping digits; the layout around them is the
+    ECMAScript choice: plain notation for 1e-6 <= |x| < 1e21, exponent notation outside
+    it, `0` for zero and `null` for a non-finite value.
+    """
+    try:
+        number = float(value)
+    except OverflowError:
+        return "null"
+    if not math.isfinite(number):
+        return "null"
+    if number == 0:
+        return "0"
+    sign = "-" if number < 0 else ""
+    _, digits, exponent = decimal.Decimal(repr(abs(number))).normalize().as_tuple()
+    count = len(digits)
+    point = exponent + count
+    text = "".join(str(digit) for digit in digits)
+    if count <= point <= 21:
+        return sign + text + "0" * (point - count)
+    if 0 < point <= 21:
+        return sign + text[:point] + "." + text[point:]
+    if -6 < point <= 0:
+        return sign + "0." + "0" * -point + text
+    power = point - 1
+    mantissa = text[0] + ("." + text[1:] if count > 1 else "")
+    return f"{sign}{mantissa}e{'+' if power >= 0 else '-'}{abs(power)}"
+
+
+def js_json(value):
+    """A value as compact JSON, the way the Node server writes a CSV cell."""
+    if value is None:
+        return "null"
+    if value is True:
+        return "true"
+    if value is False:
+        return "false"
+    if isinstance(value, str):
+        return '"' + js_string(value) + '"'
+    if isinstance(value, (int, float)):
+        return js_number(value)
+    if isinstance(value, list):
+        return "[" + ",".join(js_json(item) for item in value) + "]"
+    if isinstance(value, dict):
+        return "{" + ",".join(f'"{js_string(key)}":{js_json(item)}' for key, item in value.items()) + "}"
+    raise TypeError(f"cannot render {type(value).__name__} as JSON")
 
 
 class DiagnosticServer:
@@ -282,7 +353,7 @@ class DiagnosticServer:
             rows = ["name,value"]
             for key, value in results.items():
                 # Strings verbatim, every other value as compact JSON, matching the Node server.
-                cell = value if isinstance(value, str) else json.dumps(value, ensure_ascii=False, separators=(",", ":"))
+                cell = value if isinstance(value, str) else js_json(value)
                 rows.append(f"{csv_cell(key)},{csv_cell(cell)}")
             content = "\n".join(rows)
         return {"tool": "export_results", "format": format, "status": "ok", "content": content, "timestamp": now()}

@@ -141,11 +141,14 @@ The Node server needs no dependencies; the unified installers write a
   a renamed file cannot drop out; the named rules keep requiring their exact filenames,
   since callers reach them by path; every pull request
   triggers a run, every job sets a timeout, every `uses:` is pinned, no `run:` line
-  hides a continuation character behind whitespace, no bash `run:` block pipes `gh` — or
-  another command whose failure the step exists to report — into `head`, `tail` or `grep`
-  without pipefail, since such a pipeline reports only the consumer's success and a
-  refused lookup would read as an empty result, unless the block turns on
-  `set -o pipefail` or the step names `shell: bash`, which GitHub runs with `-eo pipefail`,
+  hides a continuation character behind whitespace, no bash `run:` block pipes `gh`, `git`,
+  `curl`, `npm`, `node`, `python`, `python3`, `pip` or a script run by path — a command
+  whose failure the step exists to report — into any second command, `head` or `jq`, `wc`,
+  `tee` or the `grep -q` an `if` branches on, without pipefail, since such a pipeline
+  reports only the consumer's success and a refused lookup would read as an empty result,
+  unless the block turns on `set -o pipefail` or the step names `shell: bash`, which GitHub
+  runs with `-eo pipefail {0}` while `bash {0}` and the unnamed default, run as
+  `bash -e {0}`, do not count, since GitHub supplies their arguments,
   the `concurrency.group` in `ci.yml`,
   `release.yml` and `verify-release.yml` names `github.run_id`, so each group is unique
   per run and the next push or dispatch cannot replace a run that is waiting for a
@@ -186,7 +189,10 @@ The Node server needs no dependencies; the unified installers write a
   through Docker Hub. Both workflow spellings GitHub accepts are read, `.yml` and `.yaml`,
   so a workflow renamed to the other one is still audited. An anchored pin (`uses: &checkout owner/repo@<sha>`) is read once,
   and the `uses: *checkout` lines that alias it are skipped, so a pin `ci.yml` or
-  `verify-release.yml` writes once is audited once instead of dropping out of the audit. The audit needs network access, so
+  `verify-release.yml` writes once is audited once instead of dropping out of the audit. A
+  target the audit does not judge is named in the log — `skip <target> (<file>:<line>):
+  <reason>` — rather than only counted, so every skip in the summary can be read back line
+  by line, and `Tools/test_check_pins.py` fails when a skip goes unnamed. The audit needs network access, so
   `Validate` runs its self-test.
 - `Tools/check-actionlint-image.py` and `Tools/test_check_actionlint_image.py` — the
   image `lint` runs, pulled by its pinned digest and executed from its extracted

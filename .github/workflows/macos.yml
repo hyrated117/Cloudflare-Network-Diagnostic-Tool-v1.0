@@ -19,11 +19,12 @@ name: macOS
 #
 # Pinned to `macos-15`, not `macos-latest`: earlier runs resolved `macos-latest` to macOS
 # 26, then three dispatches in a row were created with no runner assigned, sat queued for
-# the full fifteen minutes and were cancelled, while a `macos-15` run started in under a
-# minute and finished in about forty-six seconds. The pin is a hold, not a claim that
-# macOS 15 is the platform to support: it freezes the checks at 15.8.2 arm64 and gives up
-# the macOS 26 coverage those earlier runs had. Re-open it — one label here and in
-# `core-checks.yml`'s `runner` input — when `macos-latest` provisions again.
+# the full fifteen minutes and were cancelled, while a `macos-15` run was placed and
+# finished in about forty-six seconds. The pin holds the major version at macOS 15; the
+# image within that version still moves, and 15.8.2 arm64 is what the dispatched run
+# measured. It is a hold, not a claim that macOS 15 is the platform to support: it gives
+# up the macOS 26 coverage those earlier runs had. Re-open it — the `runner` input below
+# and both `runs-on` labels in this file — when `macos-latest` provisions again.
 #
 # No concurrency group: a dispatch and a scheduled run are not two attempts at one commit.
 on:

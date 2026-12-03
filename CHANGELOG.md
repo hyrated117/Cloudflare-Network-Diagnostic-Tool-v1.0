@@ -412,10 +412,11 @@ entries have been removed. The first version in this repository is `1.0.0`.
   `macos-latest`, including the `runner` input the `checks` job passes to
   `core-checks.yml`. `macos-latest` resolved to macOS 26 on the first scheduled runs,
   then three dispatches in a row were created with no runner assigned, stayed queued for
-  the full fifteen minutes and were cancelled, while a `macos-15` run started in under a
-  minute and finished in about forty-six seconds. The pin is a hold, not a new baseline:
-  it freezes the checks at macOS 15.8.2 arm64 and gives up the macOS 26 coverage those
-  earlier runs had, and it comes off when `macos-latest` provisions again.
+  the full fifteen minutes and were cancelled, while a `macos-15` run was placed and
+  finished in about forty-six seconds. The pin holds the major version at macOS 15 rather
+  than freezing the image, and 15.8.2 arm64 is what the dispatched run measured. It is a
+  hold, not a new baseline: it gives up the macOS 26 coverage those earlier runs had, and
+  it comes off when `macos-latest` provisions again.
   `Tools/check-workflows.py` already accepts any macOS label, since its rule is that the
   vectors and the live trace run on macOS, not which release
 - A skip's reason is now held to the workflows it names, not to the tree: every `.yml`

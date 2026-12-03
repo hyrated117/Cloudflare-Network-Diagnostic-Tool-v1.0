@@ -386,10 +386,11 @@ once from the Actions tab (`workflow_dispatch`) turns it back on.
 Every job in that workflow is pinned to `macos-15` for now. `macos-latest` resolved to
 macOS 26 for the first scheduled runs, then three dispatches in a row were created with
 no runner assigned, stayed queued for the full fifteen minutes and were cancelled, while
-a `macos-15` run started in under a minute and finished in about forty-six seconds. The
-pin is a hold, not a new baseline: it freezes the checks at macOS 15.8.2 arm64 and gives
-up the macOS 26 coverage those earlier runs had, and it comes off when `macos-latest`
-provisions again.
+a `macos-15` run was placed and finished in about forty-six seconds. The pin holds the
+major version at macOS 15 rather than freezing the image: updates within that version
+still reach the jobs, and 15.8.2 arm64 is what the dispatched run measured. It is a hold,
+not a new baseline, and it gives up the macOS 26 coverage those earlier runs had; it
+comes off when `macos-latest` provisions again.
 
 `release.yml` calls this workflow as its `checks` job and gates the publishing job on
 it, so a tag whose commit fails any of the above cannot release anything. macOS is not

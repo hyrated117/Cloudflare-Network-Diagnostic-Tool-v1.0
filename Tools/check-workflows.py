@@ -176,35 +176,18 @@ ACTION_PIN = re.compile(r"^[\w.-]+/[\w.-]+(?:/[\w./-]+)?@[0-9a-f]{40}$")
 IMAGE_PIN = re.compile(r"^docker://[\w.-]+(?:/[\w.-]+)*@sha256:[0-9a-f]{64}$")
 # Which character continues a line, per shell, and what to call it in a message.
 CONTINUATIONS = {"pwsh": ("`", "backtick"), "bash": ("\\", "backslash")}
-# Commands whose failure a step exists to report. Piping one into a consumer that
-# succeeds on whatever it reads throws away the only status that mattered.
-STATUS_COMMANDS = (
-    "gh",
-    "git",
-    "curl",
-    "wget",
-    "npm",
-    "npx",
-    "node",
-    "python",
-    "python3",
-    "pip",
-    "pip3",
-    "docker",
-    "make",
-    "cargo",
-    "go",
-    "dotnet",
-)
+# The commands whose failure a step exists to report and that this repository drives:
+# piping one into a consumer that succeeds on whatever it reads throws away the only
+# status that mattered. A command a workflow starts piping is added here rather than
+# guessed at in advance.
+STATUS_COMMANDS = ("gh", "git", "curl", "npm", "node", "python", "python3", "pip")
 # Consumers that report themselves rather than the command that produced their input:
 # `head` and `tail` exit 0 on whatever they are given, and `grep` exits 0 on a match and 1
 # on a miss — either way the producer's status is gone.
 STATUS_SWALLOWERS = ("head", "tail", "grep")
 # A pipeline ends where its neighbours begin: `;`, `&&` and `||` separate commands whose
-# statuses stand or fall on their own, and a single `|` (or the `|&` that also pipes
-# stderr) is the pipe itself.
+# statuses stand or fall on their own, so each is split off before the pipes are read.
 SEQUENCES = re.compile(r";|&&|\|\|")
-PIPES = re.compile(r"(?<!\|)\|(?!\|)")
 # What can stand in front of the command in a pipeline segment: `VAR=value`, and the
 # `$(`, `(`, `{` or `!` a wrapper leaves behind, as in `number=$(gh issue list | head -1)`.
 ASSIGNMENT = re.compile(r"^[A-Za-z_]\w*=")
@@ -300,23 +283,30 @@ def check_timeouts(label, data):
     print(f"ok {label}: {checked} job(s) set timeout-minutes")
 
 
-def shell_of(step, job, data):
-    """The shell a `run:` block executes in, resolved the way GitHub resolves it."""
+def shell_keyword(step, job, data):
+    """The shell a step names, in GitHub's order, or None when the runner picks one."""
     for candidate in (
         step.get("shell"),
         ((job.get("defaults") or {}).get("run") or {}).get("shell"),
         ((data.get("defaults") or {}).get("run") or {}).get("shell"),
     ):
-        if not isinstance(candidate, str) or not candidate:
-            continue
-        lowered = candidate.lower()
-        if "pwsh" in lowered or "powershell" in lowered:
-            return "pwsh"
-        if "bash" in lowered or lowered.startswith("sh"):
-            return "bash"
-        return None  # cmd, python or another shell: neither continuation rule applies
-    runner = str(job.get("runs-on") or "").lower()
-    return "pwsh" if "windows" in runner else "bash"
+        if isinstance(candidate, str) and candidate.strip():
+            return candidate.strip()
+    return None
+
+
+def shell_of(step, job, data):
+    """The shell a `run:` block executes in, resolved the way GitHub resolves it."""
+    keyword = shell_keyword(step, job, data)
+    if keyword is None:
+        runner = str(job.get("runs-on") or "").lower()
+        return "pwsh" if "windows" in runner else "bash"
+    lowered = keyword.lower()
+    if "pwsh" in lowered or "powershell" in lowered:
+        return "pwsh"
+    if "bash" in lowered or lowered.startswith("sh"):
+        return "bash"
+    return None  # cmd, python or another shell: neither continuation rule applies
 
 
 def run_blocks(data):
@@ -433,46 +423,36 @@ def pipefail_on(step, job, data, script):
     full control of the arguments, so neither carries pipefail; `set -o pipefail` inside
     the block turns it on by hand.
     """
-    for candidate in (
-        step.get("shell"),
-        ((job.get("defaults") or {}).get("run") or {}).get("shell"),
-        ((data.get("defaults") or {}).get("run") or {}).get("shell"),
-    ):
-        if not isinstance(candidate, str) or not candidate.strip():
-            continue
-        value = candidate.strip().lower()
+    keyword = shell_keyword(step, job, data)
+    if keyword is not None:
+        value = keyword.lower()
         return "pipefail" in value or value == "bash"
     return bool(PIPEFAIL_SET.search(script))
 
 
 def command_name(segment):
-    """The command a pipeline segment runs, as bash would resolve it."""
+    """The command a pipeline segment runs: a `VAR=` prefix and `$(`, `(` or `!` are not."""
     text = segment
     while True:
         text = text.lstrip()
         match = ASSIGNMENT.match(text)
         if not match:
             break
-        rest = text[match.end() :]
-        if not rest.strip() or rest.lstrip()[0] in ")}":
-            break  # the assignment is the whole command, not a command in front of one
-        text = rest
-    text = text.lstrip("(${!").lstrip()
-    words = text.split()
-    if not words:
-        return ""
-    return words[0].strip(";\"'()").rsplit("/", 1)[-1]
+        text = text[match.end() :]
+    words = text.lstrip("(${!").split()
+    return words[0].strip(";\"'()").rsplit("/", 1)[-1] if words else ""
 
 
-def pipelines(script, shell):
-    """Yield (line number, [command, …]) for every pipeline in a `run:` block.
+def pipelines(script):
+    """Yield (line number, [command, …]) for every pipeline in a bash `run:` block.
 
     Continuations are joined first, so a pipeline broken over two lines is one pipeline,
-    and the block is masked the way the continuation rule masks it: a `|` inside a quoted
-    jq expression, a comment or a here-document is literal text and pipes nothing.
+    and the block is masked as the continuation rule masks it: a `|` inside a quoted jq
+    expression, a comment or a here-document is literal text and pipes nothing. `|&`,
+    which also pipes stderr, is folded into `|`.
     """
     lines = script.splitlines()
-    masked = list(masked_lines(lines, shell))
+    masked = list(masked_lines(lines, "bash"))
     index = 0
     while index < len(masked):
         first = index + 1
@@ -482,7 +462,7 @@ def pipelines(script, shell):
             index += 1
         index += 1
         for piece in SEQUENCES.split(text.replace("|&", "|")):
-            commands = [command_name(part) for part in PIPES.split(piece)]
+            commands = [command_name(part) for part in piece.split("|")]
             if len(commands) > 1:
                 yield first, commands
 
@@ -514,21 +494,22 @@ def check_piped_status(label, data):
                 continue
             name = step.get("name")
             where = f"job {job_name!r} step {number}" + (f" ({name!r})" if name else "")
-            for line, commands in pipelines(script, "bash"):
+            for line, commands in pipelines(script):
                 if commands[-1] not in STATUS_SWALLOWERS:
                     continue
-                producers = [
-                    command for command in commands[:-1] if command in STATUS_COMMANDS
-                ]
-                if not producers:
+                producer = next(
+                    (command for command in commands[:-1] if command in STATUS_COMMANDS),
+                    None,
+                )
+                if producer is None:
                     continue
                 fail(
                     f"{label}: {where} line {line} of its bash run: block pipes "
-                    f"{producers[0]} into {commands[-1]} with no pipefail, so the "
-                    f"pipeline reports {commands[-1]}'s status: `{producers[0]}` "
-                    "failing reads as an empty or filtered result and the step stays "
-                    "green; add `set -o pipefail` or give the step `shell: bash`, which "
-                    "GitHub runs with -eo pipefail"
+                    f"{producer} into {commands[-1]} with no pipefail, so the pipeline "
+                    f"reports {commands[-1]}'s status: `{producer}` failing reads as an "
+                    "empty or filtered result and the step stays green; add "
+                    "`set -o pipefail` or give the step `shell: bash`, which GitHub runs "
+                    "with -eo pipefail"
                 )
     if len(problems) == before:
         print(

@@ -224,7 +224,10 @@ say here still runs, and a check added tomorrow needs no entry here to run.
   fail at once. Its rules are pinned offline by the self-test.
 - `Tools/check-ruleset.py` and `Tools/test_check_ruleset.py` — the stored ruleset is read
   from the API and compared with the checks `main` pins, since nothing in the tree can see
-  a context removed from it. The read is retried a bounded three times with a doubling
+  a context removed from it. The `pull_request` rule must also be there: it is what keeps
+  a commit from being pushed straight to the default branch, the one route where neither
+  the pin review nor the required checks are ever created. Its approval settings are
+  policy and only add gates, so they are not compared. The read is retried a bounded three times with a doubling
   pause on a failure another attempt can survive — a connection that does not open, a
   timeout, a 5xx, 429 or the shedding 400 — while a 401, 403, 404, a body that does not
   parse and a ruleset that differs fail at once, so a flaky response cannot file a

@@ -144,7 +144,7 @@ Two differences remain in values the servers produce themselves:
 
 | Area | Node | Python |
 |---|---|---|
-| `format: json` holding a float | `JSON.stringify`, so `1.0` renders as `1` | `json.dumps`, so `1.0` renders as `1.0` |
+| `format: json` holding a float | `JSON.stringify`, so `1.0` renders as `1` and `1e16` as `10000000000000000` | `json.dumps`, so `1.0` renders as `1.0` and `1e16` as `1e+16` |
 | `dns_check` with `ß` or `ς` | UTS#46: `xn--fa-hia.test`, `xn--3xa.test` | IDNA2003: `fass.test`, `xn--4xa.test` |
 
 The JSON one is the document `export_results` returns for `format: json`: a float

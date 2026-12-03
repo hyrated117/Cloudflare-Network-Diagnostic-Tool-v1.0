@@ -108,7 +108,8 @@ The Node server needs no dependencies; the unified installers write a
   leg the exact Python minimum (the same leg may cover both), the setup steps must read the
   versions from the matrix rather than hardcode them, an unquoted `3.10` — which YAML
   reads back as `3.1` — is refused, the `core-checks` legs must include both minimums as
-  one pair, so the six shared checks run on the floor too, `macos.yml` must pass
+  one pair, so the six shared checks run on the floor too, they must be the `validate`
+  legs pair for pair, `macos.yml` must pass
   `core-checks.yml` a `node-version`/`python-version` pair one of those legs runs, and
   `.github/workflows/copilot-setup-steps.yml` must
   install the Node and Python of one of those legs, so the runner the agent works on

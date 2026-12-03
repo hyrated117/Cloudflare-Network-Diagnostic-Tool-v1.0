@@ -6,7 +6,7 @@ versions. Nothing made the two agree: lowering a leg, deleting it, or editing th
 requirement would leave the promise untested while every workflow stayed green, because
 a matrix naming any versions at all is valid YAML. This check ties the two together.
 
-It asserts eight things:
+It asserts nine things:
 
 1. the README's `## Requirements` list still names a Node.js and a Python minimum;
 2. the `validate` job has a matrix whose legs each set `node` and `python`;
@@ -17,13 +17,15 @@ It asserts eight things:
 5. the `core-checks` job in `ci.yml` — the legs the six shared checks run on — includes
    the README's Node and Python minimums as one pair, so the floor exercises those checks
    too instead of only the runtimes above it;
-6. `.github/workflows/macos.yml` asks `core-checks.yml` for a node and python pair one of
+6. those legs are the `validate` legs, pair for pair — a runtime added to one matrix and
+   not the other is either a leg whose checks never run or one checked nowhere else;
+7. `.github/workflows/macos.yml` asks `core-checks.yml` for a node and python pair one of
    those legs runs, since the scheduled macOS run is the only one outside the gate and a
    pair nothing else exercises would check macOS on an untested runtime;
-7. `.github/workflows/copilot-setup-steps.yml` installs a Node and Python pair one leg
+8. `.github/workflows/copilot-setup-steps.yml` installs a Node and Python pair one leg
    runs, because Copilot coding agent works on whatever that job installs and would
    otherwise prepare a runtime none of the checks were ever run against;
-8. that workflow installs the same PyYAML `ci.yml` does, which its own comment claims,
+9. that workflow installs the same PyYAML `ci.yml` does, which its own comment claims,
    and so does every other file in the tree that installs the parser, pinned or not.
    Those files are found by scanning rather than listed, so a doc or a tool message
    written later cannot restate the pin — or name PyYAML with no pin at all, in a `pip`
@@ -41,6 +43,7 @@ reports a missing PyYAML the way `check-dependabot.py` does.
 import os
 import re
 import sys
+from collections import Counter
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -243,6 +246,44 @@ def check_core_legs(minimums_by_runtime, workflow):
         return
     if len(problems) == before:
         print(f"ok core-checks runs the shared checks on Node {node} / Python {python}")
+
+
+def check_matrix_parity(workflow):
+    """The `core-checks` legs must be the `validate` legs, pair for pair.
+
+    The two matrices are written out separately, and nothing else compares them: a leg
+    added to `validate` alone runs the checks of that job but not the six shared ones,
+    while a leg only in `core-checks` runs them on a runtime no other job tests.
+    """
+    before = len(problems)
+    validate_pairs = Counter(leg_pairs(legs(validate_job(workflow))))
+    core_pairs = Counter(leg_pairs(legs(core_job(workflow))))
+    # Either matrix missing is its own rule's failure, not a mismatch.
+    if not validate_pairs or not core_pairs:
+        return
+
+    def listed(pairs):
+        return ", ".join(f"{node}/{python}" for node, python in pairs.elements()) or "none"
+
+    missing = validate_pairs - core_pairs
+    extra = core_pairs - validate_pairs
+    if missing or extra:
+        parts = []
+        if missing:
+            parts.append(f"only validate runs {listed(missing)}")
+        if extra:
+            parts.append(f"only core-checks runs {listed(extra)}")
+        fail(
+            f"the core-checks legs no longer match the validate legs: "
+            f"{'; '.join(parts)}; validate has {listed(validate_pairs)}, core-checks has "
+            f"{listed(core_pairs)}"
+        )
+        return
+    if len(problems) == before:
+        print(
+            f"ok core-checks runs the same legs as validate: "
+            f"{', '.join(f'{node}/{python}' for node, python in validate_pairs.elements())}"
+        )
 
 
 def check_macos_pair(matrix_pairs, workflow):
@@ -545,6 +586,7 @@ def main():
     job = validate_job(workflow)
     check(promised, job)
     check_core_legs(promised, workflow)
+    check_matrix_parity(workflow)
     check_macos_pair(leg_pairs(legs(core_job(workflow))), macos)
     check_copilot(legs(job), copilot)
     check_pyyaml(workflow, copilot, pyyaml_sites())

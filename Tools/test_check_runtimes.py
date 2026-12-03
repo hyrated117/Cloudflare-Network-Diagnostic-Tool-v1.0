@@ -9,9 +9,11 @@ a minimum must each fail, and a matrix that covers both minimums must stay quiet
 Copilot setup is held to the same choices: a pair no leg runs, a pair split across two
 legs, or a setup step that disappears must fail, and a pair one leg runs must stay quiet.
 The shared checks are held the same way: the `core-checks` legs must include the README's
-minimums as one pair, or the six checks never run on the floor, and `macos.yml` must ask
-`core-checks.yml` for a pair one of those legs runs, because the scheduled macOS run is
-the only one outside the gate.
+minimums as one pair, or the six checks never run on the floor, they must be the `validate`
+legs pair for pair, since the two matrices are written out separately and a leg added to
+only one of them tests either nothing shared or a runtime nothing else, and `macos.yml`
+must ask `core-checks.yml` for a pair one of those legs runs, because the scheduled macOS
+run is the only one outside the gate.
 So is the PyYAML pin both workflows carry by hand, which its comment claims ci.yml owns,
 and every other hand-typed copy of it, found by scanning the tree for PyYAML installs:
 whatever a doc or a tool message states must be the version ci.yml installs, a command
@@ -235,6 +237,75 @@ class CoreLegs(Base):
             self.failures({"node": None, "python": None}, core_workflow(leg("20", "3.12"))),
             [],
         )
+
+
+class MatrixParity(Base):
+    """The core-checks legs must be the validate legs, pair for pair."""
+
+    def two_matrices(self, validate=(), core=()):
+        return {
+            "jobs": {
+                "validate": job(*validate),
+                "core-checks": core_workflow(*core)["jobs"][check_runtimes.CORE_JOB],
+            }
+        }
+
+    def failures(self, workflow):
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output), contextlib.redirect_stderr(output):
+            check_runtimes.check_matrix_parity(workflow)
+        return check_runtimes.problems
+
+    def test_same_pairs_pass(self):
+        workflow = self.two_matrices(
+            [leg("20", "3.12"), leg("18", "3.8")], [leg("20", "3.12"), leg("18", "3.8")]
+        )
+        self.assertEqual(self.failures(workflow), [])
+
+    def test_leg_order_does_not_matter(self):
+        workflow = self.two_matrices(
+            [leg("18", "3.8"), leg("20", "3.12")], [leg("20", "3.12"), leg("18", "3.8")]
+        )
+        self.assertEqual(self.failures(workflow), [])
+
+    def test_leg_only_in_validate_fails(self):
+        problems = self.failures(
+            self.two_matrices([leg("20", "3.12"), leg("18", "3.8")], [leg("20", "3.12")])
+        )
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("only validate runs 18/3.8", problems[0])
+        self.assertIn("validate has 20/3.12, 18/3.8", problems[0])
+        self.assertIn("core-checks has 20/3.12", problems[0])
+
+    def test_leg_only_in_core_checks_fails(self):
+        problems = self.failures(
+            self.two_matrices(
+                [leg("20", "3.12")], [leg("20", "3.12"), leg("22", "3.13")]
+            )
+        )
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("only core-checks runs 22/3.13", problems[0])
+
+    def test_legs_changed_on_both_sides_fail(self):
+        problems = self.failures(
+            self.two_matrices([leg("20", "3.12")], [leg("22", "3.13")])
+        )
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("only validate runs 20/3.12", problems[0])
+        self.assertIn("only core-checks runs 22/3.13", problems[0])
+
+    def test_a_repeated_leg_on_one_side_fails(self):
+        problems = self.failures(
+            self.two_matrices(
+                [leg("20", "3.12"), leg("20", "3.12")], [leg("20", "3.12")]
+            )
+        )
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("only validate runs 20/3.12", problems[0])
+
+    def test_a_matrix_missing_altogether_is_left_to_its_own_rule(self):
+        self.assertEqual(self.failures(self.two_matrices([leg("20", "3.12")])), [])
+        self.assertEqual(self.failures(self.two_matrices(core=[leg("20", "3.12")])), [])
 
 
 class MacOSScheduledPair(Base):

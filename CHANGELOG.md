@@ -248,6 +248,12 @@ entries have been removed. The first version in this repository is `1.0.0`.
   `Validate` and the entries that described them are gone
 
 ### Changed
+- `Tools/check-runtimes.py` fails when the `core-checks` legs and the `validate` legs stop
+  naming the same Node/Python pairs: the two matrices are written out separately, so a leg
+  added to one alone either leaves the six shared checks untested on that runtime or tests
+  them somewhere `validate` never goes. `Tools/test_check_runtimes.py` pins a leg only in
+  either matrix, a pair changing on both sides and a repeated leg, and stays quiet for a
+  reordered matrix
 - `Tools/check-runtimes.py` holds the two workflows that call the shared checks to the
   matrix as well: `ci.yml`'s `core-checks` legs must include the README floor pair — Node
   18 with Python 3.8 — as one leg, or the six shared checks never run on the floor, and

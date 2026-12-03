@@ -22,12 +22,14 @@ audit — the daily pin audit and the daily ruleset audit — which must keep a 
 whose title lives in the job-level `AUDIT_ISSUE`: a dropped reporter or closer, a reporter
 without `if: failure()`, a closer without `if: success()`, a missing `GH_TOKEN` or
 `set -o pipefail` each fail, because a failure there is only a red scheduled row,
-and the ruleset audit's drill — the dispatch-only step that exercises its issue steps
-from canned output — which must be gated on a `boolean` input defaulting to false, write
-a `FAIL` line to the log its reporter reads, and never be the gate on the audit step
+and each audit's drill — the dispatch-only step that exercises its issue steps from
+canned output — which must be gated on a `boolean` input defaulting to false, write a
+`FAIL` line to the log its reporter reads, and never be the gate on the audit step
 itself, since a drill the schedule can reach would file and close an issue nightly, one
 that writes elsewhere exercises the reporter's branch for an audit that printed nothing,
-and one the audit is gated on would let a dispatch skip the ruleset read,
+and one the audit is gated on would let a dispatch skip the read, and whose reporter must
+ask the input before it prints the wording a real failure uses, or a drilled run files an
+issue claiming a check that never ran had failed,
 and a pin review whose check is required on `main`: a trigger-level `paths` filter fails because GitHub then
 creates no run at all for a pull request that changes anything else, while the filter
 inside the job — a step output the audit is gated on, in a job named for the required
@@ -1225,7 +1227,7 @@ class MacOSChecksRule(unittest.TestCase):
 
 
 class PinAuditRule(unittest.TestCase):
-    """Both halves of the rule for the pin audit; the ruleset audit inherits them."""
+    """Both halves of the rule, for each scheduled audit; the ruleset one inherits them."""
 
     AUDIT = check_workflows.SCHEDULED_AUDITS[0]
     ISSUE = "Pin audit: a pin no longer matches its release"
@@ -1242,15 +1244,29 @@ class PinAuditRule(unittest.TestCase):
         )
         return check_workflows.problems
 
-    def reporter(self, run=None, guard="failure()", token=None, pipefail=True):
-        step = {
-            "name": "Open or refresh the audit issue",
-            "run": run
-            or ("set -o pipefail\n" if pipefail else "")
-            + "gh issue list --state open --json number,title | head -1\n"
-            'gh issue create --title "$AUDIT_ISSUE" --body-file body.md\n'
-            "gh issue comment 7 --body-file body.md",
-        }
+    def drill_report(self):
+        """The reporter's branch for a drilled run, ahead of the wording for a real one."""
+        input_name = self.AUDIT["drill"]["input"]
+        claim = self.AUDIT["drill"]["claim"]
+        return (
+            'if [ "${{ inputs.' + input_name + " }}\" = 'true' ]; then\n"
+            "  opening=$(printf 'The run was drilled, so no check was judged')\n"
+            "else\n"
+            "  opening=$(printf '" + claim + " on run %s' \"$run_url\")\n"
+            "fi"
+        )
+
+    def reporter(self, run=None, guard="failure()", token=None, pipefail=True, drill=None):
+        if run is None:
+            run = (
+                ("set -o pipefail\n" if pipefail else "")
+                + "gh issue list --state open --json number,title | head -1\n"
+                'gh issue create --title "$AUDIT_ISSUE" --body-file body.md\n'
+                "gh issue comment 7 --body-file body.md"
+            )
+        if self.AUDIT.get("drill") and drill is not False:
+            run = (self.drill_report() if drill is None else drill) + "\n" + run
+        step = {"name": "Open or refresh the audit issue", "run": run}
         if guard is not None:
             step["if"] = guard
         if token is not False:
@@ -1350,6 +1366,19 @@ class PinAuditRule(unittest.TestCase):
 
     def test_the_shipped_shape_passes(self):
         self.assertEqual(self.failures(self.workflow(env=self.token())), [])
+
+    @unittest.skipUnless(HAVE_YAML, "check-workflows.py imports PyYAML inside main()")
+    def test_the_shipped_workflow_satisfies_the_rule(self):
+        import yaml
+
+        path = (
+            pathlib.Path(__file__).resolve().parent.parent
+            / ".github"
+            / "workflows"
+            / self.AUDIT["workflow"]
+        )
+        data = yaml.safe_load(path.read_text(encoding="utf-8"))
+        self.assertEqual(self.failures(data), [])
 
     def test_missing_file_fails(self):
         problems = self.failures(None)
@@ -1597,28 +1626,6 @@ class PinAuditRule(unittest.TestCase):
         data["on"] = 42
         self.assert_fails(data, "must be a mapping")
 
-
-class RulesetAuditRule(PinAuditRule):
-    AUDIT = check_workflows.SCHEDULED_AUDITS[1]
-    ISSUE = "Ruleset audit: the stored ruleset no longer requires the checks main pins"
-
-    def test_a_missing_ruleset_audit_names_the_ruleset(self):
-        problems = self.failures(None)
-        self.assertIn("nothing would audit the ruleset", problems[0])
-
-    @unittest.skipUnless(HAVE_YAML, "check-workflows.py imports PyYAML inside main()")
-    def test_the_shipped_workflow_satisfies_the_rule(self):
-        import yaml
-
-        path = (
-            pathlib.Path(__file__).resolve().parent.parent
-            / ".github"
-            / "workflows"
-            / check_workflows.RULESET_AUDIT_WORKFLOW
-        )
-        data = yaml.safe_load(path.read_text(encoding="utf-8"))
-        self.assertEqual(self.failures(data), [])
-
     def test_a_missing_drill_fails(self):
         self.assert_fails(
             self.workflow(env=self.token(), drill=False),
@@ -1628,43 +1635,44 @@ class RulesetAuditRule(PinAuditRule):
     def test_a_drill_without_a_guard_fails(self):
         self.assert_fails(
             self.workflow(env=self.token(), drill=self.drill(guard=False)),
-            "is not gated on inputs.simulate_failure",
+            "is not gated on inputs.",
         )
 
     def test_a_drill_gated_on_another_input_fails(self):
         self.assert_fails(
             self.workflow(env=self.token(), drill=self.drill(guard="${{ inputs.publish }}")),
-            "is not gated on inputs.simulate_failure",
+            "is not gated on inputs.",
         )
 
     def test_canned_output_without_a_fail_line_fails(self):
+        marker = self.AUDIT["drill"]["marker"]
+        log = self.AUDIT["drill"]["log"]
         self.assert_fails(
             self.workflow(
                 env=self.token(),
-                drill=self.drill(
-                    run="printf 'canned ruleset-audit drill' > ruleset-audit.log\nexit 1"
-                ),
+                drill=self.drill(run=f"printf '{marker}' > {log}\nexit 1"),
             ),
             "writes no `FAIL: ` line",
         )
 
     def test_canned_output_written_elsewhere_fails(self):
+        marker = self.AUDIT["drill"]["marker"]
+        log = self.AUDIT["drill"]["log"]
         self.assert_fails(
             self.workflow(
                 env=self.token(),
-                drill=self.drill(
-                    run="printf 'FAIL: canned ruleset-audit drill\n' > other.log\nexit 1"
-                ),
+                drill=self.drill(run=f"printf 'FAIL: {marker}\n' > other.log\nexit 1"),
             ),
-            "does not write ruleset-audit.log",
+            f"does not write {log}",
         )
 
     def test_a_drill_the_audit_is_gated_on_fails(self):
+        script = self.AUDIT["script"]
         data = self.workflow(env=self.token())
         for step in data["jobs"]["audit"]["steps"]:
-            if check_workflows.RULESET_AUDIT_SCRIPT in str(step.get("run") or ""):
+            if script in str(step.get("run") or ""):
                 step["if"] = "${{ inputs.simulate_failure }}"
-        self.assert_fails(data, "is gated on inputs.simulate_failure")
+        self.assert_fails(data, "is gated on inputs.")
 
     def test_an_undeclared_drill_input_fails(self):
         self.assert_fails(
@@ -1683,6 +1691,39 @@ class RulesetAuditRule(PinAuditRule):
             self.workflow(env=self.token(), dispatch={"default": True}),
             "input defaults to True instead of false",
         )
+
+    def test_a_reporter_that_ignores_the_drill_fails(self):
+        self.assert_fails(
+            self.workflow(env=self.token(), reporter=self.reporter(drill=False)),
+            "never reads inputs.",
+        )
+
+    def test_a_reporter_that_claims_a_failure_before_the_drill_fails(self):
+        input_name = self.AUDIT["drill"]["input"]
+        claim = self.AUDIT["drill"]["claim"]
+        run = (
+            "set -o pipefail\n"
+            "opening=$(printf '" + claim + " on run %s' \"$run_url\")\n"
+            'if [ "${{ inputs.' + input_name + " }}\" = 'true' ]; then echo drilled; fi\n"
+            "gh issue list --state open --json number,title | head -1\n"
+            'gh issue create --title "$AUDIT_ISSUE" --body-file body.md\n'
+            "gh issue comment 7 --body-file body.md"
+        )
+        self.assert_fails(
+            self.workflow(env=self.token(), reporter=self.reporter(run=run, drill=False)),
+            "only after the claim it prints for a real failure",
+        )
+
+
+class RulesetAuditRule(PinAuditRule):
+    """Every case above, run against the ruleset audit and its own workflow."""
+
+    AUDIT = check_workflows.SCHEDULED_AUDITS[1]
+    ISSUE = "Ruleset audit: the stored ruleset no longer requires the checks main pins"
+
+    def test_a_missing_ruleset_audit_names_the_ruleset(self):
+        problems = self.failures(None)
+        self.assertIn("nothing would audit the ruleset", problems[0])
 
 
 class SharedChecksRule(unittest.TestCase):

@@ -259,14 +259,17 @@ the first failure, commented on by each later one and closed when the audit pass
 the `FAIL` lines in the body — so a drift is read instead of sitting as a red scheduled
 row; that is why the workflow asks for `issues: write`, and `Tools/check-workflows.py`
 holds its issue steps in place beside the pin audit's. Those steps are also the half a
-passing run never reaches, and a real drift is the wrong way to try them — un-requiring a
-check reopens merges to `main` — so `workflow_dispatch` declares `simulate_failure`, a
-boolean that defaults to false: a dispatch that sets it writes one canned `FAIL: ` line to
-the log the reporter reads and fails the job, which files the issue from text that says it
-was requested, and the next clean run closes it. The stored ruleset is not read or changed
-by the drill, and a scheduled run carries no inputs, so it cannot take that path;
-`Tools/check-workflows.py` holds the drill to that input, to that log, to a `FAIL: ` line
-and to never gating the audit step itself.
+passing run never reaches, and the fault they report is not something to stage —
+un-requiring a check reopens merges to `main`, and a pin is only reported when a tag moved
+or a lookup was refused — so both audits declare `simulate_failure` on
+`workflow_dispatch`, a boolean that defaults to false: a dispatch that sets it writes one
+canned `FAIL: ` line to the log the reporter reads and fails the job, and the reporter
+asks that input before it claims anything, so the drilled issue says on its first line
+that nothing was checked instead of accusing a check, and the next clean run closes it.
+Neither the stored ruleset nor a pin is read or changed by the drill, and a scheduled run
+carries no inputs, so it cannot take that path; `Tools/check-workflows.py` holds each
+drill to that input, to that log, to a `FAIL: ` line, to never gating the audit step and
+to the reporter asking first.
 
 `.github/workflows/pin-review.yml` runs the same audit on a pull request that changes a
 workflow, with its own read-only token, so a pin is judged before the review finishes

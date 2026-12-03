@@ -147,13 +147,15 @@ and both must run under `set -o pipefail`, because each reads the issue number t
 that failed would otherwise look like "no issue open" and the step would pass with the
 issue left exactly as it was. The issue steps are also the half of either workflow a
 passing run never reaches, and the only other way to reach them is the fault they report,
-so the ruleset audit carries a drill: a step that writes a canned `FAIL` line to the log
-the reporter reads and fails, which a dispatch asks for with `simulate_failure`. It is
-held here because each way it can go wrong is silent: a drill that a schedule can reach
-files and closes an issue every night over nothing, one whose input is not a boolean
-defaulting to false drills a dispatch that asked for nothing, one that writes another file
-or no `FAIL` line exercises the branch that names nothing, and a drill the audit step is
-gated on lets a dispatch skip the ruleset read altogether.
+so each carries a drill: a step that writes a canned `FAIL` line to the log the reporter
+reads and fails, which a dispatch asks for with `simulate_failure`. It is held here
+because each way it can go wrong is silent: a drill that a schedule can reach files and
+closes an issue every night over nothing, one whose input is not a boolean defaulting to
+false drills a dispatch that asked for nothing, one that writes another file or no `FAIL`
+line exercises the branch that names nothing, a drill the audit step is gated on lets a
+dispatch skip the read altogether, and a reporter that never asks the input — or asks it
+after the wording it prints for a real failure — files a drilled run's issue as though a
+check had failed, which is a false accusation in the place people read.
 
 Pin review: `.github/workflows/pin-review.yml` runs the same audit on pull requests that
 change a workflow, because the daily run answers at 06:43 and a pin merged before it would
@@ -299,6 +301,16 @@ SCHEDULED_AUDITS = (
         "unchecked": "the job audits nothing and every pin would go unchecked",
         "resolves": "every pin resolves",
         "summary": "audits every pin daily and on demand",
+        # The dispatch-only drill, for the issue steps a passing run never reaches. `input`
+        # is what a dispatch sets, `marker` identifies the step that writes the canned
+        # failure, `log` is the file the reporter reads, and `claim` is the wording the
+        # reporter prints for a real failure — which a drill must never be filed under.
+        "drill": {
+            "input": "simulate_failure",
+            "marker": "canned pin-audit drill",
+            "log": "pin-audit.log",
+            "claim": "The scheduled pin audit failed",
+        },
     },
     {
         "workflow": RULESET_AUDIT_WORKFLOW,
@@ -330,6 +342,7 @@ SCHEDULED_AUDITS = (
             "input": "simulate_failure",
             "marker": "canned ruleset-audit drill",
             "log": "ruleset-audit.log",
+            "claim": "The scheduled ruleset audit failed",
         },
     },
 )
@@ -1312,6 +1325,15 @@ def check_scheduled_audit(label, data, audit):
 
     `audit` is the entry in `SCHEDULED_AUDITS` for this workflow, which names the script
     and the words its failures use; the rule's shape is identical for both.
+
+    Each audit also carries a drill, for the issue steps a passing run never reaches: a
+    step that writes a canned `FAIL: ` line to the log the reporter reads and fails, which
+    a dispatch asks for with the input its entry names. Every way it can go wrong is
+    silent — a drill a schedule can reach files and closes an issue nightly, one that
+    writes another file or no `FAIL: ` line exercises the branch that names nothing, one
+    the audit step is gated on lets a dispatch skip the read, and a reporter that never
+    asks the input, or asks it after the wording it prints for a real failure, files a
+    drilled run's issue as though a check had failed.
     """
     if data is None:
         return fail(f"{label} is missing; {audit['missing']}")
@@ -1539,6 +1561,24 @@ def check_scheduled_audit(label, data, audit):
                         f"{declared.get('default')!r} instead of false, so a dispatch that "
                         "asks for nothing files the issue instead of auditing the ruleset"
                     )
+        # A drilled run is not a fault, so its issue must not open by claiming one. The
+        # reporter has to ask the input, and it has to ask before it prints the wording a
+        # real failure uses, or the false accusation lands where people read it first.
+        reporter = guarded[0]["script"]
+        asked = guard.search(reporter)
+        claim = drill["claim"]
+        if not asked:
+            fail(
+                f"{label}: the reporter never reads inputs.{input_name}, so a drilled run "
+                f"files an issue opening with {claim!r}, which claims a check that was "
+                "never run had failed"
+            )
+        elif claim in reporter and reporter.index(claim) < asked.start():
+            fail(
+                f"{label}: the reporter reads inputs.{input_name} only after the claim it "
+                f"prints for a real failure ({claim!r}), so a drilled run's issue still "
+                "opens by claiming a failed check"
+            )
 
     # Both steps find the issue by title and nothing else names it, so the title lives in
     # one job-level variable and each step must read it rather than keep a copy that a

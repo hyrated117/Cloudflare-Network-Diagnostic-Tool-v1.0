@@ -18,6 +18,11 @@ set, which the script reads: its lookups outrun the unauthenticated GitHub API q
 requests an hour) and every pin would report `HTTP 403` instead of a verdict. Also run it
 by hand after a pin changes, with the same variable set.
 
+That workflow's issue steps are the half a passing run never reaches, so a dispatch may set
+`simulate_failure` and fail the job with a canned `FAIL: ` line instead of auditing the
+pins — which is how they are exercised against real GitHub without moving a tag, and why
+the run that files the drill's issue checks nothing.
+
 Two traps it handles, because each looks like a mismatch when it is not:
 
 - a subpath is not a repository: `github/codeql-action/init` and `.../analyze` live in

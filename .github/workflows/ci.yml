@@ -42,8 +42,9 @@ concurrency:
 # moved or re-tagged action cannot change what runs here. Each pin is written once, as an
 # anchored `uses:` value the other jobs alias (`uses: *checkout`), so a bump is one edit
 # rather than one per job. .github/dependabot.yml opens a weekly github-actions PR that
-# moves the SHA and the comment together. The actionlint step is an image, pinned by
-# digest because a tag can be moved; the check enforces both.
+# moves the SHA and the comment together. The two linters in the `lint` job are release
+# tarballs instead, pinned by version and by the sha256 of that release's asset, so a
+# moved tag or a rebuilt runner image cannot change what lints the tree.
 jobs:
   validate:
     name: Validate (${{ matrix.name }})
@@ -253,14 +254,29 @@ jobs:
       - name: Checkout repository
         uses: *checkout
 
-      # Bundles shellcheck, so the shell in every `run:` block is checked too. Pinned by
-      # the digest of the 1.7.12 multi-arch index: Docker Hub lets an owner repoint a tag.
-      - name: Lint GitHub Actions workflows
-        uses: docker://rhysd/actionlint@sha256:b1934ee5f1c509618f2508e6eb47ee0d3520686341fec936f3b79331f9315667
+      # actionlint from its release tarball, not from `docker://rhysd/actionlint`: this
+      # repository's Actions policy allows an action only from a repository the owner
+      # holds, one GitHub publishes, or one verified in the Marketplace, and a container
+      # reference is none of the three — the run failed to start on it before it could
+      # check anything. The tarball is pinned by version and by the sha256 of that
+      # release's asset, the way the shellcheck step below is, so a moved tag cannot
+      # change what runs.
+      - name: Install actionlint
+        env:
+          ACTIONLINT_VERSION: 1.7.12
+          # sha256 of actionlint_1.7.12_linux_amd64.tar.gz from the release assets.
+          ACTIONLINT_SHA256: 8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8
+        run: |
+          curl -fsSL -o "${RUNNER_TEMP}/actionlint.tar.gz" \
+            "https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz"
+          ( cd "${RUNNER_TEMP}" && echo "${ACTIONLINT_SHA256}  actionlint.tar.gz" | sha256sum -c - && mkdir -p actionlint && tar -xf actionlint.tar.gz -C actionlint actionlint )
+          echo "${RUNNER_TEMP}/actionlint" >> "${GITHUB_PATH}"
 
-      # The runner image's shellcheck moves with the image, so it is pinned here the
-      # same way actionlint is. The five scripts are clean at the default severity,
-      # so any finding the pinned version reports is new.
+      # The tarball carries no shellcheck, so it is installed separately and actionlint
+      # picks it up from `PATH` to check the shell in every `run:` block. The runner
+      # image's shellcheck moves with the image, so it is pinned here.
+      # The five scripts are clean at the default severity, so a finding the pinned
+      # version reports is new.
       - name: Install shellcheck
         env:
           SHELLCHECK_VERSION: 0.11.0
@@ -272,15 +288,14 @@ jobs:
           ( cd "${RUNNER_TEMP}" && echo "${SHELLCHECK_SHA256}  shellcheck.tar.xz" | sha256sum -c - && tar -xf shellcheck.tar.xz )
           echo "${RUNNER_TEMP}/shellcheck-v${SHELLCHECK_VERSION}" >> "${GITHUB_PATH}"
 
+      # Runs the pinned binary against the whole tree, with the shellcheck above on
+      # `PATH` so every `run:` block is linted too.
+      - name: Lint GitHub Actions workflows
+        run: |
+          actionlint --version
+          actionlint
+
       - name: Lint shell scripts
         run: |
           shellcheck --version
           shellcheck installers/*.sh Tools/*.sh
-
-      # The bytes behind the digest the first step ran: the script fetches the pinned
-      # index, verifies every layer's sha256, extracts the actionlint and shellcheck
-      # binaries and runs them from the repository root. It needs the network and a
-      # 25 MiB download, which is why it is not part of Tools/run-tests.py — and why
-      # this job, which pulls that image anyway, is where it belongs.
-      - name: Check the actionlint image by digest
-        run: python3 Tools/check-actionlint-image.py

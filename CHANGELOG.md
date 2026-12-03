@@ -27,6 +27,14 @@ entries have been removed. The first version in this repository is `1.0.0`.
   reports on the audits. `Tools/test_check_audit_runs.py` pins both sides of the bound, the
   never-succeeded and unknown paths, and the watched list, which it holds equal to
   `SCHEDULED_AUDITS` in `Tools/check-workflows.py` so a third audit cannot land unwatched.
+- `.github/workflows/pin-review.yml` now also triggers on `push` to `main`, so a workflow
+  — and any pin in it — pushed straight to the branch is audited within seconds of
+  landing instead of at 06:43 the next morning. A push is not a status check, so this
+  trigger carries the `branches: [main]` filter the `pull_request` one must not, and the
+  changed-file gate diffs the push's own range (`github.event.before` … `github.event.after`,
+  or the whole commit on a branch's first push) rather than a pull request's. The job name
+  — and so the check required on `main` — is unchanged, and the audit still runs only when
+  a file under `.github/workflows/` changed.
 - A second drill in `.github/workflows/ruleset-audit.yml`: `workflow_dispatch` declares
   `simulate_drift`, another boolean defaulting to false, and a dispatch that sets it writes
   one canned `FAIL: ` line shaped like a drift finding and fails the job, so the reporter's
@@ -43,16 +51,16 @@ entries have been removed. The first version in this repository is `1.0.0`.
   compare" and passing: rewording that claim fails loudly and names the `SCHEDULED_AUDITS`
   entry to update with it. Both workflows are pinned both ways — the claim dropped, the
   claim ahead of the drill branch, and the claim after it.
-- `Tools/test_retry_drift.py` compares the three copies of `with_retries` and `retrieve` —
-  `check-pins.py`, `check-actionlint-image.py` and `check-ruleset.py` — as source, since
+- `Tools/test_retry_drift.py` compares the copies of `with_retries` and `retrieve` —
+  `check-pins.py` and `check-ruleset.py` — as source, since
   each tool runs on its own and cannot import a shared module: the retry bounds
   (`ATTEMPTS`, `RETRY_DELAY`, `RETRY_STATUSES`), every statement of `with_retries` and the
   body of `retrieve` must match, so a fix that lands in one copy alone fails the suite
   naming the file instead of coming back as the same flake in the tools that were not
   edited. The two intended differences — the pins copy returning the response headers
   beside the body, and the ruleset copy defaulting its timeout — are reduced to a common
-  shape, while a fourth copy in `Tools/` fails the test's own list rather than being
-  compared with nothing
+  shape, while a copy of either helper in `Tools/` that the list does not name fails the
+  test rather than being compared with nothing
 - `Tools/check-ruleset.py` judges the stored ruleset's `pull_request` rule as well: a
   ruleset that carries no such rule reopens direct pushes, where a commit never becomes a
   pull request and neither the pin review nor the required checks are ever created for it.
@@ -480,17 +488,30 @@ entries have been removed. The first version in this repository is `1.0.0`.
   `Validate` and the entries that described them are gone
 
 ### Changed
-- `Tools/check-actionlint-image.py`, `Tools/check-pins.py` and `Tools/check-ruleset.py`
+- `ci.yml`'s `lint` job no longer runs `docker://rhysd/actionlint@sha256:…`: this
+  repository's Actions policy allows an action only from a repository its owner holds, one
+  GitHub publishes, or one verified in the Marketplace, so every run — on `main` and on a
+  pull request alike — concluded `startup_failure` before creating a single job. actionlint
+  now comes from its release tarball, pinned by version and by the sha256 of that release's
+  asset, the way the shellcheck step beside it already was; the tarball bundles no
+  shellcheck, so the pinned one is installed and actionlint picks it up from `PATH`, and the
+  two lint steps report what they always did. `Tools/check-actionlint-image.py` went with
+  the image — it reproduced the image's bytes from the registry, and the checksum-verified
+  download is the same guarantee without a daemon or a second pull — and its self-test, its
+  `NOT_HERE` entry, its copy in `Tools/test_retry_drift.py`'s list and the paragraphs that
+  described it are gone with it, so that test now holds the two remaining copies of the
+  retry.
+- `Tools/check-pins.py` and `Tools/check-ruleset.py`
   wait long enough for a shed to pass instead of giving up inside it. The bare 400 Docker
   Hub answers while it sheds anonymous load turned `lint` red on `b01f932` on a sound
   tree: three attempts from a two-second pause covered six seconds, all three came back
-  400, and the job failed. All three copies of that retry now use five attempts from five
+  400, and the job failed. Both copies of that retry now use five attempts from five
   seconds, so the pauses are five, ten, twenty and forty seconds — longer than a shed
   lasts and still small beside a job's timeout. Their self-tests pin the window itself,
   the sum of the pauses at both ends, rather than only that each pause doubles, so
-  shortening one again has to fail a test instead of passing review; three files that
+  shortening one again has to fail a test instead of passing review; two files that
   each carry the helper is why `Tools/test_retry_drift.py` compares them, and it was its
-  failure that showed the first attempt to widen only the image check was half a fix.
+  failure that showed the first attempt to widen only one copy was half a fix.
 - `Tools/check-ruleset.py` and `Tools/check-pins.py` now tell a rate-limited 403 apart from
   a permission 403. GitHub answers an exhausted request quota with 403 — the
   unauthenticated 60-an-hour limit and a secondary limit — so the ruleset audit used to

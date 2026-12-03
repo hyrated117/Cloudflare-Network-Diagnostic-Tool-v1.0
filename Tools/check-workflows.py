@@ -63,7 +63,11 @@ dropped `schedule` means GitHub never creates the run at all, a dropped
 `workflow_dispatch` leaves no way to ask for one when the schedule is off, and a call
 moved onto another runner — or replaced by an inline copy of the steps — stops covering
 macOS while every run stays green. Both triggers must stay, and a job must call
-`core-checks.yml` on a macOS runner. The gate must also stay clear of it: `ci.yml` and
+`core-checks.yml` on a macOS runner. The run must also keep a job that runs
+`Tools/check-libressl-vector.py --expect-libressl` on a macOS runner: macOS's `openssl`
+is the LibreSSL whose key derivation the encrypted archive depends on, and a job deleted,
+moved to another runner or stripped of the flag would leave the daily run green with that
+claim unchecked. The gate must also stay clear of it: `ci.yml` and
 `release.yml` may not call `macos.yml`, run a job on a macOS runner — including a label
 only its matrix or another expression supplies — or wait on the macOS workflow through
 `on: workflow_run`, any of which would put the capacity back in front of every push and
@@ -135,6 +139,9 @@ COPILOT_JOB = "copilot-setup-steps"
 MACOS_WORKFLOW = "macos.yml"
 # The reusable workflow both callers run the six checks from.
 CHECKS_WORKFLOW = "core-checks.yml"
+# The macOS-only check of the system LibreSSL, which cannot ride in the shared copy.
+LIBRESSL_SCRIPT = "Tools/check-libressl-vector.py"
+LIBRESSL_FLAG = "--expect-libressl"
 # Workflows every push and every tag goes through, which must not reach for macOS capacity.
 GATED_WORKFLOWS = ("ci.yml", "release.yml")
 AUDIT_WORKFLOW = "pin-audit.yml"
@@ -664,12 +671,15 @@ def check_copilot_setup_steps(label, data):
 
 
 def check_macos_checks(label, data):
-    """The scheduled macOS run must keep its triggers and its call to the shared checks.
+    """The scheduled macOS run must keep its triggers, its shared call and the vector job.
 
     Nothing else watches this workflow: it gates no push or release, so a dropped
     `schedule` means GitHub never creates the run, a dropped `workflow_dispatch` leaves no
     way to ask for one, and a call moved onto another runner — or replaced by an inline
-    copy of the steps — stops covering macOS while every run stays green.
+    copy of the steps — stops covering macOS while every run stays green. The same is true
+    of the LibreSSL vector job: deleted, moved off macOS or run without the flag that
+    requires LibreSSL, it leaves every run green and the claim about the system binary
+    unchecked.
     """
     if data is None:
         return fail(
@@ -729,10 +739,42 @@ def check_macos_checks(label, data):
                 "checks would run on another platform and the macOS support they exist to "
                 "cover would go untested"
             )
+
+    vectors = []
+    for name, job in jobs.items():
+        if not isinstance(job, dict):
+            continue
+        steps = job.get("steps") if isinstance(job.get("steps"), list) else []
+        for step in steps:
+            if not isinstance(step, dict):
+                continue
+            script = str(step.get("run") or "")
+            if LIBRESSL_SCRIPT in script:
+                vectors.append((name, str(job.get("runs-on") or ""), script))
+                break
+    if not vectors:
+        fail(
+            f"{label}: no job runs {LIBRESSL_SCRIPT}, so nothing checks that the system "
+            "LibreSSL accepts the key-derivation flags the encrypted archive uses and "
+            "derives the OpenSSL 3 key"
+        )
+    for name, runner, script in vectors:
+        if LIBRESSL_FLAG not in script:
+            fail(
+                f"{label}: job {name!r} runs {LIBRESSL_SCRIPT} without {LIBRESSL_FLAG}, so "
+                "a runner whose openssl is no longer LibreSSL would pass while the claim "
+                "went unchecked"
+            )
+        if "macos" not in runner.lower():
+            fail(
+                f"{label}: job {name!r} runs {LIBRESSL_SCRIPT} on {runner!r}; macOS's "
+                "LibreSSL is the binary the claim is about, so anywhere else the check "
+                "proves another openssl"
+            )
     if len(problems) == before:
         print(
-            f"ok {label}: calls {CHECKS_WORKFLOW} on macOS, with a daily schedule and a "
-            "dispatch trigger"
+            f"ok {label}: calls {CHECKS_WORKFLOW} on macOS and runs the LibreSSL vector, "
+            "with a daily schedule and a dispatch trigger"
         )
 
 

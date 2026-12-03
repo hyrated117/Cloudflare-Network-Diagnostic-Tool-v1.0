@@ -103,7 +103,10 @@ while the agent starts every task in a bare runner. `.github/workflows/macos.yml
 keep both its `schedule` and `workflow_dispatch` triggers and call
 `.github/workflows/core-checks.yml` with a macOS runner: it is the only macOS run and it
 sits outside every push gate, so a dropped call or a call moved onto another platform
-would leave every run green. `ci.yml` and
+would leave every run green. It must also keep a `libressl` job that runs
+`Tools/check-libressl-vector.py --expect-libressl` on a macOS runner: deleted, moved off
+macOS or run without the flag, the daily run stays green while the claim about the system
+binary goes unchecked. `ci.yml` and
 `release.yml` must not call `macos.yml` or add a job on a macOS runner — directly, through
 a matrix value or through an expression nothing there can resolve — nor wait on it with
 `on: workflow_run`, any of which would put that capacity back in front of every push and

@@ -13,6 +13,13 @@ entries have been removed. The first version in this repository is `1.0.0`.
 ## [Unreleased]
 
 ### Added
+- A `libressl` job in `.github/workflows/macos.yml`, with `Tools/check-libressl-vector.py`,
+  which checks that the system LibreSSL on `macos-latest` accepts `-aes-256-cbc -pbkdf2
+  -iter 600000 -md sha256` and derives the key OpenSSL 3 derives: a fixed passphrase, salt
+  and plaintext make the ciphertext a test vector, and the job passes `--expect-libressl`
+  so a runner whose `openssl` is no longer LibreSSL fails instead of passing while the
+  claim goes unchecked. `Tools/check-workflows.py` keeps the job in place, on macOS and
+  with the flag, and its self-test pins each of those failures.
 - A twelfth rule in `Tools/check-workflows.py`: no bash `run:` block may pipe a command
   whose failure the step exists to report — `gh` above all — into `head`, `tail` or `grep`
   without pipefail. A pipeline reports its last command, so `number=$(gh issue list … |

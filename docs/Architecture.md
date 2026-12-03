@@ -124,7 +124,10 @@ The Node server needs no dependencies; the unified installers write a
   runner, and `.github/workflows/copilot-setup-steps.yml` keeps its path, its
   `copilot-setup-steps` job name and at least one step that prepares the environment,
   because Copilot coding agent reads that one job and would otherwise run every task on a
-  bare runner.
+  bare runner, and `.github/workflows/macos.yml` keeps its `schedule` and
+  `workflow_dispatch` triggers, a macOS runner and a `run:` block for each of its six
+  checks, because it is scheduled and gates nothing, so an emptied step list would leave
+  every push green.
 - `Tools/check-counts.py` and `Tools/test_check_counts.py` — every count the prose states
   about the conformance cases, the version sites and literals, the tools, the workflow
   checks and the shell scripts is compared with the code that defines it, and a claim

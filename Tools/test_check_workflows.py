@@ -7,7 +7,8 @@ pull request based anywhere but `main`, a job that inherits the six-hour default
 followed by whitespace, a `concurrency.group` keyed on the ref, which the next push or
 dispatch replaces so a waiting run is cancelled unseen, and a `copilot-setup-steps` file,
 job or step list that disappeared, or that only prints or checks out, which Copilot reads
-and GitHub runs anyway. Both halves are asserted for every rule — a break that must fail
+and GitHub runs anyway, and a scheduled `macos.yml` that lost a trigger, its macOS runner
+or one of its six checks, which no push would report because the workflow gates nothing. Both halves are asserted for every rule — a break that must fail
 and a sound workflow that must stay quiet — so a change that stops a rule firing, or
 makes it fire on a workflow GitHub would run fine, fails this test.
 
@@ -446,6 +447,96 @@ class CopilotSetupStepsRule(unittest.TestCase):
         self.assertIn("deleting or renaming the file", problems[0])
 
 
+class MacOSChecksRule(unittest.TestCase):
+    def setUp(self):
+        check_workflows.problems.clear()
+
+    def failures(self, data):
+        quiet(check_workflows.check_macos_checks, "macos.yml", data)
+        return check_workflows.problems
+
+    def commands(self):
+        return [
+            needle for _, needles in check_workflows.MACOS_CHECKS for needle in needles
+        ]
+
+    def workflow(self, scripts=None):
+        return {
+            "on": {"schedule": [{"cron": "17 5 * * *"}], "workflow_dispatch": None},
+            "jobs": {
+                "validate": {
+                    "runs-on": "macos-latest",
+                    "steps": [{"run": "\n".join(scripts or self.commands())}],
+                }
+            },
+        }
+
+    def assert_fails(self, data, expected):
+        problems = self.failures(data)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn(expected, problems[0])
+
+    def test_every_check_on_a_schedule_passes(self):
+        self.assertEqual(self.failures(self.workflow()), [])
+
+    def test_emptied_steps_fail_every_check(self):
+        data = self.workflow()
+        data["jobs"]["validate"]["steps"] = []
+        problems = self.failures(data)
+        self.assertEqual(len(problems), 6, problems)
+        self.assertTrue(
+            any("python Tools/test_injection.py" in problem for problem in problems),
+            problems,
+        )
+
+    def test_a_dropped_check_fails(self):
+        scripts = self.commands()
+        scripts.remove("python Tools/test_injection.py")
+        self.assert_fails(
+            self.workflow(scripts), "nothing runs 'python Tools/test_injection.py'"
+        )
+
+    def test_a_dropped_syntax_command_fails(self):
+        scripts = self.commands()
+        scripts.remove("node --check installers/cli.js")
+        self.assert_fails(self.workflow(scripts), "the syntax checks")
+
+    def test_missing_schedule_fails(self):
+        data = self.workflow()
+        del data["on"]["schedule"]
+        self.assert_fails(data, "no schedule cron")
+
+    def test_schedule_without_a_cron_fails(self):
+        data = self.workflow()
+        data["on"]["schedule"] = []
+        self.assert_fails(data, "no schedule cron")
+
+    def test_missing_dispatch_fails(self):
+        data = self.workflow()
+        del data["on"]["workflow_dispatch"]
+        self.assert_fails(data, "no longer triggers on workflow_dispatch")
+
+    def test_non_macos_runner_fails(self):
+        data = self.workflow()
+        data["jobs"]["validate"]["runs-on"] = "ubuntu-latest"
+        self.assert_fails(data, "no job runs on a macOS runner")
+
+    def test_missing_file_fails(self):
+        problems = self.failures(None)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("is missing", problems[0])
+
+    def test_no_jobs_fails(self):
+        data = self.workflow()
+        data["jobs"] = {}
+        self.assert_fails(data, "no jobs mapping")
+
+    def test_on_must_be_a_mapping(self):
+        data = self.workflow()
+        data["on"] = 42
+        self.assert_fails(data, "must be a mapping")
+
+
 class ScriptOnACopy(unittest.TestCase):
     """Run the whole script against a copy of the tree, since main() decides on disk."""
 
@@ -469,6 +560,32 @@ class ScriptOnACopy(unittest.TestCase):
             )
         self.assertNotEqual(run.returncode, 0, run.stdout)
         self.assertIn("copilot-setup-steps.yml is missing", run.stderr)
+
+    @unittest.skipUnless(HAVE_YAML, "check-workflows.py imports PyYAML inside main()")
+    def test_emptied_macos_workflow_fails_the_run(self):
+        root = pathlib.Path(__file__).resolve().parent.parent
+        with tempfile.TemporaryDirectory() as directory:
+            copy = pathlib.Path(directory) / "tree"
+            shutil.copytree(
+                root,
+                copy,
+                ignore=shutil.ignore_patterns(".git", "dist", "node_modules", "__pycache__"),
+            )
+            import yaml
+
+            path = copy / ".github" / "workflows" / "macos.yml"
+            data = yaml.safe_load(path.read_text(encoding="utf-8"))
+            next(iter(data["jobs"].values()))["steps"] = []
+            path.write_text(yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
+            run = subprocess.run(
+                [sys.executable, str(copy / "Tools" / "check-workflows.py")],
+                capture_output=True,
+                text=True,
+                timeout=120,
+                cwd=str(copy),
+            )
+        self.assertNotEqual(run.returncode, 0, run.stdout)
+        self.assertIn("nothing runs 'python Tools/test_session_survival.py'", run.stderr)
 
 
 class Wiring(unittest.TestCase):

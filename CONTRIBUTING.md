@@ -28,7 +28,7 @@ python3 Tools/check-dependabot.py                 # .github/dependabot.yml parse
 python3 Tools/test_check_dependabot.py            # each rule fails a bad config, passes a sound one
 python3 Tools/check-counts.py                     # documented counts still match the code
 python3 Tools/test_check_counts.py                # a wrong count fails, a matching one stays quiet
-python3 Tools/check-workflows.py                  # triggers, timeouts, pins, broken continuations, concurrency, Copilot setup
+python3 Tools/check-workflows.py                  # triggers, timeouts, pins, broken continuations, concurrency, Copilot setup, macOS checks
 python3 Tools/test_check_workflows.py             # each rule fails its break and passes a sound workflow
 python3 Tools/test_check_pins.py                  # every pin-audit rule, offline
 python3 Tools/test_check_actionlint_image.py      # every image-check rule, offline
@@ -67,7 +67,7 @@ as warnings rather than failures (GitHub keeps adding keys), and it exists becau
 GitHub reads `dependabot.yml` only from the default branch and says nothing when the
 file is malformed, so a typo would silently stop the action updates.
 
-`Tools/check-workflows.py` uses the same pinned PyYAML and asserts six things that
+`Tools/check-workflows.py` uses the same pinned PyYAML and asserts seven things that
 fail silently on GitHub. A `branches:` filter on `pull_request` only matches a pull
 request whose base is listed, so with `main` as the one long-lived branch it still
 skips a pull request opened from a fork against its own branch; in `ci.yml`,
@@ -92,14 +92,18 @@ job and at least one step that prepares the environment — an action other than
 checkout, or a `run:` that is not only `echo`, `true` or `exit 0`: Copilot coding agent
 reads that one job name from that one file, so a deleted file, a renamed job, an empty
 step list, a lone `echo` or nothing but `actions/checkout` is a repository GitHub accepts
-while the agent starts every task in a bare runner. The remaining
+while the agent starts every task in a bare runner. `.github/workflows/macos.yml` must
+keep both its `schedule` and `workflow_dispatch` triggers, a job on a macOS runner and a
+`run:` block for each of its six checks: it is the only macOS run and it sits outside
+every push gate, so an emptied step list would leave every run green. The remaining
 rules are pinned the same way by `Tools/test_check_workflows.py`, both halves of every one
 — a filtered `pull_request`, a job without a timeout, a tag-pinned `uses:` and a
 ref-keyed concurrency group each fail while an unfiltered trigger, a positive timeout, a
 SHA- or digest-pinned `uses:` and a run-keyed group pass, a renamed or emptied Copilot
 setup workflow — a missing file, a renamed job, an emptied step list, a lone `echo`, a
-bare checkout — fails while the file, job and preparing step in place pass, and a
-here-document body and a
+bare checkout — fails while the file, job and preparing step in place pass, an emptied
+macOS workflow, a dropped schedule or dispatch and a non-macOS runner fail while its six
+checks in place pass, and a here-document body and a
 trailing comment stay quiet while a real continuation break in either shell still fails —
 and the `Validate` job runs it as `Self-test the workflow checks`; it is stdlib-only,
 so it runs before PyYAML is installed.

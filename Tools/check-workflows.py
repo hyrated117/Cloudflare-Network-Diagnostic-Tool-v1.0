@@ -3,7 +3,7 @@
 unpinned code, drop half of a command without saying so, or cancel a run that is waiting
 for a runner.
 
-All six checks are about failures GitHub reports as nothing at all.
+All seven checks are about failures GitHub reports as nothing at all.
 
 Triggers: a `branches:` filter on `pull_request` only matches a pull request whose base
 branch is listed. `main` is the only long-lived branch, so the filter looks harmless,
@@ -46,6 +46,13 @@ steps, hollowing them out to an `echo`, or keeping nothing but a checkout all gi
 repository GitHub accepts as sound with no setup at all, so the only symptom is the agent
 starting every task in a bare runner: no Node, no Python, no PyYAML, and each check in
 `Tools/` failing for a reason that looks like a bug in the change it was asked to make.
+
+macOS checks: `.github/workflows/macos.yml` is the only run on macOS, and it is scheduled
+instead of gating a push or a release, so nothing else would notice it hollowing out. An
+emptied step list still parses and still runs green, a dropped `schedule` means GitHub
+never creates the run at all, and a dropped `workflow_dispatch` leaves no way to ask for
+one when the schedule is off. Both triggers must stay, a job must run on a macOS runner,
+and each of the six checks must keep the command that performs it.
 """
 
 import re
@@ -59,6 +66,24 @@ PR_WORKFLOWS = ("ci.yml", "codeql.yml", "dependency-review.yml", "security-scan.
 CONCURRENCY_WORKFLOWS = ("ci.yml", "release.yml", "verify-release.yml")
 COPILOT_WORKFLOW = "copilot-setup-steps.yml"
 COPILOT_JOB = "copilot-setup-steps"
+MACOS_WORKFLOW = "macos.yml"
+# Each check the macOS run performs, named for a failure message, with every command whose
+# disappearance retires it.
+MACOS_CHECKS = (
+    (
+        "the syntax checks",
+        (
+            "node --check server/index.js",
+            "node --check installers/cli.js",
+            "python -m compileall",
+        ),
+    ),
+    ("the Python smoke test", ("python server/smoke_test.py",)),
+    ("the conformance comparison", ("python Tools/check-conformance.py",)),
+    ("the randomized parity diff", ("python Tools/test_parity.py",)),
+    ("the injection test", ("python Tools/test_injection.py",)),
+    ("the session-survival test", ("python Tools/test_session_survival.py",)),
+)
 BRANCH_FILTERS = ("branches", "branches-ignore")
 ACTION_PIN = re.compile(r"^[\w.-]+/[\w.-]+(?:/[\w./-]+)?@[0-9a-f]{40}$")
 IMAGE_PIN = re.compile(r"^docker://[\w.-]+(?:/[\w.-]+)*@sha256:[0-9a-f]{64}$")
@@ -425,6 +450,87 @@ def check_copilot_setup_steps(label, data):
     )
 
 
+def check_macos_checks(label, data):
+    """The scheduled macOS run must keep its triggers, its runner and its six checks.
+
+    Nothing else watches this workflow: it gates no push or release, so an emptied step
+    list leaves every run green, a dropped `schedule` means GitHub never creates the run,
+    and a dropped `workflow_dispatch` leaves no way to ask for one.
+    """
+    if data is None:
+        return fail(
+            f"{label} is missing; no other workflow runs the macOS checks, so deleting "
+            "or renaming the file retires them with every push still green"
+        )
+
+    # PyYAML resolves the bare key `on` as the boolean True under YAML 1.1.
+    spec = data.get("on", data.get(True, MISSING))
+    if spec is MISSING:
+        fail(f"{label} has no on: trigger block, so it never runs")
+    else:
+        mapping = event_map(spec)
+        if mapping is None:
+            fail(f"{label}: on: must be a mapping, a list or an event name")
+        else:
+            crons = [
+                entry["cron"]
+                for entry in mapping.get("schedule") or []
+                if isinstance(entry, dict) and entry.get("cron")
+            ]
+            if "schedule" not in mapping or not crons:
+                fail(
+                    f"{label} has no schedule cron, so the daily macOS run is gone and "
+                    "only a manual dispatch would run its checks"
+                )
+            if "workflow_dispatch" not in mapping:
+                fail(
+                    f"{label} no longer triggers on workflow_dispatch, so a run cannot "
+                    "be requested from the Actions tab when the schedule is off"
+                )
+
+    jobs = data.get("jobs")
+    if not isinstance(jobs, dict) or not jobs:
+        return fail(f"{label} has no jobs mapping, so its steps cannot be checked")
+
+    runners = [
+        str(job.get("runs-on") or "") for job in jobs.values() if isinstance(job, dict)
+    ]
+    if not any("macos" in runner.lower() for runner in runners):
+        fail(
+            f"{label}: no job runs on a macOS runner (runs-on: {runners}), so the checks "
+            "either run on another platform or never start, and the macOS support they "
+            "exist to cover goes untested again"
+        )
+
+    scripts = [
+        step["run"]
+        for job in jobs.values()
+        if isinstance(job, dict)
+        for step in job.get("steps") or []
+        if isinstance(step, dict) and isinstance(step.get("run"), str)
+    ]
+    complete = 0
+    for name, needles in MACOS_CHECKS:
+        missing = [
+            needle
+            for needle in needles
+            if not any(needle in script for script in scripts)
+        ]
+        if not missing:
+            complete += 1
+            continue
+        fail(
+            f"{label}: nothing runs {' or '.join(repr(needle) for needle in missing)}; "
+            f"that removes {name} from the scheduled macOS run, which is outside every "
+            "push gate, so no run would turn red"
+        )
+    if complete == len(MACOS_CHECKS):
+        print(
+            f"ok {label}: {complete} check(s) kept, with a daily schedule and a "
+            "dispatch trigger"
+        )
+
+
 def main():
     try:
         import yaml
@@ -479,12 +585,17 @@ def main():
         elif name in loaded:
             check_concurrency(f".github/workflows/{name}", loaded[name])
 
+    if MACOS_WORKFLOW not in present:
+        check_macos_checks(f".github/workflows/{MACOS_WORKFLOW}", None)
+    elif MACOS_WORKFLOW in loaded:
+        check_macos_checks(f".github/workflows/{MACOS_WORKFLOW}", loaded[MACOS_WORKFLOW])
+
     if problems:
         for message in problems:
             print(f"FAIL: {message}", file=sys.stderr)
         return (
             f"{len(problems)} problem(s) in the workflows' triggers, timeouts, pins, "
-            "continuations, concurrency or Copilot setup steps"
+            "continuations, concurrency, Copilot setup steps or scheduled macOS checks"
         )
 
     print(f"ok {len(PR_WORKFLOWS)} pull-request workflows: trigger not filtered by branch")

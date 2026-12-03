@@ -29,8 +29,7 @@ entries have been removed. The first version in this repository is `1.0.0`.
   job name from that one file and ignores the rest, so a deleted file, a renamed job, an
   emptied step list, a lone `echo` or nothing but `actions/checkout` left a repository
   GitHub accepted while every task started on a bare runner with no red run to show it.
-  `Tools/test_check_workflows.py` pins both halves, and `Tools/check-counts.py` follows
-  the count from five to six
+  `Tools/test_check_workflows.py` pins both halves
 - `Tools/check-runtimes.py`, run in `Validate` as `Check the runtime matrix covers the
   README minimums`, with `Tools/test_check_runtimes.py` as its self-test. It reads the
   minimums out of `README.md`'s `## Requirements` list and fails when no `validate` leg
@@ -92,7 +91,7 @@ entries have been removed. The first version in this repository is `1.0.0`.
   which are clean today so any finding fails the job. `shellcheck` is installed in the
   job from its pinned release tarball and checked against the asset's SHA-256, so the
   runner image cannot move it
-- `Tools/check-workflows.py` plus a `Validate` step, asserting the six rules that
+- `Tools/check-workflows.py` plus a `Validate` step, asserting the seven rules that
   fail silently on GitHub. It fails when `ci.yml`, `codeql.yml`,
   `dependency-review.yml` or `security-scan.yml` puts a `branches`/`branches-ignore`
   filter back on `pull_request` or drops the trigger (a filter only matches a listed
@@ -201,6 +200,14 @@ entries have been removed. The first version in this repository is `1.0.0`.
   test on `macos-latest` (see Changed for why it is no longer a job in `ci.yml`). macOS
   is claimed support, but every other job runs on Linux or Windows, so the platform the
   README and installers promise was never executed; this run does no live traceroute
+- A seventh rule in `Tools/check-workflows.py`: `.github/workflows/macos.yml` must keep
+  its `schedule` and `workflow_dispatch` triggers, a job on a macOS runner and a `run:`
+  block for each of its six checks. Nothing else watched that file: it is scheduled and
+  gates no push, so emptying its steps kept every run green, while an emptied workflow
+  still parses, a dropped `schedule` means GitHub never creates the run, and a dropped
+  `workflow_dispatch` leaves no way to ask for one from the Actions tab.
+  `Tools/test_check_workflows.py` pins both halves, and `Tools/check-counts.py` follows
+  the count from six to seven
 - `Tools/test_session_survival.py` plus a `Validate` step, `Test session survival after a
   failed tool call`: it drives both servers through the DoH URLs `http.client` rejects or
   cannot encode, wrong-typed arguments and a deeply nested line, then requires `ping`,

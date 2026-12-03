@@ -12,6 +12,19 @@ exactly the review it should catch: the file still parses, GitHub just never cre
 run. The five pull-request workflows must therefore carry no branch filter. The push
 trigger is not checked: it stays filtered so a branch is scanned once, when it lands.
 
+`ci.yml` is held to the checks `main` requires from it: `Validate (Node 20, Python 3.12)`,
+`Validate (Node 18, Python 3.8)`, `Core checks (Node 20, Python 3.12) / Core checks
+(ubuntu-latest)` and `Core checks (Node 18, Python 3.8) / Core checks (ubuntu-22.04)`. A
+required check that no job creates stays pending, and a pending required check has no
+merge button that goes around it. The two `Core checks` names are the fragile half: GitHub
+appends the called job's name to the caller's, so each is built from `ci.yml` and
+`core-checks.yml` both, and a rename in either reports a check nothing requires. The four
+are therefore written down once, in `REQUIRED_CONTEXTS`, and recomputed from the matrix
+legs and the shared job's name; a leg renamed, dropped or added, a required job renamed
+or removed, a job-level `if:` that reports `skipped` — which passes — instead of checking
+anything, and a `paths`, `paths-ignore` or `types` filter on the trigger, which creates no
+run at all for a pull request that does not match, each fail.
+
 Timeouts: a job without `timeout-minutes` inherits GitHub's six-hour default, so a hung
 download, trace or upload holds a runner until then. Every job that can set one must
 set one. A job that calls a reusable workflow is skipped: its timeout belongs to the
@@ -146,6 +159,24 @@ MACOS_WORKFLOW = "macos.yml"
 CHECKS_WORKFLOW = "core-checks.yml"
 # Workflows every push and every tag goes through, which must not reach for macOS capacity.
 GATED_WORKFLOWS = ("ci.yml", "release.yml")
+# The workflow whose jobs report the checks `main` requires besides the pin review, and
+# those checks: a matrix job's `name:` with the leg filled in, and — for the job that calls
+# the shared workflow — the called job's name in front. A leg renamed or dropped, or a job
+# renamed in either file, reports a string nothing requires, and a required check that is
+# never created stays pending on every pull request.
+CI_WORKFLOW = "ci.yml"
+REQUIRED_CONTEXTS = (
+    "Validate (Node 20, Python 3.12)",
+    "Validate (Node 18, Python 3.8)",
+    "Core checks (Node 20, Python 3.12) / Core checks (ubuntu-latest)",
+    "Core checks (Node 18, Python 3.8) / Core checks (ubuntu-22.04)",
+)
+# The jobs those checks come from, by id, and the trigger parameters that would stop
+# GitHub creating them for a pull request.
+REQUIRED_JOBS = ("validate", "core-checks")
+REQUIRED_FILTERS = ("paths", "paths-ignore", "types")
+# `${{ matrix.name }}`, `${{ inputs.runner }}` and the like inside a job's `name:`.
+NAME_REFERENCE = re.compile(r"\$\{\{\s*([^}]+?)\s*\}\}")
 AUDIT_WORKFLOW = "pin-audit.yml"
 AUDIT_SCRIPT = "Tools/check-pins.py"
 # The pull-request review of a changed pin, and the only directory one can change in.
@@ -245,7 +276,124 @@ def uses_entries(data):
                 yield f"job {job_name!r} step {number}", str(step["uses"])
 
 
-def check_triggers(label, data):
+def matrix_values(leg):
+    """What one matrix leg supplies to a job name, as `matrix.<key>` values."""
+    return {f"matrix.{key}": value for key, value in leg.items()}
+
+
+def filled_name(job, values):
+    """A job's `name:` with its `${{ ... }}` references filled in, or None without one."""
+    name = job.get("name")
+    if not isinstance(name, str):
+        return None
+    return NAME_REFERENCE.sub(
+        lambda match: str(values.get(match.group(1).strip(), match.group(0))), name
+    )
+
+
+def called_inputs(job, leg):
+    """The inputs a reusable-workflow call passes, as `inputs.<name>` values."""
+    settings = job.get("with") if isinstance(job.get("with"), dict) else {}
+    return {
+        f"inputs.{name}": filled_name({"name": value}, matrix_values(leg))
+        for name, value in settings.items()
+    }
+
+
+def reported_contexts(job, shared):
+    """Every check one job reports, as GitHub names it, or [] when it reports none.
+
+    A matrix job reports one check per leg, named after its `name:` with the leg filled in.
+    A job that calls a reusable workflow reports the called job's check with its own name
+    in front — `Core checks (Node 20, Python 3.12) / Core checks (ubuntu-latest)` — so half
+    of each required string comes from the other file.
+    """
+    strategy = job.get("strategy")
+    matrix = strategy.get("matrix") if isinstance(strategy, dict) else None
+    legs = matrix.get("include") if isinstance(matrix, dict) else None
+    contexts = []
+    for leg in legs or []:
+        if not isinstance(leg, dict):
+            continue
+        caller = filled_name(job, matrix_values(leg))
+        if caller is None:
+            continue
+        if not str(job.get("uses") or "").startswith("./"):
+            contexts.append(caller)
+            continue
+        jobs = shared.get("jobs") if isinstance(shared, dict) else None
+        values = {**matrix_values(leg), **called_inputs(job, leg)}
+        for called in (jobs or {}).values():
+            if not isinstance(called, dict):
+                continue
+            if str(called.get("uses") or "").startswith("./"):
+                continue
+            name = filled_name(called, values)
+            if name:
+                contexts.append(f"{caller} / {name}")
+    return contexts
+
+
+def required_contexts(label, data, shared):
+    """Every check `main` requires must be one this workflow reports on every pull request.
+
+    A required check that no job creates stays pending, and a pending required check has no
+    merge button that goes around it, so the ways to lose one are held here. A `paths`,
+    `paths-ignore` or `types` filter on the trigger means GitHub creates no run at all for a
+    pull request that does not match. A matrix leg renamed, dropped or added, a required job
+    renamed or removed, a renamed job in the shared workflow whose name its check carries,
+    and a job-level `if:` that reports `skipped` — which passes — each leave a required
+    check that checks nothing. The four names are written down once, in REQUIRED_CONTEXTS,
+    and every one is recomputed from `ci.yml`'s legs and `core-checks.yml`'s job instead of
+    trusted to still be there.
+    """
+    before = len(problems)
+    spec = data.get("on", data.get(True, MISSING))
+    mapping = event_map(spec) if spec is not MISSING else None
+    config = mapping.get("pull_request") if isinstance(mapping, dict) else None
+    filters = [key for key in REQUIRED_FILTERS if key in (config or {})]
+    if filters:
+        fail(
+            f"{label} filters pull_request by {', '.join(filters)}, so GitHub creates no "
+            f"run at all for a pull request that does not match — and {REQUIRED_CONTEXTS[0]!r} "
+            f"and the {len(REQUIRED_CONTEXTS) - 1} checks beside it are required on main, "
+            "so they would stay pending and block the merge"
+        )
+
+    jobs = data.get("jobs") if isinstance(data.get("jobs"), dict) else {}
+    reported = set()
+    for name in REQUIRED_JOBS:
+        job = jobs.get(name)
+        if not isinstance(job, dict):
+            fail(f"{label} has no job {name!r}, which reports a check required on main")
+            continue
+        if "if" in job:
+            fail(
+                f"{label}: job {name!r} has a job-level if:, so the check required on "
+                "main would report `skipped` — which passes — instead of checking the "
+                "pull request"
+            )
+        reported.update(reported_contexts(job, shared))
+
+    for context in REQUIRED_CONTEXTS:
+        if context not in reported:
+            fail(
+                f"{label} reports no check named {context!r}, which is required on main; "
+                "a required check that nothing creates stays pending on every pull request"
+            )
+    for context in sorted(reported - set(REQUIRED_CONTEXTS)):
+        fail(
+            f"{label} reports the check {context!r}, which is not required on main, so it "
+            "would run green and block nothing"
+        )
+    if len(problems) == before:
+        print(
+            f"ok {label}: {len(REQUIRED_CONTEXTS)} check(s) required on main are reported "
+            "for every pull request"
+        )
+
+
+def check_triggers(label, data, shared=None):
     # PyYAML resolves the bare key `on` as the boolean True under YAML 1.1.
     spec = data.get("on", data.get(True, MISSING))
     if spec is MISSING:
@@ -272,6 +420,8 @@ def check_triggers(label, data):
         )
     detail = f" ({', '.join(sorted(config))} set)" if config else ""
     print(f"ok {label}: pull_request runs for every branch{detail}")
+    if label.endswith(CI_WORKFLOW):
+        required_contexts(label, data, shared)
 
 
 def check_timeouts(label, data):
@@ -1486,7 +1636,11 @@ def main():
         if name not in present:
             fail(f".github/workflows/{name} is missing")
         elif name in loaded:
-            check_triggers(f".github/workflows/{name}", loaded[name])
+            check_triggers(
+                f".github/workflows/{name}",
+                loaded[name],
+                loaded.get(CHECKS_WORKFLOW),
+            )
 
     # A file that is present but does not parse already failed above, so only an absent
     # one is reported here; `present` answers that without a second look at the disk.

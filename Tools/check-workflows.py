@@ -65,10 +65,10 @@ a reason nobody can check.
 
 One list: the runner discovers the suite from the directory listing, so nothing may keep
 a second one. A workflow step that names a suite file with nothing after it re-runs what
-the runner already runs, and `README.md` or `.github/copilot-instructions.md` doing the
-same is that second list where a reader — a person, or Copilot coding agent — will follow
+the runner already runs, and `README.md`, `CONTRIBUTING.md` or `.github/copilot-instructions.md` doing
+the same is that second list where a reader — a person, or Copilot coding agent — will follow
 it: a check that lands tomorrow is run by CI and absent from the list, with nothing to
-show it. Both documents must name the runner, and may name a suite file only when the
+show it. Those documents must name the runner, and may name a suite file only when the
 runner leaves it elsewhere — its `NOT_HERE` table — or the command passes an argument of
 its own, which the runner has no path for.
 
@@ -1502,7 +1502,7 @@ RUNNER = "run-tests.py"
 # The documents that tell a reader how to run the checks. Each must point at the runner
 # rather than list the suite: that list is the one a check added tomorrow is missing from,
 # whether the reader is a person or Copilot coding agent.
-SUITE_GUIDES = ("README.md", ".github/copilot-instructions.md")
+SUITE_GUIDES = ("README.md", "CONTRIBUTING.md", ".github/copilot-instructions.md")
 SUITE_FAMILIES = ("test_*.py", "check-*.py")
 # A workflow naming one of those files with no argument of its own: the runner already runs
 # it, so the step is a second list of what the suite is.
@@ -1567,8 +1567,8 @@ def check_suite_runner(loaded, root=None):
     The rule holds that table to the tree — no stale names, no silent entries — requires a
     step to call the runner, and fails when a workflow names a file the runner already runs
     with no argument of its own: that step is a second list of the suite, and a second list
-    is the one that drifts. `README.md` and `.github/copilot-instructions.md` are held to
-    the same shape: each must point at the runner, because a list of checks kept for a
+    is the one that drifts. `README.md`, `CONTRIBUTING.md` and the Copilot instructions are
+    held to the same shape: each must point at the runner, because a list of checks kept for a
     reader is exactly where a check added tomorrow goes missing, and a suite file a command
     names with nothing after it is that second list again, unless the runner leaves the file
     elsewhere or the command passes an argument of its own.

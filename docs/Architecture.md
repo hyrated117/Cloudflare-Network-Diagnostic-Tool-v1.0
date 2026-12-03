@@ -79,6 +79,12 @@ The Node server needs no dependencies; the unified installers write a
 
 ## Verification
 
+The suite is discovered, not written down: `Tools/run-tests.py` runs every
+`Tools/test_*.py` and `Tools/check-*.py` in `Tools/`, and `ci.yml` names the runner
+rather than the suite. The entries below describe what those checks enforce where there
+is something worth knowing, not which files exist — a check with nothing distinctive to
+say here still runs, and a check added tomorrow needs no entry here to run.
+
 - `server/smoke_test.py` — protocol smoke test without network access.
 - `Tools/check-conformance.py` — feeds the same requests to both servers and fails on
   any difference except the instant inside a timestamp (its format is asserted and

@@ -371,6 +371,17 @@ entries have been removed. The first version in this repository is `1.0.0`.
   `Validate` and the entries that described them are gone
 
 ### Changed
+- `CONTRIBUTING.md`'s checks, `docs/Architecture.md`'s verification section and the
+  `Validate` line in `IMPLEMENTATION-CHECKLIST.md` no longer enumerate the suite either.
+  `CONTRIBUTING.md` names `Tools/run-tests.py` and keeps only the commands that take an
+  argument of their own — the archive build, `check-archive.py <pack>` and
+  `check-installers.py --installers-root`; `docs/Architecture.md` now says the suite is
+  discovered and that its entries describe rules rather than membership, so a check with
+  nothing to say there still runs; and the checklist names the runner instead of listing
+  the checks `Validate` happens to run today, so a check added later needs no edit to it.
+  `check_suite_runner` holds `CONTRIBUTING.md` beside `README.md` and the Copilot
+  instructions, and its self-test pins a contributing guide listing a file by hand and one
+  that never names the runner
 - `README.md`'s Checks section points at `Tools/run-tests.py` too, for the same reason the
   Copilot instructions do: the hand-kept list was the other place a check added tomorrow
   went missing. The syntax, JSON and package commands stay, and so does anything the runner

@@ -240,7 +240,7 @@ class SuiteRunnerRule(unittest.TestCase):
     def setUp(self):
         check_workflows.problems.clear()
 
-    def tree(self, runner=RUNNER, files=("test_a.py", "check-version.py"), runner_file=True, guide=GUIDE, readme=GUIDE):
+    def tree(self, runner=RUNNER, files=("test_a.py", "check-version.py"), runner_file=True, guide=GUIDE, readme=GUIDE, contributing=GUIDE):
         root = tempfile.TemporaryDirectory()
         self.addCleanup(root.cleanup)
         tools = pathlib.Path(root.name) / "Tools"
@@ -256,6 +256,10 @@ class SuiteRunnerRule(unittest.TestCase):
             guide_file.write_text(guide, encoding="utf-8")
         if readme is not None:
             (pathlib.Path(root.name) / "README.md").write_text(readme, encoding="utf-8")
+        if contributing is not None:
+            (pathlib.Path(root.name) / "CONTRIBUTING.md").write_text(
+                contributing, encoding="utf-8"
+            )
         return pathlib.Path(root.name)
 
     def problems_for(self, root, run="python Tools/run-tests.py"):
@@ -379,6 +383,17 @@ class SuiteRunnerRule(unittest.TestCase):
     def test_a_readme_argument_of_its_own_passes(self):
         readme = "python3 Tools/run-tests.py\npython3 Tools/check-version.py --all\n"
         self.assertEqual(self.problems_for(self.tree(readme=readme)), [])
+
+    def test_contributing_listing_a_suite_file_by_hand_fails(self):
+        contributing = "## Checks\n\npython3 Tools/run-tests.py\npython3 Tools/test_a.py\n"
+        problems = self.problems_for(self.tree(contributing=contributing))
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("CONTRIBUTING.md: line 4 runs Tools/test_a.py by hand", problems[0])
+
+    def test_contributing_without_the_runner_fails(self):
+        problems = self.problems_for(self.tree(contributing="## Checks\n\nNone yet.\n"))
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("CONTRIBUTING.md never names Tools/run-tests.py", problems[0])
 
     @unittest.skipUnless(HAVE_YAML, "reading the shipped workflows needs PyYAML")
     def test_the_shipped_tree_passes(self):

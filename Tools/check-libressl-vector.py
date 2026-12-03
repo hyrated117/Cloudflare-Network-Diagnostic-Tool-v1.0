@@ -13,6 +13,11 @@ passphrase, salt and plaintext turn it into a test vector: the ciphertext below
 was produced by OpenSSL 3.0.13, so a binary that reproduces these bytes has
 derived the same key with the same algorithm.
 
+LibreSSL writes the `Salted__` and salt header even when `-S` names the salt,
+where OpenSSL 3 writes only the ciphertext; the check skips that header and
+compares the bytes after it, which is the key derivation itself. LibreSSL 3.3.6
+on `macos-latest` was measured doing this, and produced the same ciphertext.
+
 `--expect-libressl` also requires `openssl version` to name LibreSSL. The macOS
 job passes it, so a runner that stopped shipping LibreSSL fails instead of
 passing on an OpenSSL that says nothing about macOS's own binary.
@@ -126,10 +131,18 @@ def main():
             )
 
         produced = ciphertext.read_bytes()
-        if produced != CIPHERTEXT:
+        payload = produced
+        if produced.startswith(b"Salted__"):
+            salt = produced[8:16]
+            if salt.hex() != SALT:
+                return fail(
+                    f"{reported} wrote a Salted__ header for salt {salt.hex()}, not {SALT}"
+                )
+            payload = produced[16:]
+        if payload != CIPHERTEXT:
             return fail(
                 f"{reported} derived a different key: expected "
-                f"{CIPHERTEXT.hex()}, got {produced.hex()}"
+                f"{CIPHERTEXT.hex()}, got {payload.hex()}"
             )
 
         result = run(
@@ -142,7 +155,8 @@ def main():
         if recovered.read_bytes() != PLAINTEXT:
             return fail(f"{reported} decrypted the vector to different plaintext")
 
-    print(f"ok  {reported} encrypts the vector to the recorded ciphertext")
+    header = " with the Salted__ header" if produced.startswith(b"Salted__") else ""
+    print(f"ok  {reported} encrypts the vector to the recorded ciphertext{header}")
     print(f"ok  {reported} decrypts it back to the same plaintext")
     if arguments.expect_libressl:
         print("ok  the binary is the system LibreSSL, not another openssl")

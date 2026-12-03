@@ -13,6 +13,15 @@ entries have been removed. The first version in this repository is `1.0.0`.
 ## [Unreleased]
 
 ### Added
+- `.github/workflows/ruleset-audit.yml` reports a failure the way the pin audit does: one
+  issue, opened by the first failed run with the `FAIL` lines in the body, refreshed by
+  each later one and closed again when the audit passes, so a ruleset drift is read
+  instead of sitting as a red scheduled row. The workflow asks for `issues: write` for it,
+  and `Tools/check-workflows.py` holds both scheduled audits to the same steps — a daily
+  cron, `workflow_dispatch`, a timeout, the script handed to an interpreter with
+  `GITHUB_TOKEN`, a reporter guarded by `if: failure()`, a closer guarded by
+  `if: success()`, one job-level `AUDIT_ISSUE`, `GH_TOKEN` and `set -o pipefail` — with
+  both-ways self-tests over each workflow's own script and issue title
 - A `trace` job in `.github/workflows/macos.yml` that runs `Tools/check-conformance.py
   --live-trace 127.0.0.1`, so both servers trace a route with the `traceroute` macOS ships
   instead of only the stub every other runner puts first on PATH. The check requires a
@@ -419,6 +428,19 @@ entries have been removed. The first version in this repository is `1.0.0`.
   it comes off when `macos-latest` provisions again.
   `Tools/check-workflows.py` already accepts any macOS label, since its rule is that the
   vectors and the live trace run on macOS, not which release
+- `Tools/check-actionlint-image.py` retries a transient registry failure instead of
+  failing the required `lint` job on it: a connection that does not open, a timeout, or a
+  status in `RETRY_STATUSES` (5xx, 408, 425, 429 and the bare 400 Docker Hub answers
+  instead of 429 while it sheds anonymous load) is tried up to three times, with a pause
+  that doubles from two seconds. The check failed once exactly that way on `main` — a
+  bare `HTTP Error 400: Bad Request` in a quarter of a second on a tree that passed every
+  other run — and a re-run was the only recourse. A 404, a body that does not parse and a
+  digest that does not match are never retried, since a second attempt fails the same way
+  and would only hide the reason, and the last failure is raised unchanged so the message
+  still names the status that never cleared. `Tools/test_check_actionlint_image.py` pins
+  the retries offline: which statuses are retried and which are not, a dropped
+  connection and a timeout, the three-attempt bound and its doubling pause, and that
+  `fetch` and `token_for` go through them
 - A skip's reason is now held to the workflows it names, not to the tree: every `.yml`
   a `NOT_HERE` reason mentions must exist and must run that file in a `run:` block, and a
   reason that names no workflow fails. "core-checks.yml runs it on both runtimes" used to

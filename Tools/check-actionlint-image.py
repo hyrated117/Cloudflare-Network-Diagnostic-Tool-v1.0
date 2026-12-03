@@ -15,6 +15,15 @@ on `PATH`. This script reproduces the step from the registry alone:
 4. run `actionlint` with no arguments from the repository root, as the image's
    `ENTRYPOINT` does under `docker://`, and fail if anything is reported.
 
+Every request to the registry is retried a bounded number of times, with a doubling
+pause, when the failure is one a second attempt can survive: a connection that does not
+open, a timeout, or a status in `RETRY_STATUSES`. A real run failed once on a bare `HTTP
+Error 400: Bad Request` from the token endpoint — Docker Hub answers 400 rather than 429
+when it is shedding anonymous load — and that turned the required `lint` job red on a
+tree that was fine. A status outside that set, a body that does not parse and a digest
+that does not match are never retried: they will fail the same way, and a retry there
+would only hide the reason. Nothing else is retried, since a retry cannot fix it.
+
 It needs network access and a 25 MiB download, so it is not part of `Tools/run-tests.py`;
 the `lint` job runs it, since that job pulls the same image and has the network, so no
 file in `Tools/` is left unrun. `Tools/test_check_actionlint_image.py` pins its rules
@@ -35,9 +44,11 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import time
+import urllib.error
 import urllib.request
 from pathlib import Path
-from typing import Iterable
+from typing import Callable, Iterable
 
 ROOT = Path(__file__).resolve().parent.parent
 WORKFLOWS = ROOT / ".github" / "workflows"
@@ -46,6 +57,11 @@ AUTH = "https://auth.docker.io/token?service=registry.docker.io&scope=repository
 PLATFORM = {"os": "linux", "architecture": "amd64"}
 PROGRAMS = ("actionlint", "shellcheck")
 USER_AGENT = "check-actionlint-image"
+ATTEMPTS = 3
+RETRY_DELAY = 2.0
+# 400 is here on purpose: Docker Hub's token endpoint answers it instead of 429 when it
+# is shedding anonymous load, which is what failed this check once with nothing wrong.
+RETRY_STATUSES = frozenset({400, 408, 425, 429, 500, 502, 503, 504})
 ACCEPT = ", ".join(
     [
         "application/vnd.oci.image.index.v1+json",
@@ -135,16 +151,52 @@ def extract_programs(layers: Iterable[bytes], programs: Iterable[str] = PROGRAMS
     return found
 
 
+def with_retries(
+    action: Callable[[], bytes],
+    attempts: int = ATTEMPTS,
+    delay: float = RETRY_DELAY,
+    sleep: Callable[[float], None] | None = None,
+) -> bytes:
+    """What `action` returns, retrying a failure a second attempt could survive.
+
+    A connection that does not open, a timeout and a status in `RETRY_STATUSES` are
+    retried, `delay` doubling between attempts, for at most `attempts` calls in all. The
+    last failure is raised unchanged, so the caller still reports the status that never
+    cleared rather than a wrapper around it.
+    """
+    for attempt in range(1, attempts + 1):
+        try:
+            return action()
+        except urllib.error.HTTPError as error:
+            if error.code not in RETRY_STATUSES or attempt == attempts:
+                raise
+        except (urllib.error.URLError, TimeoutError, ConnectionError):
+            if attempt == attempts:
+                raise
+        (sleep or time.sleep)(delay * 2 ** (attempt - 1))
+    raise AssertionError("attempts must be positive")  # pragma: no cover
+
+
+def retrieve(request: urllib.request.Request, timeout: float) -> bytes:
+    """One request's body, with a transient failure retried rather than fatal."""
+
+    def ask() -> bytes:
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            return response.read()
+
+    return with_retries(ask)
+
+
 def token_for(image: str) -> str:
     request = urllib.request.Request(AUTH.format(image=image), headers={"User-Agent": USER_AGENT})
-    return json.load(urllib.request.urlopen(request, timeout=60))["token"]
+    return json.loads(retrieve(request, 60))["token"]
 
 
 def fetch(url: str, token: str, accept: str | None = None) -> bytes:
     headers = {"User-Agent": USER_AGENT, "Authorization": f"Bearer {token}"}
     if accept:
         headers["Accept"] = accept
-    return urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=120).read()
+    return retrieve(urllib.request.Request(url, headers=headers), 120)
 
 
 def version_of(binary: Path, env: dict) -> str:

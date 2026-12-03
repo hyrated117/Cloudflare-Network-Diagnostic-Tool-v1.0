@@ -16,8 +16,13 @@ through an expression nothing here can resolve — or waits on that workflow wit
 of, and a bash `run:` block that pipes `gh` — or another command whose failure the step
 exists to report — into a second command without pipefail, where the pipeline reports that
 command's status and a failed lookup reads as an empty result, while the
-same pipeline under `set -o pipefail` or `shell: bash` passes, and a pin review whose
-check is required on `main`: a trigger-level `paths` filter fails because GitHub then
+same pipeline under `set -o pipefail` or `shell: bash` passes, and each scheduled
+audit — the daily pin audit and the daily ruleset audit — which must keep a daily cron,
+`workflow_dispatch`, a timeout, its token, a step that invokes its script, and one issue
+whose title lives in the job-level `AUDIT_ISSUE`: a dropped reporter or closer, a reporter
+without `if: failure()`, a closer without `if: success()`, a missing `GH_TOKEN` or
+`set -o pipefail` each fail, because a failure there is only a red scheduled row,
+and a pin review whose check is required on `main`: a trigger-level `paths` filter fails because GitHub then
 creates no run at all for a pull request that changes anything else, while the filter
 inside the job — a step output the audit is gated on, in a job named for the required
 check — passes, and the checks `main` requires from `ci.yml`: a `paths`,
@@ -1214,11 +1219,21 @@ class MacOSChecksRule(unittest.TestCase):
 
 
 class PinAuditRule(unittest.TestCase):
+    """Both halves of the rule for the pin audit; the ruleset audit inherits them."""
+
+    AUDIT = check_workflows.SCHEDULED_AUDITS[0]
+    ISSUE = "Pin audit: a pin no longer matches its release"
+
     def setUp(self):
         check_workflows.problems.clear()
 
     def failures(self, data):
-        quiet(check_workflows.check_pin_audit, "pin-audit.yml", data)
+        quiet(
+            check_workflows.check_scheduled_audit,
+            f".github/workflows/{self.AUDIT['workflow']}",
+            data,
+            self.AUDIT,
+        )
         return check_workflows.problems
 
     def reporter(self, run=None, guard="failure()", token=None, pipefail=True):
@@ -1252,13 +1267,16 @@ class PinAuditRule(unittest.TestCase):
     def workflow(
         self,
         env=None,
-        run="python Tools/check-pins.py",
+        run=None,
         timeout=15,
         reporter=True,
         closer=True,
-        title="Pin audit: a pin no longer matches its release",
+        title=None,
     ):
-        step = {"name": "Audit every pin against its release", "run": run}
+        step = {
+            "name": "Run the audit",
+            "run": run if run is not None else f"python {self.AUDIT['script']}",
+        }
         if env is not None:
             step["env"] = env
         steps = [step]
@@ -1269,7 +1287,9 @@ class PinAuditRule(unittest.TestCase):
         job = {"runs-on": "ubuntu-latest", "steps": steps}
         if timeout is not None:
             job["timeout-minutes"] = timeout
-        if title is not None:
+        if title is None:
+            title = self.ISSUE
+        if title is not False:
             job["env"] = {"AUDIT_ISSUE": title}
         return {
             "on": {"schedule": [{"cron": "43 6 * * *"}], "workflow_dispatch": None},
@@ -1323,25 +1343,27 @@ class PinAuditRule(unittest.TestCase):
     def test_missing_command_fails(self):
         self.assert_fails(
             self.workflow(env=self.token(), run="python Tools/check-links.py"),
-            "no step invokes Tools/check-pins.py",
+            f"no step invokes {self.AUDIT['script']}",
         )
 
     def test_a_command_that_only_names_the_script_fails(self):
         self.assert_fails(
-            self.workflow(env=self.token(), run="echo Tools/check-pins.py"),
-            "no step invokes Tools/check-pins.py",
+            self.workflow(env=self.token(), run=f"echo {self.AUDIT['script']}"),
+            f"no step invokes {self.AUDIT['script']}",
         )
 
     def test_grepping_the_script_is_not_an_invocation(self):
         self.assert_fails(
-            self.workflow(env=self.token(), run="grep -c . Tools/check-pins.py"),
-            "no step invokes Tools/check-pins.py",
+            self.workflow(env=self.token(), run=f"grep -c . {self.AUDIT['script']}"),
+            f"no step invokes {self.AUDIT['script']}",
         )
 
     def test_an_interpreter_with_flags_and_a_version_passes(self):
         self.assertEqual(
             self.failures(
-                self.workflow(env=self.token(), run="python3.12 -u -B Tools/check-pins.py")
+                self.workflow(
+                    env=self.token(), run=f"python3.12 -u -B {self.AUDIT['script']}"
+                )
             ),
             [],
         )
@@ -1405,7 +1427,7 @@ class PinAuditRule(unittest.TestCase):
 
     def test_a_job_without_the_shared_title_fails(self):
         self.assert_fails(
-            self.workflow(env=self.token(), title=None),
+            self.workflow(env=self.token(), title=False),
             "the job defines no AUDIT_ISSUE",
         )
 
@@ -1421,7 +1443,7 @@ class PinAuditRule(unittest.TestCase):
                 env=self.token(),
                 reporter=self.reporter(
                     run="set -o pipefail\n"
-                    "gh issue create --title 'Pin audit: mine' --body x\n"
+                    "gh issue create --title 'Audit: mine' --body x\n"
                     "gh issue comment 7 --body x"
                 ),
             ),
@@ -1530,6 +1552,28 @@ class PinAuditRule(unittest.TestCase):
         data = self.workflow(env=self.token())
         data["on"] = 42
         self.assert_fails(data, "must be a mapping")
+
+
+class RulesetAuditRule(PinAuditRule):
+    AUDIT = check_workflows.SCHEDULED_AUDITS[1]
+    ISSUE = "Ruleset audit: the stored ruleset no longer requires the checks main pins"
+
+    def test_a_missing_ruleset_audit_names_the_ruleset(self):
+        problems = self.failures(None)
+        self.assertIn("nothing would audit the ruleset", problems[0])
+
+    @unittest.skipUnless(HAVE_YAML, "check-workflows.py imports PyYAML inside main()")
+    def test_the_shipped_workflow_satisfies_the_rule(self):
+        import yaml
+
+        path = (
+            pathlib.Path(__file__).resolve().parent.parent
+            / ".github"
+            / "workflows"
+            / check_workflows.RULESET_AUDIT_WORKFLOW
+        )
+        data = yaml.safe_load(path.read_text(encoding="utf-8"))
+        self.assertEqual(self.failures(data), [])
 
 
 class SharedChecksRule(unittest.TestCase):
@@ -1913,6 +1957,29 @@ class ScriptOnACopy(unittest.TestCase):
             )
         self.assertNotEqual(run.returncode, 0, run.stdout)
         self.assertIn("pin-audit.yml is missing", run.stderr)
+
+    @unittest.skipUnless(HAVE_YAML, "check-workflows.py imports PyYAML inside main()")
+    def test_deleted_ruleset_audit_fails_the_run(self):
+        root = pathlib.Path(__file__).resolve().parent.parent
+        with tempfile.TemporaryDirectory() as directory:
+            copy = pathlib.Path(directory) / "tree"
+            shutil.copytree(
+                root,
+                copy,
+                ignore=shutil.ignore_patterns(".git", "dist", "node_modules", "__pycache__"),
+            )
+            (
+                copy / ".github" / "workflows" / check_workflows.RULESET_AUDIT_WORKFLOW
+            ).unlink()
+            run = subprocess.run(
+                [sys.executable, str(copy / "Tools" / "check-workflows.py")],
+                capture_output=True,
+                text=True,
+                timeout=120,
+                cwd=str(copy),
+            )
+        self.assertNotEqual(run.returncode, 0, run.stdout)
+        self.assertIn("ruleset-audit.yml is missing", run.stderr)
 
     @unittest.skipUnless(HAVE_YAML, "check-workflows.py imports PyYAML inside main()")
     def test_an_extra_yaml_workflow_is_checked(self):

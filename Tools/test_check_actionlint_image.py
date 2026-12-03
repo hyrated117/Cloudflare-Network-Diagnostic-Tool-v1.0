@@ -7,7 +7,11 @@ a 64-hex digest, two different pins are refused while one pin repeated in two fi
 not, the `linux/amd64` entry is taken from an index that also carries buildx
 attestations under `unknown`, a layer whose bytes do not hash to its digest is refused,
 and extraction keeps only the two programs, refusing a path that escapes the directory
-and refusing two layers that disagree. `Validate` runs this as `Self-test the image
+and refusing two layers that disagree. The retries are pinned here too, since they only
+earn their keep on a bad day: a transient status or a dropped connection is tried again
+with a doubling pause, a definite answer like 404 is not, the attempts are bounded and
+the last failure comes back unchanged, and `fetch` is wired to all of that rather than
+around it. `Validate` runs this as `Self-test the image
 check`; the image itself is a 25 MiB download, so it stays out of CI.
 
     python3 Tools/test_check_actionlint_image.py
@@ -23,6 +27,8 @@ import stat
 import tarfile
 import tempfile
 import unittest
+import urllib.error
+from unittest import mock
 
 TOOL = pathlib.Path(__file__).resolve().parent / "check-actionlint-image.py"
 SPEC = importlib.util.spec_from_file_location("check_actionlint_image", TOOL)
@@ -203,6 +209,115 @@ class Versions(unittest.TestCase):
     def test_unknown_shellcheck_is_named(self):
         binary = self.script("shellcheck", "exit 0")
         self.assertEqual(check.shellcheck_version(binary, {"PATH": "/usr/bin:/bin"}), "unknown")
+
+
+def http_error(code):
+    return urllib.error.HTTPError("https://registry-1.docker.io/v2/", code, "error", {}, None)
+
+
+def connection_error(reason="connection refused"):
+    return urllib.error.URLError(OSError(reason))
+
+
+class Retries(unittest.TestCase):
+    """A registry that fails once is asked again; one that answers plainly is believed."""
+
+    def setUp(self):
+        self.calls = 0
+        self.slept = []
+        self.addCleanup(mock.patch.stopall)
+
+    def then(self, errors, value=b"body"):
+        """An action that raises each of `errors` in turn, then returns `value`."""
+        queue = list(errors)
+
+        def action():
+            self.calls += 1
+            if queue:
+                raise queue.pop(0)
+            return value
+
+        return action
+
+    def run_retries(self, action, **kwargs):
+        return check.with_retries(action, sleep=self.slept.append, **kwargs)
+
+    def test_a_transient_status_is_retried(self):
+        self.assertEqual(self.run_retries(self.then([http_error(503)])), b"body")
+        self.assertEqual(self.calls, 2)
+        self.assertEqual(self.slept, [check.RETRY_DELAY])
+
+    def test_the_rate_limit_and_the_shedding_400_are_retried(self):
+        for code in (400, 429):
+            with self.subTest(code=code):
+                self.calls, self.slept = 0, []
+                self.assertEqual(self.run_retries(self.then([http_error(code)])), b"body")
+                self.assertEqual(self.calls, 2, code)
+
+    def test_a_plain_answer_is_not_retried(self):
+        for code in (401, 403, 404, 416):
+            with self.subTest(code=code):
+                self.calls, self.slept = 0, []
+                with self.assertRaises(urllib.error.HTTPError):
+                    self.run_retries(self.then([http_error(code)]))
+                self.assertEqual(self.calls, 1, code)
+                self.assertEqual(self.slept, [], code)
+
+    def test_a_dropped_connection_is_retried(self):
+        self.assertEqual(self.run_retries(self.then([connection_error()])), b"body")
+        self.assertEqual(self.calls, 2)
+
+    def test_a_timeout_is_retried(self):
+        self.assertEqual(self.run_retries(self.then([TimeoutError("timed out")])), b"body")
+        self.assertEqual(self.calls, 2)
+
+    def test_a_body_that_does_not_parse_is_not_retried(self):
+        with self.assertRaises(ValueError):
+            self.run_retries(self.then([ValueError("not JSON")]))
+        self.assertEqual(self.calls, 1)
+
+    def test_the_attempts_are_bounded_and_the_pause_doubles(self):
+        error = http_error(503)
+        with self.assertRaises(urllib.error.HTTPError) as caught:
+            self.run_retries(self.then([error, error, error, error]))
+        self.assertIs(caught.exception, error)
+        self.assertEqual(self.calls, check.ATTEMPTS)
+        self.assertEqual(self.slept, [check.RETRY_DELAY, check.RETRY_DELAY * 2])
+
+    def test_one_attempt_asks_once(self):
+        with self.assertRaises(urllib.error.HTTPError):
+            self.run_retries(self.then([http_error(503)]), attempts=1)
+        self.assertEqual(self.calls, 1)
+        self.assertEqual(self.slept, [])
+
+    def test_fetch_goes_through_the_retries(self):
+        responses = [http_error(400), http_error(502)]
+        asked = []
+
+        class Body:
+            def __init__(self, payload):
+                self.payload = payload
+
+            def read(self):
+                return self.payload
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                return False
+
+        def urlopen(request, timeout=None):
+            asked.append(request.full_url)
+            if responses:
+                raise responses.pop(0)
+            return Body(b'{"token": "ok"}')
+
+        mock.patch.object(check.urllib.request, "urlopen", urlopen).start()
+        mock.patch.object(check.time, "sleep", lambda seconds: None).start()
+        self.assertEqual(check.fetch("https://registry-1.docker.io/v2/x", "t"), b'{"token": "ok"}')
+        self.assertEqual(len(asked), 3)
+        self.assertEqual(check.token_for("rhysd/actionlint"), "ok")
 
 
 if __name__ == "__main__":

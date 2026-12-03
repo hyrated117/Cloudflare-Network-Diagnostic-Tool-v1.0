@@ -39,9 +39,11 @@ would then be refused (a 404, not a 403), and the fix is a fine-grained token wi
 permission stored as `RULESET_TOKEN`; the message this script prints for a refused read
 says so instead of blaming the ruleset for not existing.
 
-A scheduled failure is a red row in a list nobody watches. `pin-audit.yml` files an issue
-for its failures because of it; this run relies on being read beside the other daily runs
-until that stops being enough.
+A scheduled failure is a red row in a list nobody watches, so `.github/workflows/
+ruleset-audit.yml` writes a failure where it will be read, the way the pin audit does: one
+issue, opened by the first failure with the `FAIL` lines in it, refreshed by each later one
+and closed again when the audit passes. That is why the workflow asks for `issues: write`,
+and `Tools/check-workflows.py` holds its issue steps in place beside the pin audit's.
 
 Usage:
     python Tools/check-ruleset.py [--repo owner/name] [--ruleset ID]

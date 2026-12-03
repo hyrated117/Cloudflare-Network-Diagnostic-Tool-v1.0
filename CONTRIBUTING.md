@@ -77,7 +77,12 @@ with no argument of its own. Each file it runs is one folded `::group::` in the 
 child that exits non-zero also emits an `::error` annotation naming it and its exit status,
 so the failing file is visible where the step's red X is rather than only inside the group.
 
-`Tools/check-workflows.py` uses the same pinned PyYAML and asserts thirteen things that
+A skip's reason is prose, so the rule holds it to the tree as well: some workflow's
+`run:` block must name the file, and a file no workflow can run — the image check, which
+needs the network — is named in the check's `NOT_IN_CI` with why, so the exception stays
+one visible line instead of a reason nothing verifies.
+
+`Tools/check-workflows.py` uses the same pinned PyYAML and asserts fourteen things that
 fail silently on GitHub. A `branches:` filter on `pull_request` only matches a pull
 request whose base is listed, so with `main` as the one long-lived branch it still
 skips a pull request opened from a fork against its own branch; in `ci.yml`,

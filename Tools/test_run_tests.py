@@ -3,8 +3,10 @@
 import contextlib
 import importlib.util
 import io
+import os
 import pathlib
 import tempfile
+import time
 import unittest
 
 # `run-tests.py` has a hyphen, so it cannot be imported by name.
@@ -75,10 +77,10 @@ class Running(unittest.TestCase):
         directory = self.suite()
         self.assertEqual(run_tests.main(directory), 1)
 
-    def groups(self, path):
+    def groups(self, path, timeout=run_tests.TIMEOUT):
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
-            passed = run_tests.run(path)
+            passed = run_tests.run(path, timeout=timeout)
         return passed, out.getvalue().splitlines()
 
     def test_each_child_is_one_group_named_for_its_file(self):
@@ -109,11 +111,75 @@ class Running(unittest.TestCase):
     def test_a_repository_child_is_annotated_from_the_root(self):
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
-            run_tests.annotate(run_tests.HERE / "check-links.py", 2)
+            run_tests.annotate(run_tests.HERE / "check-links.py", "exited with status 2")
         self.assertEqual(
             out.getvalue().splitlines(),
             ["::error file=Tools/check-links.py::Tools/check-links.py exited with status 2"],
         )
+
+    def test_a_hung_child_is_killed_and_annotated(self):
+        directory = self.suite(("test_slow.py", "import time\ntime.sleep(60)\n"))
+        passed, lines = self.groups(directory / "test_slow.py", timeout=1)
+        self.assertFalse(passed)
+        self.assertEqual(
+            lines,
+            [
+                "::group::test_slow.py",
+                "::endgroup::",
+                "::error file=test_slow.py::test_slow.py timed out after 1s and was killed",
+            ],
+        )
+
+    def pid_from(self, path, seconds):
+        deadline = time.monotonic() + seconds
+        while time.monotonic() < deadline:
+            text = path.read_text(encoding="utf-8") if path.exists() else ""
+            if text.strip().isdigit():
+                return int(text)
+            time.sleep(0.05)
+        self.fail(f"{path.name} never named a pid")
+
+    def gone(self, pid):
+        """True once the process is not running; a zombie has already exited."""
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline:
+            try:
+                stat = pathlib.Path(f"/proc/{pid}/stat").read_text(encoding="utf-8")
+            except FileNotFoundError:
+                return True
+            except OSError:
+                return False
+            state = stat.rsplit(") ", 1)[-1].split()[0] if ") " in stat else "?"
+            if state in ("Z", "X"):
+                return True
+            time.sleep(0.05)
+        return False
+
+    @unittest.skipUnless(os.path.isdir("/proc"), "reading a process state needs /proc")
+    def test_a_hang_takes_the_processes_the_child_started(self):
+        # A check can start a server of its own: killing only the file's own process leaves
+        # that server writing into the log after its group closed.
+        root = tempfile.TemporaryDirectory()
+        self.addCleanup(root.cleanup)
+        directory = pathlib.Path(root.name) / "Tools"
+        directory.mkdir()
+        pidfile = pathlib.Path(root.name) / "grandchild.pid"
+        (directory / "test_hang.py").write_text(
+            "import subprocess, sys, time\n"
+            "started = subprocess.Popen("
+            "[sys.executable, '-c', 'import time; time.sleep(120)'])\n"
+            f"open({str(pidfile)!r}, 'w').write(str(started.pid))\n"
+            "time.sleep(120)\n",
+            encoding="utf-8",
+        )
+        passed, _ = self.groups(directory / "test_hang.py", timeout=2)
+        self.assertFalse(passed)
+        pid = self.pid_from(pidfile, 5)
+        self.assertTrue(self.gone(pid), f"process {pid} outlived the timeout")
+
+    def test_the_default_timeout_fits_inside_the_validate_job(self):
+        self.assertGreater(run_tests.TIMEOUT, 0)
+        self.assertLess(run_tests.TIMEOUT, 15 * 60)
 
 
 if __name__ == "__main__":

@@ -3,7 +3,7 @@
 unpinned code, drop half of a command without saying so, discard a command's failure, or
 cancel a run that is waiting for a runner.
 
-All thirteen checks are about failures GitHub reports as nothing at all.
+All fourteen checks are about failures GitHub reports as nothing at all.
 
 Triggers: a `branches:` filter on `pull_request` only matches a pull request whose base
 branch is listed. `main` is the only long-lived branch, so the filter looks harmless,
@@ -54,6 +54,13 @@ with `set -o pipefail` in the block or through
 unnamed default shell is `bash -e {0}` and `bash {0}` is the full-control form, so
 neither counts. A `|` inside a jq expression, a comment or a here-document is literal
 text, not a pipeline, so the same masking the continuation rule uses applies here.
+
+Skips: a file named in `Tools/run-tests.py`'s `NOT_HERE` table is a check the one step
+does not run, and the reason beside it is prose: "`core-checks.yml` runs it on both
+runtimes" reads the same after that job loses the step. So every skip must be named by
+a workflow's `run:` block — code, not a comment — unless it is in `NOT_IN_CI` with why
+nothing in CI can run it at all, which keeps the one exception a visible line instead of
+a reason nobody can check.
 
 Concurrency: a group holds one working run and one pending run, and the pending one is
 replaced by whatever arrives next, even with `cancel-in-progress: false`. A group keyed on
@@ -1482,6 +1489,16 @@ BARE_SUITE_ENTRY = re.compile(
 RECHECKS = {
     "release.yml": {"check-version.py": "re-checks the version on the tag it publishes"}
 }
+# A file no workflow can run: the skip is a decision rather than a claim about a step
+# somewhere else, so it is written here once, with what that decision costs.
+NOT_IN_CI = {
+    "check-actionlint-image.py": (
+        "needs the network and a 25 MiB image download; it is run by hand beside "
+        "check-pins.py when a pin changes, and its self-test holds the rules offline"
+    ),
+}
+# A file named in a `run:` block, after masking, so a comment beside a step does not count.
+SUITE_FILE_MENTION = re.compile(r"Tools/([A-Za-z0-9_.-]+\.py)")
 
 
 # What a `NOT_HERE` that is not a plain dict literal looks like, for the failure message:
@@ -1598,6 +1615,61 @@ def check_suite_runner(loaded, root=None):
         )
 
 
+def check_skipped_are_run(loaded, root=None):
+    """Every file the suite leaves elsewhere is run by a workflow, or says it runs nowhere.
+
+    `NOT_HERE` is how a check leaves the one step the suite has, and the reason beside it
+    is prose this check cannot judge: "core-checks.yml runs it on both runtimes" reads the
+    same whether that job kept the step or lost it a month ago. So the reason is held to
+    the tree instead — some workflow's `run:` block must name the file — and a file no
+    workflow can run is named in `NOT_IN_CI` with why, which keeps the exception one
+    visible line. A name that has since become a real step, or is not a skip at all, fails
+    the other way, so the exception cannot outlive its reason either.
+    """
+    before = len(problems)
+    written, table, shape = runner_skips((root or ROOT) / "Tools")
+    if not written or shape is not None or not isinstance(table, dict):
+        # A missing, unreadable or wrongly typed table is check_suite_runner's failure;
+        # reporting it here too would name one problem twice.
+        return
+    named = set()
+    for _workflow, data in sorted(loaded.items()):
+        for _where, script, _shell in run_blocks(data):
+            for line in masked_lines(script.splitlines(), "bash"):
+                named.update(SUITE_FILE_MENTION.findall(line))
+    for name in sorted(table):
+        if name in named:
+            continue
+        reason = NOT_IN_CI.get(name)
+        if reason is not None:
+            if not isinstance(reason, str) or not reason.strip():
+                fail(f"NOT_IN_CI names {name} as run nowhere without saying why")
+            continue
+        fail(
+            f"Tools/{RUNNER} leaves {name} elsewhere, but no workflow runs Tools/{name}: "
+            "a skip's reason has to be backed by a step that runs it, and a file nothing "
+            "in CI runs belongs in NOT_IN_CI with why"
+        )
+    for name, reason in sorted(NOT_IN_CI.items()):
+        if not isinstance(reason, str) or not reason.strip():
+            fail(f"NOT_IN_CI names {name} as run nowhere without saying why")
+        elif name in named:
+            fail(
+                f"NOT_IN_CI names {name} as a file no workflow runs, but one does: drop "
+                "the exception and let the skip name its workflow"
+            )
+        elif name not in table:
+            fail(
+                f"NOT_IN_CI names {name}, which is not a file Tools/{RUNNER} leaves "
+                "elsewhere, so the exception outlived the skip it was written for"
+            )
+    if len(problems) == before:
+        print(
+            f"ok {len(table)} skipped file(s): every one is run by a workflow or named as "
+            "run nowhere"
+        )
+
+
 def main():
     try:
         import yaml
@@ -1689,6 +1761,7 @@ def main():
         check_pin_review(f".github/workflows/{REVIEW_WORKFLOW}", loaded[REVIEW_WORKFLOW])
 
     check_suite_runner(loaded)
+    check_skipped_are_run(loaded)
 
     if problems:
         for message in problems:
@@ -1697,7 +1770,7 @@ def main():
             f"{len(problems)} problem(s) in the workflows' triggers, timeouts, pins, "
             "continuations, piped statuses, concurrency, Copilot setup steps, scheduled "
             "macOS checks, macOS calls in a gate, the shared checks workflow, the "
-            "scheduled pin audit or the suite runner"
+            "scheduled pin audit, the suite runner or a skip no workflow backs"
         )
 
     print(f"ok {len(PR_WORKFLOWS)} pull-request workflows: trigger not filtered by branch")

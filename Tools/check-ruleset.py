@@ -44,6 +44,10 @@ ruleset-audit.yml` writes a failure where it will be read, the way the pin audit
 issue, opened by the first failure with the `FAIL` lines in it, refreshed by each later one
 and closed again when the audit passes. That is why the workflow asks for `issues: write`,
 and `Tools/check-workflows.py` holds its issue steps in place beside the pin audit's.
+Those steps are the half a passing run never reaches, so a dispatch may set
+`simulate_failure` and fail the job with a canned `FAIL: ` line instead of reading the
+ruleset — which is how they are exercised against real GitHub without editing it, and why
+the stored ruleset is not what that run tests.
 
 Usage:
     python Tools/check-ruleset.py [--repo owner/name] [--ruleset ID]

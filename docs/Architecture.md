@@ -188,7 +188,11 @@ say here still runs, and a check added tomorrow needs no entry here to run.
   hands `Tools/check-ruleset.py` to an interpreter with
   `GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}`; one issue whose title is the job-level
   `AUDIT_ISSUE`; a reporter guarded by `if: failure()` that both opens and refreshes it,
-  and a closer guarded by `if: success()`, both with `GH_TOKEN` and `set -o pipefail`. It
+  and a closer guarded by `if: success()`, both with `GH_TOKEN` and `set -o pipefail`, and a
+  drill gated on its `boolean` `simulate_failure` input, which defaults to false: it writes
+  a canned `FAIL: ` line to the log its reporter reads and fails, so the issue steps are
+  exercised against real GitHub without editing the ruleset, and it never gates the audit
+  step, so a dispatch cannot skip the read. It
   also holds
   `.github/workflows/pin-review.yml` to a `pull_request` trigger filtered to the workflow
   directory, never `pull_request_target`, an interpreter invocation of the audit, its own

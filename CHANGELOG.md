@@ -13,6 +13,14 @@ entries have been removed. The first version in this repository is `1.0.0`.
 ## [Unreleased]
 
 ### Added
+- A dispatch-only drill in `.github/workflows/ruleset-audit.yml`: `workflow_dispatch`
+  declares `simulate_failure`, a boolean that defaults to false, and a dispatch that sets
+  it writes one canned `FAIL: ` line to the log the reporter reads and fails the job, so the
+  issue steps — opened by the first failure, commented on by later ones and closed when the
+  audit passes — are exercised against real GitHub without editing the ruleset, which the
+  drill neither reads nor changes. `Tools/check-workflows.py` holds the drill to that input
+  and that log, to a `FAIL: ` line, and to never gating the audit step itself, with
+  both-ways self-tests for each
 - `.github/workflows/ruleset-audit.yml` reports a failure the way the pin audit does: one
   issue, opened by the first failed run with the `FAIL` lines in the body, refreshed by
   each later one and closed again when the audit passes, so a ruleset drift is read

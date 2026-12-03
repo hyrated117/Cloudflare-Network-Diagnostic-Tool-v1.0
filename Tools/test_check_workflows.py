@@ -22,6 +22,12 @@ audit — the daily pin audit and the daily ruleset audit — which must keep a 
 whose title lives in the job-level `AUDIT_ISSUE`: a dropped reporter or closer, a reporter
 without `if: failure()`, a closer without `if: success()`, a missing `GH_TOKEN` or
 `set -o pipefail` each fail, because a failure there is only a red scheduled row,
+and the ruleset audit's drill — the dispatch-only step that exercises its issue steps
+from canned output — which must be gated on a `boolean` input defaulting to false, write
+a `FAIL` line to the log its reporter reads, and never be the gate on the audit step
+itself, since a drill the schedule can reach would file and close an issue nightly, one
+that writes elsewhere exercises the reporter's branch for an audit that printed nothing,
+and one the audit is gated on would let a dispatch skip the ruleset read,
 and a pin review whose check is required on `main`: a trigger-level `paths` filter fails because GitHub then
 creates no run at all for a pull request that changes anything else, while the filter
 inside the job — a step output the audit is gated on, in a job named for the required
@@ -1251,6 +1257,35 @@ class PinAuditRule(unittest.TestCase):
             step["env"] = {"GH_TOKEN": token or "${{ secrets.GITHUB_TOKEN }}"}
         return step
 
+    def drill(self, guard=None, run=None):
+        """The dispatch-only step that fails an audit on purpose, for its issue steps."""
+        spec = self.AUDIT["drill"]
+        if run is None:
+            run = f"printf 'FAIL: {spec['marker']}' > {spec['log']}\nexit 1"
+        step = {"name": "Simulate a failed audit", "run": run}
+        if guard is None:
+            guard = "${{ inputs." + spec["input"] + " }}"
+        if guard is not False:
+            step["if"] = guard
+        return step
+
+    def dispatch(self, default=False, kind="boolean", declared=True):
+        """The `workflow_dispatch` value: None for an audit that has no drill."""
+        spec = self.AUDIT.get("drill")
+        if not spec:
+            return None
+        if not declared:
+            return {}
+        return {
+            "inputs": {
+                spec["input"]: {
+                    "description": "drill the issue steps",
+                    "type": kind,
+                    "default": default,
+                }
+            }
+        }
+
     def closer(self, run=None, token=None, pipefail=True):
         step = {
             "name": "Close the audit issue",
@@ -1272,6 +1307,8 @@ class PinAuditRule(unittest.TestCase):
         reporter=True,
         closer=True,
         title=None,
+        drill=None,
+        dispatch=None,
     ):
         step = {
             "name": "Run the audit",
@@ -1280,6 +1317,8 @@ class PinAuditRule(unittest.TestCase):
         if env is not None:
             step["env"] = env
         steps = [step]
+        if self.AUDIT.get("drill") and drill is not False:
+            steps.insert(0, self.drill() if drill is None else drill)
         if reporter is not False:
             steps.append(self.reporter() if reporter is True else reporter)
         if closer is not False:
@@ -1292,7 +1331,12 @@ class PinAuditRule(unittest.TestCase):
         if title is not False:
             job["env"] = {"AUDIT_ISSUE": title}
         return {
-            "on": {"schedule": [{"cron": "43 6 * * *"}], "workflow_dispatch": None},
+            "on": {
+                "schedule": [{"cron": "43 6 * * *"}],
+                "workflow_dispatch": (
+                    self.dispatch(**dispatch) if isinstance(dispatch, dict) else self.dispatch()
+                ),
+            },
             "jobs": {"audit": job},
         }
 
@@ -1574,6 +1618,71 @@ class RulesetAuditRule(PinAuditRule):
         )
         data = yaml.safe_load(path.read_text(encoding="utf-8"))
         self.assertEqual(self.failures(data), [])
+
+    def test_a_missing_drill_fails(self):
+        self.assert_fails(
+            self.workflow(env=self.token(), drill=False),
+            "no step writes the canned",
+        )
+
+    def test_a_drill_without_a_guard_fails(self):
+        self.assert_fails(
+            self.workflow(env=self.token(), drill=self.drill(guard=False)),
+            "is not gated on inputs.simulate_failure",
+        )
+
+    def test_a_drill_gated_on_another_input_fails(self):
+        self.assert_fails(
+            self.workflow(env=self.token(), drill=self.drill(guard="${{ inputs.publish }}")),
+            "is not gated on inputs.simulate_failure",
+        )
+
+    def test_canned_output_without_a_fail_line_fails(self):
+        self.assert_fails(
+            self.workflow(
+                env=self.token(),
+                drill=self.drill(
+                    run="printf 'canned ruleset-audit drill' > ruleset-audit.log\nexit 1"
+                ),
+            ),
+            "writes no `FAIL: ` line",
+        )
+
+    def test_canned_output_written_elsewhere_fails(self):
+        self.assert_fails(
+            self.workflow(
+                env=self.token(),
+                drill=self.drill(
+                    run="printf 'FAIL: canned ruleset-audit drill\n' > other.log\nexit 1"
+                ),
+            ),
+            "does not write ruleset-audit.log",
+        )
+
+    def test_a_drill_the_audit_is_gated_on_fails(self):
+        data = self.workflow(env=self.token())
+        for step in data["jobs"]["audit"]["steps"]:
+            if check_workflows.RULESET_AUDIT_SCRIPT in str(step.get("run") or ""):
+                step["if"] = "${{ inputs.simulate_failure }}"
+        self.assert_fails(data, "is gated on inputs.simulate_failure")
+
+    def test_an_undeclared_drill_input_fails(self):
+        self.assert_fails(
+            self.workflow(env=self.token(), dispatch={"declared": False}),
+            "declares no 'simulate_failure' input",
+        )
+
+    def test_a_drill_input_of_another_type_fails(self):
+        self.assert_fails(
+            self.workflow(env=self.token(), dispatch={"kind": "string"}),
+            "not 'boolean'",
+        )
+
+    def test_a_drill_input_defaulting_on_fails(self):
+        self.assert_fails(
+            self.workflow(env=self.token(), dispatch={"default": True}),
+            "input defaults to True instead of false",
+        )
 
 
 class SharedChecksRule(unittest.TestCase):

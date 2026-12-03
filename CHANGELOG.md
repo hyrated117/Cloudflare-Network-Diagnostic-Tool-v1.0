@@ -31,6 +31,17 @@ entries have been removed. The first version in this repository is `1.0.0`.
   child that exits non-zero emits an `::error` annotation naming the script and its exit
   status, so the one step's red X carries the failing file in the annotations instead of
   leaving it folded inside its group
+- The pin review now blocks merges: `Audit the pins a pull request changes` is a required
+  status check on `main`, and `.github/workflows/pin-review.yml` reports it on every pull
+  request. A `paths` filter on the trigger would have defeated that, because GitHub creates
+  no run at all for a pull request that changes something else, leaving the required check
+  pending forever — so the filter moved into the job: one step asks `git diff` which files
+  the pull request changes, the audit and its Python setup are gated on that step's output,
+  and the job has no `if:` of its own to skip it. The audit therefore runs only where a pin
+  can change. The pin-review rule in `Tools/check-workflows.py` was rewritten for that shape:
+  a trigger-level `paths` or `paths-ignore`, a job not named for the required check, a
+  job-level `if:`, an ungated audit, an audit in another job and a gate step that no longer
+  names `.github/workflows/**` each fail, while the shipped job and gate pass
 - A twelfth rule in `Tools/check-workflows.py`: no bash `run:` block may pipe a command
   whose failure the step exists to report — `gh` above all — into a second command without
   pipefail. A pipeline reports its last command, so `number=$(gh issue list … |
@@ -315,10 +326,11 @@ entries have been removed. The first version in this repository is `1.0.0`.
   that changes a workflow, with the job's own `GITHUB_TOKEN` and only `contents: read`.
   The daily audit answers at 06:43, so a pin merged in a pull request was on `main` before
   anything asked what its SHA resolves to; the review asks on the pull request itself,
-  and the paths filter keeps it off pull requests that cannot change a pin. It triggers
-  on `pull_request`, never `pull_request_target`, which would run a fork's tree with a
-  writable token. An eleventh rule in `Tools/check-workflows.py` keeps the trigger, the
-  paths filter, the interpreter invocation, the token and the read-only scope, and
+  and the filter for `.github/workflows/**` keeps it off pull requests that cannot change
+  a pin. It triggers on `pull_request`, never `pull_request_target`, which would run a
+  fork's tree with a writable token. An eleventh rule in `Tools/check-workflows.py` keeps
+  the trigger, the changed-file filter, the interpreter invocation, the token and the
+  read-only scope, and
   `Tools/test_check_workflows.py` pins each of them — a changed path, a literal token,
   `pull_request_target`, a write scope and the shipped file included
 

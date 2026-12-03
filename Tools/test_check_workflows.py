@@ -16,7 +16,11 @@ through an expression nothing here can resolve — or waits on that workflow wit
 of, and a bash `run:` block that pipes `gh` — or another command whose failure the step
 exists to report — into a second command without pipefail, where the pipeline reports that
 command's status and a failed lookup reads as an empty result, while the
-same pipeline under `set -o pipefail` or `shell: bash` passes.
+same pipeline under `set -o pipefail` or `shell: bash` passes, and a pin review whose
+check is required on `main`: a trigger-level `paths` filter fails because GitHub then
+creates no run at all for a pull request that changes anything else, while the filter
+inside the job — a step output the audit is gated on, in a job named for the required
+check — passes.
 Both halves are asserted for every rule — a break that must fail
 and a sound workflow that must stay quiet — so a change that stops a rule firing, or
 makes it fire on a workflow GitHub would run fine, fails this test.
@@ -1342,7 +1346,7 @@ class MacOSOutsideGateRule(unittest.TestCase):
 
 
 class PinReviewRule(unittest.TestCase):
-    """The pull-request pin review must keep its trigger, script, token and read scope."""
+    """The pin review must always report, and judge only a workflow change."""
 
     def setUp(self):
         check_workflows.problems.clear()
@@ -1353,18 +1357,29 @@ class PinReviewRule(unittest.TestCase):
 
     def workflow(self):
         return {
-            "on": {"pull_request": {"paths": [".github/workflows/**"]}},
+            "on": {"pull_request": None},
             "permissions": {"contents": "read"},
             "jobs": {
                 "audit": {
+                    "name": check_workflows.REVIEW_CHECK,
                     "runs-on": "ubuntu-latest",
                     "timeout-minutes": 15,
                     "steps": [
                         {
+                            "name": "Check whether the pull request changes a workflow",
+                            "id": "changed",
+                            "run": (
+                                "set -o pipefail\n"
+                                'git diff --name-only "$BASE...$HEAD" -- '
+                                "'.github/workflows/**' | grep -q ."
+                            ),
+                        },
+                        {
                             "name": "Audit every pin",
+                            "if": "steps.changed.outputs.workflows == 'true'",
                             "run": "python Tools/check-pins.py",
                             "env": {"GITHUB_TOKEN": "${{ secrets.GITHUB_TOKEN }}"},
-                        }
+                        },
                     ],
                 }
             },
@@ -1393,44 +1408,85 @@ class PinReviewRule(unittest.TestCase):
         data["on"]["pull_request_target"] = None
         self.assert_fails(data, "pull_request_target")
 
-    def test_missing_paths_fails(self):
+    def test_a_trigger_paths_filter_fails(self):
         data = self.workflow()
-        del data["on"]["pull_request"]["paths"]
-        self.assert_fails(data, "does not filter pull_request")
+        data["on"]["pull_request"] = {"paths": [".github/workflows/**"]}
+        self.assert_fails(data, "filters pull_request by paths at the trigger")
 
-    def test_paths_as_a_string_fails(self):
+    def test_a_trigger_paths_ignore_filter_fails(self):
         data = self.workflow()
-        data["on"]["pull_request"]["paths"] = ".github/workflows/**"
-        self.assert_fails(data, "does not filter pull_request")
+        data["on"]["pull_request"] = {"paths-ignore": ["docs/**"]}
+        self.assert_fails(data, "filters pull_request by paths-ignore at the trigger")
 
-    def test_another_directory_fails(self):
+    def test_a_trigger_paths_filter_as_a_string_fails(self):
         data = self.workflow()
-        data["on"]["pull_request"]["paths"] = ["docs/**"]
-        self.assert_fails(data, "does not filter pull_request")
+        data["on"]["pull_request"] = {"paths": ".github/workflows/**"}
+        self.assert_fails(data, "filters pull_request by paths at the trigger")
+
+    def test_a_renamed_job_fails(self):
+        data = self.workflow()
+        data["jobs"]["audit"]["name"] = "Audit pins"
+        self.assert_fails(data, "has no job named 'Audit the pins a pull request changes'")
+
+    def test_a_job_level_condition_fails(self):
+        data = self.workflow()
+        data["jobs"]["audit"]["if"] = "github.event.pull_request.draft == false"
+        self.assert_fails(data, "has a job-level if:")
+
+    def test_an_ungated_audit_fails(self):
+        data = self.workflow()
+        del data["jobs"]["audit"]["steps"][1]["if"]
+        self.assert_fails(data, "has no if: on a step output")
+
+    def test_a_gate_on_a_missing_step_fails(self):
+        data = self.workflow()
+        data["jobs"]["audit"]["steps"][1]["if"] = (
+            "steps.absent.outputs.workflows == 'true'"
+        )
+        self.assert_fails(data, "gated on step 'absent', which the job does not define")
+
+    def test_a_gate_without_the_workflow_directory_fails(self):
+        data = self.workflow()
+        data["jobs"]["audit"]["steps"][0]["run"] = (
+            'git diff --name-only "$BASE...$HEAD" | grep -q .'
+        )
+        self.assert_fails(data, "never names '.github/workflows/**'")
+
+    def test_an_audit_in_another_job_fails(self):
+        data = self.workflow()
+        step = data["jobs"]["audit"]["steps"][1]
+        data["jobs"]["extra"] = {
+            "name": "Extra checks",
+            "runs-on": "ubuntu-latest",
+            "steps": [dict(step)],
+        }
+        problems = self.failures(data)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("is not named", problems[0])
 
     def test_missing_script_fails(self):
         data = self.workflow()
-        data["jobs"]["audit"]["steps"][0]["run"] = "python Tools/check-links.py"
+        data["jobs"]["audit"]["steps"][1]["run"] = "python Tools/check-links.py"
         self.assert_fails(data, "no step running Tools/check-pins.py")
 
     def test_naming_the_script_in_an_echo_fails(self):
         data = self.workflow()
-        data["jobs"]["audit"]["steps"][0]["run"] = "echo Tools/check-pins.py"
+        data["jobs"]["audit"]["steps"][1]["run"] = "echo Tools/check-pins.py"
         self.assert_fails(data, "no step running Tools/check-pins.py")
 
     def test_missing_token_fails(self):
         data = self.workflow()
-        data["jobs"]["audit"]["steps"][0]["env"] = {"OTHER": "x"}
+        data["jobs"]["audit"]["steps"][1]["env"] = {"OTHER": "x"}
         self.assert_fails(data, "sets GITHUB_TOKEN to")
 
     def test_a_literal_token_fails(self):
         data = self.workflow()
-        data["jobs"]["audit"]["steps"][0]["env"] = {"GITHUB_TOKEN": "literal"}
+        data["jobs"]["audit"]["steps"][1]["env"] = {"GITHUB_TOKEN": "literal"}
         self.assert_fails(data, "sets GITHUB_TOKEN to")
 
     def test_a_job_level_token_passes(self):
         data = self.workflow()
-        step = data["jobs"]["audit"]["steps"][0]
+        step = data["jobs"]["audit"]["steps"][1]
         data["jobs"]["audit"]["env"] = step.pop("env")
         self.assertEqual(self.failures(data), [])
 

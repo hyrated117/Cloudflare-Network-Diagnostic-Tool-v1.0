@@ -95,10 +95,17 @@ issue left exactly as it was.
 
 Pin review: `.github/workflows/pin-review.yml` runs the same audit on pull requests that
 change a workflow, because the daily run answers at 06:43 and a pin merged before it would
-be on `main` with nobody having asked what its SHA resolves to. It must trigger on
-`pull_request` filtered to `.github/workflows/**`, and never on `pull_request_target`,
-which would run against a fork's tree with the base repository's writable token; run the
-script through an interpreter rather than name it in an `echo`; set `GITHUB_TOKEN` to
+be on `main` with nobody having asked what its SHA resolves to. Its job is named
+`Audit the pins a pull request changes`, and that name is a required status check on
+`main`, so the workflow must trigger on `pull_request` with no `paths` filter: a filtered
+workflow creates no run at all for a pull request that changes something else, and a
+required check that is never created stays pending, blocking every merge. The filter
+belongs in the job — one step reads the changed files with `git diff`, the audit step is
+gated on its output, and the job carries no `if:` of its own — and that gate step must
+still name `.github/workflows/**`, since it is now the only thing limiting the audit to a
+workflow change. It must never trigger on `pull_request_target`, which would run against a
+fork's tree with the base repository's writable token; run the script through an
+interpreter rather than name it in an `echo`; set `GITHUB_TOKEN` to
 `${{ secrets.GITHUB_TOKEN }}` in the step's own env or the job's, since the unauthenticated
 quota fails every lookup with `HTTP 403`; and hold only `contents: read`, because the
 lookups need nothing else.
@@ -144,6 +151,15 @@ AUDIT_SCRIPT = "Tools/check-pins.py"
 # The pull-request review of a changed pin, and the only directory one can change in.
 REVIEW_WORKFLOW = "pin-review.yml"
 REVIEW_PATHS = ".github/workflows/**"
+# The check required on `main`. The job name is the check's name, so the workflow and the
+# required context are held to the same string: a renamed job reports a check nothing
+# requires, and the required one waits forever.
+REVIEW_CHECK = "Audit the pins a pull request changes"
+# Trigger-level filters that would stop GitHub creating the required check's run at all.
+REVIEW_FILTERS = ("paths", "paths-ignore")
+# `steps.<id>.outputs.<name>` in the audit step's `if:`, which is the gate the paths
+# filter became once it moved out of the trigger.
+REVIEW_GATE = re.compile(r"steps\.([\w-]+)\.outputs\.")
 # A command that hands the script to an interpreter, not a line that merely names it:
 # `python3.12 -u Tools/check-pins.py` passes, `echo Tools/check-pins.py` does not.
 AUDIT_INVOCATION = re.compile(r"\bpython3?(?:\.\d+)?\b[^\n;&|]*\bTools/check-pins\.py\b")
@@ -1141,12 +1157,17 @@ def workflow_paths(directory=WORKFLOW_DIR):
 
 
 def check_pin_review(label, data):
-    """The pull-request pin review must keep its trigger, script, token and read scope.
+    """The pin review must always report, and judge only a pull request's workflow change.
 
-    Nothing gates on this workflow either, and its fault is the quiet kind: without the
-    trigger or the paths filter it runs nowhere or everywhere, without the interpreter it
-    names the script and audits nothing, without the token every lookup is a `403` that
-    reads like a stale pin, and with a write scope a fork's code would run against it.
+    Its check is required on `main`, so its quiet failure is the opposite of the others':
+    a `paths` filter on the trigger means GitHub creates no run at all for a pull request
+    that changes something else, and a required check that is never created stays pending
+    and blocks a merge over a pin nobody touched. The filter therefore lives in the job —
+    one step reads the changed files with `git diff` and the audit is gated on its output
+    — and the job keeps the exact name that is required, because a renamed job reports a
+    check nothing requires. A job-level `if:` can skip the check outright, and a gate step
+    that no longer names `.github/workflows/**` leaves no filter at all. The script, its
+    token and the read-only scope are held for the reasons they always were.
     """
     if data is None:
         return fail(
@@ -1169,11 +1190,18 @@ def check_pin_review(label, data):
                 "fork's code with the base repository's writable token"
             )
         config = mapping["pull_request"]
-        paths = config.get("paths") if isinstance(config, dict) else None
-        if not isinstance(paths, list) or REVIEW_PATHS not in paths:
+        filters = [
+            key
+            for key in REVIEW_FILTERS
+            if key in (config if isinstance(config, dict) else {})
+        ]
+        if filters:
             fail(
-                f"{label} does not filter pull_request to {REVIEW_PATHS!r}, so the "
-                "review also runs on pull requests that cannot change a pin"
+                f"{label} filters pull_request by {', '.join(filters)} at the trigger, "
+                "so GitHub creates no run at all for a pull request that changes "
+                f"anything else — and {REVIEW_CHECK!r} is a required check on main, so "
+                "it would stay pending and block every merge; filter inside the job "
+                "instead"
             )
 
     permissions = data.get("permissions")
@@ -1197,15 +1225,38 @@ def check_pin_review(label, data):
     jobs = data.get("jobs")
     if not isinstance(jobs, dict) or not jobs:
         return fail(f"{label} has no jobs mapping, so the review cannot run")
+    for name, job in jobs.items():
+        if not isinstance(job, dict):
+            fail(f"{label}: job {name!r} must be a mapping")
+
+    # The name is the check the repository requires, so it is not free to change.
+    reviews = [
+        name
+        for name, job in jobs.items()
+        if isinstance(job, dict) and str(job.get("name") or "").strip() == REVIEW_CHECK
+    ]
+    if not reviews:
+        return fail(
+            f"{label} has no job named {REVIEW_CHECK!r}, which is the check required on "
+            "main; a required check no job reports is never satisfied, so every pull "
+            "request would wait on it"
+        )
 
     auditing = 0
     for name, job in jobs.items():
         if not isinstance(job, dict):
-            fail(f"{label}: job {name!r} must be a mapping")
             continue
         job_env = job.get("env") if isinstance(job.get("env"), dict) else {}
-        for step in job.get("steps") or []:
-            if not isinstance(step, dict) or not isinstance(step.get("run"), str):
+        steps = [step for step in job.get("steps") or [] if isinstance(step, dict)]
+        review = name in reviews
+        if review and "if" in job:
+            fail(
+                f"{label}: job {name!r} has a job-level if:, so the check required on "
+                "main can be skipped instead of reporting on the pins; gate the audit "
+                "step, not the job"
+            )
+        for step in steps:
+            if not isinstance(step.get("run"), str):
                 continue
             if not AUDIT_INVOCATION.search(step["run"]):
                 continue
@@ -1218,6 +1269,44 @@ def check_pin_review(label, data):
                     f"{value!r} instead of {AUDIT_TOKEN}, so its lookups run on the "
                     "unauthenticated quota or not at all"
                 )
+            if not review:
+                fail(
+                    f"{label}: job {name!r} runs {AUDIT_SCRIPT} but is not named "
+                    f"{REVIEW_CHECK!r}, so the required check reports a job that audits "
+                    "nothing and the audit itself is never required"
+                )
+                continue
+            gate = REVIEW_GATE.search(str(step.get("if") or ""))
+            if gate is None:
+                fail(
+                    f"{label}: the step running {AUDIT_SCRIPT} has no if: on a step "
+                    "output, so it audits every pull request; the trigger carries no "
+                    "paths filter any more, since the required check must be created "
+                    "for every pull request, so the filter has to be this gate"
+                )
+                continue
+            gate_id = gate.group(1)
+            source = next(
+                (
+                    step
+                    for step in steps
+                    if str(step.get("id") or "").strip() == gate_id
+                ),
+                None,
+            )
+            if source is None:
+                fail(
+                    f"{label}: the audit step is gated on step {gate_id!r}, which the "
+                    "job does not define, so its output is empty and the audit never "
+                    "runs"
+                )
+            elif REVIEW_PATHS not in str(source.get("run") or ""):
+                fail(
+                    f"{label}: the step gating the audit on {gate_id!r} never names "
+                    f"{REVIEW_PATHS!r}, so nothing limits the audit to a pull request "
+                    "that changes a workflow: the filter that moved out of the trigger "
+                    "is gone"
+                )
     if not auditing:
         fail(
             f"{label} has no step running {AUDIT_SCRIPT}, so nothing judges the pins a "
@@ -1225,7 +1314,8 @@ def check_pin_review(label, data):
         )
     if len(problems) == before:
         print(
-            f"ok {label}: reviews a pull request's pins with its own read-only token"
+            f"ok {label}: always reports, and audits only a pull request that changes a "
+            "workflow"
         )
 
 

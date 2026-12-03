@@ -149,10 +149,16 @@ audit too: a checkout or setup-python failure leaves no `pin-audit.log`, and rea
 missing file under `set -o errexit` would kill the step before it filed anything. Nothing gates on that workflow, so every one of them can go
 while the runs stay green, and without the token the lookups fall back to the
 unauthenticated quota, where each pin fails with `HTTP 403` and reads like a stale pin.
-`.github/workflows/pin-review.yml` must keep a `pull_request` trigger filtered to
-`.github/workflows/**` — never `pull_request_target`, which would run a fork's tree with
-the base repository's writable token — a step that hands `Tools/check-pins.py` to an
-interpreter with `GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}`, and only `contents: read`,
+`.github/workflows/pin-review.yml` must keep a `pull_request` trigger with no `paths`
+filter — never `pull_request_target`, which would run a fork's tree with the base
+repository's writable token — a job named exactly `Audit the pins a pull request changes`,
+the check required on `main`, and no job-level `if:` that could skip it. The filter lives
+in the job instead: one step reads the changed files with `git diff`, the audit step is
+gated on that step's output, and the job reports either way. A trigger-level `paths`
+filter is the one shape that must not come back, because GitHub then creates no run at all
+for a pull request that changes something else and the required check stays pending,
+blocking the merge. The job must also hand `Tools/check-pins.py` to an interpreter with
+`GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}`, and the workflow keeps only `contents: read`,
 so a pin changed in a pull request is judged at review instead of at the next daily run.
 The remaining
 rules are pinned the same way by `Tools/test_check_workflows.py`, both halves of every one
@@ -194,10 +200,14 @@ row in a list nobody watches, and the issue is where it gets seen. Reading each 
 what tells you the tag still points at the commit the comment names.
 
 `.github/workflows/pin-review.yml` runs the same audit on a pull request that changes a
-workflow, with its own read-only token and a `paths` filter for `.github/workflows/**`, so
-a pin is judged before the review finishes rather than at the next scheduled run. It
-must not use `pull_request_target`, which would run a fork's tree with the base
-repository's writable token.
+workflow, with its own read-only token, so a pin is judged before the review finishes
+rather than at the next scheduled run. Its job is named `Audit the pins a pull request
+changes`, and that name is a required status check on `main`, so the workflow runs on
+every pull request and the changed-file filter sits in the job: a trigger-level `paths`
+filter makes GitHub create no run at all for a pull request that changes anything else,
+which would leave the required check pending and the pull request unmergeable. It must
+not use `pull_request_target`, which would run a fork's tree with the base repository's
+writable token.
 
 `Tools/check-actionlint-image.py` closes the other half of that gap: it pulls the image
 `lint` runs by the digest pinned in `ci.yml`, verifies each layer's sha256, extracts the

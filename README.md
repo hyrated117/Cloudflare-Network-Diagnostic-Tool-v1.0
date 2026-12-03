@@ -168,7 +168,11 @@ red scheduled row is not the only sign — including when the job fails before t
 itself runs, where the issue points at the run log instead of a pin; a passing run closes
 it again. A pull request that changes a workflow runs the same audit through
 `.github/workflows/pin-review.yml` with its own read-only token, so a pin is judged at
-review instead of at the next scheduled run. `Tools/check-actionlint-image.py`
+review instead of at the next scheduled run — and that job's check, `Audit the pins a pull
+request changes`, is required on `main`, so it reports on every pull request (the filter
+for `.github/workflows/**` sits in the job, since a path-filtered workflow creates no run
+at all and a required check that never appears stays pending) and a pin change cannot
+merge unaudited. `Tools/check-actionlint-image.py`
 does the same for the `lint` job's image: it pulls the pinned digest, checks every layer,
 extracts the actionlint and shellcheck binaries and runs them, so the lint step is
 reproduced without a Docker daemon. `Tools/test_windows_trace_route.py` forces the

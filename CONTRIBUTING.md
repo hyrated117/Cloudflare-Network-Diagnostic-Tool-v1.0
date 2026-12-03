@@ -220,7 +220,14 @@ on a sound tree. A 404, a body that does not parse and a digest that differs are
 retried, since a second attempt fails the same way and would only hide the reason; a
 failed run files an issue, so a retry that was skipped there costs an issue about
 nothing. The self-test pins both halves and proves the GitHub and Docker Hub calls go
-through them. A 403 is not retried either, because it is the whole answer — but it has
+through them. `Tools/test_retry_drift.py` holds the three copies of that retry to each
+other — this audit, `Tools/check-actionlint-image.py` and `Tools/check-ruleset.py` —
+because each file runs on its own and a shared module would tie one tool's landing to
+another's: the bounds, every statement of `with_retries` and the body of `retrieve` must
+match, with the pins copy's headers beside the body and the ruleset copy's defaulted
+timeout the only differences allowed, so a fix that lands in one copy alone fails instead
+of returning as the same flake in the two that were not edited. A 403 is not retried
+either, because it is the whole answer — but it has
 two meanings. GitHub answers an exhausted request quota with 403 as well (the
 unauthenticated 60-an-hour limit, and a secondary limit), flagged by
 `x-ratelimit-remaining: 0`, `retry-after`, or a body that says "rate limit". The audit

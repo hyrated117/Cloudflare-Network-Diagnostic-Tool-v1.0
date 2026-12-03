@@ -410,7 +410,7 @@ class SuiteRunnerRule(unittest.TestCase):
 
 
 class SkippedAreRun(unittest.TestCase):
-    """A skip's reason is prose; a workflow running the file is what backs it."""
+    """A skip's reason names a workflow, and that workflow has to run the file."""
 
     def setUp(self):
         check_workflows.problems.clear()
@@ -423,39 +423,60 @@ class SkippedAreRun(unittest.TestCase):
         (tools / "run-tests.py").write_text(f"NOT_HERE = {table!r}\n", encoding="utf-8")
         return pathlib.Path(root.name)
 
-    def failures(self, table, run="python Tools/run-tests.py", nowhere=None):
+    def failures(self, table, run="python Tools/run-tests.py", nowhere=None, extra=None):
         # The tree is a temp directory, so the shipped exceptions for files it does not
         # hold would each read as stale; each test states the ones it means to test.
         root = self.tree(table)
+        loaded = {"ci.yml": document(run), **(extra or {})}
         with mock.patch.dict(
             check_workflows.NOT_IN_CI, nowhere or {}, clear=True
         ):
-            quiet(check_workflows.check_skipped_are_run, {"ci.yml": document(run)}, root)
+            quiet(check_workflows.check_skipped_are_run, loaded, root)
         return check_workflows.problems
 
-    def test_a_skip_a_workflow_runs_passes(self):
+    def test_a_skip_a_named_workflow_runs_passes(self):
         self.assertEqual(
             self.failures(
-                {"check-net.py": "the audit runs it"},
+                {"check-net.py": "ci.yml runs it after the audit"},
                 "python Tools/run-tests.py\npython Tools/check-net.py --live",
             ),
             [],
         )
 
-    def test_a_skip_no_workflow_runs_fails(self):
+    def test_a_skip_whose_workflow_dropped_the_step_fails(self):
         # "core-checks.yml runs it on both runtimes" reads the same after that job lost
-        # the step, so the reason is held to a `run:` block instead.
+        # the step, so the reason is held to that workflow's `run:` blocks instead.
         problems = self.failures({"check-net.py": "core-checks.yml runs it"})
         self.assertEqual(len(problems), 1, problems)
-        self.assertIn("no workflow runs Tools/check-net.py", problems[0])
+        self.assertIn("which is not a workflow in .github/workflows", problems[0])
+
+    def test_a_reason_naming_a_workflow_that_never_runs_it_fails(self):
+        # The point of the rule: another workflow naming the file backs no claim, so a
+        # reason that points at one which does not run it still fails.
+        problems = self.failures(
+            {"check-net.py": "audit.yml runs it"},
+            "python Tools/run-tests.py\npython Tools/check-net.py --live",
+            extra={"audit.yml": document("python Tools/run-tests.py")},
+        )
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("that workflow's run: blocks never mention it", problems[0])
+        self.assertIn("ci.yml mentions it, which is not the claim", problems[0])
+
+    def test_a_reason_naming_no_workflow_fails(self):
+        problems = self.failures(
+            {"check-net.py": "the audit runs it"},
+            "python Tools/run-tests.py\npython Tools/check-net.py --live",
+        )
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("its reason names no workflow", problems[0])
 
     def test_a_skip_named_only_in_a_comment_fails(self):
         problems = self.failures(
-            {"check-net.py": "the audit runs it"},
+            {"check-net.py": "ci.yml runs it"},
             "# python Tools/check-net.py\npython Tools/run-tests.py",
         )
         self.assertEqual(len(problems), 1, problems)
-        self.assertIn("no workflow runs Tools/check-net.py", problems[0])
+        self.assertIn("that workflow's run: blocks never mention it", problems[0])
 
     def test_a_file_in_not_in_ci_passes(self):
         self.assertEqual(
@@ -477,7 +498,7 @@ class SkippedAreRun(unittest.TestCase):
 
     def test_an_exception_for_a_file_that_is_not_a_skip_fails(self):
         problems = self.failures(
-            {"check-net.py": "the audit runs it"},
+            {"check-net.py": "ci.yml runs it"},
             "python Tools/run-tests.py\npython Tools/check-net.py",
             nowhere={"check-gone.py": "needs the network"},
         )
@@ -486,7 +507,7 @@ class SkippedAreRun(unittest.TestCase):
 
     def test_an_exception_without_a_reason_fails(self):
         problems = self.failures(
-            {"check-net.py": "the audit runs it"},
+            {"check-net.py": "ci.yml runs it"},
             "python Tools/run-tests.py\npython Tools/check-net.py",
             nowhere={"check-net.py": "  "},
         )
@@ -504,6 +525,91 @@ class SkippedAreRun(unittest.TestCase):
         }
         check_workflows.problems.clear()
         quiet(check_workflows.check_skipped_are_run, loaded)
+        self.assertEqual(check_workflows.problems, [])
+
+
+class ToolsAreRun(unittest.TestCase):
+    """Every Python file in Tools/ is a check, a skip, or named as not being one."""
+
+    def setUp(self):
+        check_workflows.problems.clear()
+
+    def tree(self, table="{}", files=("test_a.py", "check-b.py", "helper.py")):
+        root = tempfile.TemporaryDirectory()
+        self.addCleanup(root.cleanup)
+        tools = pathlib.Path(root.name) / "Tools"
+        tools.mkdir()
+        (tools / "run-tests.py").write_text(f"NOT_HERE = {table}\n", encoding="utf-8")
+        for name in files:
+            (tools / name).write_text("", encoding="utf-8")
+        return pathlib.Path(root.name)
+
+    def failures(self, table="{}", files=("test_a.py", "check-b.py", "helper.py"), not_checks=None):
+        root = self.tree(table, files)
+        with mock.patch.dict(
+            check_workflows.NOT_CHECKS, not_checks or {}, clear=True
+        ):
+            quiet(check_workflows.check_every_tool_is_run, root)
+        return check_workflows.problems
+
+    def test_a_family_file_passes(self):
+        self.assertEqual(
+            self.failures(files=("test_a.py", "check-b.py")), []
+        )
+
+    def test_a_script_outside_the_families_fails(self):
+        # The runner discovers by filename, so this file is run by nothing and no other
+        # rule looks at it: that is the gap this rule exists for.
+        problems = self.failures()
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("Tools/helper.py is in neither test_*.py nor check-*.py", problems[0])
+
+    def test_a_script_named_as_not_a_check_passes(self):
+        self.assertEqual(
+            self.failures(not_checks={"helper.py": "a module the checks import"}),
+            [],
+        )
+
+    def test_a_script_named_as_a_skip_passes(self):
+        # `validate-json.py` is the shipped case: run by ci.yml with an argument.
+        self.assertEqual(
+            self.failures(table='{"helper.py": "ci.yml runs it with a path"}'), []
+        )
+
+    def test_a_check_named_as_not_a_check_fails(self):
+        # An entry here would leave a real check out of the suite.
+        problems = self.failures(
+            files=("test_a.py", "check-b.py"),
+            not_checks={"check-b.py": "not a check"},
+        )
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("discovers as a check", problems[0])
+
+    def test_an_entry_for_a_missing_file_fails(self):
+        problems = self.failures(
+            files=("test_a.py", "check-b.py"),
+            not_checks={"gone.py": "not a check"},
+        )
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("not a file beside the runner", problems[0])
+
+    def test_an_entry_without_a_reason_fails(self):
+        problems = self.failures(not_checks={"helper.py": "  "})
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("without saying what it is instead", problems[0])
+
+    def test_an_entry_that_is_also_a_skip_fails(self):
+        problems = self.failures(
+            table='{"helper.py": "ci.yml runs it"}',
+            not_checks={"helper.py": "not a check"},
+        )
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("a file is a skip or it is not a check, not both", problems[0])
+
+    def test_the_shipped_tree_passes(self):
+        root = pathlib.Path(__file__).resolve().parent.parent
+        check_workflows.problems.clear()
+        quiet(check_workflows.check_every_tool_is_run, root)
         self.assertEqual(check_workflows.problems, [])
 
 

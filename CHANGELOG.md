@@ -239,7 +239,7 @@ entries have been removed. The first version in this repository is `1.0.0`.
   which are clean today so any finding fails the job. `shellcheck` is installed in the
   job from its pinned release tarball and checked against the asset's SHA-256, so the
   runner image cannot move it
-- `Tools/check-workflows.py` plus a `Validate` step, asserting the fourteen rules that
+- `Tools/check-workflows.py` plus a `Validate` step, asserting the fifteen rules that
   fail silently on GitHub. It fails when `ci.yml`, `codeql.yml`,
   `dependency-review.yml` or `security-scan.yml` puts a `branches`/`branches-ignore`
   filter back on `pull_request` or drops the trigger (a filter only matches a listed
@@ -370,7 +370,7 @@ entries have been removed. The first version in this repository is `1.0.0`.
   for the shared workflow takes its place, failing when the workflow stops being callable,
   loses a check, or when `macos.yml` drops the call or moves it off macOS.
   `Tools/test_check_workflows.py` pins both halves, and `Tools/check-counts.py` follows
-  the count to fourteen, unchanged
+  the count to fifteen, unchanged
 - `Tools/test_session_survival.py` plus a `Validate` step, `Test session survival after a
   failed tool call`: it drives both servers through the DoH URLs `http.client` rejects or
   cannot encode, wrong-typed arguments and a deeply nested line, then requires `ping`,
@@ -407,6 +407,25 @@ entries have been removed. The first version in this repository is `1.0.0`.
   `Validate` and the entries that described them are gone
 
 ### Changed
+- A skip's reason is now held to the workflows it names, not to the tree: every `.yml`
+  a `NOT_HERE` reason mentions must exist and must run that file in a `run:` block, and a
+  reason that names no workflow fails. "core-checks.yml runs it on both runtimes" used to
+  pass as long as any workflow anywhere mentioned the file, so the job it named could
+  drop the step and the reason stayed green; the failure now says which workflow never
+  mentions it, and which other one does. The shipped reasons were rewritten to name
+  `ci.yml`, `core-checks.yml`, `pin-audit.yml` and `ruleset-audit.yml` accordingly, and
+  `Tools/run-tests.py` gained `validate-json.py` as a skip: `ci.yml` runs it with the path
+  it needs, which the runner has none of
+- A fifteenth rule in `Tools/check-workflows.py`: every `Tools/*.py` must be in a
+  discovered family, named in `NOT_HERE` with the workflow that runs it, or named in
+  `NOT_CHECKS` with what it is instead. The runner finds the suite by two filename
+  families, so a `lint-*.py` or `audit_*.py` added tomorrow would be run by nothing and
+  no existing rule would mention it — the gap the runner closed, one naming convention
+  over. `NOT_CHECKS` holds `stamp-version.py` (writes a version bump; the release
+  procedure runs it by hand) and `version_sites.py` (a module the version tools import,
+  not a script); the runner itself needs no entry. Both halves are pinned by
+  `Tools/test_check_workflows.py`, including an entry that is also a skip and one for a
+  file that is not there
 - `Tools/check-counts.py` measures the prose that counts the checks required on `main`
   too, from `REQUIRED_CONTEXTS` in `Tools/check-workflows.py`, so the three sentences in
   `README.md`, `CHANGELOG.md` and `CONTRIBUTING.md` fail when a required check is added or

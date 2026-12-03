@@ -81,13 +81,22 @@ pointing at the runner, where a check added tomorrow would be the one missing. E
 child that exits non-zero also emits an `::error` annotation naming it and its exit status,
 so the failing file is visible where the step's red X is rather than only inside the group.
 
-A skip's reason is prose, so the rule holds it to the tree as well: some workflow's
-`run:` block must name the file, and a file no workflow can run would be named in the
-check's `NOT_IN_CI` with why, so an exception stays one visible line instead of a reason
-nothing verifies. That table is empty: the image check needs the network, and the `lint`
-job pulls that image anyway, so it runs there.
+A skip's reason is prose, so the rule holds it to the tree as well: every workflow the
+reason names must exist and must run that file in a `run:` block, a reason that names no
+workflow fails because a file some other step happens to mention backs no claim, and a
+file no workflow can run would be named in the check's `NOT_IN_CI` with why, so an
+exception stays one visible line instead of a reason nothing verifies. That table is
+empty: the image check needs the network, and the `lint` job pulls that image anyway, so
+it runs there.
 
-`Tools/check-workflows.py` uses the same pinned PyYAML and asserts fourteen things that
+The runner discovers by two filename families, so a script under any other name would be
+run by nothing and reported by nothing. A fifteenth rule closes that: every `Tools/*.py`
+must be in a family, named in `NOT_HERE` with the workflow that runs it, or named in
+`NOT_CHECKS` with what it is instead — `stamp-version.py` writes a version bump and
+belongs to the release procedure, `version_sites.py` is a module the version tools
+import, and `validate-json.py` is a skip because `ci.yml` runs it with a path.
+
+`Tools/check-workflows.py` uses the same pinned PyYAML and asserts fifteen things that
 fail silently on GitHub. A `branches:` filter on `pull_request` only matches a pull
 request whose base is listed, so with `main` as the one long-lived branch it still
 skips a pull request opened from a fork against its own branch; in `ci.yml`,

@@ -30,7 +30,13 @@ entries have been removed. The first version in this repository is `1.0.0`.
   call, a comprehension, another name — instead of claiming there is no table at all. A
   child that exits non-zero emits an `::error` annotation naming the script and its exit
   status, so the one step's red X carries the failing file in the annotations instead of
-  leaving it folded inside its group
+  leaving it folded inside its group. Each child also gets 300 seconds and a session of its
+  own: a hang is killed with the processes it started and annotated as a hang, so one stuck
+  check cannot hold the job to its `timeout-minutes` and leave every file after it unrun. A
+  fourteenth rule holds each skip in that table to the tree, because a reason is prose that
+  reads the same after the step it names is deleted: a workflow's `run:` block must name the
+  file, and a file no workflow can run is named in the check's `NOT_IN_CI` with why, which
+  keeps the exception one visible line
 - The pin review now blocks merges: `Audit the pins a pull request changes` is a required
   status check on `main`, and `.github/workflows/pin-review.yml` reports it on every pull
   request. A `paths` filter on the trigger would have defeated that, because GitHub creates
@@ -173,7 +179,7 @@ entries have been removed. The first version in this repository is `1.0.0`.
   which are clean today so any finding fails the job. `shellcheck` is installed in the
   job from its pinned release tarball and checked against the asset's SHA-256, so the
   runner image cannot move it
-- `Tools/check-workflows.py` plus a `Validate` step, asserting the thirteen rules that
+- `Tools/check-workflows.py` plus a `Validate` step, asserting the fourteen rules that
   fail silently on GitHub. It fails when `ci.yml`, `codeql.yml`,
   `dependency-review.yml` or `security-scan.yml` puts a `branches`/`branches-ignore`
   filter back on `pull_request` or drops the trigger (a filter only matches a listed
@@ -304,7 +310,7 @@ entries have been removed. The first version in this repository is `1.0.0`.
   for the shared workflow takes its place, failing when the workflow stops being callable,
   loses a check, or when `macos.yml` drops the call or moves it off macOS.
   `Tools/test_check_workflows.py` pins both halves, and `Tools/check-counts.py` follows
-  the count to thirteen, unchanged
+  the count to fourteen, unchanged
 - `Tools/test_session_survival.py` plus a `Validate` step, `Test session survival after a
   failed tool call`: it drives both servers through the DoH URLs `http.client` rejects or
   cannot encode, wrong-typed arguments and a deeply nested line, then requires `ping`,

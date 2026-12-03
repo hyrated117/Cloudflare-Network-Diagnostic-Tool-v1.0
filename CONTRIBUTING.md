@@ -268,8 +268,8 @@ asks that input before it claims anything, so the drilled issue says on its firs
 that nothing was checked instead of accusing a check, and the next clean run closes it.
 Neither the stored ruleset nor a pin is read or changed by the drill, and a scheduled run
 carries no inputs, so it cannot take that path; `Tools/check-workflows.py` holds each
-drill to that input, to that log, to a `FAIL: ` line, to never gating the audit step and
-to the reporter asking first.
+drill to that input, to that log, to a `FAIL: ` line, to never gating the audit step, to
+the reporter asking first and to the wording it orders that against still being printed.
 
 `.github/workflows/pin-review.yml` runs the same audit on a pull request that changes a
 workflow, with its own read-only token, so a pin is judged before the review finishes

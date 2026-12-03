@@ -194,7 +194,8 @@ say here still runs, and a check added tomorrow needs no entry here to run.
   fails, so the issue steps are exercised against real GitHub without needing a real fault,
   and it never gates the audit step, so a dispatch cannot skip the read, and both reporters
   ask that input before the wording they print for a real failure, so a drilled issue says
-  on its first line that nothing was checked. It
+  on its first line that nothing was checked, and that wording must stay: a reworded
+  sentence fails the rule instead of leaving the ordering with nothing to compare. It
   also holds
   `.github/workflows/pin-review.yml` to a `pull_request` trigger filtered to the workflow
   directory, never `pull_request_target`, an interpreter invocation of the audit, its own

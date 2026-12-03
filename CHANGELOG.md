@@ -13,6 +13,11 @@ entries have been removed. The first version in this repository is `1.0.0`.
 ## [Unreleased]
 
 ### Added
+- The scheduled-audit rule now fails when the reporter stops printing the wording its
+  drill branch is ordered against, instead of treating a missing sentence as "nothing to
+  compare" and passing: rewording that claim fails loudly and names the `SCHEDULED_AUDITS`
+  entry to update with it. Both workflows are pinned both ways — the claim dropped, the
+  claim ahead of the drill branch, and the claim after it.
 - The same dispatch-only drill in `.github/workflows/pin-audit.yml`, and both scheduled
   audits' reporters now ask `simulate_failure` before they print the wording a real failure
   uses: a drilled run's issue opens by saying no check was judged, so it no longer accuses a

@@ -29,7 +29,9 @@ itself, since a drill the schedule can reach would file and close an issue night
 that writes elsewhere exercises the reporter's branch for an audit that printed nothing,
 and one the audit is gated on would let a dispatch skip the read, and whose reporter must
 ask the input before it prints the wording a real failure uses, or a drilled run files an
-issue claiming a check that never ran had failed,
+issue claiming a check that never ran had failed, and that wording must still be printed,
+since a reworded sentence would leave the ordering with nothing to compare and let it pass
+by finding nothing,
 and a pin review whose check is required on `main`: a trigger-level `paths` filter fails because GitHub then
 creates no run at all for a pull request that changes anything else, while the filter
 inside the job — a step output the audit is gated on, in a job named for the required
@@ -1713,6 +1715,19 @@ class PinAuditRule(unittest.TestCase):
             self.workflow(env=self.token(), reporter=self.reporter(run=run, drill=False)),
             "only after the claim it prints for a real failure",
         )
+
+    def test_a_reporter_that_drops_the_failure_wording_fails(self):
+        # The wording the ordering is judged against has to be there: a reworded sentence
+        # would otherwise leave the comparison with nothing to find, and pass.
+        input_name = self.AUDIT["drill"]["input"]
+        branch = 'if [ "${{ inputs.' + input_name + " }}\" = 'true' ]; then echo drilled; fi"
+        self.assert_fails(
+            self.workflow(env=self.token(), reporter=self.reporter(drill=branch)),
+            "no longer prints",
+        )
+
+    def test_a_reporter_that_keeps_the_wording_after_the_drill_passes(self):
+        self.assertEqual(self.failures(self.workflow(env=self.token())), [])
 
 
 class RulesetAuditRule(PinAuditRule):

@@ -17,7 +17,12 @@ Two failures are reported for that reason, and they are opposites:
   to report it, so it can wait forever and block every merge instead;
 - an entry in `bypass_actors` can merge past the ruleset, and a `ref_name` condition that
   no longer covers `~DEFAULT_BRANCH` applies the checks to some other branch, so both are
-  reported — as is a missing condition, which nothing else would confirm.
+  reported — as is a missing condition, which nothing else would confirm;
+- a `pull_request` rule is absent, so a commit can be pushed straight to the default
+  branch without one, and neither the pin review nor the required checks are ever created
+  for it. Its review settings only add gates, so its presence is what is held, not its
+  parameters: tightening an approval count must not fail this audit the way dropping the
+  rule does.
 
 A ruleset that is not `active` — `evaluate` or `disabled` — keeps every context and
 enforces none of them, so it is reported too.
@@ -133,6 +138,14 @@ def covers_default_branch(patterns):
     return False
 
 
+def has_pull_request_rule(data):
+    """Whether the ruleset requires every change to arrive through a pull request."""
+    return any(
+        isinstance(rule, dict) and rule.get("type") == "pull_request"
+        for rule in data.get("rules") or []
+    )
+
+
 def contexts_in(data):
     """The contexts a ruleset requires, or None when it carries no such rule."""
     for rule in data.get("rules") or []:
@@ -188,6 +201,12 @@ def compare(data, required):
                 f"the ruleset excludes the default branch ({exclude!r}), so its required "
                 "checks do not block merges into main"
             )
+    if not has_pull_request_rule(data):
+        messages.append(
+            "the ruleset has no pull_request rule, so a commit can be pushed straight to "
+            "the default branch and never becomes a pull request: the pin review and the "
+            "required checks are never created for it"
+        )
     contexts = contexts_in(data)
     if contexts is None:
         messages.append(
@@ -310,8 +329,8 @@ def main(argv=None):
 
     print(
         f"ok ruleset {args.ruleset} on {args.repo} targets branches, requires exactly the "
-        f"{len(expected_contexts())} check(s) main pins, is enforced, covers the default "
-        "branch and has no bypass actor"
+        f"{len(expected_contexts())} check(s) main pins and a pull request before merging, "
+        "is enforced, covers the default branch and has no bypass actor"
     )
     return 0
 

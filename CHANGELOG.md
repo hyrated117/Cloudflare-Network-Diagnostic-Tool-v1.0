@@ -13,6 +13,12 @@ entries have been removed. The first version in this repository is `1.0.0`.
 ## [Unreleased]
 
 ### Added
+- `Tools/check-ruleset.py` judges the stored ruleset's `pull_request` rule as well: a
+  ruleset that carries no such rule reopens direct pushes, where a commit never becomes a
+  pull request and neither the pin review nor the required checks are ever created for it.
+  A rule that is present passes whatever its approval settings, since those only add gates
+  rather than lift one, so the audit holds the push gate and not the review policy; the
+  message names the missing rule, and `Tools/test_check_ruleset.py` pins both halves
 - The same dispatch-only drill in `.github/workflows/pin-audit.yml`, and both scheduled
   audits' reporters now ask `simulate_failure` before they print the wording a real failure
   uses: a drilled run's issue opens by saying no check was judged, so it no longer accuses a

@@ -122,7 +122,8 @@ tag.
 
 Scheduled audits: `.github/workflows/pin-audit.yml` asks whether a release tag still
 resolves to the commit its comment names, and `.github/workflows/ruleset-audit.yml`
-whether the stored ruleset still requires the checks `main` pins. Neither is gated by any
+whether the stored ruleset still requires the checks `main` pins and still carries the
+`pull_request` rule that keeps a direct push off the default branch. Neither is gated by any
 other run, and each asks GitHub rather than reading the tree, so either can stop working
 quietly in six ways: a dropped `schedule` or `workflow_dispatch` means it never runs, a
 dropped timeout lets a hung request hold a runner for six hours, a dropped `GITHUB_TOKEN`

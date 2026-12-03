@@ -362,6 +362,17 @@ entries have been removed. The first version in this repository is `1.0.0`.
   `Validate` and the entries that described them are gone
 
 ### Changed
+- `.github/copilot-instructions.md` points its testing section at `Tools/run-tests.py`
+  instead of naming every check by hand. The hand-kept list was the other place a check
+  added tomorrow went missing: CI ran it and the agent following the instructions did not.
+  The syntax, JSON and package commands the runner does not cover stay, and the archive
+  commands keep their arguments — `check-archive.py` needs the built pack and
+  `check-installers.py --installers-root` needs the extracted copy, which the runner has
+  no path for. The `check_suite_runner` rule holds the guide the way it holds a workflow
+  step: it must name the runner, and a suite file invoked with nothing after it fails
+  unless the runner leaves that file elsewhere or the line passes an argument of its own;
+  `Tools/test_check_workflows.py` pins a missing guide, a guide without the runner, a
+  hand-listed file, and the two sound cases
 - `Tools/check-workflows.py` enumerates `.github/workflows/*.yaml` as well as `*.yml`, so
   a workflow renamed to the other spelling is still held to the trigger, timeout, pin and
   line-continuation rules instead of dropping out of the generic half of the check. The

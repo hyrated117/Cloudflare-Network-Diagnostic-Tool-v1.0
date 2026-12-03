@@ -193,6 +193,8 @@ The Node server needs no dependencies; the unified installers write a
   capacity for cannot hold the release gate open.
 - `.github/workflows/pin-audit.yml` — runs `Tools/check-pins.py` daily and on demand with
   the job's own `GITHUB_TOKEN`, since the audit's dozen lookups outrun the
-  unauthenticated quota and a 403 from it reads like a stale pin. It is the only check
-  that can see a release tag move under a commit that already passed: everything else
-  reads the tree, which such a move does not change.
+  unauthenticated quota and a 403 from it reads like a stale pin. A failure opens an issue
+  with the `FAIL` lines in the body, or comments on the open one, because a scheduled run
+  that goes red is easy to miss in the Actions tab. It is the only check that can see a
+  release tag move under a commit that already passed: everything else reads the tree,
+  which such a move does not change.

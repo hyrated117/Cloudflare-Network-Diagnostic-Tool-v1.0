@@ -14,6 +14,11 @@ name: Pin audit
 # It is also the only check that can notice a release tag moving under a commit that
 # already passed: everything else in this repository reads the tree, and a re-pointed tag
 # changes nothing in it.
+#
+# A scheduled run that fails is a red row in a list nobody is watching, so a failure is
+# also written where it will be seen: one issue, kept open and refreshed with each new
+# failure rather than a fresh issue per run, carrying the `FAIL` lines the audit printed.
+# That is why this workflow asks for `issues: write` alongside a read-only checkout.
 on:
   schedule:
     # 06:43 UTC daily, off the hour: GitHub starts scheduled runs late under load.
@@ -22,6 +27,7 @@ on:
 
 permissions:
   contents: read
+  issues: write
 
 jobs:
   audit:
@@ -41,8 +47,40 @@ jobs:
         with:
           python-version: '3.12'
 
-      # Tools/check-pins.py is stdlib only, so there is nothing to install first.
+      # Tools/check-pins.py is stdlib only, so there is nothing to install first. The
+      # output is kept for the next step, which only runs when this one fails.
       - name: Audit every pin against its release
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: python Tools/check-pins.py
+        run: |
+          set -o pipefail
+          python Tools/check-pins.py 2>&1 | tee pin-audit.log
+
+      - name: Open or refresh the audit issue
+        if: failure()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -o errexit
+          title='Pin audit: a pin no longer matches its release'
+          run_url='${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}'
+          failures=$(grep '^FAIL' pin-audit.log || true)
+          count=$(printf '%s\n' "$failures" | grep -c '^FAIL' || true)
+          if [ "$count" = '0' ]; then
+            opening=$(printf 'The scheduled pin audit failed on run %s before it could judge every pin; the tail of its output is below.' "$run_url")
+            detail=$(tail -20 pin-audit.log)
+          else
+            opening=$(printf 'The scheduled pin audit failed on run %s: %s pin(s) could not be confirmed.' "$run_url" "$count")
+            detail=$failures
+          fi
+          {
+            printf '%s\n\n' "$opening"
+            printf '```\n%s\n```\n\n' "$detail"
+            printf 'Each line names the pin, the release its comment claims and where it is written. A pin lands here when its tag no longer points at the pinned commit, when the release was deleted, or when the token could not make the lookup at all (`HTTP 403`). Fix the pin or the tag, then re-run the audit with `workflow_dispatch`.\n'
+          } > pin-audit-issue.md
+          number=$(gh issue list --state open --json number,title --jq ".[] | select(.title == \"$title\") | .number" | head -1)
+          if [ -n "$number" ]; then
+            gh issue comment "$number" --body-file pin-audit-issue.md
+          else
+            gh issue create --title "$title" --body-file pin-audit-issue.md
+          fi

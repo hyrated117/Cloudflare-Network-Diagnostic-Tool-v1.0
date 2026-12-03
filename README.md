@@ -155,7 +155,9 @@ gate, so a macOS runner GitHub cannot place never holds a tag's release open.
 re-runs the pin audit against the GitHub API and Docker Hub, which is why it needs
 network access and only its self-test is part of CI; `.github/workflows/pin-audit.yml`
 runs the audit itself daily and on demand, with the job's own `GITHUB_TOKEN` so the
-lookups are not capped by the unauthenticated quota. `Tools/check-actionlint-image.py`
+lookups are not capped by the unauthenticated quota. A failed run opens an issue carrying
+the pins it could not confirm, and refreshes the open one instead of filing another, so a
+red scheduled row is not the only sign. `Tools/check-actionlint-image.py`
 does the same for the `lint` job's image: it pulls the pinned digest, checks every layer,
 extracts the actionlint and shellcheck binaries and runs them, so the lint step is
 reproduced without a Docker daemon. `Tools/test_windows_trace_route.py` forces the

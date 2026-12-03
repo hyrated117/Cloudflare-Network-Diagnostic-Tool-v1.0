@@ -144,9 +144,11 @@ with fake registries and runs in `Validate` as `Self-test the pin check`.
 `.github/workflows/pin-audit.yml` runs the audit itself, daily and on demand, with the
 job's own `GITHUB_TOKEN` in the environment the script reads: a dozen lookups across
 repositories outrun the unauthenticated quota, which fails every pin with `HTTP 403` — an
-error that reads like a stale pin. Reading each action's `action.yml` at its pin is what
-tells you a release still declares `node24`; the audit is what tells you the tag still
-points at the commit the comment names.
+error that reads like a stale pin. A failed run also files an issue, or comments on the
+open one it already filed, with the `FAIL` lines in the body: a scheduled failure is a red
+row in a list nobody watches, and the issue is where it gets seen. Reading each action's
+`action.yml` at its pin is what tells you a release still declares `node24`; the audit is
+what tells you the tag still points at the commit the comment names.
 
 `Tools/check-actionlint-image.py` closes the other half of that gap: it pulls the image
 `lint` runs by the digest pinned in `ci.yml`, verifies each layer's sha256, extracts the

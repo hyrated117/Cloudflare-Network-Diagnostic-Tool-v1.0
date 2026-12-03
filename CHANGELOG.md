@@ -28,7 +28,11 @@ entries have been removed. The first version in this repository is `1.0.0`.
   quota on a shared runner, where every pin failed with `HTTP 403` — a message that reads
   like a stale pin and says nothing about the tree. The token lifts the cap, so the audit
   answers about the pins, and it is the only check that can see a release tag move under a
-  commit that already passed
+  commit that already passed. A failed run opens an issue, or comments on the open one it
+  filed before, with the failing pins and the run's URL in the body — a red scheduled row
+  in a list nobody watches is how an audit stops auditing unnoticed; a run that fails
+  before judging any pin reports the tail of its output instead. That is why the workflow
+  asks for `issues: write`
 - `Tools/check-counts.py`, run in `Validate` as `Check documented counts match the code`,
   with `Tools/test_check_counts.py` as its self-test. Every hand-typed count in the prose
   — the conformance cases the parity docstring names, the version sites and literals, the

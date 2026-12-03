@@ -440,6 +440,18 @@ entries have been removed. The first version in this repository is `1.0.0`.
   `Validate` and the entries that described them are gone
 
 ### Changed
+- `Tools/check-ruleset.py` and `Tools/check-pins.py` now tell a rate-limited 403 apart from
+  a permission 403. GitHub answers an exhausted request quota with 403 — the
+  unauthenticated 60-an-hour limit and a secondary limit — so the ruleset audit used to
+  blame `RULESET_TOKEN` and `Administration: read` for something that token cannot fix,
+  and the pin audit printed `api.github.com returned HTTP 403` beside every pin, which
+  reads like a stale pin. Both reads now look at `x-ratelimit-remaining: 0`,
+  `retry-after` and a body that says "rate limit", and report a rate-limited read as one
+  that judged nothing, with the reset time or the requested wait; a 403 carrying none of
+  those still means a refusal and keeps its message. Neither is retried: a second attempt
+  inside the quota window fails the same way, and the fix is the token or the reset.
+  `Tools/test_check_pins.py` and `Tools/test_check_ruleset.py` pin both readings, the
+  headers-only case and the audit line that must not read as a stale pin.
 - `Tools/check-ruleset.py` now survives a transient failure from GitHub instead of
   reporting a ruleset drift: `read_ruleset` goes through the same bounded retry the pin
   audit and the image check use, so a connection that does not open, a timeout, or a

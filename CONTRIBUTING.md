@@ -220,7 +220,13 @@ on a sound tree. A 404, a body that does not parse and a digest that differs are
 retried, since a second attempt fails the same way and would only hide the reason; a
 failed run files an issue, so a retry that was skipped there costs an issue about
 nothing. The self-test pins both halves and proves the GitHub and Docker Hub calls go
-through them.
+through them. A 403 is not retried either, because it is the whole answer — but it has
+two meanings. GitHub answers an exhausted request quota with 403 as well (the
+unauthenticated 60-an-hour limit, and a secondary limit), flagged by
+`x-ratelimit-remaining: 0`, `retry-after`, or a body that says "rate limit". The audit
+reads those first: a rate-limited lookup is reported as a rate limit that judged nothing,
+with the reset time or the requested wait, rather than as `HTTP 403` beside a pin that is
+fine.
 
 `.github/workflows/pin-audit.yml` runs the audit itself, daily and on demand, with the
 job's own `GITHUB_TOKEN` in the environment the script reads: a dozen lookups across
@@ -251,8 +257,11 @@ failure is one another attempt can survive — a connection that does not open, 
 or a status in `RETRY_STATUSES` (5xx, 408, 425, 429 and the bare 400 GitHub answers while
 it sheds load) — because a failed run files an issue, so a flaky response would open one
 about a ruleset that is sound. A 401, 403, 404 and a body that does not parse are not
-retried: the refusal is the whole answer, and the `Administration: read` message would
-only be delayed. `Tools/test_check_ruleset.py` pins those both ways without the network. The
+retried: the refusal is the whole answer, and the message would only be delayed. A 403 is
+read before it is blamed on permissions, since GitHub answers an exhausted quota with 403
+too: `x-ratelimit-remaining: 0`, `retry-after`, or a body that says "rate limit" makes it
+a rate limit that judged nothing, with the reset time, rather than a missing
+`RULESET_TOKEN`. `Tools/test_check_ruleset.py` pins those both ways without the network. The
 read needs no secret while this repository is public:
 the endpoint answers an unauthenticated request, and `GITHUB_TOKEN` is passed only to lift
 the unauthenticated quota. A private repository would need `Administration: read`, which a

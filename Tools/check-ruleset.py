@@ -50,6 +50,14 @@ would then be refused (a 404, not a 403), and the fix is a fine-grained token wi
 permission stored as `RULESET_TOKEN`; the message this script prints for a refused read
 says so instead of blaming the ruleset for not existing.
 
+A 403 has a second meaning, and the status alone does not separate them: GitHub answers an
+exhausted request quota with 403 too — the unauthenticated 60-an-hour limit, and a
+secondary limit — which carries `x-ratelimit-remaining: 0`, `retry-after`, or a body that
+says "rate limit". Reporting that as the permission message would send the reader to
+`RULESET_TOKEN` for something that token cannot fix, and would say the ruleset could not
+be read without saying nothing was judged. The headers and body are read first, and a
+rate-limited read says so.
+
 A scheduled failure is a red row in a list nobody watches, so `.github/workflows/
 ruleset-audit.yml` writes a failure where it will be read, the way the pin audit does: one
 issue, opened by the first failure with the `FAIL` lines in it, refreshed by each later one
@@ -241,6 +249,54 @@ def refused(code, detail=""):
     return f"HTTP {code} reading the ruleset: {body}"
 
 
+def rate_limited(error, detail=""):
+    """Whether a 403 is GitHub's request quota rather than a refusal of this token.
+
+    Both come back as 403, so the headers and the body decide: an exhausted primary quota
+    carries `x-ratelimit-remaining: 0` with a reset time, a secondary limit carries
+    `retry-after`, and either body says "rate limit". Reading only the status reported a
+    quota-exhausted run as a private repository needing `Administration: read`, which
+    points at a fix that cannot help.
+    """
+    headers = getattr(error, "headers", None) or {}
+    if str(headers.get("x-ratelimit-remaining", "")).strip() == "0":
+        return True
+    if headers.get("retry-after"):
+        return True
+    return "rate limit" in str(detail).lower()
+
+
+def waiting(headers):
+    """`; the quota resets at <UTC>` or `; GitHub asks for an N-second wait`, or ''."""
+    reset = headers.get("x-ratelimit-reset")
+    if reset:
+        try:
+            moment = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(int(reset)))
+        except (TypeError, ValueError):
+            moment = ""
+        if moment:
+            return f"; the quota resets at {moment}"
+    after = headers.get("retry-after")
+    if after:
+        return f"; GitHub asks for a {after}-second wait"
+    return ""
+
+
+def rate_limited_message(error, detail=""):
+    """What a rate-limited read means: nothing was judged, and a token is the fix."""
+    headers = getattr(error, "headers", None) or {}
+    body = " ".join(str(detail).split())[:200]
+    said = f": {body}" if body else ""
+    return (
+        f"HTTP {error.code} reading the ruleset: GitHub rate-limited the request, so the "
+        f"ruleset was not read and nothing is known about the checks it requires{said}"
+        f"{waiting(headers)}. The unauthenticated quota is 60 requests an hour per "
+        "address and GitHub answers 403 for it rather than 429; a token raises that to "
+        "5000 an hour, and this audit already passes one as GITHUB_TOKEN. This is not a "
+        "permissions problem, so no role's scopes or token's permissions would change it"
+    )
+
+
 def with_retries(action, attempts=ATTEMPTS, delay=RETRY_DELAY, sleep=None):
     """What `action` returns, retrying a failure a second attempt could survive.
 
@@ -287,7 +343,10 @@ def read_ruleset(repo, ruleset, token=None):
     try:
         return json.loads(retrieve(request).decode("utf-8")), None
     except urllib.error.HTTPError as error:
-        return None, refused(error.code, error.read().decode("utf-8", "replace"))
+        detail = error.read().decode("utf-8", "replace")
+        if error.code == 403 and rate_limited(error, detail):
+            return None, rate_limited_message(error, detail)
+        return None, refused(error.code, detail)
     except (urllib.error.URLError, TimeoutError, json.JSONDecodeError) as error:
         return None, f"could not read {request.full_url}: {error}"
 

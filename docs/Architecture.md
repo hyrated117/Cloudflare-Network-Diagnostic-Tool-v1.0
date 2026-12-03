@@ -141,12 +141,7 @@ The Node server needs no dependencies; the unified installers write a
   a renamed file cannot drop out; the named rules keep requiring their exact filenames,
   since callers reach them by path; every pull request
   triggers a run, every job sets a timeout, every `uses:` is pinned, no `run:` line
-  hides a continuation character behind whitespace, no bash `run:` block pipes `gh` — or
-  another command whose failure the step exists to report — into `head`, `tail` or `grep`
-  without pipefail, since such a pipeline reports only the consumer's success and a
-  refused lookup would read as an empty result, unless the block turns on
-  `set -o pipefail` or the step names `shell: bash`, which GitHub runs with `-eo pipefail`,
-  the `concurrency.group` in `ci.yml`,
+  hides a continuation character behind whitespace, the `concurrency.group` in `ci.yml`,
   `release.yml` and `verify-release.yml` names `github.run_id`, so each group is unique
   per run and the next push or dispatch cannot replace a run that is waiting for a
   runner, and `.github/workflows/copilot-setup-steps.yml` keeps its path, its
@@ -173,10 +168,7 @@ The Node server needs no dependencies; the unified installers write a
   `gh` refuses the write and the issue would be neither filed nor closed, and both must run
   under `set -o pipefail`, since each reads the issue number through `gh issue list |
   head -1` and a pipeline reports its last command's status: a failed listing would read as
-  "no issue open" and leave the step green with the issue untouched. It also holds
-  `.github/workflows/pin-review.yml` to a `pull_request` trigger filtered to the workflow
-  directory, never `pull_request_target`, an interpreter invocation of the audit, its own
-  `GITHUB_TOKEN` and `contents: read` only.
+  "no issue open" and leave the step green with the issue untouched.
 - `Tools/check-counts.py` and `Tools/test_check_counts.py` — every count the prose states
   about the conformance cases, the version sites and literals, the tools, the workflow
   checks and the shell scripts is compared with the code that defines it, and a claim
@@ -186,7 +178,10 @@ The Node server needs no dependencies; the unified installers write a
   through Docker Hub. Both workflow spellings GitHub accepts are read, `.yml` and `.yaml`,
   so a workflow renamed to the other one is still audited. An anchored pin (`uses: &checkout owner/repo@<sha>`) is read once,
   and the `uses: *checkout` lines that alias it are skipped, so a pin `ci.yml` or
-  `verify-release.yml` writes once is audited once instead of dropping out of the audit. The audit needs network access, so
+  `verify-release.yml` writes once is audited once instead of dropping out of the audit. A
+  target the audit does not judge is named in the log — `skip <target> (<file>:<line>):
+  <reason>` — rather than only counted, so every skip in the summary can be read back line
+  by line, and `Tools/test_check_pins.py` fails when a skip goes unnamed. The audit needs network access, so
   `Validate` runs its self-test.
 - `Tools/check-actionlint-image.py` and `Tools/test_check_actionlint_image.py` — the
   image `lint` runs, pulled by its pinned digest and executed from its extracted
@@ -229,8 +224,3 @@ The Node server needs no dependencies; the unified installers write a
   that goes red is easy to miss in the Actions tab. It is the only check that can see a
   release tag move under a commit that already passed: everything else reads the tree,
   which such a move does not change.
-- `.github/workflows/pin-review.yml` — runs `Tools/check-pins.py` on a pull request that
-  changes a workflow, filtered to `.github/workflows/**`, with its own `GITHUB_TOKEN` and
-  only `contents: read`, so a pin is judged at review instead of at the next daily run.
-  It triggers on `pull_request`, not `pull_request_target`, which would run a fork's tree
-  with the base repository's writable token.

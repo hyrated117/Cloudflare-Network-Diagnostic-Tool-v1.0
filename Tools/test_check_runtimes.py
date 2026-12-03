@@ -282,6 +282,24 @@ class PyYamlPin(Base):
             [],
         )
 
+    def test_ci_with_an_unpinned_install_fails(self):
+        problems = self.pin_failures(
+            scripts("python -m pip install pyyaml"),
+            scripts("python -m pip install pyyaml==6.0.3"),
+        )
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("ci.yml installs PyYAML without a version", problems[0])
+
+    def test_copilot_with_an_unpinned_install_fails(self):
+        problems = self.pin_failures(
+            scripts("python -m pip install pyyaml==6.0.3"),
+            scripts("python -m pip install pyyaml"),
+        )
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn(
+            "copilot-setup-steps.yml installs PyYAML without a version", problems[0]
+        )
+
     def test_copilot_without_pyyaml_fails(self):
         problems = self.pin_failures(
             scripts("python -m pip install pyyaml==6.0.3"), scripts("echo nothing")
@@ -368,7 +386,7 @@ class PyYamlPin(Base):
         copies[0] = ("README.md", "python3 -m pip install --quiet pyyaml")
         problems = self.pin_failures(scripts(self.PIP), scripts(self.PIP), copies)
         self.assertEqual(len(problems), 1, problems)
-        self.assertIn("README.md installs PyYAML without pinning it", problems[0])
+        self.assertIn("README.md installs PyYAML without a version", problems[0])
         self.assertIn("ci.yml pins 6.0.3", problems[0])
 
     def test_an_unpinned_install_and_a_stale_pin_both_fail(self):
@@ -376,7 +394,7 @@ class PyYamlPin(Base):
         copies[0] = ("README.md", "pip install pyyaml\npip install pyyaml==6.0.4")
         problems = self.pin_failures(scripts(self.PIP), scripts(self.PIP), copies)
         self.assertEqual(len(problems), 2, problems)
-        self.assertIn("README.md installs PyYAML without pinning it", problems[0])
+        self.assertIn("README.md installs PyYAML without a version", problems[0])
         self.assertIn("README.md states PyYAML 6.0.4, but ci.yml installs 6.0.3", problems[1])
 
     def test_bare_requirement_line_fails(self):
@@ -384,7 +402,7 @@ class PyYamlPin(Base):
         copies[0] = ("README.md", "python3 -m pip install -r requirements.txt\n\npyyaml")
         problems = self.pin_failures(scripts(self.PIP), scripts(self.PIP), copies)
         self.assertEqual(len(problems), 1, problems)
-        self.assertIn("README.md lists PyYAML with no version", problems[0])
+        self.assertIn("README.md installs PyYAML without a version", problems[0])
         self.assertIn("ci.yml pins 6.0.3", problems[0])
 
     def test_bare_requirement_with_a_range_fails(self):
@@ -392,7 +410,7 @@ class PyYamlPin(Base):
         copies[0] = ("README.md", "pyyaml>=6  # the parser")
         problems = self.pin_failures(scripts(self.PIP), scripts(self.PIP), copies)
         self.assertEqual(len(problems), 1, problems)
-        self.assertIn("README.md lists PyYAML with no version", problems[0])
+        self.assertIn("README.md installs PyYAML without a version", problems[0])
 
     def test_a_sentence_mentioning_the_parser_is_not_a_requirement(self):
         copies = self.copies()
@@ -406,7 +424,7 @@ class PyYamlPin(Base):
         copies[0] = ("README.md", "pyyaml\n\npython3 -m pip install pyyaml==6.0.4")
         problems = self.pin_failures(scripts(self.PIP), scripts(self.PIP), copies)
         self.assertEqual(len(problems), 2, problems)
-        self.assertIn("README.md lists PyYAML with no version", problems[0])
+        self.assertIn("README.md installs PyYAML without a version", problems[0])
         self.assertIn("README.md states PyYAML 6.0.4", problems[1])
 
     def test_range_install_fails(self):
@@ -414,7 +432,7 @@ class PyYamlPin(Base):
         copies[0] = ("README.md", 'python3 -m pip install "pyyaml>=6"')
         problems = self.pin_failures(scripts(self.PIP), scripts(self.PIP), copies)
         self.assertEqual(len(problems), 1, problems)
-        self.assertIn("README.md installs PyYAML without pinning it", problems[0])
+        self.assertIn("README.md installs PyYAML without a version", problems[0])
 
     def test_an_unrelated_package_is_not_a_pyyaml_install(self):
         copies = self.copies()
@@ -436,6 +454,28 @@ class PyYamlPin(Base):
         problems = self.pin_failures(scripts(self.PIP), scripts(self.PIP), copies)
         self.assertEqual(len(problems), 1, problems)
         self.assertIn("README.md states PyYAML 6.0.4", problems[0])
+
+
+class Findings(Base):
+    """One pass decides the pins, the unpinned commands and the bare lines together."""
+
+    def test_a_pin_is_read(self):
+        self.assertEqual(check_runtimes.pyyaml_findings("pip install pyyaml==6.0.3"), ["6.0.3"])
+
+    def test_an_unpinned_command_is_none(self):
+        self.assertEqual(check_runtimes.pyyaml_findings("pip install pyyaml"), [None])
+
+    def test_a_bare_line_is_none(self):
+        self.assertEqual(check_runtimes.pyyaml_findings("requests\npyyaml>=6\n"), [None])
+
+    def test_every_line_is_read_in_order(self):
+        findings = check_runtimes.pyyaml_findings(
+            "pip install pyyaml==6.0.3\n\npyyaml\n\npip install pyyaml==6.0.4\n"
+        )
+        self.assertEqual(findings, ["6.0.3", None, "6.0.4"])
+
+    def test_prose_is_not_an_install(self):
+        self.assertEqual(check_runtimes.pyyaml_findings("PyYAML is installed first"), [])
 
 
 class Scan(Base):

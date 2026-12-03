@@ -113,8 +113,9 @@ The Node server needs no dependencies; the unified installers write a
   which every file restating it writes by hand — both workflows, `README.md`,
   `CONTRIBUTING.md`, `.github/copilot-instructions.md` and the three tools' "needs
   PyYAML" messages. Those files are found by scanning the tree for PyYAML installs, so
-  one written later is compared without being listed, and a mention with no pin at all —
-  a `pip install` command or a requirements-style line on its own — fails rather than
+  one written later is compared without being listed. A single pass over each file's
+  lines decides a pin, an unpinned `pip install` and a bare requirements-style line, so
+  those rules cannot drift apart, and a mention with no pin at all fails rather than
   resolving to the newest release; `CHANGELOG.md` is skipped because it records what each
   release shipped with.
 - `Tools/check-workflows.py` and `Tools/test_check_workflows.py` — every pull request

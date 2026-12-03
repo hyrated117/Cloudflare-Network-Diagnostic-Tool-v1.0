@@ -22,9 +22,10 @@ It asserts six things:
    Those files are found by scanning rather than listed, so a doc or a tool message
    written later cannot restate the pin — or name PyYAML with no pin at all, in a `pip`
    command or in a requirements-style line of its own, leaving pip to pick a version
-   ci.yml never runs — without being compared. Release notes are the exception and are
-   skipped: they record what a version shipped with, so a command quoted in an old entry
-   must not freeze it.
+   ci.yml never runs — without being compared. One pass over each file's lines decides
+   all three shapes, so the pin, the unpinned command and the bare line cannot drift
+   apart. Release notes are the exception and are skipped: they record what a version
+   shipped with, so a command quoted in an old entry must not freeze it.
 
 Every rule is pinned both ways by `Tools/test_check_runtimes.py`, which feeds mappings
 rather than files, so it needs no PyYAML; this tool parses the workflows when it runs and
@@ -56,12 +57,12 @@ UNPINNED_INSTALL = re.compile(
     re.IGNORECASE,
 )
 # A requirements-style line: the parser alone, optionally with extras, a range instead of
-# a `==` pin, and a trailing comment — `pyyaml`, `pyyaml>=6`, `pyyaml[libyaml]`. A line
-# that merely mentions the parser (`PyYAML is installed first`) is not an install.
+# a `==` pin, and a trailing comment — `pyyaml`, `pyyaml>=6`, `pyyaml[libyaml]`. Matched
+# one line at a time, so a sentence mentioning the parser is not an install.
 PYYAML_ENTRY = re.compile(
     r"^[ \t]*[\"']?pyyaml(?:\[[^\]\n]*\])?"
     r"(?:\s*(?:>=|<=|~=|!=|>|<)[^\n#]*)?[\"']?[ \t]*(?:#[^\n]*)?$",
-    re.IGNORECASE | re.MULTILINE,
+    re.IGNORECASE,
 )
 # Directories holding vendored, generated or cached files: never part of the repository's
 # own prose, and reading them would only slow the scan down.
@@ -255,15 +256,54 @@ def run_scripts(workflow):
     return scripts
 
 
-def pyyaml_pins(workflow):
-    """The PyYAML versions a workflow installs, in file order, without duplicates."""
-    pins = []
+def pyyaml_findings(text):
+    """The version of every PyYAML install a text states, None where it names none.
+
+    One pass over the lines decides all three shapes — a `==` pin, an unpinned `pip
+    install`, and a bare requirements-style line — so the rules cannot drift apart. A
+    line that merely mentions the parser (`PyYAML is installed first`) is not an install.
+    """
+    findings = []
+    for line in text.splitlines():
+        pins = PYYAML_PIN.findall(line)
+        if pins:
+            findings.extend(pins)
+        elif UNPINNED_INSTALL.search(line) or PYYAML_ENTRY.match(line):
+            findings.append(None)
+    return findings
+
+
+def workflow_findings(workflow):
+    """Every PyYAML install in a workflow's `run:` scripts, in file order."""
+    findings = []
     for script in run_scripts(workflow):
-        for match in PYYAML_PIN.finditer(script):
-            version = match.group(1).strip()
-            if version not in pins:
-                pins.append(version)
-    return pins
+        findings.extend(pyyaml_findings(script))
+    return findings
+
+
+def pyyaml_problems(path, text, wanted):
+    """The messages a file's PyYAML installs deserve, empty when they all match.
+
+    Every shape arrives here, so the wording cannot drift: an unpinned command and a bare
+    line both leave pip free to install a version ci.yml never runs, and a stale pin is
+    its own fault. A file with both faults is reported for both.
+    """
+    findings = pyyaml_findings(text)
+    if not findings:
+        return [
+            f"{path} no longer states the PyYAML pin, so a reader or a tool prints an "
+            "install with no version"
+        ]
+    messages = []
+    if None in findings:
+        messages.append(
+            f"{path} installs PyYAML without a version, so pip is free to pick one "
+            f"ci.yml never runs; ci.yml pins {wanted}"
+        )
+    stale = sorted({version for version in findings if version and version != wanted})
+    if stale:
+        messages.append(f"{path} states PyYAML {', '.join(stale)}, but ci.yml installs {wanted}")
+    return messages
 
 
 def pyyaml_sites(root=None):
@@ -287,11 +327,7 @@ def pyyaml_sites(root=None):
                 text = path.read_text(encoding="utf-8")
             except (OSError, UnicodeDecodeError):
                 continue
-            if (
-                PYYAML_PIN.search(text)
-                or UNPINNED_INSTALL.search(text)
-                or PYYAML_ENTRY.search(text)
-            ):
+            if pyyaml_findings(text):
                 sites.append((relative, text))
     return sites
 
@@ -304,7 +340,14 @@ def check_pyyaml(ci, copilot, copies):
     command in the docs that installs another version than the one CI checks against, or
     none at all, which resolves to whatever is newest that day.
     """
-    wanted = pyyaml_pins(ci)
+    ci_findings = workflow_findings(ci)
+    if None in ci_findings:
+        fail(
+            "ci.yml installs PyYAML without a version, so there is no pin for the other "
+            "files to mirror"
+        )
+        return
+    wanted = list(dict.fromkeys(ci_findings))
     if not wanted:
         fail("ci.yml installs no PyYAML, so every pin that mirrors it is orphaned")
         return
@@ -316,8 +359,14 @@ def check_pyyaml(ci, copilot, copies):
         return
 
     before = len(problems)
-    installed = pyyaml_pins(copilot)
-    if not installed:
+    copilot_findings = workflow_findings(copilot)
+    installed = list(dict.fromkeys(copilot_findings))
+    if None in copilot_findings:
+        fail(
+            "copilot-setup-steps.yml installs PyYAML without a version, so the agent "
+            "gets a parser no leg runs"
+        )
+    elif not installed:
         fail(
             "copilot-setup-steps.yml installs no PyYAML, so the checks in Tools/ fail at "
             "their first import when Copilot runs them"
@@ -330,30 +379,8 @@ def check_pyyaml(ci, copilot, copies):
         )
 
     for path, text in copies:
-        # A file can do both: one command with no pin, another pinned to an old version.
-        # Both are reported, so fixing the first does not just reveal the second.
-        unpinned = UNPINNED_INSTALL.search(text)
-        if unpinned:
-            fail(
-                f"{path} installs PyYAML without pinning it, so pip is free to pick a "
-                f"version ci.yml never runs; ci.yml pins {wanted[0]}"
-            )
-        if PYYAML_ENTRY.search(text):
-            fail(
-                f"{path} lists PyYAML with no version, so installing that file takes "
-                f"whatever is newest; ci.yml pins {wanted[0]}"
-            )
-        found = sorted(set(PYYAML_PIN.findall(text)))
-        if not found:
-            if not unpinned and not PYYAML_ENTRY.search(text):
-                fail(
-                    f"{path} no longer states the PyYAML pin, so a reader or a tool "
-                    "prints an install with no version"
-                )
-            continue
-        stale = [version for version in found if version != wanted[0]]
-        if stale:
-            fail(f"{path} states PyYAML {', '.join(stale)}, but ci.yml installs {wanted[0]}")
+        for message in pyyaml_problems(path, text, wanted[0]):
+            fail(message)
 
     if len(problems) == before:
         print(

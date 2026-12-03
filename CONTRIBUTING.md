@@ -53,10 +53,11 @@ that installs on 3.8 — `6.0.4` requires 3.10. `copilot-setup-steps.yml` mirror
 and so does every other file in the tree that states the pin — this file, `README.md`,
 `.github/copilot-instructions.md` and the "needs PyYAML" message in each of the three
 tools. `Tools/check-runtimes.py` finds them by scanning for PyYAML installs instead of
-listing them, and fails when any states another version — or names the parser with no
-pin at all, in a `pip install` command or on a requirements-style line of its own, which
-resolves to whatever is newest — so a bump cannot land in some files only and a doc
-written later cannot escape the check. A file doing both gets both
+listing them, and reads each file once to decide a pin, an unpinned `pip install` and a
+bare requirements-style line together, so those three cannot drift apart. It fails when
+any file states another version, or names the parser with no pin at all, which resolves
+to whatever is newest — so a bump cannot land in some files only and a doc written later
+cannot escape the check. A file doing both gets both
 messages, so fixing one does not just reveal the other. `CHANGELOG.md` is the one
 exemption: it records what each release shipped with, so a command quoted in an old entry
 must keep that version rather than follow the bump.

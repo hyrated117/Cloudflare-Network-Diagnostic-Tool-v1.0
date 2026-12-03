@@ -84,3 +84,19 @@ jobs:
           else
             gh issue create --title "$title" --body-file pin-audit-issue.md
           fi
+
+      # An issue that outlives its fault is noise nobody re-reads, so a passing run closes
+      # it. The title is the one the failure step searches for, so the next failure opens
+      # the issue again instead of commenting on a closed one.
+      - name: Close the audit issue when the audit passes
+        if: success()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -o errexit
+          title='Pin audit: a pin no longer matches its release'
+          number=$(gh issue list --state open --json number,title --jq ".[] | select(.title == \"$title\") | .number" | head -1)
+          if [ -n "$number" ]; then
+            gh issue close "$number" --comment "The pin audit passes again as of run ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}, so every pin still matches its release. The next failure opens this again."
+          fi
+

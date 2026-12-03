@@ -60,14 +60,17 @@ only its matrix or another expression supplies — or wait on the macOS workflow
 tag.
 
 Pin audit: `.github/workflows/pin-audit.yml` is the only run that asks what a pin
-resolves to, and nothing gates on it, so it can stop working quietly in four ways: a
+resolves to, and nothing gates on it, so it can stop working quietly in five ways: a
 dropped `schedule` or `workflow_dispatch` means it never runs, a dropped timeout lets a
-hung lookup hold a runner for six hours, and a dropped `GITHUB_TOKEN` puts the lookups
-back on the unauthenticated quota, where each pin fails with `HTTP 403` — an error that
-reads like a stale pin. Both triggers must stay, the cron must fire every day, a job must
-keep its timeout, the step must hand `Tools/check-pins.py` to an interpreter rather than
-name it in an `echo`, and that step's `GITHUB_TOKEN` must be `${{ secrets.GITHUB_TOKEN }}`
-— another value authorises different lookups, or none.
+hung lookup hold a runner for six hours, a dropped `GITHUB_TOKEN` puts the lookups back on
+the unauthenticated quota, where each pin fails with `HTTP 403` — an error that reads like
+a stale pin — and a dropped issue step turns a failure into one red row in a list nobody
+watches. Both triggers must stay, the cron must fire every day, a job must keep its
+timeout, the step must hand `Tools/check-pins.py` to an interpreter rather than name it in
+an `echo`, that step's `GITHUB_TOKEN` must be `${{ secrets.GITHUB_TOKEN }}` — another
+value authorises different lookups, or none — and a step guarded by `if: failure()` must
+both open and refresh the issue, so the first failure is filed and later ones are
+comments rather than a new issue each.
 
 Shared checks: `core-checks.yml` is the one copy of the six commands, called by the Linux
 legs of `ci.yml` and by the scheduled `macos.yml` run, with the runner and the runtime pair
@@ -694,14 +697,17 @@ def is_daily(cron):
 
 
 def check_pin_audit(label, data):
-    """The pin audit must keep both triggers, a timeout, its token and its command.
+    """The pin audit must keep both triggers, a timeout, its token, its command and its
+    issue.
 
     Nothing gates on this workflow, so each of those can go while every run stays green.
     Without the schedule or the dispatch it never runs at all; and the fault it exists to
     catch — a release tag re-pointed under a commit that already passed — changes nothing
     in the tree, so no other check can see it. Without `GITHUB_TOKEN` the lookups fall
     back to the unauthenticated quota and every pin reports `HTTP 403`, a message that
-    reads like a stale pin rather than a missing token.
+    reads like a stale pin rather than a missing token. Without a step that runs on
+    failure and writes to an issue, a failed run is a red row in a tab nobody opens, so
+    the one check that can notice a moved tag is also the one that never gets read.
     """
     if data is None:
         return fail(
@@ -745,6 +751,7 @@ def check_pin_audit(label, data):
         return fail(f"{label} has no jobs mapping, so the audit cannot be checked")
 
     auditing = 0
+    reports = []
     for name, job in jobs.items():
         if not isinstance(job, dict):
             fail(f"{label}: job {name!r} must be a mapping")
@@ -758,7 +765,11 @@ def check_pin_audit(label, data):
         for step in job.get("steps") or []:
             if not isinstance(step, dict):
                 continue
-            if not AUDIT_INVOCATION.search(str(step.get("run") or "")):
+            script = str(step.get("run") or "")
+            condition = str(step.get("if") or "")
+            if "gh issue" in script:
+                reports.append((script, condition))
+            if not AUDIT_INVOCATION.search(script):
                 continue
             auditing += 1
             env = step.get("env") if isinstance(step.get("env"), dict) else {}
@@ -779,8 +790,43 @@ def check_pin_audit(label, data):
             f"{label}: no step invokes {AUDIT_SCRIPT} through python, so the job audits "
             "nothing and every pin would go unchecked"
         )
+
+    # A scheduled failure is a red row in a list nobody watches, so the job must also say
+    # so where it will be read: an issue opened on the first failure and refreshed after.
+    writers = [
+        (script, condition)
+        for script, condition in reports
+        if "issue create" in script or "issue comment" in script
+    ]
+    if not writers:
+        fail(
+            f"{label}: no step opens or refreshes an issue, so a failed audit is only a red "
+            "row in the Actions tab and nobody is told"
+        )
+        return
+    guarded = [(script, condition) for script, condition in writers if "failure" in condition]
+    if not guarded:
+        fail(
+            f"{label}: the step that reports a failed audit has no if: failure(), so it "
+            "would file or refresh the issue on a run where every pin resolves"
+        )
+    else:
+        script = guarded[0][0]
+        if "issue create" not in script:
+            fail(
+                f"{label}: the failure report cannot open an issue, since `gh issue create` "
+                "is gone; the first failure would be written nowhere"
+            )
+        if "issue comment" not in script:
+            fail(
+                f"{label}: the failure report cannot refresh the issue, since `gh issue "
+                "comment` is gone; every later failure would stack another issue"
+            )
     if len(problems) == before:
-        print(f"ok {label}: audits every pin daily and on demand, with its own token")
+        print(
+            f"ok {label}: audits every pin daily and on demand, with its own token, "
+            "reporting a failure as an issue"
+        )
 
 
 def main():

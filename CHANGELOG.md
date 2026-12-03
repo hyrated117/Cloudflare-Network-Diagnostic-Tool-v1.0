@@ -21,7 +21,8 @@ entries have been removed. The first version in this repository is `1.0.0`.
   none. Nothing gates on that workflow, so any of them can go while every run stays green;
   a token that is wrong or literal puts every pin back on the unauthenticated quota, where
   each fails with `HTTP 403` and reads like a stale pin. `Tools/test_check_workflows.py`
-  pins each of the five, a weekly cron, an `echo` of the path and a literal token included
+  pins each of them, a weekly cron, an `echo` of the path, a literal token, a dropped issue
+  step and a failure report with no `if: failure()` included
 - `.github/workflows/pin-audit.yml` runs `Tools/check-pins.py` daily and on demand with the
   job's own `GITHUB_TOKEN`, which the script reads from the environment. The audit makes a
   dozen lookups across repositories and registries, past the unauthenticated GitHub API
@@ -31,8 +32,10 @@ entries have been removed. The first version in this repository is `1.0.0`.
   commit that already passed. A failed run opens an issue, or comments on the open one it
   filed before, with the failing pins and the run's URL in the body — a red scheduled row
   in a list nobody watches is how an audit stops auditing unnoticed; a run that fails
-  before judging any pin reports the tail of its output instead. That is why the workflow
-  asks for `issues: write`
+  before judging any pin reports the tail of its output instead. A passing run closes that
+  issue again, so it does not outlive the fault it describes and get re-read as current;
+  the next failure opens it afresh rather than commenting on a closed one. That is why the
+  workflow asks for `issues: write`
 - `Tools/check-counts.py`, run in `Validate` as `Check documented counts match the code`,
   with `Tools/test_check_counts.py` as its self-test. Every hand-typed count in the prose
   — the conformance cases the parity docstring names, the version sites and literals, the

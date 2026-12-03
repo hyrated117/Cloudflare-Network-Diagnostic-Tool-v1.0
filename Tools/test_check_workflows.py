@@ -537,11 +537,42 @@ class PinAuditRule(unittest.TestCase):
         quiet(check_workflows.check_pin_audit, "pin-audit.yml", data)
         return check_workflows.problems
 
-    def workflow(self, env=None, run="python Tools/check-pins.py", timeout=15):
+    def reporter(self, run=None, guard="failure()"):
+        step = {
+            "name": "Open or refresh the audit issue",
+            "run": run
+            or "gh issue list --state open --json number,title\n"
+            "gh issue create --title audit --body-file body.md\n"
+            "gh issue comment 7 --body-file body.md",
+        }
+        if guard is not None:
+            step["if"] = guard
+        return step
+
+    def closer(self):
+        return {
+            "name": "Close the audit issue",
+            "if": "success()",
+            "run": "gh issue close 7 --comment passing",
+        }
+
+    def workflow(
+        self,
+        env=None,
+        run="python Tools/check-pins.py",
+        timeout=15,
+        reporter=True,
+        closer=True,
+    ):
         step = {"name": "Audit every pin against its release", "run": run}
         if env is not None:
             step["env"] = env
-        job = {"runs-on": "ubuntu-latest", "steps": [step]}
+        steps = [step]
+        if reporter is not False:
+            steps.append(self.reporter() if reporter is True else reporter)
+        if closer is not False:
+            steps.append(self.closer() if closer is True else closer)
+        job = {"runs-on": "ubuntu-latest", "steps": steps}
         if timeout is not None:
             job["timeout-minutes"] = timeout
         return {
@@ -615,6 +646,56 @@ class PinAuditRule(unittest.TestCase):
         self.assertEqual(
             self.failures(
                 self.workflow(env=self.token(), run="python3.12 -u -B Tools/check-pins.py")
+            ),
+            [],
+        )
+
+    def test_a_dropped_issue_step_fails(self):
+        self.assert_fails(
+            self.workflow(env=self.token(), reporter=False),
+            "no step opens or refreshes an issue",
+        )
+
+    def test_a_closer_alone_is_not_a_report(self):
+        self.assert_fails(
+            self.workflow(env=self.token(), reporter=False, closer=self.closer()),
+            "no step opens or refreshes an issue",
+        )
+
+    def test_a_report_without_a_failure_guard_fails(self):
+        self.assert_fails(
+            self.workflow(env=self.token(), reporter=self.reporter(guard="success()")),
+            "has no if: failure()",
+        )
+
+    def test_a_report_with_no_guard_at_all_fails(self):
+        self.assert_fails(
+            self.workflow(env=self.token(), reporter=self.reporter(guard=None)),
+            "has no if: failure()",
+        )
+
+    def test_a_report_that_cannot_open_the_issue_fails(self):
+        self.assert_fails(
+            self.workflow(
+                env=self.token(),
+                reporter=self.reporter(run="gh issue list\ngh issue comment 7 --body x"),
+            ),
+            "cannot open an issue",
+        )
+
+    def test_a_report_that_cannot_refresh_the_issue_fails(self):
+        self.assert_fails(
+            self.workflow(
+                env=self.token(),
+                reporter=self.reporter(run="gh issue create --title audit --body x"),
+            ),
+            "cannot refresh the issue",
+        )
+
+    def test_the_reporter_and_the_closer_together_pass(self):
+        self.assertEqual(
+            self.failures(
+                self.workflow(env=self.token(), reporter=self.reporter(), closer=self.closer())
             ),
             [],
         )

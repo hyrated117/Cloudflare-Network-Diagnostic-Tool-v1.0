@@ -13,11 +13,18 @@ three paths from what it finds.
 Each path is pinned here by running the workflow's own `run:` block, extracted from
 `release.yml` rather than copied, against a fake `gh` on `PATH` that logs every call and
 answers with a canned listing: no release at all creates one; a published release is
-edited and re-uploaded and is never published again; a draft is edited, uploaded and then
-published last. The break in each case fails: a lookup that errors ends the step instead of
-reading as "nothing there", a failed upload never reaches the publish, and a failed create
-fails the step. The block is also held to not asking `gh release view` at all, since that
-lookup is what hid the draft.
+edited and re-uploaded and is never published again; a draft is edited, uploaded, read back
+for its assets and then published last. The break in each case fails: a lookup that errors
+ends the step instead of reading as "nothing there", a failed upload never reaches the
+publish, a draft missing either asset is left a draft instead of going public, and a failed
+create fails the step. The block is also held to not asking `gh release view` at all, since
+that lookup is what hid the draft.
+
+Publishing a draft is the one-way door, so the step does not take the upload's exit status
+for the assets: before `--draft=false` it reads the draft's own assets from the same list
+and fails unless both `mcp-installer-pack.tar.gz` and `SHA256SUMS` are named. A draft left
+by a run that stopped between its create and its uploads holds only the files that arrived,
+and publishing it would put the pack on the release page with no checksum beside it.
 
     python3 Tools/test_release_publish.py
 
@@ -42,8 +49,12 @@ HAVE_BASH = shutil.which("bash") is not None
 TAG = "v1.2.3"
 VERSION = TAG[1:]
 ASSETS = f"dist/v{VERSION}"
-ARCHIVE = f"{ASSETS}/mcp-installer-pack.tar.gz"
-SUMS = f"{ASSETS}/SHA256SUMS"
+ARCHIVE_NAME = "mcp-installer-pack.tar.gz"
+SUMS_NAME = "SHA256SUMS"
+ARCHIVE = f"{ASSETS}/{ARCHIVE_NAME}"
+SUMS = f"{ASSETS}/{SUMS_NAME}"
+# What the guard must find on the draft before it publishes it.
+BOTH_ASSETS = f"{ARCHIVE_NAME}\n{SUMS_NAME}\n"
 
 CREATED = (
     f"release create {TAG} --title {TAG} --notes-file release_notes.md {ARCHIVE} {SUMS}"
@@ -52,11 +63,20 @@ EDITED = f"release edit {TAG} --notes-file release_notes.md"
 UPLOADED = f"release upload {TAG} --clobber {ARCHIVE} {SUMS}"
 PUBLISHED = f"release edit {TAG} --draft=false"
 
-# Stands in for `gh`: it logs the call it was given, answers the releases lookup with the
-# jq output the step asked for, and fails whichever command the scenario says failed.
+# Stands in for `gh`: it logs the call it was given, answers the releases lookup and the
+# guard's asset readback with the jq output the step asked for, and fails whichever command
+# the scenario says failed.
 GH = """#!/usr/bin/env bash
 printf '%s\\n' "$*" >>"${GH_CALLS}"
 case "$*" in
+  api\\ *assets*)
+    # The guard's readback. Held to the tag and to `draft`, or a missing asset could be
+    # answered with a published release's list and the publish would go ahead.
+    if [[ "$*" != *tag_name* || "$*" != *"${RELEASE_TAG}"* || "$*" != *draft* ]]; then
+      echo "fake gh: the assets lookup is not the ${RELEASE_TAG} draft's: $*" >&2
+      exit 3
+    fi
+    cat "${GH_ASSETS}"; exit "${GH_ASSETS_EXIT:-0}" ;;
   api\\ *)
     # A lookup that stopped filtering the list to the tag would still match the canned
     # lines, so the fake refuses it rather than passing the step every state.
@@ -106,22 +126,29 @@ class PublishStep(unittest.TestCase):
         write.chmod(0o755)
 
         self.listing = self.work / "releases.txt"
+        self.assets = self.work / "assets.txt"
         self.log = self.work / "calls.log"
 
-    def run_step(self, listing="", **knobs):
+    def run_step(self, listing="", assets=None, **knobs):
         """Run the step with `listing` as the lookup's answer, and return its calls.
 
         `listing` is the step's own jq output, one `true`/`false` per matching release, so
-        the scenarios are the states the tag can be in rather than raw API JSON. The knobs
-        are `GH_LIST_EXIT`, `GH_UPLOAD_EXIT` and `GH_CREATE_EXIT`.
+        the scenarios are the states the tag can be in rather than raw API JSON. `assets`
+        is the guard's answer, one asset name per line, and defaults to the two the release
+        ships. The knobs are `GH_LIST_EXIT`, `GH_ASSETS_EXIT`, `GH_UPLOAD_EXIT` and
+        `GH_CREATE_EXIT`.
         """
         self.listing.write_text(listing, encoding="utf-8")
+        self.assets.write_text(
+            BOTH_ASSETS if assets is None else assets, encoding="utf-8"
+        )
         self.log.write_text("", encoding="utf-8")
         env = {
             "PATH": f"{self.bin}{os.pathsep}{os.environ.get('PATH', '')}",
             "HOME": str(self.work),
             "GH_CALLS": str(self.log),
             "GH_LISTING": str(self.listing),
+            "GH_ASSETS": str(self.assets),
             "RELEASE_TAG": TAG,
             "VERSION": VERSION,
             "GITHUB_REPOSITORY": "owner/repo",
@@ -139,6 +166,13 @@ class PublishStep(unittest.TestCase):
     def release_calls(self, calls):
         return [call for call in calls if call.startswith("release ")]
 
+    def asset_lookups(self, calls):
+        return [
+            call
+            for call in calls
+            if call.startswith("api ") and "assets" in call
+        ]
+
     def test_no_release_creates_one(self):
         proc, calls = self.run_step("")
         self.assertEqual(proc.returncode, 0, proc.stderr)
@@ -149,11 +183,45 @@ class PublishStep(unittest.TestCase):
         self.assertEqual(proc.returncode, 0, proc.stderr)
         self.assertEqual(self.release_calls(calls), [EDITED, UPLOADED])
         self.assertNotIn(PUBLISHED, calls)
+        # Nothing is being published, so nothing waits on an asset list.
+        self.assertEqual(self.asset_lookups(calls), [])
 
     def test_a_leftover_draft_is_found_updated_and_published_last(self):
         proc, calls = self.run_step("true\n")
         self.assertEqual(proc.returncode, 0, proc.stderr)
         self.assertEqual(self.release_calls(calls), [EDITED, UPLOADED, PUBLISHED])
+        # Both assets are read back between the upload and the flip to published.
+        lookups = self.asset_lookups(calls)
+        self.assertEqual(len(lookups), 1)
+        self.assertLess(calls.index(UPLOADED), calls.index(lookups[0]))
+        self.assertLess(calls.index(lookups[0]), calls.index(PUBLISHED))
+
+    def test_a_draft_missing_an_asset_is_left_unpublished(self):
+        """Either asset alone is a release page the checksum check cannot use."""
+        for missing, remaining in (
+            (ARCHIVE_NAME, f"{SUMS_NAME}\n"),
+            (SUMS_NAME, f"{ARCHIVE_NAME}\n"),
+        ):
+            with self.subTest(missing=missing):
+                proc, calls = self.run_step("true\n", assets=remaining)
+                self.assertNotEqual(proc.returncode, 0)
+                self.assertEqual(self.release_calls(calls), [EDITED, UPLOADED])
+                self.assertNotIn(PUBLISHED, calls)
+                self.assertIn(
+                    f"Draft {TAG} has no {missing}; leaving it unpublished", proc.stderr
+                )
+
+    def test_a_draft_with_no_assets_is_left_unpublished(self):
+        proc, calls = self.run_step("true\n", assets="")
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertNotIn(PUBLISHED, calls)
+        self.assertIn(f"Draft {TAG} has no {ARCHIVE_NAME}", proc.stderr)
+
+    def test_a_failed_assets_lookup_never_publishes_the_draft(self):
+        proc, calls = self.run_step("true\n", GH_ASSETS_EXIT="1")
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertNotIn(PUBLISHED, calls)
+        self.assertIn(f"Could not list the assets of the draft {TAG}", proc.stderr)
 
     def test_a_published_release_outranks_a_draft_with_the_same_tag(self):
         proc, calls = self.run_step("true\nfalse\n")
@@ -200,6 +268,12 @@ class Lookup(unittest.TestCase):
     def test_the_lookup_filters_the_list_to_the_release_tag(self):
         """An unfiltered list would let another tag's release decide this one's path."""
         self.assertIn(r'select(.tag_name == \"${RELEASE_TAG}\")', step_script())
+
+    def test_the_assets_are_read_from_the_draft_alone(self):
+        """Another release's assets, or a published one's, must not satisfy the guard."""
+        script = step_script()
+        self.assertIn(".assets[].name", script)
+        self.assertIn(r"and .draft)", script)
 
 
 if __name__ == "__main__":

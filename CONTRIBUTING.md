@@ -392,11 +392,17 @@ never-succeeded and unknown paths, and the watched list, which it holds equal to
 
 All three audits also run on a push to `main`. A schedule GitHub does not create at its
 minute is what turned that watchdog into a red required check for a fault only a hand
-dispatch could clear, and none of them has ever had a scheduled run here, only dispatches.
-The merge is the run that keeps them fresh instead — the merge that added the trigger ran
-both audits on its own push, and `main-health-audit.yml` has carried one since it landed —
-and `Tools/check-workflows.py` holds it to staying and to reaching
-`main`, beside the cron it already required. The filter is read the way GitHub reads
+dispatch could clear, and no run of any of them has ever been created by `schedule`: read
+from the Actions API on 2026-12-04, every run it returns for each is `push` or
+`workflow_dispatch` — the pin audit's sixteen runs are seven `push` and nine
+`workflow_dispatch`, the ruleset audit's twenty-five are seven and eighteen, and the
+main-health audit's sixteen are fourteen and two, whose cron has been due every fifteen
+minutes since it landed. Each of the three is younger than GitHub's ninety-day run
+retention, so no run has aged out of those lists. The merge is the run
+that keeps them fresh — the merge that added the trigger ran both audits on its own push,
+and `main-health-audit.yml` has carried one since it landed — and
+`Tools/check-workflows.py` holds it to staying and to reaching `main`, beside the cron it
+already required. The filter is read the way GitHub reads
 it, with the last matching pattern deciding and `!` excluding, so `["*", "!main"]` lets a
 merge through unrefreshed while `["*", "!main", "main"]` does not; a `branches-ignore:`
 naming `main` and a push filtered to tags alone refresh nothing either, since the second
@@ -428,16 +434,17 @@ re-run — so a daily run would have judged a green `main`. The push trigger jud
 as soon as it lands, while its checks are still queued, and is also what gives a brand-new
 audit a successful run on the merge that adds it: `Tools/check-audit-runs.py` fails a
 watched audit that has never succeeded, and a schedule alone could not have one ready by
-that merge. It keeps the same token, timeout, issue and `simulate_failure` drill as the pin
-and ruleset audits, and the same push-to-`main` trigger, but its report replaces the body
-of the audit issue instead of commenting on it: at a run every fifteen minutes, a comment
-per run would bury the few failing checks under dozens a day, so the body is rewritten
-each time and always reads as the current state, leaving only a passing run's close as a
-comment. The pin and ruleset audits run daily and keep their comments as the record of how
-long a fault lasted. `Tools/check-workflows.py` names the form in each audit's
-`SCHEDULED_AUDITS` entry, holds each reporter to it and fails the other one, so neither
-drifts into the other's way of writing without a test saying so.
-`Tools/test_check_main_health.py` pins the audit itself offline.
+that merge: the record above is that it has produced no run at all. It keeps the same
+token, timeout, issue and `simulate_failure` drill as the pin and ruleset audits, and the
+same push-to-`main` trigger, but its report replaces the body of the audit issue instead
+of commenting on it: at a run every fifteen minutes, a comment per run would bury the
+few failing checks under dozens a day, so the body is rewritten each time and always
+reads as the current state, leaving only a passing run's close as a comment. The pin and
+ruleset audits run daily and keep their comments as the record of how long a fault
+lasted. `Tools/check-workflows.py` names the form in each audit's `SCHEDULED_AUDITS`
+entry, holds each reporter to it and fails the other one, so neither drifts into the
+other's way of writing without a test saying so. `Tools/test_check_main_health.py`
+pins the audit itself offline.
 
 `.github/workflows/pin-review.yml` runs the same audit on a pull request that changes a
 workflow, with its own read-only token, so a pin is judged before the review finishes
@@ -609,11 +616,20 @@ lookup inside the CLI, so a draft left by a run that stopped between the create 
 upload could read as absent and the create that followed was refused because the tag
 already had a release. The list holds drafts for a token that can write, a lookup that fails now fails
 the step instead of reading as "nothing there", and a published release is left published
-rather than being asked to publish again. `Tools/test_release_publish.py` runs the step's
+rather than being asked to publish again. A draft is published only after its assets are
+read back: the flip to `--draft=false` is one-way and the release page is what users and
+`verify-release.yml` read, so the step lists the draft's own assets from the same list and
+fails, leaving the draft a draft, unless both `mcp-installer-pack.tar.gz` and
+`SHA256SUMS` are named there. The upload's exit status is not the proof: a draft left by a
+run that stopped between its create and its uploads holds only the files that arrived, and
+publishing that would put the pack up with no checksum beside it. The readback is scoped to
+the draft, so a published release is never asked for its assets.
+`Tools/test_release_publish.py` runs the step's
 own `run:` block, extracted from the workflow rather than copied, against a fake `gh` on
 `PATH`: no release creates one, a published release is edited and re-uploaded, a draft is
-edited, uploaded and published last, and each break fails — a lookup error reaching the
-create, a failed upload reaching the publish, and the step asking `gh release view` again.
+edited, uploaded, read back for both assets and published last, and each break fails — a
+lookup error reaching the create, a failed upload or a missing asset reaching the publish,
+a failed asset lookup publishing anyway, and the step asking `gh release view` again.
 
 `verify-release.yml` covers what the publishing job cannot: it runs on
 `release: published` (or when dispatched for an existing tag), downloads

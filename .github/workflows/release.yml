@@ -203,6 +203,25 @@ jobs:
             # assets. A published release for the tag outranks any draft, so it is left
             # published.
             if [[ "$published" != true && "$draft" == true ]]; then
+              # The flip to published is one-way, and the release page is what users and
+              # verify-release.yml read. Read the draft's own assets back rather than
+              # resting on the upload's exit status: a draft left by a run that stopped
+              # between its create and its uploads holds only the files that arrived, and
+              # publishing it would put the pack up without the checksum beside it.
+              # `and .draft` keeps a published release's assets out of this, so only the
+              # draft being published decides it.
+              if ! assets="$(gh api --paginate \
+                "repos/${GITHUB_REPOSITORY}/releases?per_page=100" \
+                --jq ".[] | select(.tag_name == \"${RELEASE_TAG}\" and .draft) | .assets[].name")"; then
+                echo "::error::Could not list the assets of the draft ${RELEASE_TAG}" >&2
+                exit 1
+              fi
+              for asset in mcp-installer-pack.tar.gz SHA256SUMS; do
+                if ! grep -Fxq -- "$asset" <<< "$assets"; then
+                  echo "::error::Draft ${RELEASE_TAG} has no ${asset}; leaving it unpublished" >&2
+                  exit 1
+                fi
+              done
               gh release edit "$RELEASE_TAG" --draft=false
             fi
           else

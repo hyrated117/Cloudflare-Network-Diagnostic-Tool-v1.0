@@ -275,7 +275,7 @@ jobs:
       # The tarball carries no shellcheck, so it is installed separately and actionlint
       # picks it up from `PATH` to check the shell in every `run:` block. The runner
       # image's shellcheck moves with the image, so it is pinned here.
-      # The five scripts are clean at the default severity, so a finding the pinned
+      # The six scripts are clean at the default severity, so a finding the pinned
       # version reports is new.
       - name: Install shellcheck
         env:

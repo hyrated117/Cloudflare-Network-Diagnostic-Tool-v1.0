@@ -10,7 +10,11 @@ the artifact, the revision the record was read at and the record's digest.
 
 The comparison is line for line once the seal lines are set aside, and it names the first
 line where the two differ with both lines: a word changed in the middle of a 200-line
-runbook is otherwise a number to go looking for. A trailing blank line is not text, so
+runbook is otherwise a number to go looking for. That line is also written as a GitHub
+`::error` annotation on `docs/Workers-Builds.md` itself, so a pull request's annotations
+point at the runbook text rather than only at this script; a doc that ends before the
+record has no line to point at, and then only the log message names the place. A trailing
+blank line is not text, so
 the blank line the app leaves between the page and its seals is not a difference. The
 seal lines are read before they are set aside — each has to decode to one block id, one
 kind and one hash, used once, with the padding the app leaves off added back before the
@@ -35,6 +39,7 @@ import hashlib
 import json
 import re
 import sys
+from collections import namedtuple
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -49,6 +54,8 @@ ARTIFACT = re.compile(
     r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
 )
 STATE_KEYS = ("artifact", "revision", "record")
+# What `compare` found: the problems, and the doc line the first one sits on (or None).
+Comparison = namedtuple("Comparison", "problems line")
 
 
 def unique_members(pairs):
@@ -125,10 +132,15 @@ def trimmed(lines):
 
 
 def compare(doc, record):
-    """The record's own faults, and the first line where the doc and the record differ."""
+    """The record's own faults, and the first line where the doc and the record differ.
+
+    `line` is the doc line the failure points at, or None where the doc has none: a doc
+    that ends before the record does, so only the log message names that place.
+    """
     body, problems = seals(record.splitlines())
     lines = trimmed(doc.splitlines())
     body = trimmed(body)
+    line = None
     for number in range(max(len(lines), len(body))):
         left = lines[number] if number < len(lines) else None
         right = body[number] if number < len(body) else None
@@ -144,12 +156,14 @@ def compare(doc, record):
                 f"{DOC} goes on at line {number + 1}: {left!r}, where the record ends "
                 f"at line {len(body)}"
             )
+            line = number + 1
         else:
             problems.append(
                 f"{DOC} line {number + 1} reads {left!r} where {RECORD} reads {right!r}"
             )
+            line = number + 1
         break
-    return problems
+    return Comparison(problems, line)
 
 
 def read_state(text):
@@ -174,6 +188,17 @@ def read_state(text):
     if "record" in pinned and not DIGEST.match(pinned["record"]):
         problems.append(f"{STATE}: record {pinned['record']!r} is not a sha256 digest")
     return pinned, problems
+
+
+def escaped(text):
+    """A message GitHub's workflow-command parser reads as text, not as another command."""
+    return text.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+
+
+def annotate(doc, line):
+    """One `::error` command on the doc's line, naming the text that differs there."""
+    message = f"{DOC} line {line} differs from {RECORD}: {doc.splitlines()[line - 1]}"
+    print(f"::error file={DOC},line={line},col=1::{escaped(message)}", flush=True)
 
 
 def main(root=ROOT):
@@ -201,7 +226,10 @@ def main(root=ROOT):
             return f"{name} is not UTF-8 text: {error}"
     doc, record, state = texts[DOC], texts[RECORD], texts[STATE]
 
-    problems = compare(doc, record)
+    comparison = compare(doc, record)
+    problems = comparison.problems
+    if comparison.line is not None:
+        annotate(doc, comparison.line)
     pinned, faults = read_state(state)
     problems += faults
     digest = hashlib.sha256(recorded).hexdigest()

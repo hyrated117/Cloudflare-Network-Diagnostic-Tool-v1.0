@@ -5,7 +5,9 @@ Each rule is pinned both ways. Copies that agree stay quiet, and every way they 
 — a word changed, a line dropped, a line added, a record with no seal lines, a seal that
 is not base64, one that is not JSON, one that carries a field too many, one that repeats a
 member name, one with an empty field, two blocks sharing an id or a hash — fails with a
-message naming the file and the line. The pin is pinned too, on a temporary tree: a record
+message naming the file and the line. The doc line a failure points at is written as a
+GitHub `::error` annotation on that line, escaped for the workflow parser and left out
+when the doc ends before the record. The pin is pinned too, on a temporary tree: a record
 whose digest moved is refused, a state that pins no key, a revision that is not a number
 and a record that is not a digest each fail, and a sound tree passes end to end.
 
@@ -65,7 +67,7 @@ def state(record_text, artifact=ARTIFACT_ID, revision="28", digest=None):
 
 class Copies(unittest.TestCase):
     def problems(self, doc=DOC_TEXT, recorded=SOUND):
-        return check.compare(doc, recorded)
+        return check.compare(doc, recorded).problems
 
     def assert_refused(self, expected, doc=DOC_TEXT, recorded=SOUND):
         problems = self.problems(doc, recorded)
@@ -168,6 +170,13 @@ class Pin(unittest.TestCase):
         self.assertIsInstance(result, str, result)
         self.assertIn(expected, output.getvalue() + result)
 
+    def run_main(self):
+        """What the check writes to each stream, and what it returns."""
+        stdout, stderr = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+            result = check.main(self.root)
+        return stdout.getvalue(), stderr.getvalue(), result
+
     def test_a_pinned_tree_passes(self):
         self.write(check.STATE, state(SOUND))
         self.assertEqual(check.main(self.root), 0)
@@ -209,6 +218,40 @@ class Pin(unittest.TestCase):
         (self.root / check.DOC).write_bytes(b"\xff")
         self.write(check.STATE, state(SOUND))
         self.assert_refused("is not UTF-8 text")
+
+    def test_the_divergent_line_is_annotated(self):
+        self.write(check.STATE, state(SOUND))
+        self.write(check.DOC, DOC_TEXT.replace("Another", "A second"))
+        stdout, _, _ = self.run_main()
+        self.assertIn(f"::error file={check.DOC},line=5,col=1::", stdout)
+        self.assertIn("A second step.", stdout)
+
+    def test_an_extra_doc_line_is_annotated_at_that_line(self):
+        self.write(check.STATE, state(SOUND))
+        self.write(check.DOC, DOC_TEXT + "A step too far.\n")
+        stdout, _, _ = self.run_main()
+        self.assertIn(f"::error file={check.DOC},line=6,col=1::", stdout)
+        self.assertIn("A step too far.", stdout)
+
+    def test_a_doc_that_ends_early_has_no_line_to_annotate(self):
+        self.write(check.STATE, state(SOUND))
+        self.write(check.DOC, "# Runbook\n\nA step.\n")
+        stdout, stderr, _ = self.run_main()
+        self.assertNotIn("::error", stdout)
+        self.assertIn("ends at line 3", stderr)
+
+    def test_the_annotation_escapes_a_percent(self):
+        self.write(check.STATE, state(SOUND))
+        self.write(check.DOC, DOC_TEXT.replace("Another step.", "A 100% step."))
+        stdout, _, _ = self.run_main()
+        self.assertIn("A 100%25 step.", stdout)
+        self.assertNotIn("A 100% step.", stdout)
+
+    def test_an_agreeing_tree_emits_no_annotation(self):
+        self.write(check.STATE, state(SOUND))
+        stdout, _, result = self.run_main()
+        self.assertEqual(result, 0)
+        self.assertNotIn("::error", stdout)
 
 
 class Repository(unittest.TestCase):

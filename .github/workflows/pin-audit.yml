@@ -101,6 +101,10 @@ jobs:
           # of its last command: without pipefail a failed `gh issue list` reads as "no
           # issue", so this step would file a second issue instead of commenting on one.
           set -o pipefail
+          # The listing answers with the 30 newest issues unless it is told otherwise, so
+          # the audit issue — open since the first failure — is the first to fall off that
+          # page as the list fills: the lookup would read it as missing and file a second
+          # one. The limit is far past any list this repository is likely to hold.
           run_url="${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
           # The audit may never have run: a failed checkout or setup-python fails this job
           # with no log at all, and reading a missing file would kill this step under
@@ -134,7 +138,7 @@ jobs:
             printf '%s\n' "$detail" | sed 's/^/    /'
             printf '\n%s\n' "$closing"
           } > pin-audit-issue.md
-          number=$(gh issue list --state open --json number,title --jq ".[] | select(.title == \"$AUDIT_ISSUE\") | .number" | head -1)
+          number=$(gh issue list --state open --limit 1000 --json number,title --jq ".[] | select(.title == \"$AUDIT_ISSUE\") | .number" | head -1)
           if [ -n "$number" ]; then
             gh issue comment "$number" --body-file pin-audit-issue.md
           else
@@ -155,7 +159,10 @@ jobs:
           # issue open", the step would exit 0, and the issue would stay open over a
           # fault already fixed. pipefail makes that failure the step's own.
           set -o pipefail
-          number=$(gh issue list --state open --json number,title --jq ".[] | select(.title == \"$AUDIT_ISSUE\") | .number" | head -1)
+          # The lookup reads the same page: without a limit of its own, `gh` answers with
+          # the 30 newest issues, the audit issue falls off that page, and this step closes
+          # nothing while staying green.
+          number=$(gh issue list --state open --limit 1000 --json number,title --jq ".[] | select(.title == \"$AUDIT_ISSUE\") | .number" | head -1)
           if [ -n "$number" ]; then
             gh issue close "$number" --comment "The pin audit passes again as of run ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}, so every pin still matches its release. The next failure opens this again."
           fi

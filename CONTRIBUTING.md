@@ -182,7 +182,11 @@ the token in both rather than only in the audit step. Both steps also read the i
 through `gh issue list | head -1`, and a pipeline reports the status of its last command,
 so both must run under `set -o pipefail`: without it a refused or failed `gh issue list`
 looks like "no issue open" and the step exits 0 with the issue untouched, leaving the
-closer green over an issue it never closed. That report step must survive a failure ahead of the
+closer green over an issue it never closed. Both also pass `gh issue list` a `--limit`: it
+answers with the 30 newest issues unless it is told otherwise, and the audit issue, open
+since the first failure, is the first to fall off that page, which reads the same way — a
+second issue filed, or nothing closed — so the rule requires a limit above `gh`'s default
+on every lookup in both steps of every scheduled audit. That report step must survive a failure ahead of the
 audit too: a checkout or setup-python failure leaves no `pin-audit.log`, and reading a
 missing file under `set -o errexit` would kill the step before it filed anything. Nothing gates on that workflow, so every one of them can go
 while the runs stay green, and without the token the lookups fall back to the
@@ -349,7 +353,10 @@ the script. The step also writes the body itself whenever the script composed no
 failed checkout, an unreadable script, or one that exited nonzero — and names `GH_REPO`
 from the context, since a failed checkout leaves `gh` no `origin`: that is the failure it
 is there to report, and without a body of its own it would die before `gh` and file
-nothing.
+nothing. The script also caps what it quotes: an issue body past 65,536 characters is
+refused with a 422 that leaves nothing filed, so it keeps the first twenty lines of output,
+each cut to 500 characters, and says what it left out rather than letting a short list read
+as the whole finding.
 
 Neither audit can report that it stopped happening: GitHub disables a `schedule` in a
 public repository after sixty days without activity and drops scheduled runs when their

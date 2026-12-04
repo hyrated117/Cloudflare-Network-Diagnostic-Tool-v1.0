@@ -92,7 +92,11 @@ curl -fsS -H 'Accept: application/vnd.github+json' \
   "https://api.github.com/repos/$REPO/commits/$REF/check-runs?per_page=100" \
   | python3 -c '
 import sys, json
-d = json.load(sys.stdin)
+raw = sys.stdin.read()
+try:
+    d = json.loads(raw)
+except json.JSONDecodeError:
+    sys.exit("no check runs for that ref: GitHub returned an error, so the SHA or branch is wrong or deleted")
 runs = d.get("check_runs", [])
 hits = [c for c in runs if c["name"].startswith("Workers Builds")]
 print("commit:", runs[0]["head_sha"] if runs else "none")
@@ -103,7 +107,7 @@ for c in hits:
 '
 ```
 
-GitHub resolves `REF` itself: the check-runs endpoint accepts a SHA, branch or tag, and a branch resolves to its current commit, so `bash part-c.sh 8824140` and `bash part-c.sh freebuff/workers-builds-docs` both work while that branch has not moved. On 2026-12-04 this printed `workers build checks: 2` for the newest `main` commits, `165dbff` and `5e856cc`, before anything was disconnected. After both parts it must print `workers build checks: 0` when read at least thirty minutes after that commit was pushed, and the next commit pushed after the disconnect must read the same. If it prints `1`, wait for a later commit before concluding anything: two of the last twenty `main` commits carried only one check before any change, and it was a different Worker each time. A `1` that repeats for the same Worker is the signal that its account still has a connection.
+GitHub resolves `REF` itself: the check-runs endpoint accepts a SHA, branch or tag, and a branch resolves to its current commit, so `bash part-c.sh 8824140` and `bash part-c.sh freebuff/workers-builds-docs` both work while that branch has not moved. On 2026-12-04 this printed `workers build checks: 2` for the newest `main` commits, `165dbff` and `5e856cc`, before anything was disconnected. After both parts it must print `workers build checks: 0` when read at least thirty minutes after that commit was pushed, and the next commit pushed after the disconnect must read the same. If it prints `1`, wait for a later commit before concluding anything: two of the last twenty `main` commits carried only one check before any change, and it was a different Worker each time. A `1` that repeats for the same Worker is the signal that its account still has a connection. The check name in the row tells you which account to revisit: `cloudflarediagnostictool-v1` is Part A, `cloudflare-network-diagnostic-tool-v1-0` is Part B. A ref that is wrong or deleted prints `no check runs for that ref` and exits 1.
 
 **The removal is not done until a new commit is clean.** After the app was removed on 2026-12-04, both checks still posted: `2d2eab0`, the push to `freebuff/actionlint-retry-window`, received both at 04:37:51Z, and `main`'s newest commit `04f0d7d` received both at 04:27:25Z and 04:27:27Z. Both still linked to `/production/builds/…` in the two accounts, so the app was still building from this repository at that point. Continue with Part D, and do not count the removal as complete until a commit pushed after it, read at least thirty minutes after its push, reads `workers build checks: 0`.
 

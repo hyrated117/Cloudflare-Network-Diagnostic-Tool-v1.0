@@ -1,0 +1,201 @@
+#!/usr/bin/env python3
+"""Fail when the Workers Builds runbook's two copies part.
+
+The runbook is one text in two places: the Freebuff doc it is written in, and
+`docs/Workers-Builds.md`, the copy a reader finds in the tree. Nothing in this repository
+can read the doc, so the text it was recorded from is kept beside that copy, in
+`docs/Workers-Builds.artifact.md` — the artifact's own text at a revision, its trailing
+`[//]: # "fb-suggestion: …"` seal lines included — and `docs/Workers-Builds.state` names
+the artifact, the revision the record was read at and the record's digest.
+
+The comparison is line for line once the seal lines are set aside, and it names the first
+line where the two part with both lines: a word changed in the middle of a 200-line
+runbook is otherwise a number to go looking for. A trailing blank line is not text, so
+the blank line the app leaves between the page and its seals is not a difference. The
+seal lines are read before they are set aside — each has to decode to one block id, one
+kind and one hash, used once, with the padding the app leaves off added back before the
+payload is decoded — because a record without them is the doc copied beside itself,
+which proves nothing, and a record edited by hand leaves a seal describing text that is
+no longer there.
+
+The pin is what makes the record a claim rather than a second copy: the digest in
+`docs/Workers-Builds.state` is the record's own bytes, so a record that moved after it was
+pinned is refused instead of agreeing with a doc edited beside it. Recording a new
+revision means writing the record and the state together, after reading the artifact.
+
+    python3 Tools/check-runbook-copies.py
+"""
+
+import base64
+import binascii
+import hashlib
+import json
+import re
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+DOC = "docs/Workers-Builds.md"
+RECORD = "docs/Workers-Builds.artifact.md"
+STATE = "docs/Workers-Builds.state"
+
+# One trailing line per sealed block: the app's base64 of {"id", "kind", "hash"}.
+SEAL = re.compile(r'^\[//\]: # "fb-suggestion: ([A-Za-z0-9+/=]+)"$')
+DIGEST = re.compile(r"^[0-9a-f]{64}$")
+ARTIFACT = re.compile(
+    r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+)
+STATE_KEYS = ("artifact", "revision", "record")
+
+
+def seals(lines):
+    """The trailing seal lines set aside, and what is wrong with them.
+
+    Returns `(body, problems)`: the lines above the tail, and one problem per line that is
+    not a seal the app could have written. A record with no tail at all is refused here,
+    because the comparison below cannot tell that file from the doc copied beside itself.
+    """
+    cut = len(lines)
+    while cut and SEAL.match(lines[cut - 1]):
+        cut -= 1
+    body, tail = lines[:cut], lines[cut:]
+    problems = []
+    if not tail:
+        problems.append(
+            f"{RECORD} carries no app seal lines, so nothing says it is the artifact's "
+            "text: copy the doc's text as the artifact serves it, the trailing "
+            '`[//]: # "fb-suggestion: …"` lines included'
+        )
+        return body, problems
+    ids, hashes = set(), set()
+    for number, line in enumerate(tail, cut + 1):
+        encoded = SEAL.match(line).group(1)
+        try:
+            padded = encoded + "=" * (-len(encoded) % 4)
+            seal = json.loads(base64.b64decode(padded, validate=True))
+        except (binascii.Error, ValueError, json.JSONDecodeError):
+            problems.append(f"{RECORD}:{number}: the seal does not decode to JSON")
+            continue
+        if not isinstance(seal, dict) or set(seal) != {"id", "kind", "hash"}:
+            problems.append(
+                f"{RECORD}:{number}: the seal is not one block id, kind and hash"
+            )
+            continue
+        if not all(isinstance(value, str) and value for value in seal.values()):
+            problems.append(f"{RECORD}:{number}: the seal has an empty field")
+            continue
+        if seal["id"] in ids:
+            problems.append(f"{RECORD}:{number}: block {seal['id']} is sealed twice")
+        if seal["hash"] in hashes:
+            problems.append(f"{RECORD}:{number}: hash {seal['hash']} is sealed twice")
+        ids.add(seal["id"])
+        hashes.add(seal["hash"])
+    return body, problems
+
+
+def trimmed(lines):
+    """The lines without trailing blank ones, so the blank above the seals is not a diff."""
+    lines = list(lines)
+    while lines and not lines[-1].strip():
+        lines.pop()
+    return lines
+
+
+def compare(doc, record):
+    """The record's own faults, and the first line where the doc and the record part."""
+    body, problems = seals(record.splitlines())
+    lines = trimmed(doc.splitlines())
+    body = trimmed(body)
+    for number in range(max(len(lines), len(body))):
+        left = lines[number] if number < len(lines) else None
+        right = body[number] if number < len(body) else None
+        if left == right:
+            continue
+        if left is None:
+            problems.append(
+                f"{DOC} ends at line {len(lines)} where the record goes on: "
+                f"{RECORD} line {number + 1} reads {right!r}"
+            )
+        elif right is None:
+            problems.append(
+                f"{DOC} goes on at line {number + 1}: {left!r}, where the record ends "
+                f"at line {len(body)}"
+            )
+        else:
+            problems.append(
+                f"{DOC} line {number + 1} reads {left!r} where {RECORD} reads {right!r}"
+            )
+        break
+    return problems
+
+
+def read_state(text):
+    """The artifact, revision and record digest the state pins, and its own faults."""
+    pinned, problems = {}, []
+    for number, line in enumerate(text.splitlines(), 1):
+        fields = line.split()
+        if len(fields) != 2 or fields[0] not in STATE_KEYS:
+            problems.append(f"{STATE}:{number}: {line!r} is not `<key> <value>`")
+            continue
+        if fields[0] in pinned:
+            problems.append(f"{STATE}:{number}: {fields[0]} is pinned twice")
+            continue
+        pinned[fields[0]] = fields[1]
+    for key in STATE_KEYS:
+        if key not in pinned:
+            problems.append(f"{STATE}: pins no {key}, so nothing says what was recorded")
+    if "artifact" in pinned and not ARTIFACT.match(pinned["artifact"]):
+        problems.append(f"{STATE}: {pinned['artifact']!r} is not an artifact id")
+    if "revision" in pinned and not pinned["revision"].isdigit():
+        problems.append(f"{STATE}: revision {pinned['revision']!r} is not a number")
+    if "record" in pinned and not DIGEST.match(pinned["record"]):
+        problems.append(f"{STATE}: record {pinned['record']!r} is not a sha256 digest")
+    return pinned, problems
+
+
+def main(root=ROOT):
+    """Compare the doc with the record and the record with its pin; 0 or a message."""
+    try:
+        doc = (root / DOC).read_text(encoding="utf-8")
+        recorded = (root / RECORD).read_bytes()
+        state = (root / STATE).read_text(encoding="utf-8")
+    except OSError as error:
+        return (
+            f"cannot read the runbook's copies: {error.filename or error}"
+            f" ({error.strerror or error})"
+        )
+    try:
+        record = recorded.decode("utf-8")
+    except UnicodeDecodeError as error:
+        return f"{RECORD} is not UTF-8 text: {error}"
+
+    problems = compare(doc, record)
+    pinned, faults = read_state(state)
+    problems += faults
+    digest = hashlib.sha256(recorded).hexdigest()
+    pinned_digest = pinned.get("record", "")
+    if DIGEST.match(pinned_digest) and pinned_digest != digest:
+        problems.append(
+            f"{RECORD} is {digest}, but {STATE} pins {pinned['record']}: the record has "
+            "moved since it was pinned, so it is an edit rather than the artifact's text"
+        )
+
+    for problem in problems:
+        print(f"FAIL: {problem}", file=sys.stderr)
+    if problems:
+        return f"{len(problems)} problem(s) in the runbook's two copies"
+
+    print(
+        f"ok {DOC} and {RECORD} agree line for line ({len(doc.splitlines())} lines); "
+        f"artifact {pinned['artifact']} revision {pinned['revision']}, "
+        f"record sha256 {digest[:12]}"
+    )
+    return 0
+
+
+if __name__ == "__main__":
+    result = main()
+    if isinstance(result, str):
+        print(result, file=sys.stderr)
+        sys.exit(1)
+    sys.exit(result)

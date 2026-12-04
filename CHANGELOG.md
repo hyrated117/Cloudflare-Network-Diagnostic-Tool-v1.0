@@ -13,6 +13,16 @@ entries have been removed. The first version in this repository is `1.0.0`.
 ## [Unreleased]
 
 ### Added
+- `Tools/check-runbook-copies.py` fails when `docs/Workers-Builds.md` and the text the
+  Workers Builds runbook artifact serves part, naming the first line where they do with
+  both lines. The artifact's text is kept beside the doc in
+  `docs/Workers-Builds.artifact.md`, its trailing `[//]: # "fb-suggestion: …"` seal lines
+  included, and `docs/Workers-Builds.state` pins the artifact, the revision the record was
+  read at and the record's digest — so a record edited after it was pinned is refused
+  rather than compared with a doc edited beside it, and a runbook kept in two places
+  cannot quietly become two texts. Every seal has to decode to one block id, one kind and
+  one hash, used once, because a record without them is the doc copied beside itself.
+  `Tools/test_check_runbook_copies.py` pins the agreeing case and each way the two part.
 - `.github/workflows/dispatch-stale-audits.yml` takes a `max_age_hours` input, defaulting to
   the script's 36 hours, and passes it as `--max-age-hours`. A hand dispatch with `0` makes
   every audit stale, which is the only way to exercise the rest of `--dispatch-stale` on

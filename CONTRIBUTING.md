@@ -467,8 +467,17 @@ when a cron fires. The merge is the run
 that keeps them fresh — the merge that added the trigger ran both audits on its own push,
 and `main-health-audit.yml` has carried one since it landed — and
 `Tools/check-workflows.py` holds it to staying and to reaching `main`, beside the cron it
-already required. The filter is read the way GitHub reads
-it, with the last matching pattern deciding and `!` excluding, so `["*", "!main"]` lets a
+already required. `Tools/check-audit-runs.py` holds the runtime to it as well: it reads
+the tip of `main` and fails the required `Validate` job when one of the three has no run
+there, which is what a merge whose message carries `[skip ci]` leaves behind, since GitHub
+creates no run at all for that commit. A dispatch of the three audits at that tip closes
+it; the push that landed the tip is not judged, since it is still creating the three runs
+the check looks for, and neither is a tag build — `release.yml` calls `ci.yml`, a called
+workflow receives its caller's event, so that arrives as a push on a tag ref and only
+the ref says the commit being released is not `main`'s tip. A failure is confirmed from a
+second read of `main`, so a tip that advances mid-check cannot fail it. The push filter is
+read the way GitHub reads it,
+with the last matching pattern deciding and `!` excluding, so `["*", "!main"]` lets a
 merge through unrefreshed while `["*", "!main", "main"]` does not; a `branches-ignore:`
 naming `main` and a push filtered to tags alone refresh nothing either, since the second
 runs no branch push at all. A `paths:` or `paths-ignore:` filter is refused too, since

@@ -16,6 +16,19 @@ workflow outside that spelling is not watched, and the set is asserted equal to 
 scheduled audit cannot land with the rules knowing it and nothing watching it. Finding no
 audit at all is a failure in its own right, because watching nothing would otherwise pass.
 
+The second half is the merge: every audit carries a push-to-`main` trigger, and GitHub
+creates no run at all for a commit whose message carries the skip token, so a squash
+merge can land with none of the three asked. Pinned here: a tip of `main` that an audit
+has no run at fails and is named by its short sha, and a run at the tip passes whatever
+event created it, because a dispatch there audits the same state. Two runs do not judge
+the tip — the push that landed it, which is still creating the runs the check looks for,
+and a tag build, which a called workflow receives as its caller's push — while a later
+push does. A failure is confirmed against a second read of the tip, a tip that moved is
+judged again, and a second read that cannot be answered is `unknown` rather than red. An
+unreadable tip or run-list answer is `unknown` and does not fail the run, for the same
+reason the success lookup's failures do not, and `--dispatch-stale` does not judge the
+tip at all, since a missing run there is not a stale audit it can dispatch.
+
 The one thing that is deliberately not a failure is pinned too: a refusal, an unreachable
 host or a body that will not parse prints `unknown` and exits zero, since this runs inside
 the required `Validate` job and an outage in the API that reports on the audits must not
@@ -78,11 +91,76 @@ def replies(mapping):
     return request
 
 
+TIP = "b" * 40
+SKIPPED = "a" * 40
+ACTIONS_CONTEXT = ("GITHUB_EVENT_NAME", "GITHUB_REF", "GITHUB_SHA")
+
+
+def commits(*pairs):
+    """A commit list from (sha, hours ago) pairs, newest first as GitHub returns it."""
+    return [
+        {
+            "sha": sha,
+            "commit": {"committer": {"date": ago(hours)}, "message": f"Merge {sha[:7]}"},
+        }
+        for sha, hours in pairs
+    ]
+
+
+def runs(*shas, event="push", created=3.0):
+    """The runs an audit has, one per commit, each created `created` hours ago."""
+    return {
+        "total_count": len(shas),
+        "workflow_runs": [
+            {
+                "id": index,
+                "head_sha": sha,
+                "event": event,
+                "created_at": ago(created),
+            }
+            for index, sha in enumerate(shas, start=1)
+        ],
+    }
+
+
+def healthy(**overrides):
+    """A passing run's answers: one merge on main and every audit ran for its tip."""
+    answers = {
+        "runs?branch=main": (runs(TIP), None),
+        "commits?sha=main": (commits((TIP, 1.0)), None),
+    }
+    for name in ("pin-audit.yml", "ruleset-audit.yml", "main-health-audit.yml"):
+        answers[name] = (answer(), None)
+    answers.update(overrides)
+
+    # `replies` takes the first needle it finds in a URL and every URL below carries a
+    # workflow name, so a per-audit run answer has to be looked for first, then the one
+    # every audit shares, and only then the plain name.
+    def rank(needle):
+        if "/runs?branch=main" in needle:
+            return 0
+        if needle.startswith("runs?branch"):
+            return 1
+        if needle.startswith("commits"):
+            return 2
+        return 3
+
+    return {needle: answers[needle] for needle in sorted(answers, key=rank)}
+
+
 def run_main(argv=(), request=None, send=None, now=NOW, environ=None):
-    """`main` with its streams captured: (exit status, stdout, stderr)."""
+    """`main` with its streams captured: (exit status, stdout, stderr).
+
+    The Actions context is dropped from the environment this runs in, because a `Validate`
+    job runs this suite with a pull request's event, ref and sha set: left in, they would
+    decide which runs are judged and a test would pass or fail by where it is run.
+    """
     out, err = io.StringIO(), io.StringIO()
+    ambient = {
+        key: value for key, value in os.environ.items() if key not in ACTIONS_CONTEXT
+    }
     with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-        with mock.patch.dict(os.environ, environ or {}, clear=False):
+        with mock.patch.dict(os.environ, {**ambient, **(environ or {})}, clear=True):
             status = check_audit_runs.main(
                 ["--repo", "owner/name", *argv], request=request, send=send, now=now
             )
@@ -218,9 +296,9 @@ class Running(unittest.TestCase):
 
     def test_every_fresh_audit_passes_and_each_is_named(self):
         status, out, err = run_main(
-            request=replies({"pin-audit.yml": (answer(2), None),
-                             "ruleset-audit.yml": (answer(3), None),
-                             "main-health-audit.yml": (answer(1), None)})
+            request=replies(healthy(**{"pin-audit.yml": (answer(2), None),
+                                      "ruleset-audit.yml": (answer(3), None),
+                                      "main-health-audit.yml": (answer(1), None)}))
         )
         self.assertEqual(status, 0)
         self.assertIn("ok pin-audit.yml last succeeded 2.0h ago", out)
@@ -234,23 +312,42 @@ class Running(unittest.TestCase):
 
         def request(url, token=None):
             seen.append((url, token))
+            if "/commits" in url:
+                return commits((TIP, 1.0)), None
+            if "branch=main" in url:
+                return runs(TIP), None
             return answer(), None
 
         status, _, _ = run_main(
             request=request, environ={"GITHUB_TOKEN": "a-token"}
         )
         self.assertEqual(status, 0)
-        self.assertEqual(len(seen), 3)
-        for url, token in seen:
-            self.assertIn("/repos/owner/name/actions/workflows/", url)
-            self.assertIn("/runs?status=success&per_page=1", url)
+        urls = [url for url, _ in seen]
+        self.assertEqual(
+            len(urls), 7, "three successes, the tip of main, and three run lookups"
+        )
+        self.assertIn(
+            "https://api.github.com/repos/owner/name/commits?sha=main&per_page=1", urls
+        )
+        for name in ("pin-audit.yml", "ruleset-audit.yml", "main-health-audit.yml"):
+            self.assertIn(
+                "https://api.github.com/repos/owner/name/actions/workflows/"
+                f"{name}/runs?status=success&per_page=1",
+                urls,
+            )
+            self.assertIn(
+                "https://api.github.com/repos/owner/name/actions/workflows/"
+                f"{name}/runs?branch=main&head_sha={TIP}&per_page=1",
+                urls,
+            )
+        for _, token in seen:
             self.assertEqual(token, "a-token")
 
     def test_one_stale_audit_fails_the_run_and_is_named(self):
         status, out, err = run_main(
-            request=replies({"pin-audit.yml": (answer(2), None),
-                             "ruleset-audit.yml": (answer(50), None),
-                             "main-health-audit.yml": (answer(4), None)})
+            request=replies(healthy(**{"pin-audit.yml": (answer(2), None),
+                                       "ruleset-audit.yml": (answer(50), None),
+                                       "main-health-audit.yml": (answer(4), None)}))
         )
         self.assertEqual(status, 1)
         self.assertIn("ok pin-audit.yml", out)
@@ -260,18 +357,16 @@ class Running(unittest.TestCase):
 
     def test_an_audit_that_never_succeeded_fails_the_run(self):
         status, _, err = run_main(
-            request=replies({"pin-audit.yml": (answer(), None),
-                             "ruleset-audit.yml": ({"total_count": 0, "workflow_runs": []}, None),
-                             "main-health-audit.yml": (answer(), None)})
+            request=replies(healthy(**{"ruleset-audit.yml": (
+                {"total_count": 0, "workflow_runs": []}, None)}))
         )
         self.assertEqual(status, 1)
         self.assertIn("no successful run at all", err)
 
     def test_an_unanswerable_request_is_unknown_and_does_not_fail_the_run(self):
         status, out, err = run_main(
-            request=replies({"pin-audit.yml": (answer(), None),
-                             "ruleset-audit.yml": (None, "api.github.com answered HTTP 403"),
-                             "main-health-audit.yml": (answer(), None)})
+            request=replies(healthy(**{"ruleset-audit.yml": (
+                None, "api.github.com answered HTTP 403")}))
         )
         self.assertEqual(status, 0)
         self.assertIn("unknown ruleset-audit.yml: api.github.com answered HTTP 403", out)
@@ -279,10 +374,11 @@ class Running(unittest.TestCase):
         self.assertEqual(err, "")
 
     def test_the_flag_decides_the_age_not_the_constant(self):
-        fresh, _, _ = run_main(request=replies({"audit": (answer(1), None)}))
+        fresh, _, _ = run_main(request=replies(healthy(**{"audit": (answer(1), None)})))
         self.assertEqual(fresh, 0)
         stale, _, err = run_main(
-            ["--max-age-hours", "0.5"], request=replies({"audit": (answer(1), None)})
+            ["--max-age-hours", "0.5"],
+            request=replies(healthy(**{"audit": (answer(1), None)})),
         )
         self.assertEqual(stale, 1)
         self.assertIn("0.5h bound", err)
@@ -436,6 +532,10 @@ class Dispatching(unittest.TestCase):
         sent = []
 
         def request(url, token=None):
+            if "/commits" in url:
+                return commits((TIP, 1.0)), None
+            if "branch=main" in url:
+                return runs(TIP), None
             for name in check_audit_runs.audits():
                 if name in url:
                     return answer(40 if name == "pin-audit.yml" else 1), None
@@ -460,6 +560,176 @@ class Dispatching(unittest.TestCase):
             check_audit_runs.open_run({"workflow_runs": [{"status": "waiting"}]})["status"],
             "waiting",
         )
+
+
+class Merges(unittest.TestCase):
+    """The merge to `main` that no audit was created for."""
+
+    def test_the_tip_an_audit_has_no_run_at_fails_and_names_it(self):
+        status, out, err = run_main(
+            request=replies(healthy(**{
+                "pin-audit.yml/runs?branch=main": (runs(SKIPPED), None),
+            }))
+        )
+        self.assertEqual(status, 1)
+        self.assertIn(
+            f"FAIL: pin-audit.yml has no run at the tip of main, {TIP[:7]}", err
+        )
+        self.assertIn("skip token", err)
+        self.assertIn("Dispatch the three audits by hand", err)
+        self.assertIn("1 audit(s) with no run at the tip of main", out)
+
+    def test_every_audit_at_the_tip_passes_and_the_summary_says_so(self):
+        status, out, err = run_main(request=replies(healthy()))
+        self.assertEqual(status, 0)
+        self.assertEqual(err, "")
+        self.assertIn(f"ok pin-audit.yml ran for the tip of main ({TIP[:7]})", out)
+        self.assertIn("every audit ran for the tip of main", out)
+
+    def test_a_dispatch_at_the_tip_closes_the_gap(self):
+        status, out, err = run_main(
+            request=replies(healthy(**{
+                "runs?branch=main": (runs(TIP, event="workflow_dispatch"), None),
+            }))
+        )
+        self.assertEqual(status, 0)
+        self.assertEqual(err, "")
+        self.assertIn("every audit ran for the tip of main", out)
+
+    def test_the_push_that_landed_the_tip_is_not_judged(self):
+        def request(url, token=None):
+            if "commits" in url:
+                return commits((TIP, 1.0)), None
+            if "branch=main" in url:
+                raise AssertionError(f"a push must not judge its own tip: {url}")
+            return answer(), None
+
+        status, out, err = run_main(
+            request=request,
+            environ={
+                "GITHUB_EVENT_NAME": "push",
+                "GITHUB_REF": "refs/heads/main",
+                "GITHUB_SHA": TIP,
+            },
+        )
+        self.assertEqual(status, 0)
+        self.assertEqual(err, "")
+        self.assertIn("this run is that push", out)
+        self.assertIn(
+            "the tip of main was not judged, because this run is the push that landed it", out
+        )
+
+    def test_a_later_push_judges_the_tip(self):
+        status, _, err = run_main(
+            request=replies(healthy(**{
+                "pin-audit.yml/runs?branch=main": (runs(SKIPPED), None),
+            })),
+            environ={
+                "GITHUB_EVENT_NAME": "push",
+                "GITHUB_REF": "refs/heads/main",
+                "GITHUB_SHA": SKIPPED,
+            },
+        )
+        self.assertEqual(status, 1)
+        self.assertIn(f"has no run at the tip of main, {TIP[:7]}", err)
+
+    def test_a_tag_build_does_not_judge_the_tip(self):
+        def request(url, token=None):
+            if "commits" in url:
+                return commits((TIP, 1.0)), None
+            if "branch=main" in url:
+                raise AssertionError(f"a tag release must not judge main's tip: {url}")
+            return answer(), None
+
+        # A called workflow receives its caller's context, so `release.yml`'s tag push
+        # arrives as a push on a tag ref: the event cannot tell it apart, the ref can.
+        status, out, err = run_main(
+            request=request,
+            environ={"GITHUB_EVENT_NAME": "push", "GITHUB_REF": "refs/tags/v1.0.0"},
+        )
+        self.assertEqual(status, 0)
+        self.assertEqual(err, "")
+        self.assertIn("this run is for refs/tags/v1.0.0, not main's tip", out)
+        self.assertIn(
+            "the tip of main was not judged, because this run is releasing a tag", out
+        )
+
+    def test_a_tip_that_moves_before_the_failure_is_judged_again(self):
+        newer = "d" * 40
+        reads = {"commits": 0}
+
+        def request(url, token=None):
+            if "commits" in url:
+                reads["commits"] += 1
+                if reads["commits"] == 1:
+                    return commits((TIP, 1.0)), None
+                return commits((newer, 0.5)), None
+            if f"head_sha={TIP}" in url:
+                return runs(SKIPPED), None
+            if f"head_sha={newer}" in url:
+                return runs(newer), None
+            return answer(), None
+
+        status, out, err = run_main(request=request)
+        self.assertEqual(status, 0)
+        self.assertEqual(err, "")
+        self.assertEqual(reads["commits"], 2, "the tip is read again before failing")
+        self.assertIn(f"ran for the tip of main ({newer[:7]})", out)
+        self.assertIn("every audit ran for the tip of main", out)
+
+    def test_an_unreadable_second_tip_read_is_unknown_rather_than_red(self):
+        reads = {"commits": 0}
+
+        def request(url, token=None):
+            if "commits" in url:
+                reads["commits"] += 1
+                if reads["commits"] == 1:
+                    return commits((TIP, 1.0)), None
+                return None, "api.github.com answered HTTP 500"
+            if f"head_sha={TIP}" in url:
+                return runs(SKIPPED), None
+            return answer(), None
+
+        status, out, err = run_main(request=request)
+        self.assertEqual(status, 0)
+        self.assertEqual(err, "")
+        self.assertIn(
+            "unknown pin-audit.yml: main could not be read again to confirm its tip "
+            "(api.github.com answered HTTP 500)",
+            out,
+        )
+        self.assertIn("3 audit(s) not judged at the tip of main", out)
+
+    def test_an_unreadable_tip_is_unknown_and_does_not_fail(self):
+        status, out, err = run_main(
+            request=replies(healthy(**{"commits?sha=main": ("not a list", None)}))
+        )
+        self.assertEqual(status, 0)
+        self.assertEqual(err, "")
+        for name in ("pin-audit.yml", "ruleset-audit.yml", "main-health-audit.yml"):
+            self.assertIn(f"unknown {name}: the tip of main could not be read", out)
+        self.assertIn("3 audit(s) not judged at the tip of main", out)
+
+    def test_an_unreadable_run_list_is_unknown_and_does_not_fail(self):
+        status, out, err = run_main(
+            request=replies(healthy(**{"pin-audit.yml/runs?branch=main": (
+                {"total_count": 1}, None)}))
+        )
+        self.assertEqual(status, 0)
+        self.assertEqual(err, "")
+        self.assertIn("unknown pin-audit.yml: api.github.com returned something", out)
+        self.assertIn("1 audit(s) not judged at the tip of main", out)
+
+    def test_the_dispatch_mode_does_not_judge_the_tip(self):
+        def request(url, token=None):
+            if "status=success" in url:
+                return answer(), None
+            raise AssertionError(f"dispatch mode must not read the tip: {url}")
+
+        status, out, err = run_main(["--dispatch-stale"], request=request)
+        self.assertEqual(status, 0)
+        self.assertEqual(err, "")
+        self.assertNotIn("tip of main", out)
 
 
 if __name__ == "__main__":

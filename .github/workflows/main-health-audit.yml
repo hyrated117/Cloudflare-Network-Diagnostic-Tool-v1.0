@@ -48,8 +48,8 @@ on:
   # succeeded.
   push:
     branches: [ main ]
+  # Every fifteen minutes, off the hour: GitHub starts scheduled runs late under load.
   schedule:
-    # Every fifteen minutes, off the hour: GitHub starts scheduled runs late under load.
     - cron: '7,22,37,52 * * * *'
   workflow_dispatch:
     inputs:

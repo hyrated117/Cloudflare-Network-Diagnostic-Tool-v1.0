@@ -209,7 +209,13 @@ say here still runs, and a check added tomorrow needs no entry here to run.
   `FAIL: ` line cannot: the first leaves the log unwritten and the second writes a traceback
   naming no check, and the rule holds each drill to the shape that reaches its own branch
   and each sentence inside that branch, since one moved into the claim branch would print
-  for a run that reached it for another reason. It
+  for a run that reached it for another reason. That body is composed by
+  `Tools/ruleset-audit-issue.sh`, not in the step, so its branches are not reachable only
+  by dispatch any more: `Tools/test_ruleset_audit_issue.py` feeds the shipped script a log
+  per shape, so `Tools/run-tests.py` exercises all four on every run, and the step is held
+  to running the script, passing `--log`, `--run-url` and each drill input on the command's
+  own lines, and writing the body itself whenever the script composed none — the failure the
+  step exists for — into the same file the issue commands read. It
   also holds
   `.github/workflows/pin-review.yml` to a `pull_request` trigger filtered to the workflow
   directory, never `pull_request_target`, an interpreter invocation of the audit, its own

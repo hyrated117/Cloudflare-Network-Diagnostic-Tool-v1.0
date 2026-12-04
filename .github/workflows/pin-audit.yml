@@ -29,8 +29,8 @@ name: Pin audit
 # anything, so a drilled issue says on its first line that no pin was checked, and the next
 # clean run closes it.
 on:
+  # 06:43 UTC daily, off the hour: GitHub starts scheduled runs late under load.
   schedule:
-    # 06:43 UTC daily, off the hour: GitHub starts scheduled runs late under load.
     - cron: '43 6 * * *'
   workflow_dispatch:
     inputs:

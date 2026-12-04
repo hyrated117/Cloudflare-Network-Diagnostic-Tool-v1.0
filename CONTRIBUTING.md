@@ -325,6 +325,21 @@ branch can keep every word it prints while the write it depends on moves to anot
 and the issue that most needs filing — the one for a run that left no log — would then be
 posted from a file that does not exist, so nothing is filed at all.
 
+The ruleset audit composes that issue body in `Tools/ruleset-audit-issue.sh` instead of in
+the step, because a dispatch was the only way those four branches ran: the script takes the
+log, the run URL and the four drill inputs, and `Tools/test_ruleset_audit_issue.py` writes
+a log per shape and reads the body it would file, so `Tools/run-tests.py` exercises all
+four on every run. The step hands the inputs through unchanged — `true` only on the run
+that asked for that drill, empty on a schedule — so no branch is decided in the workflow,
+and `Tools/check-workflows.py` holds the step to running the script and passing each
+input, then holds the script to a branch per drill with that drill's sentence inside the
+guard that drill sets, the claim wording still printed, and the self-test still launching
+the script. The step also writes the body itself whenever the script composed none — a
+failed checkout, an unreadable script, or one that exited nonzero — and names `GH_REPO`
+from the context, since a failed checkout leaves `gh` no `origin`: that is the failure it
+is there to report, and without a body of its own it would die before `gh` and file
+nothing.
+
 Neither audit can report that it stopped happening: GitHub disables a `schedule` in a
 public repository after sixty days without activity and drops scheduled runs when their
 minute is busy, and the Actions tab keeps the last green row either way. So
@@ -559,7 +574,7 @@ so the shell inside every `run:` block is checked, including the release steps �
 `shellcheck` 0.11.0 at its default severity over `installers/*.sh` and `Tools/*.sh`.
 The job installs both from their pinned, checksum-verified release tarballs rather than
 from the runner image or a container, so the findings only change when someone bumps a
-`*_VERSION` and its `*_SHA256` together. The five scripts are
+`*_VERSION` and its `*_SHA256` together. The six scripts are
 clean today, so a finding there is something you just introduced; suppress it with a
 `# shellcheck disable=SCXXXX` comment and a reason only when the warning is genuinely
 wrong.

@@ -47,7 +47,7 @@ Repeat for the second account. You now have five facts per Worker: active versio
 ## Part A: account 28812e930e353da2e817e82da88582f1, Worker `cloudflarediagnostictool-v1`
 
 1. Open <https://dash.cloudflare.com> and sign in.
-2. Open the **account switcher** and select the account whose id ends in `852f1`. **[unconfirmed: that the switcher is at the top of the left sidebar, and that the account is listed there by name]** The dependable check is the URL: after selecting, it must contain `/accounts/28812e930e353da2e817e82da88582f1/`.
+2. Open the **account switcher** and select the account whose id ends in `852f1`. **[unconfirmed: that the switcher is at the top of the left sidebar, and that the account is listed there by name]** The dependable check is the account id in the address bar, which is the first element of the path: `https://dash.cloudflare.com/28812e930e353da2e817e82da88582f1/workers-and-pages`. **Workers & Pages** also shows the same id under **Account Details**.
 3. In the left sidebar, select **Workers & Pages**.
 4. In the **Workers** tab, find `cloudflarediagnostictool-v1` and select the name to open it. Confirm the page heading is that same name; if it is not, you are in the wrong account, so go back to step 2.
 5. Select **Settings**.
@@ -62,7 +62,7 @@ If the page already shows **Connect** with no repository, this account has alrea
 ## Part B: account 3ba49383db688b0be60074c7c47f473b, Worker `cloudflare-network-diagnostic-tool-v1-0`
 
 1. Go back to <https://dash.cloudflare.com> and open the **account switcher** again. **[unconfirmed: location, as in Part A step 2]**
-2. Select the other account: the one whose id ends in `f473b`. As in Part A, confirm `/accounts/3ba49383db688b0be60074c7c47f473b/` in the URL before continuing.
+2. Select the other account: the one whose id ends in `f473b`. As in Part A, confirm the address bar's first path element is the account id: `https://dash.cloudflare.com/3ba49383db688b0be60074c7c47f473b/workers-and-pages`.
 3. Select **Workers & Pages** in the left sidebar.
 4. In the **Workers** tab, open `cloudflare-network-diagnostic-tool-v1-0`. Confirm the page heading matches before touching anything.
 5. Select **Settings**, then **Builds**. **[unconfirmed: tab or list item, as in Part A step 6]**
@@ -74,24 +74,22 @@ Both connections should now be gone. The checks already posted are not retracted
 
 ## Part C: prove the checks stop firing
 
-These checks come from the GitHub App, not from a workflow file, so the next commit is enough evidence: no throwaway empty commit is needed. They do not always arrive at once: `d7390f8` was pushed at 03:51:34Z and its two checks appeared at 03:53:23Z and 03:53:48Z, and `e559760` waited twenty-four minutes (pushed 21:47:07Z, checks at 22:11:35Z), so give a fresh commit several minutes before judging it.
+These checks come from the GitHub App, not from a workflow file, so the next commit is enough evidence: no throwaway empty commit is needed. They do not always arrive at once: `d7390f8` was pushed at 03:51:34Z and its two checks appeared at 03:53:23Z and 03:53:48Z, and `e559760` waited twenty-four minutes (pushed 21:47:07Z, checks at 22:11:35Z). A commit can therefore read zero for its first half hour and still gain both checks afterwards, so treat every clean reading as provisional: re-read the same commit at least thirty minutes after its push, and judge at least two commits pushed after the disconnect before calling it done.
 
 **In the GitHub UI**
 
 1. Push a normal commit to `main`, or push to any branch with an open pull request.
 2. Open that commit's page in the repository and select the status summary above the file list (it reads something like "17 checks passed" or "2 failing checks").
 3. Confirm that no row starts with `Workers Builds:`. Zero such rows is the pass condition; two was the problem. Every remaining row should come from GitHub Actions or Supabase.
-4. Repeat on the pull request's checks panel, and expect one or both rather than always both. All twelve recent PR heads carried at least one: ten carried both, and #70 and #69 carried only `cloudflarediagnostictool-v1`. The last twenty `main` commits split eighteen with both and two with one — `5fd35a8` without the network Worker, `8f6924c` without the diagnostics Worker — and in every single-check case GitHub holds exactly one Cloudflare check suite, so the second build was never posted at all. Every details link points at `/production/builds/…`, on `main` as well as on the branches, so the production build settings are what run, not preview builds. **[unconfirmed: why one Worker occasionally posts nothing — nothing in the GitHub data says, and the missing Worker varies]**
+4. Repeat on the pull request's checks panel, where the pass condition is the same: no `Workers Builds:` rows. The pre-disconnect baseline was different, so compare against it rather than expecting a repeat: all twelve recent PR heads carried at least one, ten carried both, and #70 and #69 carried only `cloudflarediagnostictool-v1`. The last twenty `main` commits split eighteen with both and two with one — `5fd35a8` without the network Worker, `8f6924c` without the diagnostics Worker — and in every single-check case GitHub holds exactly one Cloudflare check suite, so the second build was never posted at all. Every details link points at `/production/builds/…`, on `main` as well as on the branches, so the production build settings are what run, not preview builds. **[unconfirmed: why one Worker occasionally posts nothing — nothing in the GitHub data says, and the missing Worker varies]**
 
-**With one command** (verified against this repository; needs `curl` and `python3`)
+**With one command** (verified against this repository; needs `curl` and `python3`). Pass the commit to judge: a SHA, or a branch whose newest commit was pushed after the disconnect
 
 ```bash
 REPO=hyrated117/Cloudflare-Network-Diagnostic-Tool-v1.0
-SHA=$(curl -fsS -H 'Accept: application/vnd.github+json' \
-  "https://api.github.com/repos/$REPO/commits/main" \
-  | python3 -c 'import sys,json;print(json.load(sys.stdin)["sha"])')
+REF=${1:?pass a commit SHA or branch pushed after you disconnected}
 curl -fsS -H 'Accept: application/vnd.github+json' \
-  "https://api.github.com/repos/$REPO/commits/$SHA/check-runs?per_page=100" \
+  "https://api.github.com/repos/$REPO/commits/$REF/check-runs?per_page=100" \
   | python3 -c '
 import sys, json
 d = json.load(sys.stdin)
@@ -105,14 +103,15 @@ for c in hits:
 '
 ```
 
-On 2026-12-04 this printed `workers build checks: 2` for the newest `main` commits, `165dbff` and `5e856cc`, before anything was disconnected. After both parts it must print `workers build checks: 0`. If it prints `1`, push again before concluding anything: two of the last twenty `main` commits carried only one check before any change, and it was a different Worker each time. A `1` that repeats for the same Worker is the signal that its account still has a connection.
+GitHub resolves `REF` itself: the check-runs endpoint accepts a SHA, branch or tag, and a branch resolves to its current commit, so `bash part-c.sh 8824140` and `bash part-c.sh freebuff/workers-builds-docs` both work while that branch has not moved. On 2026-12-04 this printed `workers build checks: 2` for the newest `main` commits, `165dbff` and `5e856cc`, before anything was disconnected. After both parts it must print `workers build checks: 0` when read at least thirty minutes after that commit was pushed, and the next commit pushed after the disconnect must read the same. If it prints `1`, wait for a later commit before concluding anything: two of the last twenty `main` commits carried only one check before any change, and it was a different Worker each time. A `1` that repeats for the same Worker is the signal that its account still has a connection.
 
-**The removal is not done until a new commit is clean.** After the app was removed on 2026-12-04, both checks still posted: `2d2eab0`, the push to `freebuff/actionlint-retry-window`, received both at 04:37:51Z, and `main`'s newest commit `04f0d7d` received both at 04:27:25Z and 04:27:27Z. Both still linked to `/production/builds/…` in the two accounts, so the app was still building from this repository at that point. Continue with Part D, and do not count the removal as complete until a commit pushed after it reads `workers build checks: 0`.
+**The removal is not done until a new commit is clean.** After the app was removed on 2026-12-04, both checks still posted: `2d2eab0`, the push to `freebuff/actionlint-retry-window`, received both at 04:37:51Z, and `main`'s newest commit `04f0d7d` received both at 04:27:25Z and 04:27:27Z. Both still linked to `/production/builds/…` in the two accounts, so the app was still building from this repository at that point. Continue with Part D, and do not count the removal as complete until a commit pushed after it, read at least thirty minutes after its push, reads `workers build checks: 0`.
 
 Two caveats so you do not misread the result:
 
 - **Old commits keep their red checks.** `165dbff` keeps both failures, and no step here retracts them. Judge only the newest commit.
 - **The disconnect does not need to be simultaneous with a push.** Run the command against whatever the newest commit is, as long as it was pushed after Part B.
+- **A zero is provisional until thirty minutes have passed.** `e559760`'s checks arrived twenty-four minutes after its push, so re-read the same commit later rather than trusting the first reading.
 
 ## Part D: if the checks keep firing
 

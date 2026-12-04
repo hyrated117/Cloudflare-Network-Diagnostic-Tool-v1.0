@@ -380,7 +380,7 @@ change is wrong. `Tools/test_check_audit_runs.py` pins both sides of the bound, 
 never-succeeded and unknown paths, and the watched list, which it holds equal to the
 `SCHEDULED_AUDITS` entries above, so a third scheduled audit cannot land unwatched.
 
-All three audits also run on a push to `main`: a schedule GitHub does not create at its
+All three audits also run on a push to `main`. A schedule GitHub does not create at its
 minute is what turned that watchdog into a red required check for a fault only a hand
 dispatch could clear, and none of them has ever had a scheduled run here, only dispatches.
 The merge is the run that keeps them fresh instead — the merge that added the trigger ran
@@ -390,7 +390,9 @@ and `Tools/check-workflows.py` holds it to staying and to reaching
 it, with the last matching pattern deciding and `!` excluding, so `["*", "!main"]` lets a
 merge through unrefreshed while `["*", "!main", "main"]` does not; a `branches-ignore:`
 naming `main` and a push filtered to tags alone refresh nothing either, since the second
-runs no branch push at all.
+runs no branch push at all. A `paths:` or `paths-ignore:` filter is refused too — GitHub
+needs both filters to match, so a merge that changes other files runs nothing — and so is a
+`push:` that is not a mapping, which GitHub cannot read as a trigger at all.
 
 `.github/workflows/main-health-audit.yml` runs `Tools/check-main-health.py` on every push
 to `main`, every fifteen minutes and on demand. The required checks block a pull request,

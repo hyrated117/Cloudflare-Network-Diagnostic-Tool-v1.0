@@ -29,7 +29,10 @@ entries have been removed. The first version in this repository is `1.0.0`.
   from inside the required `Validate` job, so a merge to `main` is what keeps it fresh. The
   workflow already carried the trigger; the rule and
   `Tools/test_check_workflows.py`'s cases against the shipped file now keep it there, and
-  `main-health-audit.yml`'s own comment says why.
+  `main-health-audit.yml`'s own comment says why. Those cases also cover a `paths:` or
+  `paths-ignore:` filter, which GitHub matches beside the branch and so runs nothing for a
+  merge that changes other files, and a `push:` that is not a mapping, which it cannot
+  read at all.
 - `pin-audit.yml` and `ruleset-audit.yml` now run on a push to `main` as well as on their
   daily cron. `Tools/check-audit-runs.py` fails the required `Validate` job when a watched
   audit has not succeeded for a day and a half, and every run either audit had was a hand

@@ -23,8 +23,9 @@ audit — the pin audit, the ruleset audit and the main-health audit — which m
 cron, a
 push trigger that reaches `main` (a dropped one, one filtered to another branch and one
 filtered away from `main` each fail, as does a glob whose later `!main` excludes it or a
-filter on tags alone, while a bare `push:`, a glob covering it, a `+` quantifier naming it
-and a re-inclusion after an exclusion pass),
+filter on tags alone, a `paths:` or `paths-ignore:` filter that would skip a merge, and a
+`push:` that is not a mapping, while a bare `push:`, a glob covering it, a `+` quantifier
+naming it and a re-inclusion after an exclusion pass),
 `workflow_dispatch`, a timeout, its token, a step that invokes its script, and one issue
 whose title lives in the job-level `AUDIT_ISSUE`: a dropped reporter or closer, a reporter
 without `if: failure()`, a closer without `if: success()`, a missing `GH_TOKEN` or
@@ -1718,6 +1719,32 @@ class ScheduledAuditRule:
             "push trigger does not reach `main`",
         )
 
+    def test_a_push_filtered_by_paths_fails(self):
+        # GitHub needs both filters to match, so a merge that changes other files runs
+        # nothing: the audit would keep its old success while the watchdog counts hours.
+        self.assert_fails(
+            self.workflow(
+                env=self.token(), push={"branches": ["main"], "paths": ["Tools/**"]}
+            ),
+            "push trigger filters by paths",
+        )
+
+    def test_a_push_ignoring_paths_fails(self):
+        self.assert_fails(
+            self.workflow(
+                env=self.token(),
+                push={"branches": ["main"], "paths-ignore": ["docs/**"]},
+            ),
+            "push trigger filters by paths-ignore",
+        )
+
+    def test_a_push_that_is_not_a_mapping_fails(self):
+        # `push: []` is not a trigger GitHub can read, so it refreshes nothing either.
+        self.assert_fails(
+            self.workflow(env=self.token(), push=[]),
+            "rather than a mapping, which GitHub cannot read",
+        )
+
     def test_tags_beside_a_branch_filter_pass(self):
         self.assertEqual(
             self.failures(
@@ -3040,6 +3067,22 @@ class MainHealthAuditRule(unittest.TestCase):
         data = self.shipped()
         data["on"]["push"] = None
         self.assertEqual(self.failures(data), [])
+
+    @unittest.skipUnless(HAVE_YAML, "check-workflows.py imports PyYAML inside main()")
+    def test_a_push_filtered_by_paths_fails(self):
+        data = self.shipped()
+        data["on"]["push"] = {"branches": ["main"], "paths": ["Tools/**"]}
+        problems = self.failures(data)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("push trigger filters by paths", problems[0])
+
+    @unittest.skipUnless(HAVE_YAML, "check-workflows.py imports PyYAML inside main()")
+    def test_a_push_ignoring_paths_fails(self):
+        data = self.shipped()
+        data["on"]["push"] = {"branches": ["main"], "paths-ignore": ["docs/**"]}
+        problems = self.failures(data)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("push trigger filters by paths-ignore", problems[0])
 
 
 class SharedChecksRule(unittest.TestCase):

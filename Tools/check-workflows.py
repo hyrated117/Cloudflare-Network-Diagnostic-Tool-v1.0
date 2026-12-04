@@ -155,8 +155,9 @@ where it reads as current. Both triggers must stay, the cron must fire every day
 audits the run watchdog reads must also keep a push that reaches `main`: GitHub has never
 created a scheduled run for any of them here, so that merge is the run which keeps
 `Tools/check-audit-runs.py` green instead of a hand dispatch, and a `branches:` filter that
-leaves `main` out or excludes it after matching it, a `branches-ignore:` naming it, or a
-filter on tags alone refreshes nothing. A job must keep its
+leaves `main` out or excludes it after matching it, a `branches-ignore:` naming it, a
+filter on tags alone, a `paths:` or `paths-ignore:` filter that would skip a merge, or a
+`push:` that is not a mapping at all refreshes nothing. A job must keep its
 timeout, the step must hand the audit script (`Tools/check-pins.py`,
 `Tools/check-ruleset.py` and `Tools/check-main-health.py`, one each) to an interpreter
 rather than name it in
@@ -347,7 +348,7 @@ SCHEDULED_AUDITS = (
             "the schedule"
         ),
         "nopush": (
-            "so a merge would not refresh it and the watchdog in `Validate` would go red "
+            "so merges would not refresh it and the watchdog in `Validate` would go red "
             "on a slot GitHub dropped"
         ),
         "no_token": (
@@ -383,7 +384,7 @@ SCHEDULED_AUDITS = (
             "waiting for the schedule"
         ),
         "nopush": (
-            "so a merge would not refresh it and the watchdog in `Validate` would go red "
+            "so merges would not refresh it and the watchdog in `Validate` would go red "
             "on a slot GitHub dropped"
         ),
         "no_token": (
@@ -488,7 +489,7 @@ SCHEDULED_AUDITS = (
             "schedule"
         ),
         "nopush": (
-            "so a merge would not judge the new tip and the watchdog in `Validate` would "
+            "so merges would not judge the new tip and the watchdog in `Validate` would "
             "go red on a slot GitHub dropped"
         ),
         "no_token": (
@@ -1817,28 +1818,39 @@ def branch_filter_matches(patterns, name):
     return decision
 
 
-def push_reaches_main(value):
-    """Whether a `push:` trigger's configuration reaches `main`.
+def push_trigger_problem(value):
+    """Why a `push:` trigger would not refresh an audit on a merge, or None.
 
-    A bare `push:`, and a mapping with no branch filter, run for every branch push and so
-    reach `main` — unless the mapping filters only tags, in which case GitHub runs no
-    branch push at all. A `branches:` list keeps the last pattern that matches, so
+    A bare `push:`, and a mapping with no filter, run for every branch push and so reach
+    `main` — unless the mapping filters only tags, in which case GitHub runs no branch
+    push at all, or filters by `paths`/`paths-ignore`, in which case a merge that changes
+    other files runs nothing. A `branches:` list keeps the last pattern that matches, so
     `["*", "!main"]` does not reach `main` while `["*", "!main", "main"]` does, and a
-    `branches-ignore:` list keeps it out when one of its patterns matches.
+    `branches-ignore:` list keeps it out when one of its patterns matches. Anything that is
+    neither a mapping nor null is not a trigger GitHub can read, so it refreshes nothing.
     """
+    if value is None:
+        return None
     if not isinstance(value, dict):
-        return True
+        return f"its push trigger is {value!r} rather than a mapping, which GitHub cannot read"
+    for key in ("paths", "paths-ignore"):
+        if key in value:
+            return f"its push trigger filters by {key}"
     ignored = value.get("branches-ignore")
     if isinstance(ignored, str):
         ignored = [ignored]
     if ignored and branch_filter_matches(ignored, "main"):
-        return False
+        return "its push trigger does not reach `main`"
     branches = value.get("branches")
     if branches is None:
-        return not (value.get("tags") or value.get("tags-ignore"))
+        if value.get("tags") or value.get("tags-ignore"):
+            return "its push trigger does not reach `main`"
+        return None
     if isinstance(branches, str):
         branches = [branches]
-    return branch_filter_matches(branches, "main")
+    if not branch_filter_matches(branches, "main"):
+        return "its push trigger does not reach `main`"
+    return None
 
 
 def audit_body_script(label, body, entry, drill, drift, sources):
@@ -2063,8 +2075,10 @@ def check_scheduled_audit(label, data, audit, sources=None):
     `["*", "!main"]` refreshes nothing while `["*", "!main", "main"]` does; a
     `branches-ignore:` naming `main` does not; and a mapping that filters only tags runs no
     branch push at all. A bare `push:` and one with no branch filter reach every branch and
-    pass. The watchdog reads every `*-audit.yml`, so every entry in `SCHEDULED_AUDITS`
-    declares it, `main-health-audit.yml` included.
+    pass. A `paths:` or `paths-ignore:` filter passes only the merges that match it and so
+    refreshes nothing either, and a `push:` that is not a mapping is a trigger GitHub
+    cannot read. The watchdog reads every `*-audit.yml`, so every entry in
+    `SCHEDULED_AUDITS` declares it, `main-health-audit.yml` included.
 
     Each audit also carries a drill, for the issue steps a passing run never reaches: a
     step that writes a canned `FAIL: ` line to the log the reporter reads and fails, which
@@ -2149,11 +2163,10 @@ def check_scheduled_audit(label, data, audit, sources=None):
                         f"{label} no longer triggers on a push to `main`, "
                         f"{audit['nopush']}"
                     )
-                elif not push_reaches_main(mapping["push"]):
-                    fail(
-                        f"{label}: its push trigger does not reach `main`, "
-                        f"{audit['nopush']}"
-                    )
+                else:
+                    problem = push_trigger_problem(mapping["push"])
+                    if problem:
+                        fail(f"{label}: {problem}, {audit['nopush']}")
 
     jobs = data.get("jobs")
     if not isinstance(jobs, dict) or not jobs:

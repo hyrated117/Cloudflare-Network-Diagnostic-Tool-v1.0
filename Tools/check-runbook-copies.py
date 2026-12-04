@@ -17,8 +17,9 @@ is also written as a GitHub `::error` annotation on `docs/Workers-Builds.md` its
 the record's line as the text to copy onto it and marking the whitespace a reader cannot
 see, so a pull request's annotations point at the runbook text rather than only at this
 script; GitHub keeps ten annotations per step, so at most ten are written and the log counts
-the rest. A refused
-seal, a state line and a
+the rest. The log also carries the whole divergence as a unified diff, which the annotation
+cap does not touch, so a doc with more changes than ten is still all readable in one run.
+A refused seal, a state line and a
 record that moved since it was pinned are annotated on the line that holds them, in
 `docs/Workers-Builds.artifact.md` and `docs/Workers-Builds.state`, so those failures point
 at the file to fix instead of only at this script. A state that pins no key is annotated on
@@ -74,9 +75,10 @@ STEP_LIMIT = 10
 # wrong there, carried as that line's annotation.
 Fault = namedtuple("Fault", "path line message")
 
-# What `compare` found: the problems, one fault for every divergent doc line, and the
-# refused seal lines, each with the line it sits on.
-Comparison = namedtuple("Comparison", "problems doc_faults faults")
+# What `compare` found: the problems, one fault for every divergent doc line, the refused
+# seal lines, each with the line it sits on, and the unified diff of the two texts, which
+# the log prints whole however many annotations the step has room for.
+Comparison = namedtuple("Comparison", "problems doc_faults faults diff")
 
 
 def refused(problems, faults, path, number, detail):
@@ -234,6 +236,23 @@ def extra(number, left, where):
     return problem, message
 
 
+def difference(doc_lines, record_lines):
+    """A unified diff of the two texts, so every change is in the log in one run.
+
+    GitHub keeps ten annotations per step, so a doc with more changed lines than that says
+    nothing about the rest of them where a pull request shows annotations. The log is not
+    capped, and this is the whole comparison in one place: it transforms the doc into the
+    record, so a `-` line is what the doc has and the `+` under it is what to put there. The
+    lines are the ones `compare` compared, with the seals and the trailing blank lines
+    already set aside, so the diff and the faults cannot disagree about the text.
+    """
+    return list(
+        difflib.unified_diff(
+            doc_lines, record_lines, fromfile=DOC, tofile=RECORD, lineterm=""
+        )
+    )
+
+
 def compare(doc, record):
     """The record's own faults, and every line where the doc and the record differ.
 
@@ -249,7 +268,8 @@ def compare(doc, record):
     annotation names the line that has to change and quotes the record's line to copy onto
     it; a doc that ends before the record adds the record's extra lines to `problems` and no
     doc fault, since it has no line to point at. `faults` are the refused seal lines, each
-    with the line it sits on.
+    with the line it sits on, and `diff` is the whole divergence as a unified diff, which
+    the log prints uncapped.
     """
     body, problems, faults = seals(record.splitlines())
     lines = trimmed(doc.splitlines())
@@ -289,7 +309,7 @@ def compare(doc, record):
             problem, message = extra(number, lines[number - 1], where)
             problems.append(problem)
             doc_faults.append(Fault(DOC, number, message))
-    return Comparison(problems, doc_faults, faults)
+    return Comparison(problems, doc_faults, faults, difference(lines, body))
 
 
 def read_state(text):
@@ -358,7 +378,10 @@ def main(root=ROOT):
 
     Every fault that sits on one line is annotated there, in the file that holds it: each
     doc line that differs, a refused seal in the record, a state line, and the record pin
-    that moved. GitHub keeps ten annotations per step, so the rest are counted in the log.
+    that moved. GitHub keeps ten annotations per step, so the rest are counted in the log,
+    and the whole divergence is also printed there as a unified diff: the annotations are a
+    summary a pull request shows, and a doc changed on more lines than ten would otherwise
+    say nothing about the rest in one run.
     """
     for name in (DOC, RECORD, STATE):
         if (root / name).is_symlink():
@@ -407,6 +430,11 @@ def main(root=ROOT):
             f"{STEP_LIMIT} per step",
             file=sys.stderr,
         )
+
+    if comparison.problems:
+        print(f"the whole difference between {DOC} and {RECORD}:", file=sys.stderr)
+        for line in comparison.diff:
+            print(line, file=sys.stderr)
 
     for problem in problems:
         print(f"FAIL: {problem}", file=sys.stderr)

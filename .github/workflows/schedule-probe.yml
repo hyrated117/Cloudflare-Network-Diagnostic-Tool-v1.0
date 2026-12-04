@@ -1,8 +1,9 @@
 # A probe with one job: does a `schedule` trigger in this repository ever produce a run?
 #
-# The three scheduled audits carry daily crons and none of them has ever had a
-# `schedule`-triggered run, which is why they now also run on a push to `main`. That works
-# around the question instead of answering it, and a probe on a branch cannot answer it:
+# The three scheduled audits carry daily crons, and when this probe was written none of
+# them had ever had a `schedule`-triggered run, which is why they now also run on a push to
+# `main`. That works around the question instead of answering it, and a probe on a branch
+# cannot answer it:
 # GitHub reads schedules from the default branch only. So this file carries a cron and
 # nothing else — no action to fail, no network, no token — and prints the clock and the
 # event that started the run. If `*/5` produces runs, the mechanism works and the audits'

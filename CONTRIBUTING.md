@@ -161,8 +161,8 @@ tag. `.github/workflows/core-checks.yml` must stay callable and keep all six com
 the syntax checks, the smoke test, conformance, the differential test, the injection test
 and the session-survival test — because both callers read that one copy.
 `.github/workflows/pin-audit.yml` must keep a `schedule` whose cron fires every day
-(declared for the cadence, not because the dispatcher has ever created a run here — see
-the record beside the run watchdog), its
+(declared for the cadence, not because the dispatcher keeps one — it started these runs
+late, see the record beside the run watchdog), its
 `workflow_dispatch` trigger, a positive `timeout-minutes`, and a step that hands
 `Tools/check-pins.py` to a python interpreter with `GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}`
 — the path in an `echo` audits nothing, and a literal or other expression authorises

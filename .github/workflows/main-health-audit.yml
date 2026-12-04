@@ -41,11 +41,12 @@ name: Main health
 # once the tip is older than `GRACE_MINUTES` in the script (thirty), which the commit date
 # measures because a context with no run has no timestamp of its own. It is what keeps
 # `Validate`'s `Tools/check-audit-runs.py` step green: that step fails a watched audit which
-# has not succeeded for a day and a half, and a push to `main` or a hand dispatch is the only
-# thing that creates a run of this workflow, so the merge is the run that refreshes it, as it
-# is for the pin and ruleset audits. `Tools/check-workflows.py` holds the trigger to that
-# now, including that it reaches `main`. It also keeps the tip judged from the moment it
-# lands, which is the job the cron was meant to repeat and has never once done.
+# has not succeeded for a day and a half, and a push to `main`, a hand dispatch or the cron
+# creates a run of this workflow; the merge is still the run that refreshes it on time, as it
+# is for the pin and ruleset audits, because the cron's one run here came thirteen hours
+# after the file landed. `Tools/check-workflows.py` holds the trigger to that now, including
+# that it reaches `main`. It also keeps the tip judged from the moment it lands, which is the
+# job the cron repeats only when GitHub places it.
 #
 # The job needs `checks: read` to see the check runs and `contents: read` for its
 # checkout; `issues: write` is for the report below, because a scheduled failure is a red

@@ -29,6 +29,13 @@ name: Pin audit
 # anything, so a drilled issue says on its first line that no pin was checked, and the next
 # clean run closes it.
 on:
+  # A merge to `main` refreshes the audit as well as the daily cron does. A scheduled run
+  # can be dropped when its minute is busy, and the run that reads this audit's last
+  # success (`Tools/check-audit-runs.py`, in the required `Validate` job) goes red when
+  # that success is more than a day and a half old, so a slot GitHub dropped must not be
+  # the only thing that keeps it fresh. The same trigger is on `main-health-audit.yml`.
+  push:
+    branches: [ main ]
   # 06:43 UTC daily, off the hour: GitHub starts scheduled runs late under load.
   schedule:
     - cron: '43 6 * * *'

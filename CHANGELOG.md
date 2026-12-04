@@ -13,6 +13,17 @@ entries have been removed. The first version in this repository is `1.0.0`.
 ## [Unreleased]
 
 ### Added
+- The main-health audit has a second dispatch-only drill, `simulate_drift`, like the
+  ruleset audit's: it writes a canned `FAIL: ` line shaped like a finding and fails, so the
+  branch that reports a check red on the tip of `main` — and the closing text it prints —
+  runs on real GitHub. The first drill's issue must not read as a fault, so it never
+  reaches that branch, and the real wording had only ever been pinned offline. Its issue
+  still opens with the sentence saying the failure was asked for, added ahead of the claim
+  rather than taking a branch of its own. `Tools/check-workflows.py` holds it to a boolean
+  input defaulting to false, its log, a `FAIL: ` line, an ungated audit step, a guard after
+  the wording it reaches — after the entry's `anchor` for main-health, whose earlier
+  branches open with the same sentence — and the honest sentence still printed; six cases
+  pin it on the shipped workflow.
 - The scheduled-audit rule in `Tools/check-workflows.py` now also fails when
   `pin-audit.yml` or `ruleset-audit.yml` loses its push-to-`main` trigger, or keeps one
   that does not reach `main`: a `branches:` list naming only other branches, a

@@ -194,11 +194,13 @@ dispatch skip the read altogether, and a reporter that never asks the input — 
 after the wording it prints for a real failure — files a drilled run's issue as though a
 check had failed, which is a false accusation in the place people read. That wording is
 what the ordering is judged against, so it must still be printed: a reworded sentence
-fails the rule rather than quietly leaving nothing to compare. The ruleset audit also
-carries a drift drill, `simulate_drift`: it writes a failure shaped like a finding, so the
-branch that prints the real-failure wording is exercised on a real dispatch, and its guard
-has to sit after that wording — not ahead of it — with the honest sentence still printed,
-or the drill would pass while the branch it exists to reach went untested. Two more drills
+fails the rule rather than quietly leaving nothing to compare. The ruleset and main-health
+audits also carry a drift drill, `simulate_drift`: it writes a failure shaped like a
+finding, so the branch that prints the real-failure wording is exercised on a real
+dispatch, and its guard has to sit after that wording — not ahead of it, and after the
+entry's `anchor` where the wording also opens the branches before the one it reaches —
+with the honest sentence still printed, or the drill would pass while the branch it exists
+to reach went untested. Two more drills
 reach the branches a `FAIL: ` line cannot: one leaves the log the reporter reads
 unwritten, so the branch for a run that printed nothing runs, and one leaves it written
 with no `FAIL: ` line, so the branch for an audit that stopped before naming a check runs.
@@ -558,6 +560,24 @@ SCHEDULED_AUDITS = (
             "marker": "canned main-health drill",
             "log": "main-health.log",
             "claim": "The scheduled main health audit failed",
+            # A second drill writes a failure shaped like a finding, so the branch that
+            # reports a check red on the tip — and the closing text it carries — runs on a
+            # real dispatch too: the first drill's issue must not read as a fault, so it
+            # never reaches that branch. `honest` is the sentence its issue still opens
+            # with, printed inside the claim rather than instead of it, because a branch of
+            # its own would skip the wording this drill exists to exercise.
+            "drift": {
+                "input": "simulate_drift",
+                "marker": "canned main-health drift",
+                "never": "the branch that reports a finding on the tip is never exercised",
+                "log": "main-health.log",
+                "honest": "was drilled with a check-shaped failure",
+                # The two branches before the real one open with the same sentence a finding
+                # does, so `claim` alone would find the first of those and read a guard
+                # sitting before the branch this drill reaches as one after it. The count
+                # phrase is only in the branch that reports a finding.
+                "anchor": "problem(s) with the tip of main",
+            },
         },
     },
 )
@@ -2083,13 +2103,15 @@ past 65,536 characters is refused with a 422 that files nothing.
     the rule, since otherwise a reworded sentence would leave nothing to compare and the
     check would pass by finding nothing rather than by finding the drill first.
 
-    The ruleset audit carries a second drill, `simulate_drift`, whose step writes a failure
-    shaped like a drift finding so the branch that prints the real-failure wording runs on
-    a real dispatch too. Its issue must still open with the sentence saying the failure was
-    asked for, and that sentence must be added to the claim rather than replace it: a guard
-    of its own ahead of the claim would leave the drill green while the wording it exists to
-    exercise stopped running, so the rule holds the drift guard to sitting after the claim
-    and the honest sentence to still being printed.
+    The ruleset and main-health audits carry a second drill, `simulate_drift`, whose step
+    writes a failure shaped like a finding so the branch that prints the real-failure wording
+    runs on a real dispatch too. Its issue must still open with the sentence saying the
+    failure was asked for, and that sentence must be added to the claim rather than replace
+    it: a guard of its own ahead of the claim would leave the drill green while the wording
+    it exists to exercise stopped running, so the rule holds the drift guard to sitting after
+    the claim — or after the entry's `anchor`, a phrase only the branch it reaches holds,
+    where the wording a real failure prints also opens the branches before it — and the
+    honest sentence to still being printed.
 
     Two more drills reach the branches no `FAIL: ` line reaches: one leaves the reporter no
     log at all, the other leaves a log whose output names no check. Each is held to the
@@ -2553,13 +2575,24 @@ past 65,536 characters is refused with a 422 that files nothing.
         # ran. A guard of its own ahead of the claim would pass every test and still leave
         # the real-failure wording unexercised, which is the one thing this drill is for.
         if drift and drills and claim in reporter:
+            # Where the wording a real failure prints sits. `claim` can also open the
+            # branches before it — main-health starts two of them with the same sentence —
+            # so an entry may name a longer `anchor` that only the branch this drill reaches
+            # holds, and the ordering is judged against that instead.
+            anchor = drift.get("anchor", claim)
             drift_asked = drift_guard.search(reporter)
             if not drift_asked:
                 fail(
                     f"{label}: the reporter never reads inputs.{drift_input}, so a drift "
                     f"drill's issue files under {claim!r} and reads as a drift nobody found"
                 )
-            elif reporter.index(claim) > drift_asked.start():
+            elif anchor not in reporter:
+                fail(
+                    f"{label}: the reporter no longer prints {anchor!r}, the wording the "
+                    "drift drill has to still reach; keep it and update anchor in "
+                    "SCHEDULED_AUDITS together with it"
+                )
+            elif reporter.index(anchor) > drift_asked.start():
                 fail(
                     f"{label}: the reporter reads inputs.{drift_input} before the claim "
                     f"it prints for a real failure ({claim!r}), so the drift drill takes a "

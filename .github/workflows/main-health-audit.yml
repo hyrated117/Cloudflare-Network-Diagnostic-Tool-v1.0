@@ -55,6 +55,15 @@ name: Main health
 # input before it claims anything, so the drilled issue says on its first line that no
 # check was judged. The audit step is never gated on the input, so a dispatch cannot skip
 # the read, and a scheduled or pushed run carries no inputs, so it cannot take that path.
+#
+# That drill reaches the reporter's branch for a drilled run, not the one that prints the
+# wording for a real finding, so a second dispatch input, `simulate_drift`, writes a failure
+# shaped like a finding: the reporter then prints the wording it prints for a check that is
+# red on the tip, exercised the same way on real GitHub. The honest sentence stays first —
+# the drill prefixes it to that wording rather than taking a branch of its own, which would
+# leave the real wording untested — so an issue it files says the failure was asked for
+# before it names a check. Like the first drill it is dispatch-only, defaults to false, and
+# never reads the tip.
 on:
   # A merge is when the tip changes, and it is also the one run a brand-new audit can have
   # before that merge's required checks ask `Tools/check-audit-runs.py` whether it has ever
@@ -68,6 +77,10 @@ on:
     inputs:
       simulate_failure:
         description: 'Drill the issue steps: fail with canned output instead of reading main'
+        type: boolean
+        default: false
+      simulate_drift:
+        description: 'Drill the finding wording: fail with check-shaped output instead of reading main'
         type: boolean
         default: false
 
@@ -101,6 +114,17 @@ jobs:
         if: ${{ inputs.simulate_failure }}
         run: |
           printf 'FAIL: canned main-health drill: this failure was asked for with workflow_dispatch (simulate_failure), not found on main; no check was judged and nothing was read\n' > main-health.log
+          exit 1
+
+      # The second drill, for the branch the one above can never reach: this line is shaped
+      # like a finding the audit prints, so the reporter takes its real-failure branch and
+      # the wording for a check that is red runs on a real dispatch. The line still says it
+      # was asked for, and the reporter prefixes its own sentence saying so, so the issue it
+      # files is not read as a fault. Nothing is read from the tip here either.
+      - name: Simulate a finding on the tip of main
+        if: ${{ inputs.simulate_drift }}
+        run: |
+          printf 'FAIL: canned main-health drift: Lint workflows and shell concluded failure on the tip of main (canned); this failure was asked for with workflow_dispatch (simulate_drift), no check was judged and nothing was read\n' > main-health.log
           exit 1
 
       # Stdlib only, so there is nothing to install: the script asks two URLs. The output
@@ -155,6 +179,13 @@ jobs:
             closing='The audit stopped without naming a check, so the run log and the output above are where the cause is.'
           else
             opening=$(printf 'The scheduled main health audit failed on run %s: %s problem(s) with the tip of main.' "$run_url" "$count")
+            # A check-shaped failure is a drill too, and this is the branch it exists for:
+            # the sentence saying it was asked for goes first, and the wording below it is
+            # the one a real finding prints. A guard of its own ahead of the claim would
+            # leave that wording unexercised, which is the one thing this drill is for.
+            if [ "${{ inputs.simulate_drift }}" = 'true' ]; then
+              opening=$(printf 'The main health audit was drilled with a check-shaped failure on run %s by workflow_dispatch (simulate_drift). No check was judged, so nothing is known to be red on main: the failure below was asked for, and nothing was read from the tip.\n\n%s' "$run_url" "$opening")
+            fi
             detail=$failures
             closing='A line that names a check gives the conclusion it reached and the run that reported it, so a red check on main is repaired by pushing the fix or by re-running it if the failure was the runner. A line that says a check has no run, or was still queued, gives how long the tip has had: a required context nothing reports is repaired by restoring its name to the workflow that reported it. A line that says the API could not be read means main was not judged at all, and the run log has the cause. This body is replaced by every failing run, so it always names the newest one.'
           fi

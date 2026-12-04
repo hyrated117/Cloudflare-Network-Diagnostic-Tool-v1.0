@@ -321,15 +321,18 @@ and a scheduled run
 carries no inputs, so it cannot take that path; `Tools/check-workflows.py` holds each
 drill to that input, to that log, to a `FAIL: ` line, to never gating the audit step, to
 the reporter asking first and to the wording it orders that against still being printed.
-The ruleset audit carries a second drill for the branch the first one never reaches: a
-dispatch that sets `simulate_drift`, a boolean that also defaults to false, writes a
-canned `FAIL: ` line shaped like a drift finding and fails, so the wording the reporter
-prints for a real drift is exercised on real GitHub too. That wording still goes in the
-issue, but the honest sentence comes first: the reporter adds it along with the claim
-without taking a branch of its own, since a branch of its own would leave the real wording
-untested. The rule holds the drift step to that input, its log and a `FAIL: ` line, the
-input to a boolean defaulting to false, the audit step ungated on it, and the reporter to
-reading the input after the claim and to still printing that sentence. The ruleset audit
+The ruleset and main-health audits carry a second drill for the branch the first one never
+reaches: a dispatch that sets `simulate_drift`, a boolean that also defaults to false,
+writes a canned `FAIL: ` line shaped like a finding and fails, so the wording the reporter
+prints for a real drift — or for a check that is red on the tip of `main` — is exercised
+on real GitHub too. That wording still goes in the issue, but the honest sentence comes
+first: the reporter adds it along with the claim without taking a branch of its own, since
+a branch of its own would leave the real wording untested. The rule holds the drift step to
+that input, its log and a `FAIL: ` line, the input to a boolean defaulting to false, the
+audit step ungated on it, and the reporter to reading the input after the claim — or after
+the entry's `anchor`, a phrase only the branch it reaches holds, which main-health needs
+because its earlier branches open with the same sentence a finding does — and to still
+printing that sentence. The ruleset audit
 carries two more, and they are the last: `simulate_silence` and `simulate_traceback`, both
 booleans defaulting to false. They reach the reporter's two remaining branches — a run that
 left no log at all, and one whose output named no check — which no `FAIL: ` line can reach,

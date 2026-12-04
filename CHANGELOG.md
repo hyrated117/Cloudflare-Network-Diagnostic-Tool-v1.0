@@ -768,6 +768,15 @@ entries have been removed. The first version in this repository is `1.0.0`.
   `Validate` and the entries that described them are gone
 
 ### Changed
+- What `main-health-audit.yml`'s cron has produced now lives in one place, dated: the
+  workflow header records the one `schedule` run the Actions API shows — 2026-12-04T13:28Z,
+  about thirteen hours after the workflow landed, GitHub having skipped the new cron's first
+  slots — and `CONTRIBUTING.md`, `Tools/check-main-health.py`, `Tools/check-workflows.py`'s
+  docstring and passing line, `Tools/run-tests.py` and `Tools/test_check_workflows.py` say
+  only what a merge does and point at the header. `Tools/check-audit-runs.py` prints, on
+  every judged run, how many runs each audit was given by `schedule`, asked with
+  `event=schedule`, so the count is read from the API rather than repeated in prose that had
+  already gone wrong the first time a scheduled run arrived, earlier that day.
 - `Tools/check-audit-runs.py`'s nightly watch no longer waits forever for a `ci.yml`
   `schedule` that has never produced a run. The absence is decided against a recorded
   start: `NIGHTLY_SINCE` holds the moment the cron reached `main` (2026-12-04T10:02:30Z,

@@ -3243,11 +3243,11 @@ class ShapeDrillRule(RulesetReporter, unittest.TestCase):
 class MainHealthAuditRule(unittest.TestCase):
     """The main-health audit's push trigger, which its watchdog needs like the other two.
 
-    Its cron has never produced a run here either — every run it has is a push or a hand
-    dispatch — so the merge to `main` is what keeps `Tools/check-audit-runs.py` fresh for
-    it, exactly as for the pin and ruleset audits. These cases mutate the shipped workflow rather than
-    a fixture, so the file GitHub reads is the one proved to pass; the rest of its shape is
-    the rule the other two audits are already held to.
+    The merge to `main` is what keeps `Tools/check-audit-runs.py` fresh for it, exactly as
+    for the pin and ruleset audits: its cron is declared and the workflow header is the one
+    place that dates what it has produced. These cases mutate the shipped workflow rather
+    than a fixture, so the file GitHub reads is the one proved to pass; the rest of its
+    shape is the rule the other two audits are already held to.
     """
 
     AUDIT = check_workflows.SCHEDULED_AUDITS[2]

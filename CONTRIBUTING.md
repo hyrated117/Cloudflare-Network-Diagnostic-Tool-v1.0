@@ -398,9 +398,9 @@ weaker one, and the rule holds the step to its log and that state, to failing no
 sitting after the audit, and the closer to that sentence inside the branch the input
 selects. Its two dispatches — one filing the issue, one closing it — are run back-to-back,
 because the push run a merge to `main` starts judges the tip for real and can close the
-drilled issue within seconds; this workflow's fifteen-minute cron has never fired here —
-every run it has is a push or a hand dispatch — so the merge's run is the one that closes a
-drill.
+drilled issue within seconds. The merge's run is normally what closes a drill; the workflow
+header records what the cron has produced, and `Tools/check-audit-runs.py` prints the
+current count.
 
 Neither audit can report that it stopped happening: GitHub disables a `schedule` in a
 public repository after sixty days without activity and drops scheduled runs when their
@@ -497,16 +497,13 @@ part of the three audits dispatched.
 
 All three audits also run on a push to `main`. A schedule GitHub does not create at its
 minute is what turned that watchdog into a red required check for a fault only a hand
-dispatch could clear, and no run of any of them has ever been created by `schedule`: read
-from the Actions API on 2026-12-04, not one of the runs it returned for the three was a
-scheduled one — every one was `push` or `workflow_dispatch`, seven `push` to nine dispatches
-for the pin audit, seven to eighteen for the ruleset audit and fourteen to two for
-main-health, whose cron has been due every fifteen minutes since it landed. Each workflow
-is younger than GitHub's ninety-day run retention, so no run has aged out of those lists,
-and those numbers grow: an ordinary push to `main` adds a `push` run to each of them, as a
-merge does unless its message carries `[skip ci]`, while a scheduled run can appear only
-when a cron fires. The merge is the run
-that keeps them fresh — the merge that added the trigger ran both audits on its own push,
+dispatch could clear. What their crons have produced is not written down here, because the
+number goes stale the first time one fires — as it did on 2026-12-04: the header of
+`main-health-audit.yml` records its own, and `Tools/check-audit-runs.py` prints on every
+`Validate` run how many of each audit's runs were created by `schedule`, so the count is
+read from the API instead. The
+merge is the run that keeps them fresh — the merge that added the trigger ran both audits
+on its own push,
 and `main-health-audit.yml` has carried one since it landed — and
 `Tools/check-workflows.py` holds it to staying and to reaching `main`, beside the cron it
 already required. `Tools/check-audit-runs.py` holds the runtime to it as well: it reads
@@ -549,8 +546,10 @@ and `paths-ignore` skips a merge whose changes are all ignored — and so is a `
 is neither a mapping nor null, which GitHub cannot read as a trigger at all.
 
 `.github/workflows/main-health-audit.yml` runs `Tools/check-main-health.py` on every push
-to `main` and on demand; its cron asks for every fifteen minutes and no run has ever been
-created by `schedule`. The required checks block a pull request,
+to `main` and on demand, and its header records what its declared cron had produced when
+that record was last read; `Tools/check-audit-runs.py` prints the current count on every
+run.
+The required checks block a pull request,
 but nothing watched the branch they land on: `main` carried both `Validate` legs red at
 `68811c5` and `Lint` red at `b01f932` on 2026-12-03 and no run said so. The audit reads
 the tip of `main` and judges its check runs against the same list the ruleset audit
@@ -577,16 +576,17 @@ both of those reds cleared within the hour, one by the next merge and one by a r
 the run that matters is the one a merge starts rather than any interval: a tip that a merge
 makes red is judged within seconds of that merge, while a tip that goes red without one — a
 re-run that fails, a run cancelled after its merge — waits for the next push to `main`, with
-no interval to bound it. The cron stays declared because the day GitHub creates one it
-judges the same tip for the same two API calls and closes that gap, not because a reader can
-count on it. The push trigger judges the tip
+no interval to bound it. The cron stays declared because a scheduled run judges the same
+tip for the same two API calls and would close that gap, not because a reader can count on
+it today. The push trigger judges the tip
 as soon as it lands, while its checks are still queued, and is also what gives a brand-new
 audit a successful run on the merge that adds it: `Tools/check-audit-runs.py` fails a
 watched audit that has never succeeded, and a schedule alone could not have one ready by
-that merge: the record above is that it has produced no run at all. It keeps the same
-token, timeout, issue and `simulate_failure` drill as the pin and ruleset audits, and the
-same push-to-`main` trigger, but its report replaces the body of the audit issue instead
-of commenting on it: a comment per run would stack over a body that already names the same
+that merge, since its first run comes at its first honoured slot, not at the merge. It
+keeps the same token, timeout, issue and `simulate_failure` drill as the pin and ruleset
+audits, and the same push-to-`main` trigger, but its report replaces the body of the audit
+issue instead of commenting on it: a comment per run would stack over a body that already
+names the same
 failing checks, so the body is rewritten each time and always
 reads as the current state, leaving only a passing run's close as a comment. The pin and
 ruleset audits run daily and keep their comments as the record of how long a fault

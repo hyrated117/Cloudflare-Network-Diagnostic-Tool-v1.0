@@ -39,7 +39,7 @@ same step fails a watched audit whose last success is more than a day and a half
 slower cron could not judge a quiet tip before the staleness it reports on. A scheduled
 run's failure is not a red row nobody reads either: `main-health-audit.yml` judges the
 required checks on the tip on every merge to `main` and files an issue for one that
-concluded red, on a cron that has never produced a run here.
+concluded red, on the merge's push, which arrives whether or not a cron fires.
 
 Timeouts: a job without `timeout-minutes` inherits GitHub's six-hour default, so a hung
 download, trace or upload holds a runner until then. Every job that can set one must
@@ -602,7 +602,8 @@ SCHEDULED_AUDITS = (
         "resolves": "the tip of `main` is green",
         "summary": (
             "judges every check required on `main` against its tip, on a merge to `main` "
-            "and on demand, on a cron that has never produced a run here"
+            "and on demand; its header dates the cron, and check-audit-runs.py prints its "
+            "scheduled runs"
         ),
         # The busiest audit, run by every merge, so a comment per failing run would pile
         # dozens a day over a body that already said the same thing: it replaces the

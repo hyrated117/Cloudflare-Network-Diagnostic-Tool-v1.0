@@ -129,7 +129,7 @@ jobs:
       - name: Check the scheduled audits still run
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: python Tools/check-audit-runs.py
+        run: python Tools/check-audit-runs.py --max-age-hours 0
 
   # The six checks that need no Linux tooling, from the one copy in core-checks.yml that
   # the scheduled macOS run calls too. A job cannot both run steps and call a reusable

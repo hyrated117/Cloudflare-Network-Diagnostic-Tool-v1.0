@@ -47,6 +47,22 @@ name: Main health
 # audit passes again. `Tools/check-workflows.py` holds this workflow to that shape, the
 # way it holds the pin and ruleset audits to theirs.
 #
+# The issue names how the run that filed it was started — a merge, the schedule, or a
+# hand dispatch — rather than calling all three scheduled: a push to `main` and a dispatch
+# file the same issue the cron does, and a reader told "scheduled" acts on a run whose slot
+# may never have fired. The sentence takes its word from `github.event_name` through one
+# `trigger` value.
+#
+# A passing run closes the issue, and its comment says only what the run judged. Passing is
+# not the same as judging everything: the grace window above lets a run exit 0 while a
+# required context is still queued or has no run at all, so "every required check passed"
+# would be a claim about checks this run never saw. `Tools/check-main-health.py` ends a
+# passing run with `state: complete` when it judged all of them and `state: partial` when it
+# did not, and the closer reads that line: only the first gets the stronger sentence, the
+# second says nothing concluded red and names the grace window, and a closer that cannot
+# read the log takes the weaker one rather than the stronger. `Tools/check-workflows.py`
+# holds the closers' two sentences and the trigger mapping in place.
+#
 # Those issue steps are the half a passing run never reaches, and a red `main` is not
 # something to stage, so a dispatch can ask for a canned failure instead: `simulate_failure`
 # is a boolean that defaults to false and that nothing but a dispatch can set. It writes
@@ -161,6 +177,16 @@ jobs:
           output=$(cat main-health.log 2>/dev/null || true)
           failures=$(printf '%s\n' "$output" | grep '^FAIL' || true)
           count=$(printf '%s\n' "$failures" | grep -c '^FAIL' || true)
+          # The issue names the trigger this run actually had, so a merge and a hand dispatch
+          # are not reported as a scheduled failure: the three triggers are read from
+          # `github.event_name`, and any other event says its own name rather than borrowing
+          # one of theirs.
+          trigger=$(case "${{ github.event_name }}" in
+            schedule) printf 'scheduled' ;;
+            push) printf 'push-triggered' ;;
+            workflow_dispatch) printf 'dispatch-triggered' ;;
+            *) printf '%s-triggered' "${{ github.event_name }}" ;;
+          esac)
           # A drilled run is not a fault, so it must not read like one: this branch comes
           # first, before any branch that claims the audit found something, and says that
           # nothing was judged. The input is empty on a scheduled or pushed run, so neither
@@ -170,15 +196,15 @@ jobs:
             detail=$failures
             closing='This run asked for the drill by setting simulate_failure, so there is nothing to fix. The next run without it closes this issue.'
           elif [ -z "$output" ]; then
-            opening=$(printf 'The scheduled main health audit failed on run %s before it printed anything, so it stopped in a step ahead of the audit and no check on main was judged.' "$run_url")
+            opening=$(printf 'The %s main health audit failed on run %s before it printed anything, so it stopped in a step ahead of the audit and no check on main was judged.' "$trigger" "$run_url")
             detail='no audit output: the job failed before the audit step ran'
             closing='The failure is in a step ahead of the audit, so the run log names it: checkout or the workflow itself.'
           elif [ "$count" = '0' ]; then
-            opening=$(printf 'The scheduled main health audit failed on run %s before it could judge the tip of main; the tail of its output is below.' "$run_url")
+            opening=$(printf 'The %s main health audit failed on run %s before it could judge the tip of main; the tail of its output is below.' "$trigger" "$run_url")
             detail=$(printf '%s\n' "$output" | tail -20)
             closing='The audit stopped without naming a check, so the run log and the output above are where the cause is.'
           else
-            opening=$(printf 'The scheduled main health audit failed on run %s: %s problem(s) with the tip of main.' "$run_url" "$count")
+            opening=$(printf 'The %s main health audit failed on run %s: %s problem(s) with the tip of main.' "$trigger" "$run_url" "$count")
             # A check-shaped failure is a drill too, and this is the branch it exists for:
             # the sentence saying it was asked for goes first, and the wording below it is
             # the one a real finding prints. A guard of its own ahead of the claim would
@@ -231,6 +257,17 @@ jobs:
           # the 30 newest issues, the audit issue falls off that page, and this step closes
           # nothing while staying green.
           number=$(gh issue list --state open --limit 1000 --json number,title --jq ".[] | select(.title == \"$AUDIT_ISSUE\") | .number" | head -1)
+          # A passing run is not necessarily a run that judged every check: the grace window
+          # lets one exit 0 with a required context still queued or not reported at all, so
+          # a comment claiming every required check passed would describe a judgment that
+          # never happened. The audit's last line says which of the two it was, and a log
+          # this cannot read takes the weaker sentence rather than the stronger one.
+          output=$(cat main-health.log 2>/dev/null || true)
+          state=$(printf '%s\n' "$output" | sed -n 's/^state: \([a-z]*\).*/\1/p' | head -1)
           if [ -n "$number" ]; then
-            gh issue close "$number" --comment "The main health audit passes again as of run ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}, so every required check on the tip of main passed. The next failure opens this again."
+            if [ "$state" = 'complete' ]; then
+              gh issue close "$number" --comment "The main health audit passes again as of run ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}, so every required check on the tip of main passed. The next failure opens this again."
+            else
+              gh issue close "$number" --comment "The main health audit passes again as of run ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}: no required check on the tip of main had concluded in a failure state, so nothing on it is red. Some were still pending or missing when this run judged them — inside the thirty-minute grace window, where they are early rather than broken — so this closes on what was seen, and the next run judges them again. The next failure opens this again."
+            fi
           fi

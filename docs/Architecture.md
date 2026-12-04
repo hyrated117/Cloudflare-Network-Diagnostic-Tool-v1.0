@@ -233,7 +233,16 @@ say here still runs, and a check added tomorrow needs no entry here to run.
   and nothing is filed: `Tools/cap-issue-body.sh` keeps at most twenty lines of at most 500
   characters and names what was cut, and the pin and main-health reporters run that same
   script, so the three audits cut the same way; the rule holds each reporter that writes its
-  own body to the guarded call and the composer to the same script. It also holds
+  own body to the guarded call and the composer to the same script. Each claim also names
+  the trigger the run had — `scheduled`, `push-triggered` or `dispatch-triggered`, derived
+  once from `github.event_name` and handed to the body script as `--trigger` — rather than
+  opening every issue with "The scheduled … audit failed", which was wrong for a merge and
+  a hand dispatch; the rule holds the mapping to the three events, the claim to the
+  `trigger` word, and the step to passing it on. Main-health's closer is held to what the
+  run judged as well: the audit ends a green run with `state: complete` or `state: partial`,
+  the stronger sentence — every required check passed — sits in the branch for the first,
+  and the second says nothing concluded red while some were still pending or missing inside
+  the grace window. It also holds
   `.github/workflows/pin-review.yml` to a `pull_request` trigger filtered to the workflow
   directory, never `pull_request_target`, an interpreter invocation of the audit, its own
   `GITHUB_TOKEN` and `contents: read` only; its `push` trigger to `main` is not checked,

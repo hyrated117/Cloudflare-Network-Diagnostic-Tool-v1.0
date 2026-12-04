@@ -96,7 +96,7 @@ must be in a family, named in `NOT_HERE` with the workflow that runs it, or name
 belongs to the release procedure, `version_sites.py` is a module the version tools
 import, and `validate-json.py` is a skip because `ci.yml` runs it with a path.
 
-`Tools/check-workflows.py` uses the same pinned PyYAML and asserts sixteen things that
+`Tools/check-workflows.py` uses the same pinned PyYAML and asserts seventeen things that
 fail silently on GitHub. A `branches:` filter on `pull_request` only matches a pull
 request whose base is listed, so with `main` as the one long-lived branch it still
 skips a pull request opened from a fork against its own branch; in `ci.yml`,
@@ -372,6 +372,24 @@ as the whole finding. The cap is `Tools/cap-issue-body.sh`, which the pin and ma
 reporters run too, and the rule holds each of those to the guarded call — the script is
 read only when the tree has it, since a failed checkout leaves neither it nor a log — so
 the three audits cut the same way and a later edit cannot drop one.
+
+Each claim the issue opens with names how the run that filed it was started — `scheduled`,
+`push-triggered` or `dispatch-triggered`, from `github.event_name` — instead of calling
+every run scheduled, which is what a merge and a hand dispatch used to be filed as: the
+issue said a scheduled run had found something when the run that found it was the merge.
+The word is derived once per reporter into `trigger` and every branch prints it; the
+ruleset audit hands it to `Tools/ruleset-audit-issue.sh` as `--trigger`, and the script
+refuses to compose without it rather than choosing a word of its own. And a passing
+main-health run closes the issue with only what it judged: `Tools/check-main-health.py`
+ends a green run with `state: complete` when every required context was judged and
+`state: partial` when one was still queued or missing inside the grace window, so the
+closer prints "every required check … passed" only in the first case and says nothing
+concluded red, naming the grace window, in the second. A log the closer cannot read takes
+the weaker sentence, since it has no evidence for the stronger. `Tools/check-workflows.py`
+holds the trigger mapping, the claims and the closer's two sentences in place, and
+`Tools/test_check_workflows.py` mutates the shipped workflows to prove a reverted claim, a
+dropped mapping, a step that stops passing `--trigger` or a closer that stops reading the
+state all fail it.
 
 Neither audit can report that it stopped happening: GitHub disables a `schedule` in a
 public repository after sixty days without activity and drops scheduled runs when their

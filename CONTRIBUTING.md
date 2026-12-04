@@ -412,9 +412,14 @@ compares the ruleset with — `REQUIRED_CONTEXTS` plus `REVIEW_CHECK`, imported 
 — failing on `failure`, `cancelled`, `timed_out`, `action_required`, `startup_failure`,
 `stale` and any completed conclusion it does not know as a pass (`success`, `neutral` and
 `skipped` are passes, since GitHub counts `skipped` as a success for a required check). A
-context with no check run at all, or one still queued, is printed and counted but does not
-fail the run: every push spends minutes there, and the fault this audit is for is a check
-that concluded red. The schedule is every fifteen minutes rather than daily because the
+context with no check run at all, or one still queued, is printed and counted, and fails
+the run once the tip is older than thirty minutes: a push spends its first minutes there,
+but a required context that nothing reports waits forever, which is the other half of a
+broken merge gate — a job renamed out of the name the ruleset still requires leaves every
+merge waiting for a status nothing sends, with no check ever concluding red to say so. The
+age is measured from the commit date, since a context with no run has no timestamp of its
+own, and `--grace-minutes` moves the bound. The schedule is every fifteen minutes rather
+than daily because the
 tip moves — both of those reds cleared within the hour, one by the next merge and one by a
 re-run — so a daily run would have judged a green `main`. The push trigger judges the tip
 as soon as it lands, while its checks are still queued, and is also what gives a brand-new

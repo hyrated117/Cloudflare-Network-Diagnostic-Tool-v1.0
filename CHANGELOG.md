@@ -865,6 +865,14 @@ entries have been removed. The first version in this repository is `1.0.0`.
   archive cannot be published under a stale version
 
 ### Fixed
+- The main-health audit now fails when a required context has no check run on the tip of
+  `main`, or is still queued, once the tip is older than thirty minutes: a required check
+  that nothing reports — a job renamed out of the name the stored ruleset still requires —
+  leaves every merge waiting for a status nothing sends, and no check ever concludes red
+  for the audit to name. The age is read from the commit date, since a context with no run
+  has no timestamp of its own, the push run's first minutes still read as early, and
+  `--grace-minutes` moves the bound. `Tools/test_check_main_health.py` pins both states,
+  both sides of the bound and the commit date that measures it.
 - The pin and main-health reporters now name `GH_REPO: ${{ github.repository }}` in their
   own env, as the ruleset audit's already did. A failed checkout leaves `gh` no `origin` to
   infer the repository from, and the reporter guarded by `if: failure()` is the step such a

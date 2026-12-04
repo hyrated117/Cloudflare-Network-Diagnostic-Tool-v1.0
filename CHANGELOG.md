@@ -13,6 +13,23 @@ entries have been removed. The first version in this repository is `1.0.0`.
 ## [Unreleased]
 
 ### Added
+- `.github/workflows/verify-release-audit.yml` reads every published release back for a
+  green `verify-release.yml` run created after it was published. The dispatch in
+  `release.yml` only asks GitHub for a run: a refused dispatch, a verifier that concluded
+  red, or a release published by hand leaves a live release whose served bytes nobody
+  checked, and nothing else here reads a tag's runs, so the only trace was a red row in
+  the Actions tab on a tag nobody opens again. `Tools/check-verify-release.py` asks for the
+  newest published releases, skips drafts and judges prereleases, and for each release
+  without a run created at or after its publish that concluded `success` prints how many
+  runs came after the publish and what they concluded, so a red verifier reads differently
+  from a missing one; it never compares a run's ref with the tag, because the verifier is
+  dispatched on the default branch by design, and a release published before the audit
+  existed is judged too rather than exempted. `Tools/check-workflows.py`'s
+  `SCHEDULED_AUDITS` gains it as a fourth entry, so it keeps the cron, the merge trigger,
+  the token, the issue that failures open, refresh and close, and the `simulate_failure`
+  drill, and `Tools/check-audit-runs.py`'s `*-audit.yml` glob enrols it in the watchdog
+  without naming it. `Tools/test_check_verify_release.py` pins the judgement and each way a
+  release can be unverified.
 - `.github/workflows/dispatch-stale-audits.yml` prints the address of every run it starts.
   A dispatch answers 204 with no body, so `Tools/check-audit-runs.py` reads the listing
   after it and names the newest run of that workflow on that ref whose id is past every id
@@ -22,8 +39,7 @@ entries have been removed. The first version in this repository is `1.0.0`.
   GitHub has not written yet is said so without failing the press, since the dispatch
   itself succeeded. `Tools/test_check_audit_runs.py` pins the printed address, the older
   run that must not be offered as the new one, an answer without `html_url`, and a listing
-  that cannot be answered.
-- `release.yml` dispatches `verify-release.yml` for its tag once the publish step has
+  that cannot be answered.- `release.yml` dispatches `verify-release.yml` for its tag once the publish step has
   published it. A release published with the run's `GITHUB_TOKEN` starts no workflow —
   GitHub suppresses every event that token creates, `release: published` included — so
   v1.0.1's tag day went live with no verification run behind it and the served bytes were

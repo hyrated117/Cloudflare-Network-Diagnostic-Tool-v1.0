@@ -156,7 +156,9 @@ resolves to the commit its comment names, and `.github/workflows/ruleset-audit.y
 whether the stored ruleset still requires the checks `main` pins and still carries the
 `pull_request` rule that keeps a direct push off the default branch, and
 `.github/workflows/main-health-audit.yml` whether the tip of `main` currently passes those
-checks. None is gated by any other run, and each asks GitHub rather than reading the tree,
+checks, and `.github/workflows/verify-release-audit.yml` whether every published release
+has a green `verify-release.yml` run created after it was published — the half
+`release.yml`'s dispatch cannot report, since `gh workflow run` only asks for a run. None is gated by any other run, and each asks GitHub rather than reading the tree,
 so any of them can stop working
 quietly in six ways: a dropped `schedule` or `workflow_dispatch` means it never runs, a
 dropped timeout lets a hung request hold a runner for six hours, a dropped `GITHUB_TOKEN`
@@ -164,7 +166,7 @@ puts the requests back on the unauthenticated quota, where each one fails with `
 — an error that reads like a stale pin or a missing ruleset — a dropped issue step turns a
 failure into one red row in a list nobody watches, and a dropped close step leaves that
 issue open over a fault already fixed,
-where it reads as current. Both triggers must stay, the cron must fire every day, and the three
+where it reads as current. Both triggers must stay, the cron must fire every day, and the
 audits the run watchdog reads must also keep a push that reaches `main`: GitHub has never
 created a scheduled run for any of them here, so that merge is the run which keeps
 `Tools/check-audit-runs.py` green instead of a hand dispatch, and a `branches:` filter that
@@ -172,7 +174,8 @@ leaves `main` out or excludes it after matching it, a `branches-ignore:` naming 
 filter on tags alone, a `paths:` or `paths-ignore:` filter that runs nothing for some
 merges, or a `push:` that is neither a mapping nor null refreshes nothing. A job must keep its
 timeout, the step must hand the audit script (`Tools/check-pins.py`,
-`Tools/check-ruleset.py` and `Tools/check-main-health.py`, one each) to an interpreter
+`Tools/check-ruleset.py`, `Tools/check-main-health.py` and
+`Tools/check-verify-release.py`, one each) to an interpreter
 rather than name it in
 an `echo`, that step's `GITHUB_TOKEN` must be `${{ secrets.GITHUB_TOKEN }}` — another
 value authorises different requests, or none — and a step guarded by `if: failure()` must
@@ -347,6 +350,14 @@ VERIFY_WORKFLOW = "verify-release.yml"
 DISPATCH_COMMAND = "gh workflow run " + VERIFY_WORKFLOW
 PUBLISH_COMMAND = "gh release create"
 DEFAULT_BRANCH = "github.event.repository.default_branch"
+# The audit that reads back what that dispatch started. `gh workflow run` only asks for a
+# run: it cannot report whether one was created, and a refused dispatch, a verifier that
+# concluded red, or a release published by hand with no dispatch at all leaves a live
+# release whose bytes nobody checked. Nothing else in the repository reads a tag's runs, so
+# without this audit the only trace is a red row in the Actions tab on a tag nobody opens
+# again.
+VERIFY_AUDIT_WORKFLOW = "verify-release-audit.yml"
+VERIFY_AUDIT_SCRIPT = "Tools/check-verify-release.py"
 # The workflow whose jobs report the checks `main` requires besides the pin review, and
 # those checks: a matrix job's `name:` with the leg filled in, and — for the job that calls
 # the shared workflow — the called job's name in front. A leg renamed or dropped, or a job
@@ -679,6 +690,60 @@ SCHEDULED_AUDITS = (
                 "a run that passed with a required check still pending or missing inside "
                 "the grace window would claim every required check passed"
             ),
+        },
+    },
+    {
+        "workflow": VERIFY_AUDIT_WORKFLOW,
+        "script": VERIFY_AUDIT_SCRIPT,
+        "request": "read",
+        "missing": (
+            "nothing would read back what `release.yml`'s dispatch started, and a release "
+            "whose verifier run was refused, red, or never asked would stay live with the "
+            "bytes nobody checked"
+        ),
+        "unscheduled": "a release that ships unverified goes unnoticed until they do",
+        "not_daily": (
+            "so a release could ship unverified and go unnoticed until the next run"
+        ),
+        "undispatched": (
+            "so the audit cannot be asked for after a release is dispatched again without "
+            "waiting for the schedule"
+        ),
+        "nopush": (
+            "so merges would not refresh it and the watchdog in `Validate` would go red "
+            "on a slot GitHub dropped"
+        ),
+        "no_token": (
+            "so the reads share the unauthenticated quota and a refused read looks like a "
+            "release with no verification behind it"
+        ),
+        "unchecked": (
+            "the job reads nothing and every published release would go unread"
+        ),
+        "resolves": "every published release has a green verification",
+        "summary": (
+            "reads every published release back for a green verification, daily, on a merge "
+            "to `main` and on demand"
+        ),
+        # A few runs a day, not one per merge, so a comment per failure keeps what the
+        # earlier runs found instead of replacing it.
+        "refresh": "comment",
+        "unrefreshed": (
+            "every later failure would stack another issue instead of being reported "
+            "where the first one is"
+        ),
+        "restacked": (
+            "so the issue body is replaced and the record of the releases that were "
+            "unverified before this run is lost"
+        ),
+        # The dispatch-only drill, for the issue steps a passing run never reaches: a real
+        # unverified release is the wrong way to try them, since publishing one to exercise
+        # the reporter would ship exactly the bytes this audit exists to find unchecked.
+        "drill": {
+            "input": "simulate_failure",
+            "marker": "canned verify-release-audit drill",
+            "log": "verify-release-audit.log",
+            "claim": "verify release audit failed",
         },
     },
 )
@@ -2343,15 +2408,14 @@ reporter that writes its own body must cap what it quotes through `ISSUE_CAP`, s
 past 65,536 characters is refused with a 422 that files nothing.
 
     `audit` is the entry in `SCHEDULED_AUDITS` for this workflow, which names the script
-    and the words its failures use; the rule's shape is identical for all three.
+    and the words its failures use; the rule's shape is identical for all four.
 
     An audit whose entry declares `nopush` must also keep the push trigger a merge to
     `main` fires: GitHub starts their crons late and by no cadence — main-health's first
     run came thirteen hours after its file landed, and the ruleset audit's has still to
     arrive — so that merge is the run which keeps the required `Tools/check-audit-runs.py`
     step green instead of a hand dispatch. The trigger has to reach `main`, read through
-    GitHub's own
-    filter syntax: a `branches:` list keeps the last pattern that matches, so
+    GitHub's own    filter syntax: a `branches:` list keeps the last pattern that matches, so
     `["*", "!main"]` refreshes nothing while `["*", "!main", "main"]` does; a
     `branches-ignore:` naming `main` does not; and a mapping that filters only tags runs no
     branch push at all. A bare `push:` and one with no branch filter reach every branch and

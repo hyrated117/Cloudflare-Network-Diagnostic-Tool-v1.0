@@ -3521,6 +3521,149 @@ class CloserClaimRule(unittest.TestCase):
         self.assertIn("still pending or missing", problems[0])
 
 
+class PartialCloserRule(unittest.TestCase):
+    """The staged drill that reaches the main-health closer's weaker sentence.
+
+    A settled `main` cannot be made to pass with a required context still queued, so the
+    drill stages the state: one step, gated on its own dispatch input, that runs after the
+    audit and replaces the log the closer reads with a canned partial judgment. These cases
+    move and drop that step, and the closer's honest prefix, on the shipped workflow.
+    """
+
+    AUDIT = check_workflows.SCHEDULED_AUDITS[2]
+    LABEL = ".github/workflows/main-health-audit.yml"
+    SPEC = AUDIT["drill"]["partial"]
+
+    def setUp(self):
+        check_workflows.problems.clear()
+
+    def shipped(self):
+        import yaml
+
+        path = pathlib.Path(__file__).resolve().parent.parent / self.LABEL
+        data = yaml.safe_load(path.read_text(encoding="utf-8"))
+        if True in data:
+            data["on"] = data.pop(True)
+        return data
+
+    def steps(self, data):
+        return next(iter(data["jobs"].values()))["steps"]
+
+    def staging(self, data):
+        return next(
+            step
+            for step in self.steps(data)
+            if self.SPEC["marker"] in str(step.get("run") or "")
+        )
+
+    def audit_failures(self, data):
+        quiet(check_workflows.check_scheduled_audit, self.LABEL, data, self.AUDIT)
+        return check_workflows.problems
+
+    def wording_failures(self, data):
+        quiet(check_workflows.check_audit_wording, self.LABEL, data, self.AUDIT)
+        return check_workflows.problems
+
+    @unittest.skipUnless(HAVE_YAML, "check-workflows.py imports PyYAML inside main()")
+    def test_the_shipped_drill_passes(self):
+        data = self.shipped()
+        self.assertEqual(self.audit_failures(data), [])
+        check_workflows.problems.clear()
+        self.assertEqual(self.wording_failures(data), [])
+
+    @unittest.skipUnless(HAVE_YAML, "check-workflows.py imports PyYAML inside main()")
+    def test_a_dropped_staging_step_fails(self):
+        data = self.shipped()
+        steps = self.steps(data)
+        steps.remove(self.staging(data))
+        problems = self.audit_failures(data)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("never exercised", problems[0])
+
+    @unittest.skipUnless(HAVE_YAML, "check-workflows.py imports PyYAML inside main()")
+    def test_a_staging_step_a_schedule_reaches_fails(self):
+        data = self.shipped()
+        del self.staging(data)["if"]
+        problems = self.audit_failures(data)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("not gated on inputs.simulate_partial", problems[0])
+
+    @unittest.skipUnless(HAVE_YAML, "check-workflows.py imports PyYAML inside main()")
+    def test_a_staging_step_that_fails_the_job_fails(self):
+        data = self.shipped()
+        self.staging(data)["run"] += "\nexit 1"
+        problems = self.audit_failures(data)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("fails the job", problems[0])
+
+    @unittest.skipUnless(HAVE_YAML, "check-workflows.py imports PyYAML inside main()")
+    def test_a_staging_step_writing_another_log_fails(self):
+        data = self.shipped()
+        self.staging(data)["run"] = self.staging(data)["run"].replace(
+            "> main-health.log", "> staged.log"
+        )
+        problems = self.audit_failures(data)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("does not write main-health.log", problems[0])
+
+    @unittest.skipUnless(HAVE_YAML, "check-workflows.py imports PyYAML inside main()")
+    def test_a_staging_step_writing_a_complete_state_fails(self):
+        data = self.shipped()
+        self.staging(data)["run"] = self.staging(data)["run"].replace(
+            "state: partial", "state: complete"
+        )
+        problems = self.audit_failures(data)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("writes no `state: partial` line", problems[0])
+
+    @unittest.skipUnless(HAVE_YAML, "check-workflows.py imports PyYAML inside main()")
+    def test_a_staging_step_before_the_audit_fails(self):
+        # Before the audit, the log the closer reads is the tip's own judgment again, and the
+        # drill silently stops reaching the sentence it exists for.
+        data = self.shipped()
+        steps = self.steps(data)
+        staging = self.staging(data)
+        steps.remove(staging)
+        steps.insert(0, staging)
+        problems = self.audit_failures(data)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("before the step running", problems[0])
+
+    @unittest.skipUnless(HAVE_YAML, "check-workflows.py imports PyYAML inside main()")
+    def test_a_closer_without_the_drill_branch_fails(self):
+        data = self.shipped()
+        for step in self.steps(data):
+            if "issue close" in str(step.get("run") or ""):
+                step["run"] = "\n".join(
+                    line
+                    for line in step["run"].splitlines()
+                    if "simulate_partial" not in line
+                )
+        problems = self.wording_failures(data)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("never reads inputs.simulate_partial", problems[0])
+
+    @unittest.skipUnless(HAVE_YAML, "check-workflows.py imports PyYAML inside main()")
+    def test_a_closer_that_drops_the_honest_sentence_fails(self):
+        data = self.shipped()
+        for step in self.steps(data):
+            if "issue close" in str(step.get("run") or ""):
+                step["run"] = step["run"].replace(
+                    "was drilled with simulate_partial", "was drilled", 1
+                )
+        problems = self.wording_failures(data)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("inside the branch inputs.simulate_partial selects", problems[0])
+
+    @unittest.skipUnless(HAVE_YAML, "check-workflows.py imports PyYAML inside main()")
+    def test_a_partial_input_defaulting_to_true_fails(self):
+        data = self.shipped()
+        data["on"]["workflow_dispatch"]["inputs"]["simulate_partial"]["default"] = True
+        problems = self.audit_failures(data)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("'simulate_partial' input defaults to True", problems[0])
+
+
 class SharedChecksRule(unittest.TestCase):
     def setUp(self):
         check_workflows.problems.clear()

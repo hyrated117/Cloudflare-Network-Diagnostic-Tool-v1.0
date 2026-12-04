@@ -242,7 +242,11 @@ say here still runs, and a check added tomorrow needs no entry here to run.
   run judged as well: the audit ends a green run with `state: complete` or `state: partial`,
   the stronger sentence — every required check passed — sits in the branch for the first,
   and the second says nothing concluded red while some were still pending or missing inside
-  the grace window. It also holds
+  the grace window. The second is reached by `simulate_partial`, a staged drill: a step that
+  runs after the audit, replaces the log with a canned `state: partial` and succeeds, since
+  the closer runs only on a pass, with the closer printing the sentence saying nothing was
+  judged before it quotes the weaker one; the rule holds that step after the audit, to its
+  log and that state, and the honest sentence inside the input's branch. It also holds
   `.github/workflows/pin-review.yml` to a `pull_request` trigger filtered to the workflow
   directory, never `pull_request_target`, an interpreter invocation of the audit, its own
   `GITHUB_TOKEN` and `contents: read` only; its `push` trigger to `main` is not checked,

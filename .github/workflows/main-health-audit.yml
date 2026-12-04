@@ -80,6 +80,16 @@ name: Main health
 # leave the real wording untested — so an issue it files says the failure was asked for
 # before it names a check. Like the first drill it is dispatch-only, defaults to false, and
 # never reads the tip.
+#
+# The closer's weaker sentence has a state no settled `main` can be made to produce on
+# demand: a passing run while a required context is still queued or has no run at all. So a
+# third dispatch input, `simulate_partial`, stages that state instead of waiting for it. Its
+# step runs after the audit — before it, the audit would overwrite the staged log — and
+# replaces `main-health.log` with a canned `state: partial`, without failing, because the
+# closer only runs on a pass. The closer reads that line as it always does, so the drill
+# reaches the else branch that prints the weaker sentence, and it prefixes the comment with
+# the sentence saying nothing was judged: a staged pass must not read as a judgment of the
+# tip. It is dispatch-only, defaults to false, and never changes what the audit reads.
 on:
   # A merge is when the tip changes, and it is also the one run a brand-new audit can have
   # before that merge's required checks ask `Tools/check-audit-runs.py` whether it has ever
@@ -97,6 +107,10 @@ on:
         default: false
       simulate_drift:
         description: 'Drill the finding wording: fail with check-shaped output instead of reading main'
+        type: boolean
+        default: false
+      simulate_partial:
+        description: 'Drill the closer: pass with a staged partial judgment instead of reading main'
         type: boolean
         default: false
 
@@ -151,6 +165,18 @@ jobs:
         run: |
           set -o pipefail
           python3 Tools/check-main-health.py 2>&1 | tee main-health.log
+
+      # The closer's weaker sentence is the one a passing run prints when a required context
+      # is still queued or missing inside the grace window, and a settled `main` cannot be
+      # made to produce that state on demand. So this drill stages it: it runs after the
+      # audit and replaces the log the closer reads with a canned partial judgment, which the
+      # closer turns into its else branch on a real dispatch. It does not fail the job — the
+      # closer only runs on a pass — and the closer's comment says nothing was judged.
+      - name: Stage a partial judgment for the closer
+        if: ${{ inputs.simulate_partial }}
+        run: |
+          # canned main-health partial: this state is staged, not read from the tip
+          printf 'state: partial (6 passed, 0 red, 2 pending, 0 missing)\n' > main-health.log
 
       - name: Open or refresh the audit issue
         if: failure()
@@ -253,6 +279,7 @@ jobs:
           # the step would exit 0, and the issue would stay open over a fault already
           # fixed. pipefail makes that failure the step's own.
           set -o pipefail
+          run_url="${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
           # The lookup reads the same page: without a limit of its own, `gh` answers with
           # the 30 newest issues, the audit issue falls off that page, and this step closes
           # nothing while staying green.
@@ -266,8 +293,15 @@ jobs:
           state=$(printf '%s\n' "$output" | sed -n 's/^state: \([a-z]*\).*/\1/p' | head -1)
           if [ -n "$number" ]; then
             if [ "$state" = 'complete' ]; then
-              gh issue close "$number" --comment "The main health audit passes again as of run ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}, so every required check on the tip of main passed. The next failure opens this again."
+              comment="The main health audit passes again as of run $run_url, so every required check on the tip of main passed. The next failure opens this again."
             else
-              gh issue close "$number" --comment "The main health audit passes again as of run ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}: no required check on the tip of main had concluded in a failure state, so nothing on it is red. Some were still pending or missing when this run judged them — inside the thirty-minute grace window, where they are early rather than broken — so this closes on what was seen, and the next run judges them again. The next failure opens this again."
+              comment="The main health audit passes again as of run $run_url: no required check on the tip of main had concluded in a failure state, so nothing on it is red. Some were still pending or missing when this run judged them — inside the thirty-minute grace window, where they are early rather than broken — so this closes on what was seen, and the next run judges them again. The next failure opens this again."
+              # The staged drill reaches this branch with a log the audit did not write, so
+              # the comment says so before it quotes the sentence: a passing run that judged
+              # nothing must not read as one that judged the tip.
+              if [ "${{ inputs.simulate_partial }}" = 'true' ]; then
+                comment=$(printf 'The main health audit was drilled with simulate_partial on run %s. No check was judged, so nothing is known to be green on main: the sentence below is the one a passing run prints when required checks were still pending or missing inside the thirty-minute grace window.\n\n%s' "$run_url" "$comment")
+              fi
             fi
+            gh issue close "$number" --comment "$comment"
           fi

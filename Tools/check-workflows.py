@@ -573,6 +573,19 @@ SCHEDULED_AUDITS = (
             # never reaches that branch. `honest` is the sentence its issue still opens
             # with, printed inside the claim rather than instead of it, because a branch of
             # its own would skip the wording this drill exists to exercise.
+            # The closer's weaker sentence needs a passing run with a required context still
+            # pending or missing inside the grace window, which a settled `main` cannot be
+            # made to produce. A dispatch sets this input, and a step that runs after the
+            # audit overwrites the log with a canned partial state and succeeds, so the
+            # closer reaches its else branch on a real run. `honest` is the sentence the
+            # closer prefixes to it, because a staged pass judged nothing.
+            "partial": {
+                "input": "simulate_partial",
+                "marker": "canned main-health partial",
+                "log": "main-health.log",
+                "honest": "was drilled with simulate_partial",
+                "never": "the closer's weaker sentence is never exercised",
+            },
             "drift": {
                 "input": "simulate_drift",
                 "marker": "canned main-health drift",
@@ -2443,6 +2456,74 @@ past 65,536 characters is refused with a 422 that files nothing.
                         f"inputs.{drift_input}, so asking for the drift drill would skip "
                         "the audit instead of failing beside it"
                     )
+        # The closer's weaker sentence needs a state a settled `main` cannot produce on
+        # demand: a passing run while a required context is still queued or has no run at
+        # all. So the third drill stages it, and every way that can go wrong is silent: a
+        # staged state a schedule can reach closes an issue on a judgment nobody made, one
+        # that fails the job never lets the closer run, one that writes another file or a
+        # complete state leaves the stronger sentence as the one that runs, and one placed
+        # before the audit has its log overwritten by the tip's real judgment.
+        partial = drill.get("partial")
+        if partial and drills:
+            partial_input = partial["input"]
+            partial_guard = re.compile(r"\binputs\." + re.escape(partial_input) + r"\b")
+            partial_steps = [
+                step for step in steps if partial["marker"] in str(step.get("run") or "")
+            ]
+            if not partial_steps:
+                fail(
+                    f"{label}: no step stages the canned {partial['marker']!r} state, so "
+                    f"{partial['never']}"
+                )
+            for step in partial_steps:
+                run = str(step.get("run") or "")
+                name = step.get("name")
+                where = "the closer drill step" + (f" {name!r}" if name else "")
+                if not partial_guard.search(str(step.get("if") or "")):
+                    fail(
+                        f"{label}: {where} is not gated on inputs.{partial_input}, so a "
+                        "scheduled or pushed run would stage a partial state and close the "
+                        "issue on a judgment nobody made"
+                    )
+                if "exit 1" in run:
+                    fail(
+                        f"{label}: {where} fails the job, so the closer — which runs only "
+                        "on a pass — never reaches the sentence this drill is for"
+                    )
+                if partial["log"] not in run:
+                    fail(
+                        f"{label}: {where} does not write {partial['log']}, the log the "
+                        "closer reads, so its state would be the audit's own"
+                    )
+                if "state: partial" not in run:
+                    fail(
+                        f"{label}: {where} writes no `state: partial` line, so the closer "
+                        "would read a complete judgment and print the stronger sentence"
+                    )
+            audit_step = next(
+                (
+                    index
+                    for index, step in enumerate(steps)
+                    if invocation.search(str(step.get("run") or ""))
+                ),
+                None,
+            )
+            staged = [steps.index(step) for step in partial_steps]
+            if audit_step is not None and staged and min(staged) < audit_step:
+                fail(
+                    f"{label}: the closer drill stages its state before the step running "
+                    f"{audit['script']}, which overwrites the log with the tip's real "
+                    "judgment, so the closer never reads the staged state"
+                )
+            for step in steps:
+                if invocation.search(str(step.get("run") or "")) and partial_guard.search(
+                    str(step.get("if") or "")
+                ):
+                    fail(
+                        f"{label}: the step running {audit['script']} is gated on "
+                        f"inputs.{partial_input}, so asking for the closer drill would skip "
+                        "the read instead of failing beside it"
+                    )
         # The last two drills reach the branches a fault-shaped failure cannot: one where the
         # run left no log, one where it left output naming no check. Neither is reachable
         # from a dispatch — the first is a failure ahead of the audit, the second an
@@ -2533,6 +2614,8 @@ past 65,536 characters is refused with a 422 that files nothing.
                     "the branch that reports a real drift is never exercised",
                 )
             )
+        if partial and drills:
+            asked_for.append((partial["input"], "the closer drill", partial["never"]))
         if drills:
             for shape in (drill.get("shapes") or {}).values():
                 asked_for.append((shape["input"], f"the {shape['what']}", shape["never"]))
@@ -2935,6 +3018,23 @@ def check_audit_wording(label, data, audit, sources=None):
             "that passed with a required check still pending or missing would have only "
             "the stronger sentence to print"
         )
+    # The weaker sentence is reached by a staged drill, because a settled `main` cannot be
+    # made to pass with a context still pending. That comment must say nothing was judged
+    # before it quotes the sentence, or a run that read no tip reads as one that did.
+    partial = (audit.get("drill") or {}).get("partial")
+    if partial:
+        drilled = branch_body(closing, "inputs." + partial["input"])
+        if drilled is None:
+            fail(
+                f"{label}: the close step never reads inputs.{partial['input']}, so the "
+                "staged drill would file the weaker sentence as a judgment that was made"
+            )
+        elif partial["honest"] not in drilled:
+            fail(
+                f"{label}: the close step does not print {partial['honest']!r} inside the "
+                f"branch inputs.{partial['input']} selects, so a drilled pass reads as a "
+                "real one"
+            )
 
 
 def workflow_paths(directory=WORKFLOW_DIR):

@@ -759,6 +759,18 @@ entries have been removed. The first version in this repository is `1.0.0`.
   `Validate` and the entries that described them are gone
 
 ### Changed
+- `Tools/check-runbook-copies.py` annotates a refusal that sits on one line on the file
+  and line that hold it, so those failures point at the text to fix instead of only at
+  this script: a refused seal or a record with no seal on its line in
+  `docs/Workers-Builds.artifact.md`, a state line that is not `<key> <value>` or pins a
+  key twice on that line in `docs/Workers-Builds.state`, a missing key on line 1, a
+  malformed artifact id, revision or record digest on the line that pins it, and a record
+  that moved since it was pinned on the `record` line. The doc's own line is still
+  annotated with the doc's text, `%`, CR and LF escaped, and a doc that ends before the
+  record still has no line and no annotation. `Fault` carries the file, the line and the
+  message, `read_state` also returns the line each key sits on, and
+  `Tools/test_check_runbook_copies.py` (29 → 35 tests) pins each annotation's file and
+  line.
 - `Tools/check-audit-runs.py`'s nightly watch no longer waits forever for a `ci.yml`
   `schedule` that has never produced a run. The absence is decided against a recorded
   start: `NIGHTLY_SINCE` holds the moment the cron reached `main` (2026-12-04T10:02:30Z,
@@ -1110,7 +1122,8 @@ entries have been removed. The first version in this repository is `1.0.0`.
   instead of only at `Tools/check-runbook-copies.py`. The message carries the doc's own
   line, with `%`, CR and LF escaped so a runbook line cannot become another workflow
   command, and no annotation is written when the doc has no line to point at (it ends
-  before the record) or when the fault is in the record or the pin alone.
+  before the record); faults in the record and the pin are annotated on their own lines,
+  recorded under Changed.
   `Tools/test_check_runbook_copies.py` pins the annotated line, an extra doc line, the
   early-ending doc, the escaping and the quiet passing tree.
 

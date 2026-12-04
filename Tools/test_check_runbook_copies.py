@@ -5,10 +5,11 @@ Each rule is pinned both ways. Copies that agree stay quiet, and every way they 
 — a word changed, a line dropped, a line added, a record with no seal lines, a seal that
 is not base64, one that is not JSON, one that carries a field too many, one that repeats a
 member name, one with an empty field, two blocks sharing an id or a hash — fails with a
-message naming the file and the line. The doc line a failure points at is written as a
-GitHub `::error` annotation on that line, escaped for the workflow parser and left out
-when the doc ends before the record; the shipped pair's own run captures that output, so
-the suite posts the guard's annotation once rather than twice. The pin is pinned too, on a
+message naming the file and the line. The line a failure points at is written as a GitHub
+`::error` annotation on that line — the divergent doc line, a refused seal in the record, a
+state line, and the line that pins the record that moved — escaped for the workflow parser
+and left out where no line holds the fault; the shipped pair's own run captures that output,
+so the suite posts the guard's annotation once rather than twice. The pin is pinned too, on a
 temporary tree: a record whose digest moved is refused, a state that pins no key, a
 revision that is not a number and a record that is not a digest each fail, and a sound
 tree passes end to end.
@@ -271,6 +272,49 @@ class Pin(unittest.TestCase):
         self.assertIsInstance(result, str, result)
         self.assertIn("::error", output)
         self.assertEqual(printed.getvalue(), "")
+
+    def test_a_refused_seal_is_annotated_at_its_line(self):
+        self.write(check.STATE, state(SOUND))
+        self.write(check.RECORD, record(DOC_TEXT, seal("b-1", "aaa"), raw_seal("not json")))
+        stdout, _, _ = self.run_main()
+        self.assertIn(f"::error file={check.RECORD},line=8,col=1::", stdout)
+        self.assertIn("the seal is not one JSON object", stdout)
+
+    def test_a_record_without_seals_is_annotated_at_its_last_line(self):
+        self.write(check.STATE, state(SOUND))
+        self.write(check.RECORD, DOC_TEXT)
+        stdout, _, _ = self.run_main()
+        self.assertIn(f"::error file={check.RECORD},line=5,col=1::", stdout)
+        self.assertIn("carries no app seal lines", stdout)
+
+    def test_a_state_line_that_is_not_a_pair_is_annotated_at_its_line(self):
+        self.write(check.STATE, state(SOUND) + "loose words here\n")
+        stdout, _, _ = self.run_main()
+        self.assertIn(f"::error file={check.STATE},line=4,col=1::", stdout)
+        self.assertIn("is not `<key> <value>`", stdout)
+
+    def test_a_revision_that_is_not_a_number_is_annotated_at_its_line(self):
+        self.write(check.STATE, state(SOUND, revision="newest"))
+        stdout, _, _ = self.run_main()
+        self.assertIn(f"::error file={check.STATE},line=2,col=1::", stdout)
+        self.assertIn("is not a number", stdout)
+
+    def test_a_record_that_moved_is_annotated_at_its_pin_line(self):
+        self.write(check.STATE, state(SOUND))
+        self.write(check.RECORD, SOUND.replace("Another", "A second"))
+        stdout, _, _ = self.run_main()
+        self.assertIn(f"::error file={check.STATE},line=3,col=1::", stdout)
+        self.assertIn("the record has moved since it was pinned", stdout)
+
+    def test_a_block_sealed_twice_is_annotated_at_the_second_line(self):
+        self.write(check.STATE, state(SOUND))
+        self.write(
+            check.RECORD,
+            record(DOC_TEXT, seal("b-1", "aaa"), seal("b-1", "bbb")),
+        )
+        stdout, _, _ = self.run_main()
+        self.assertIn(f"::error file={check.RECORD},line=8,col=1::", stdout)
+        self.assertIn("block 'b-1' is sealed twice", stdout)
 
 
 class Repository(unittest.TestCase):

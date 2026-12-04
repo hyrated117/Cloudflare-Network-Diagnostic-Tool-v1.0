@@ -18,12 +18,18 @@ name: Main health
 #
 # The fault is a tip and a tip moves: both of those reds cleared within the hour, one by the
 # next merge and one by a re-run, which is why the run a merge starts matters more than any
-# interval. The cron below asks for every fifteen minutes and has never once produced a run
-# here, so a tip that a merge makes red is judged within seconds of that merge, while a tip
-# that goes red without one — a re-run that fails, a run cancelled after its merge — waits
-# for the next push to `main`, with no interval to bound it. The cron stays declared because
-# the day GitHub creates one it judges the same tip for the same two API calls and closes
-# that gap; it is not a promise a reader should count on. While `main` stays red, each run
+# interval. The cron below asks for every fifteen minutes and had produced one run when
+# this was last read: the Actions API showed a single `schedule` run at 2026-12-04T13:28Z,
+# about thirteen hours after this workflow landed, GitHub having skipped the new cron's
+# first slots. So a tip that a merge makes red is judged within seconds of that merge, while
+# a tip that goes red without one — a re-run that fails, a run cancelled after its merge —
+# waits for the next push to `main` or the next scheduled run, with no interval to bound it.
+# The cron stays declared because a scheduled run judges the same tip for the same two API
+# calls and closes that gap. This is the one place that records what it has produced:
+# `CONTRIBUTING.md` and the tool docstrings say only what a merge does, and
+# `Tools/check-audit-runs.py` prints the current count on every judged run, so this
+# paragraph is a dated reading rather than a promise.
+# While `main` stays red, each run
 # replaces the body of the same issue rather than adding a comment: a comment per run would
 # stack over a body that already says the same thing, and what a reader needs is the current
 # set of failing checks, not the history of how many times it was said. The body is rewritten
@@ -93,8 +99,8 @@ name: Main health
 # the closer to the honest sentence inside the branch the input selects. Its two dispatches
 # — one filing the issue, one closing it — are run back-to-back, because the push run a
 # merge to `main` starts judges the tip for real and can close the drilled issue within
-# seconds; this workflow's fifteen-minute cron has never fired here — every run it has is a
-# push or a hand dispatch — so the merge's run is the one that closes a drill.
+# seconds. The merge's run is normally what closes a drill: the two dispatches run
+# back-to-back, and a scheduled run only comes at its own minute (see the header).
 on:
   # A merge is when the tip changes, and it is also the one run a brand-new audit can have
   # before that merge's required checks ask `Tools/check-audit-runs.py` whether it has ever

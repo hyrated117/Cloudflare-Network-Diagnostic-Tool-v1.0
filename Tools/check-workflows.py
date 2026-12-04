@@ -3,8 +3,7 @@
 unpinned code, drop half of a command without saying so, discard a command's failure, or
 cancel a run that is waiting for a runner.
 
-All nineteen checks are about failures GitHub reports as nothing at all.
-
+All twenty checks are about failures GitHub reports as nothing at all.
 Triggers: a `branches:` filter on `pull_request` only matches a pull request whose base
 branch is listed. `main` is the only long-lived branch, so the filter looks harmless,
 but a pull request from a fork targets the fork's own branch, and the filter skips
@@ -40,7 +39,7 @@ same step fails a watched audit whose last success is more than a day and a half
 slower cron could not judge a quiet tip before the staleness it reports on. A scheduled
 run's failure is not a red row nobody reads either: `main-health-audit.yml` judges the
 required checks on the tip on every merge to `main` and files an issue for one that
-concluded red, on a cron that has never produced a run here.
+concluded red, on the merge's push, which arrives whether or not a cron fires.
 
 Timeouts: a job without `timeout-minutes` inherits GitHub's six-hour default, so a hung
 download, trace or upload holds a runner until then. Every job that can set one must
@@ -292,6 +291,17 @@ passed in as inputs. That is what replaced a hand-kept parity check: with one co
 is nothing to compare. It must stay callable and keep every command, since emptied or
 trimmed it leaves both callers green with those checks gone.
 
+Release dispatch: `release.yml` publishes with the run's `GITHUB_TOKEN`, and GitHub starts
+no workflow from an event that token creates — `release: published` among them — so the
+release this repository cuts never reached `verify-release.yml` on its own, and tag day
+finished with the served bytes unchecked until one was dispatched by hand. The publishing
+job therefore asks for the verification itself, in a step after the one that publishes,
+with `actions: write` on the token `gh workflow run` needs and on the default branch, so
+the verifier is the current one rather than the copy the tag was cut with. Every way of
+losing that is silent: no step at all, a step naming another workflow, one that passes no
+tag, one placed ahead of the publish, one on the tag's own copy, or a job that grants no
+`actions: write`, which the API refuses with a 403 the release never reads.
+
 Both workflow spellings GitHub accepts are read (`.yml` and `.yaml`), and every generic
 rule — timeouts, pins, line continuations — runs over all of them, so a file renamed to
 the other spelling cannot drop out with nothing to show it. The named rules still require
@@ -331,6 +341,12 @@ TRACE_SCRIPT = "Tools/check-conformance.py"
 TRACE_FLAG = "--live-trace"
 # Workflows every push and every tag goes through, which must not reach for macOS capacity.
 GATED_WORKFLOWS = ("ci.yml", "release.yml")
+
+RELEASE_WORKFLOW = "release.yml"
+VERIFY_WORKFLOW = "verify-release.yml"
+DISPATCH_COMMAND = "gh workflow run " + VERIFY_WORKFLOW
+PUBLISH_COMMAND = "gh release create"
+DEFAULT_BRANCH = "github.event.repository.default_branch"
 # The workflow whose jobs report the checks `main` requires besides the pin review, and
 # those checks: a matrix job's `name:` with the leg filled in, and — for the job that calls
 # the shared workflow — the called job's name in front. A leg renamed or dropped, or a job
@@ -586,7 +602,8 @@ SCHEDULED_AUDITS = (
         "resolves": "the tip of `main` is green",
         "summary": (
             "judges every check required on `main` against its tip, on a merge to `main` "
-            "and on demand, on a cron that has never produced a run here"
+            "and on demand; its header dates the cron, and check-audit-runs.py prints its "
+            "scheduled runs"
         ),
         # The busiest audit, run by every merge, so a comment per failing run would pile
         # dozens a day over a body that already said the same thing: it replaces the
@@ -1542,6 +1559,83 @@ def check_allowed_actions(label, data, root=ROOT):
             f"ok {label}: {checked} action reference(s) come from an owner the Actions "
             "allow-list permits"
         )
+
+
+def check_release_dispatch(label, data):
+    """`release.yml` must ask for a verification once it has published.
+
+    GitHub starts no workflow from an event the run's own `GITHUB_TOKEN` creates, so the
+    `release: published` trigger in `verify-release.yml` does not fire for the release
+    this repository publishes: v1.0.1's tag day went live with no verification run behind
+    it until one was dispatched by hand. The dispatch is part of publishing, and each way
+    of losing it is silent — no step at all, a step naming another workflow, one without
+    the tag, one ahead of the publish (no release to read yet), one on the tag's own copy
+    of the verifier (a check fixed later never applies), or a job without `actions:
+    write`, which the API refuses with a 403 the release does not read.
+    """
+    if not isinstance(data, dict):
+        return fail(f"{label} is missing")
+    jobs = data.get("jobs")
+    if not isinstance(jobs, dict) or not jobs:
+        return fail(f"{label} has no jobs mapping")
+
+    dispatches = []
+    for name, job in jobs.items():
+        if not isinstance(job, dict):
+            continue
+        for index, step in enumerate(job.get("steps") or ()):
+            script = step.get("run") if isinstance(step, dict) else None
+            if isinstance(script, str) and "gh workflow run" in script:
+                dispatches.append((name, job, index, script))
+    if not dispatches:
+        return fail(
+            f"{label} never dispatches {VERIFY_WORKFLOW}: a release published with "
+            "GITHUB_TOKEN starts no workflow, so its bytes go unverified"
+        )
+    if len(dispatches) > 1:
+        return fail(
+            f"{label}: {len(dispatches)} steps run `gh workflow run`; one dispatch for "
+            f"{VERIFY_WORKFLOW} is what publishing leaves to verify"
+        )
+
+    job_name, job, index, script = dispatches[0]
+    if DISPATCH_COMMAND not in script:
+        return fail(
+            f"{label}: the dispatch step runs `gh workflow run` without naming "
+            f"{VERIFY_WORKFLOW}"
+        )
+    if "RELEASE_TAG" not in script or "tag=" not in script:
+        return fail(
+            f"{label}: the dispatch of {VERIFY_WORKFLOW} passes no tag; the verifier "
+            "reads `-f tag=` and has nothing to download without it"
+        )
+    if DEFAULT_BRANCH not in script:
+        return fail(
+            f"{label}: the dispatch does not name the default branch; on the tag it "
+            "would run the verifier the tag was cut with, so a fix to it never reaches "
+            "a release already published"
+        )
+    publishes = [
+        earlier
+        for earlier, step in enumerate(job.get("steps") or ())
+        if isinstance(step, dict)
+        and isinstance(step.get("run"), str)
+        and PUBLISH_COMMAND in step["run"]
+    ]
+    if not any(earlier < index for earlier in publishes):
+        return fail(
+            f"{label}: the dispatch step runs before the step that publishes the "
+            "release, so it asks for a verification of a release that does not exist yet"
+        )
+    permissions = job.get("permissions")
+    granted = permissions.get("actions") if isinstance(permissions, dict) else None
+    if granted != "write":
+        return fail(
+            f"{label}: job '{job_name}' does not grant `actions: write`, which "
+            "`gh workflow run` needs; the API refuses the dispatch and the release is "
+            "left unverified"
+        )
+    print(f"ok {label}: publishes the release, then dispatches {VERIFY_WORKFLOW}")
 
 
 def check_concurrency(label, data):
@@ -4007,6 +4101,13 @@ def main():
                 macos.get("name") if isinstance(macos, dict) else None,
             )
 
+    if RELEASE_WORKFLOW not in present:
+        check_release_dispatch(f".github/workflows/{RELEASE_WORKFLOW}", None)
+    elif RELEASE_WORKFLOW in loaded:
+        check_release_dispatch(
+            f".github/workflows/{RELEASE_WORKFLOW}", loaded[RELEASE_WORKFLOW]
+        )
+
     if CHECKS_WORKFLOW not in present:
         fail(f".github/workflows/{CHECKS_WORKFLOW} is missing")
     elif CHECKS_WORKFLOW in loaded:
@@ -4047,8 +4148,9 @@ def main():
             f"{len(problems)} problem(s) in the workflows' triggers, timeouts, pins, an "
             "action the allow-list refuses, continuations, piped statuses, concurrency, "
             "Copilot setup steps, scheduled "
-            "macOS checks, macOS calls in a gate, the shared checks workflow, the "
-            "scheduled audits, the daily run that judges a quiet tip of main, the suite "
+            "macOS checks, macOS calls in a gate, the release's dispatch of the "
+            "verifier, the shared checks workflow, the scheduled audits, the daily run "
+            "that judges a quiet tip of main, the suite "
             "runner, a skip no named workflow backs or a tool nothing runs"
         )
 

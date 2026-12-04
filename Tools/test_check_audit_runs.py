@@ -62,12 +62,23 @@ host or a body that will not parse prints `unknown` and exits zero, since this r
 the required `Validate` job and an outage in the API that reports on the audits must not
 block a merge with nothing wrong in the change.
 
+The record is pinned too: every audit's line says how many of its runs `schedule` created,
+asked with `event=schedule` and the job's token, singular wording for one run and none for
+zero, and an answer that cannot be read printing as unreadable without failing the run —
+a count is a reading, not a judgment, so a scheduled run appearing is what the docs now
+point at rather than a fault.
+
 `--dispatch-stale` is the repair, and it is pinned the same way: a stale audit is started
 on `main` (or the `--ref` it is given) with the job's token, an audit that is fresh or that
 already has a run queued or working is left alone, a dispatch GitHub refused fails the run
 while a lookup that could not be answered does not, an audit that never succeeded is
 dispatched too, and without the flag nothing is started at all — the write belongs to a
-hand dispatch, not to the required check.
+hand dispatch, not to the required check. The run each dispatch started is named by its
+address, read from the listing after the answer and told apart from the runs already there
+by its id being newer than any the lookup before the dispatch showed; a run GitHub has not
+written yet is read for again, one the answer gives no address for is addressed by its id,
+and a listing that cannot be read leaves the press passing without an address rather than
+failing a dispatch that succeeded.
 
     python3 Tools/test_check_audit_runs.py
 
@@ -151,6 +162,11 @@ def runs(*shas, event="push", created=3.0):
     }
 
 
+def counted(number):
+    """A count answer: how many runs one trigger created, with the page not read."""
+    return {"total_count": number, "workflow_runs": []}
+
+
 def healthy(**overrides):
     """A passing run's answers: a merge on main, every audit at its tip, and a nightly."""
     answers = {
@@ -158,6 +174,7 @@ def healthy(**overrides):
         "commits?sha=main": (commits((TIP, 1.0)), None),
         "ci.yml/runs?event=schedule": (answer(2), None),
         "actions/runs?event=schedule": (answer(3), None),
+        "runs?event=schedule": (counted(0), None),
     }
     for name in ("pin-audit.yml", "ruleset-audit.yml", "main-health-audit.yml"):
         answers[name] = (answer(), None)
@@ -173,7 +190,11 @@ def healthy(**overrides):
             return 1
         if needle.startswith("commits"):
             return 2
-        return 3
+        if "/runs?event=schedule" in needle:
+            return 2
+        if "event=schedule" in needle:
+            return 3
+        return 4
 
     return {needle: answers[needle] for needle in sorted(answers, key=rank)}
 
@@ -207,12 +228,14 @@ def healthy_at(now, nightly=None):
     }
 
 
-def run_main(argv=(), request=None, send=None, now=NOW, environ=None):
+def run_main(argv=(), request=None, send=None, now=NOW, environ=None, pause=None):
     """`main` with its streams captured: (exit status, stdout, stderr).
 
     The Actions context is dropped from the environment this runs in, because a `Validate`
     job runs this suite with a pull request's event, ref and sha set: left in, they would
-    decide which runs are judged and a test would pass or fail by where it is run.
+    decide which runs are judged and a test would pass or fail by where it is run. `pause`
+    is what the repair waits with between reads for a run GitHub has not written yet, so a
+    test can record the wait instead of taking it.
     """
     out, err = io.StringIO(), io.StringIO()
     ambient = {
@@ -221,7 +244,11 @@ def run_main(argv=(), request=None, send=None, now=NOW, environ=None):
     with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
         with mock.patch.dict(os.environ, {**ambient, **(environ or {})}, clear=True):
             status = check_audit_runs.main(
-                ["--repo", "owner/name", *argv], request=request, send=send, now=now
+                ["--repo", "owner/name", *argv],
+                request=request,
+                send=send,
+                now=now,
+                pause=pause,
             )
     return status, out.getvalue(), err.getvalue()
 
@@ -375,6 +402,108 @@ class Running(unittest.TestCase):
         self.assertIn("3 of 3 audit(s) fresh, 0 stale, 0 unknown", out)
         self.assertEqual(err, "")
 
+    def test_the_scheduled_count_is_printed_for_every_audit(self):
+        status, out, err = run_main(request=replies(healthy()))
+        self.assertEqual(status, 0)
+        for name in ("pin-audit.yml", "ruleset-audit.yml", "main-health-audit.yml"):
+            self.assertIn(f"record {name}: no run created by `schedule` so far", out)
+        self.assertEqual(err, "")
+
+    def test_a_scheduled_run_is_counted_and_named(self):
+        status, out, _ = run_main(
+            request=replies(
+                healthy(**{"main-health-audit.yml/runs?event=schedule": (counted(2), None)})
+            )
+        )
+        self.assertEqual(status, 0)
+        self.assertIn(
+            "record main-health-audit.yml: 2 runs created by `schedule` so far", out
+        )
+        self.assertIn("record pin-audit.yml: no run created by `schedule` so far", out)
+
+    def test_one_scheduled_run_is_not_plural(self):
+        _, out, _ = run_main(
+            request=replies(
+                healthy(**{"main-health-audit.yml/runs?event=schedule": (counted(1), None)})
+            )
+        )
+        self.assertIn(
+            "record main-health-audit.yml: 1 run created by `schedule` so far", out
+        )
+
+    def test_the_count_asks_for_that_event_and_passes_the_token(self):
+        seen = []
+
+        def request(url, token=None):
+            seen.append((url, token))
+            if "/commits" in url:
+                return commits((TIP, 1.0)), None
+            if "branch=main" in url:
+                return runs(TIP), None
+            if "event=schedule" in url:
+                return counted(0), None
+            return answer(), None
+
+        status, _, _ = run_main(request=request, environ={"GITHUB_TOKEN": "a-token"})
+        self.assertEqual(status, 0)
+        # The nightly's own lookup and the repository-wide one carry that event too; these
+        # three are the audits' counts, one each.
+        counted_urls = [
+            (url, token)
+            for url, token in seen
+            if "event=schedule" in url and "/workflows/" in url and "ci.yml" not in url
+        ]
+        self.assertEqual(len(counted_urls), 3)
+        for name in ("pin-audit.yml", "ruleset-audit.yml", "main-health-audit.yml"):
+            self.assertIn(
+                (
+                    "https://api.github.com/repos/owner/name/actions/workflows/"
+                    f"{name}/runs?event=schedule&per_page=1",
+                    "a-token",
+                ),
+                counted_urls,
+            )
+
+    def test_an_unreadable_count_is_printed_and_does_not_fail_the_run(self):
+        status, out, err = run_main(
+            request=replies(
+                healthy(
+                    **{
+                        "main-health-audit.yml/runs?event=schedule": (
+                            None,
+                            "api.github.com answered HTTP 500",
+                        )
+                    }
+                )
+            )
+        )
+        self.assertEqual(status, 0)
+        self.assertIn(
+            "record main-health-audit.yml: the runs `schedule` created could not be counted",
+            out,
+        )
+        self.assertIn("api.github.com answered HTTP 500", out)
+        self.assertEqual(err, "")
+
+    def test_a_count_answer_without_a_number_is_unreadable(self):
+        _, out, _ = run_main(
+            request=replies(
+                healthy(
+                    **{
+                        "main-health-audit.yml/runs?event=schedule": (
+                            {"workflow_runs": []},
+                            None,
+                        )
+                    }
+                )
+            )
+        )
+        self.assertIn(
+            "record main-health-audit.yml: the answer did not say how many runs "
+            "`schedule` created",
+            out,
+        )
+
     def test_the_lookup_asks_for_the_newest_success_and_passes_the_token(self):
         seen = []
 
@@ -392,7 +521,10 @@ class Running(unittest.TestCase):
         self.assertEqual(status, 0)
         urls = [url for url, _ in seen]
         self.assertEqual(
-            len(urls), 8, "three successes, the tip of main, three run lookups, the nightly"
+            len(urls),
+            11,
+            "three successes, three counts, the tip of main, three run lookups, the "
+            "nightly",
         )
         self.assertIn(
             "https://api.github.com/repos/owner/name/actions/workflows/ci.yml/runs"
@@ -411,6 +543,11 @@ class Running(unittest.TestCase):
             self.assertIn(
                 "https://api.github.com/repos/owner/name/actions/workflows/"
                 f"{name}/runs?branch=main&head_sha={TIP}&per_page=1",
+                urls,
+            )
+            self.assertIn(
+                "https://api.github.com/repos/owner/name/actions/workflows/"
+                f"{name}/runs?event=schedule&per_page=1",
                 urls,
             )
         for _, token in seen:
@@ -722,19 +859,37 @@ class Dispatching(unittest.TestCase):
     # One stale audit and two fresh ones, so every case also says what was not started.
     AGES = {"pin-audit.yml": 40.0, "ruleset-audit.yml": 1.0, "main-health-audit.yml": 2.0}
 
+    # The run a dispatch started, as the API writes it into the listing afterwards.
+    STARTED = {
+        "id": 99,
+        "html_url": "https://github.com/owner/name/actions/runs/99",
+    }
+
     def repair(
         self,
         ages=None,
         open_body=None,
         open_trouble=None,
         send_trouble=None,
+        started=({"workflow_runs": [STARTED]}, None),
+        started_reads=(),
         argv=(),
     ):
-        """Run the repair over the tree's audits: (status, stdout, stderr, sends)."""
+        """Run the repair over the tree's audits: (status, stdout, stderr, sends).
+
+        `started` answers the listing read for the run a dispatch created; it is asked for
+        only after a dispatch, and `started_reads` holds the answers to use before it, so a
+        run GitHub has not written yet can be pinned. The listings read and the waits taken
+        are left on the test as `listings` and `pauses`.
+        """
         ages = self.AGES if ages is None else ages
-        sent = []
+        sent, listings, pauses = [], [], []
+        early = list(started_reads)
 
         def request(url, token=None):
+            if "event=workflow_dispatch" in url:
+                listings.append(url)
+                return early.pop(0) if early else started
             if "per_page=10" in url:
                 if open_trouble:
                     return None, open_trouble
@@ -757,7 +912,10 @@ class Dispatching(unittest.TestCase):
             request=request,
             send=send,
             environ={"GITHUB_TOKEN": "a-token"},
+            pause=pauses.append,
         )
+        self.listings = listings
+        self.pauses = pauses
         return status, out, err, sent
 
     def test_a_stale_audit_is_dispatched_on_main_with_the_job_token(self):
@@ -852,6 +1010,90 @@ class Dispatching(unittest.TestCase):
         status, _, _, sent = self.repair(argv=("--ref", "release"))
         self.assertEqual(status, 0)
         self.assertEqual(sent[0][1], "release")
+        self.assertIn("branch=release", self.listings[0])
+
+    def test_the_line_names_the_run_the_dispatch_started(self):
+        status, out, err, _ = self.repair()
+        self.assertEqual(status, 0)
+        self.assertEqual(err, "")
+        self.assertIn(
+            "dispatched pin-audit.yml on main: it last succeeded 40.0h ago, past the 36h "
+            "bound; the run it started is https://github.com/owner/name/actions/runs/99",
+            out,
+        )
+        self.assertEqual(
+            self.listings,
+            [
+                "https://api.github.com/repos/owner/name/actions/workflows/pin-audit.yml"
+                "/runs?branch=main&event=workflow_dispatch&per_page=10"
+            ],
+        )
+        self.assertEqual(self.pauses, [], "the first read found it, so nothing waited")
+
+    def test_an_older_run_is_not_offered_as_the_one_that_was_started(self):
+        # A listing that carries only runs the dedupe lookup already showed is GitHub
+        # writing the new one later than the dispatch's answer: naming the newest of those
+        # would point the press's log at an earlier press's run, so no address is printed.
+        earlier = {"id": 7, "html_url": "https://github.com/owner/name/actions/runs/7"}
+        status, out, err, _ = self.repair(
+            open_body={"workflow_runs": [{"id": 7, "status": "completed"}]},
+            started=({"workflow_runs": [earlier]}, None),
+        )
+        self.assertEqual(status, 0)
+        self.assertEqual(err, "")
+        self.assertIn(
+            "the run it started is not named yet (no newer run is listed yet)", out
+        )
+        self.assertNotIn("actions/runs/7", out)
+        self.assertEqual(
+            len(self.pauses),
+            check_audit_runs.STARTED_TRIES - 1,
+            "the run is read for again before it is given up on",
+        )
+
+    def test_the_run_is_read_for_again_while_github_has_not_written_it(self):
+        status, out, err, _ = self.repair(
+            open_body={"workflow_runs": [{"id": 7, "status": "completed"}]},
+            started_reads=[({"workflow_runs": [{"id": 7}]}, None)],
+        )
+        self.assertEqual(status, 0)
+        self.assertEqual(err, "")
+        self.assertIn(
+            "the run it started is https://github.com/owner/name/actions/runs/99", out
+        )
+        self.assertEqual(len(self.listings), 2)
+
+    def test_a_started_run_without_a_web_address_is_addressed_by_its_id(self):
+        status, out, _, _ = self.repair(started=({"workflow_runs": [{"id": 1234}]}, None))
+        self.assertEqual(status, 0)
+        self.assertIn(
+            "the run it started is https://github.com/owner/name/actions/runs/1234", out
+        )
+
+    def test_a_listing_that_cannot_be_read_does_not_fail_the_press(self):
+        status, out, err, _ = self.repair(
+            started=(None, "api.github.com answered HTTP 500")
+        )
+        self.assertEqual(status, 0)
+        self.assertEqual(err, "")
+        self.assertIn("dispatched pin-audit.yml on main: it last succeeded", out)
+        self.assertIn(
+            "the run it started is not named yet (api.github.com answered HTTP 500)", out
+        )
+
+    def test_the_newest_run_past_the_one_seen_is_the_started_one(self):
+        self.assertEqual(
+            check_audit_runs.started_run({"workflow_runs": [{"id": 9}, {"id": 8}]}, 8),
+            {"id": 9},
+        )
+        self.assertIsNone(check_audit_runs.started_run({"workflow_runs": [{"id": 8}]}, 8))
+        self.assertIsNone(check_audit_runs.started_run({}, 0))
+        self.assertEqual(
+            check_audit_runs.highest_id({"workflow_runs": [{"id": 3}, {"id": 9}]}), 9
+        )
+        self.assertEqual(check_audit_runs.highest_id({"workflow_runs": []}), 0)
+        self.assertEqual(check_audit_runs.highest_id({"workflow_runs": [{"status": "x"}]}), 0)
+        self.assertEqual(check_audit_runs.highest_id(None), 0)
 
     def test_without_the_flag_a_stale_audit_fails_and_nothing_is_started(self):
         sent = []

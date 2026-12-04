@@ -13,6 +13,26 @@ entries have been removed. The first version in this repository is `1.0.0`.
 ## [Unreleased]
 
 ### Added
+- `.github/workflows/dispatch-stale-audits.yml` prints the address of every run it starts.
+  A dispatch answers 204 with no body, so `Tools/check-audit-runs.py` reads the listing
+  after it and names the newest run of that workflow on that ref whose id is past every id
+  the lookup before the dispatch showed, read again a few times because GitHub writes the
+  run a moment after the answer. A press's log is now the record of what it actually
+  started rather than a count a reader matches against the Actions tab by hand; a run
+  GitHub has not written yet is said so without failing the press, since the dispatch
+  itself succeeded. `Tools/test_check_audit_runs.py` pins the printed address, the older
+  run that must not be offered as the new one, an answer without `html_url`, and a listing
+  that cannot be answered.
+- `release.yml` dispatches `verify-release.yml` for its tag once the publish step has
+  published it. A release published with the run's `GITHUB_TOKEN` starts no workflow —
+  GitHub suppresses every event that token creates, `release: published` included — so
+  v1.0.1's tag day went live with no verification run behind it and the served bytes were
+  only checked once one was dispatched by hand. The dispatch names the default branch
+  rather than the tag, so a fix to the verifier still applies to a release already
+  published, and the job now holds `actions: write` for it. `Tools/check-workflows.py`
+  fails a `release.yml` that loses the step, the tag input, the default-branch ref, the
+  order after the publish or the permission, and `Tools/test_check_workflows.py` pins each
+  half.
 - `Tools/check-audit-runs.py` now also asks whether `ci.yml`'s own nightly run still
   happens. That `schedule` is the only run that judges a tip of `main` nothing else
   touches — the tip check leaves a merge younger than its grace to a later run, and a
@@ -133,8 +153,7 @@ entries have been removed. The first version in this repository is `1.0.0`.
   single write scope, its command and the job's own token, holds `ci.yml` to `actions:
   read`, and fails when the flag appears in any other workflow;
   `Tools/test_check_audit_runs.py` pins the dispatch, the dedupe, the refused dispatch and
-  the unknown lookup.
-- The main-health audit has a second dispatch-only drill, `simulate_drift`, like the
+  the unknown lookup.- The main-health audit has a second dispatch-only drill, `simulate_drift`, like the
   ruleset audit's: it writes a canned `FAIL: ` line shaped like a finding and fails, so the
   branch that reports a check red on the tip of `main` — and the closing text it prints —
   runs on real GitHub. The first drill's issue must not read as a fault, so it never
@@ -579,7 +598,7 @@ entries have been removed. The first version in this repository is `1.0.0`.
   which are clean today so any finding fails the job. `shellcheck` is installed in the
   job from its pinned release tarball and checked against the asset's SHA-256, so the
   runner image cannot move it
-- `Tools/check-workflows.py` plus a `Validate` step, asserting the nineteen rules that
+- `Tools/check-workflows.py` plus a `Validate` step, asserting the twenty rules that
   fail silently on GitHub. It fails when `ci.yml`, `codeql.yml`,
   `dependency-review.yml` or `security-scan.yml` puts a `branches`/`branches-ignore`
   filter back on `pull_request` or drops the trigger (a filter only matches a listed
@@ -710,7 +729,7 @@ entries have been removed. The first version in this repository is `1.0.0`.
   for the shared workflow takes its place, failing when the workflow stops being callable,
   loses a check, or when `macos.yml` drops the call or moves it off macOS.
   `Tools/test_check_workflows.py` pins both halves, and `Tools/check-counts.py` follows
-  the count to nineteen, unchanged
+  the count to twenty, unchanged
 - `Tools/test_session_survival.py` plus a `Validate` step, `Test session survival after a
   failed tool call`: it drives both servers through the DoH URLs `http.client` rejects or
   cannot encode, wrong-typed arguments and a deeply nested line, then requires `ping`,
@@ -763,7 +782,7 @@ entries have been removed. The first version in this repository is `1.0.0`.
   and line that hold it, so those failures point at the text to fix instead of only at
   this script: a refused seal or a record with no seal on its line in
   `docs/Workers-Builds.artifact.md`, a state line that is not `<key> <value>` or pins a
-  key twice on that line in `docs/Workers-Builds.state`, a missing key on line 1, a
+  key twice on that line in `docs/Workers-Builds.state`, a missing key on the file, a
   malformed artifact id, revision or record digest on the line that pins it, and a record
   that moved since it was pinned on the `record` line. The doc's own line is still
   annotated with the doc's text, `%`, CR and LF escaped, and a doc that ends before the
@@ -773,6 +792,15 @@ entries have been removed. The first version in this repository is `1.0.0`.
   returns the line each key sits on, and `Tools/test_check_runbook_copies.py`
   (29 → 42 tests) pins every annotation's file and the line it sits on, the file-level
   one included.
+- What `main-health-audit.yml`'s cron has produced now lives in one place, dated: the
+  workflow header records the one `schedule` run the Actions API shows — 2026-12-04T13:28Z,
+  about thirteen hours after the workflow landed, GitHub having skipped the new cron's first
+  slots — and `CONTRIBUTING.md`, `Tools/check-main-health.py`, `Tools/check-workflows.py`'s
+  docstring and passing line, `Tools/run-tests.py` and `Tools/test_check_workflows.py` say
+  only what a merge does and point at the header. `Tools/check-audit-runs.py` prints, on
+  every judged run, how many runs each audit was given by `schedule`, asked with
+  `event=schedule`, so the count is read from the API rather than repeated in prose that had
+  already gone wrong the first time a scheduled run arrived, earlier that day.
 - `Tools/check-audit-runs.py`'s nightly watch no longer waits forever for a `ci.yml`
   `schedule` that has never produced a run. The absence is decided against a recorded
   start: `NIGHTLY_SINCE` holds the moment the cron reached `main` (2026-12-04T10:02:30Z,

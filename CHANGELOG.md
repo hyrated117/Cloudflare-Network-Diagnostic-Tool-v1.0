@@ -1052,6 +1052,14 @@ entries have been removed. The first version in this repository is `1.0.0`.
 - The release archive ships `VERSION`, and `Tools/check-archive.py` fails when it
   disagrees with the version in the packaged server and unified installer, so an
   archive cannot be published under a stale version
+- The copy guard writes a GitHub `::error` annotation on the divergent line of
+  `docs/Workers-Builds.md`, so a pull request's annotations point at the runbook text
+  instead of only at `Tools/check-runbook-copies.py`. The message carries the doc's own
+  line, with `%`, CR and LF escaped so a runbook line cannot become another workflow
+  command, and no annotation is written when the doc has no line to point at (it ends
+  before the record) or when the fault is in the record or the pin alone.
+  `Tools/test_check_runbook_copies.py` pins the annotated line, an extra doc line, the
+  early-ending doc, the escaping and the quiet passing tree.
 
 ### Fixed
 - The Workers Builds runbook's Part A now says to pick the account whose id ends in

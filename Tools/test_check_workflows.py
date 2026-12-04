@@ -3208,6 +3208,92 @@ class MainHealthAuditRule(unittest.TestCase):
         data["on"]["push"] = None
         self.assertEqual(self.failures(data), [])
 
+    def drift_step(self, data):
+        """The dispatch-only step that fails a run with a check-shaped finding."""
+        return next(
+            step
+            for job in data["jobs"].values()
+            for step in job.get("steps") or []
+            if "canned main-health drift" in str(step.get("run") or "")
+        )
+
+    @unittest.skipUnless(HAVE_YAML, "check-workflows.py imports PyYAML inside main()")
+    def test_a_dropped_drift_drill_fails(self):
+        # Without it the branch that prints the wording for a check red on the tip — and the
+        # closing text it carries — is only ever reached by a real fault.
+        data = self.shipped()
+        for job in data["jobs"].values():
+            job["steps"] = [
+                step
+                for step in job.get("steps") or []
+                if "canned main-health drift" not in str(step.get("run") or "")
+            ]
+        problems = self.failures(data)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("canned main-health drift", problems[0])
+
+    @unittest.skipUnless(HAVE_YAML, "check-workflows.py imports PyYAML inside main()")
+    def test_a_drift_drill_a_schedule_reaches_fails(self):
+        data = self.shipped()
+        self.drift_step(data)["if"] = "${{ true }}"
+        problems = self.failures(data)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("not gated on inputs.simulate_drift", problems[0])
+
+    @unittest.skipUnless(HAVE_YAML, "check-workflows.py imports PyYAML inside main()")
+    def test_drift_wording_ahead_of_the_claim_fails(self):
+        # A guard of its own ahead of the claim would pass a dispatch and never print the
+        # wording the drill exists to exercise.
+        data = self.shipped()
+        step = self.reporter_step(data)
+        claim = (
+            "opening=$(printf 'The scheduled main health audit failed on run %s: "
+            "%s problem(s) with the tip of main.'"
+        )
+        self.assertIn(claim, step["run"])
+        step["run"] = step["run"].replace(
+            claim,
+            'if [ "${{ inputs.simulate_drift }}" = \'true\' ]; then echo x; fi\n' + claim,
+            1,
+        )
+        problems = self.failures(data)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("before the claim", problems[0])
+
+    @unittest.skipUnless(HAVE_YAML, "check-workflows.py imports PyYAML inside main()")
+    def test_a_dropped_drift_sentence_fails(self):
+        data = self.shipped()
+        step = self.reporter_step(data)
+        step["run"] = step["run"].replace(
+            "was drilled with a check-shaped failure", "was drilled", 1
+        )
+        problems = self.failures(data)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("no longer prints", problems[0])
+
+    @unittest.skipUnless(HAVE_YAML, "check-workflows.py imports PyYAML inside main()")
+    def test_a_dropped_drift_anchor_fails(self):
+        # The anchor is the phrase only the branch this drill reaches holds; without it the
+        # ordering falls back to a claim the earlier branches open with too, and a guard
+        # ahead of the branch would read as one after it.
+        data = self.shipped()
+        step = self.reporter_step(data)
+        step["run"] = step["run"].replace(
+            "problem(s) with the tip of main", "problems on the tip", 1
+        )
+        problems = self.failures(data)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("no longer prints", problems[0])
+        self.assertIn("problem(s) with the tip of main", problems[0])
+
+    @unittest.skipUnless(HAVE_YAML, "check-workflows.py imports PyYAML inside main()")
+    def test_a_drift_input_defaulting_to_true_fails(self):
+        data = self.shipped()
+        data["on"]["workflow_dispatch"]["inputs"]["simulate_drift"]["default"] = True
+        problems = self.failures(data)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("'simulate_drift' input defaults to True", problems[0])
+
     @unittest.skipUnless(HAVE_YAML, "check-workflows.py imports PyYAML inside main()")
     def test_a_push_filtered_by_paths_fails(self):
         data = self.shipped()

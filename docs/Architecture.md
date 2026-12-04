@@ -210,12 +210,14 @@ say here still runs, and a check added tomorrow needs no entry here to run.
   ask that input before the wording they print for a real failure, so a drilled issue says
   on its first line that nothing was checked, and that wording must stay: a reworded
   sentence fails the rule instead of leaving the ordering with nothing to compare. The
-  ruleset audit also carries a drift drill, `simulate_drift`, another boolean defaulting to
-  false: it writes a canned `FAIL: ` line shaped like a finding, so the branch that prints
-  the wording for a real drift runs on a real dispatch, and the honest sentence is added
-  alongside that wording rather than taken as a branch of its own — the rule holds the
-  drift guard to sitting after the claim, since ahead of it the drill would pass while the
-  branch it exists to reach went untested, and holds the sentence to still being printed. Its
+  ruleset and main-health audits also carry a drift drill, `simulate_drift`, another
+  boolean defaulting to false: it writes a canned `FAIL: ` line shaped like a finding, so
+  the branch that prints the wording for a real drift — or for a check red on the tip of
+  `main` — runs on a real dispatch, and the honest sentence is added alongside that wording
+  rather than taken as a branch of its own — the rule holds the drift guard to sitting
+  after the claim, or after the entry's `anchor` where that wording also opens the earlier
+  branches, since ahead of it the drill would pass while the branch it exists to reach
+  went untested, and holds the sentence to still being printed. Its
   last two drills, `simulate_silence` and `simulate_traceback`, reach the branches a
   `FAIL: ` line cannot: the first leaves the log unwritten and the second writes a traceback
   naming no check, and the rule holds each drill to the shape that reaches its own branch

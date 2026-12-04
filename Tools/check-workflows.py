@@ -530,7 +530,8 @@ AUDIT_TOKEN = "${{ secrets.GITHUB_TOKEN }}"
 AUDIT_TITLE = "AUDIT_ISSUE"
 AUDIT_TITLE_USE = re.compile(r"\$\{?" + AUDIT_TITLE + r"\b")
 # The file a reporter hands `gh` with `--body-file`. The step has to write it first: a
-# name nothing writes makes the post fail, so the failure files no issue at all.
+# name nothing writes, or one written only after the post, makes the post fail, so the
+# failure files no issue at all.
 BODY_FILE_USE = re.compile(r"--body-file[=\s]+[\"']?([^\s\"']+)")
 # A `set` command, which is the only thing that can change either setting by hand.
 SET_COMMAND = re.compile(r"^\s*set\s")
@@ -2074,10 +2075,12 @@ past 65,536 characters is refused with a 422 that files nothing.
 
     Either way the body has to be written before it is posted, and the rule holds that
     on its own: every `--body-file` the reporter hands `gh` must name a file the same
-    step redirects to, since a name nothing writes makes the post fail — and the run it
-    is filed for is the one that already left no log, the fault this whole rule exists
-    to make readable. Kept apart from the sentences, because a branch keeps every word
-    it prints while the write it depends on moves to another name.
+    step redirects to *earlier in the script*, since a name nothing writes — or one
+    written only below the post that reads it — leaves `gh` reading a file that is not
+    there, and the run it is filed for is the one that already left no log, the fault
+    this whole rule exists to make readable. Kept apart from the sentences, because a
+    branch keeps every word it prints while the write it depends on moves to another
+    name, or to a line under the post.
     """
     if data is None:
         return fail(f"{label} is missing; {audit['missing']}")
@@ -2529,14 +2532,29 @@ past 65,536 characters is refused with a 422 that files nothing.
                         "SCHEDULED_AUDITS together with it"
                     )
 
-    # The issue is only as real as the body `gh` reads, and `gh` reads a file this step
-    # writes: a `--body-file` naming a file nothing writes makes the post fail, so the run
-    # that most needs an issue — the one that left no log at all — files none, and the
-    # failure is silent in the one place it was meant to be read. Held apart from the
-    # sentences above, because a branch can keep every word it prints and still hand `gh`
-    # a name nothing writes.
-    for name in sorted(set(BODY_FILE_USE.findall(script))):
-        if not re.search(r">>?\s*[\"']?" + re.escape(name) + r"(?![\w.-])", script):
+    # The issue is only as real as the body `gh` reads, and `gh` reads the file when the
+    # command runs: a `--body-file` naming a file nothing writes — or one written only
+    # below the post that reads it — makes the post fail, so the run that most needs an
+    # issue, the one that left no log at all, files none, and the failure is silent in the
+    # one place it was meant to be read. Held apart from the sentences above, because a
+    # branch can keep every word it prints and still hand `gh` a name nothing writes, or
+    # writes on a line that has not run yet.
+    seen = set()
+    for match in BODY_FILE_USE.finditer(script):
+        name = match.group(1)
+        if name in seen:
+            continue
+        seen.add(name)
+        write = re.compile(r">>?\s*[\"']?" + re.escape(name) + r"(?![\w.-])")
+        if write.search(script[: match.start()]):
+            continue
+        if write.search(script):
+            fail(
+                f"{label}: the reporter writes {name} only after `gh` reads it with "
+                "--body-file, so the post runs against a file that is not there yet and "
+                "fails, and the failure this step exists to report files no issue at all"
+            )
+        else:
             fail(
                 f"{label}: the reporter posts {name} with --body-file but never writes "
                 "it, so `gh` fails and the failure this step exists to report files no "

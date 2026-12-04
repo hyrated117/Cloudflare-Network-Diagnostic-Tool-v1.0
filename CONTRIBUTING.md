@@ -96,8 +96,7 @@ must be in a family, named in `NOT_HERE` with the workflow that runs it, or name
 belongs to the release procedure, `version_sites.py` is a module the version tools
 import, and `validate-json.py` is a skip because `ci.yml` runs it with a path.
 
-`Tools/check-workflows.py` uses the same pinned PyYAML and asserts nineteen things that
-fail silently on GitHub. A `branches:` filter on `pull_request` only matches a pull
+`Tools/check-workflows.py` uses the same pinned PyYAML and asserts twenty things thatfail silently on GitHub. A `branches:` filter on `pull_request` only matches a pull
 request whose base is listed, so with `main` as the one long-lived branch it still
 skips a pull request opened from a fork against its own branch; in `ci.yml`,
 `codeql.yml`, `dependency-review.yml` or `security-scan.yml` that filter drops the
@@ -399,9 +398,9 @@ weaker one, and the rule holds the step to its log and that state, to failing no
 sitting after the audit, and the closer to that sentence inside the branch the input
 selects. Its two dispatches — one filing the issue, one closing it — are run back-to-back,
 because the push run a merge to `main` starts judges the tip for real and can close the
-drilled issue within seconds; this workflow's fifteen-minute cron has never fired here —
-every run it has is a push or a hand dispatch — so the merge's run is the one that closes a
-drill.
+drilled issue within seconds. The merge's run is normally what closes a drill; the workflow
+header records what the cron has produced, and `Tools/check-audit-runs.py` prints the
+current count.
 
 Neither audit can report that it stopped happening: GitHub disables a `schedule` in a
 public repository after sixty days without activity and drops scheduled runs when their
@@ -440,15 +439,28 @@ afternoon is shorter than the delay GitHub documents under load. Two things foll
 three audits' crons are not misconfigured: a valid `cron` on the default branch, in a
 repository that is neither a fork nor sixty days idle, is all a schedule needs, and there is
 nothing in those files to repair. And putting the file on `main` — GitHub's own remedy for a
-schedule it has stopped reading — did not revive the trigger, so the fault is not in this
-tree. The requirement stays as it is, each audit keeping a `schedule` whose cron fires every
+schedule it has stopped reading — did not revive the trigger within the afternoon it was
+measured over. What the rest of the probe's day showed is that the dispatcher here is slow
+rather than absent: the probe's first `schedule` run was created at 13:51:30Z, ten hours
+after its file landed, and `main-health-audit.yml`'s quarter-hourly cron, which had produced
+nothing since its file landed at 00:14:41Z, produced its first run at 13:28:05Z that same
+afternoon. Every cron added to this repository has behaved the same way — its first slot
+skipped, and its first run ten to forty hours after the file landed (the probe 10 hours,
+main-health 13, the pin audit 28, the macOS cron 39), while the ruleset audit's first slot
+at 06:27Z is still empty — which is what GitHub documents: a `schedule` is best effort, the
+delay has no upper bound, and a dropped occurrence leaves no run behind to say it happened.
+So the requirement stays as it is, each audit keeping a `schedule` whose cron fires every
 day: a cron is free to declare and is the only route back to a daily run if the dispatcher
 recovers, while deleting it would make the gap permanent and invisible — the rule exists to
 stop that deletion, not to certify that GitHub creates the runs. What carries the audits
 meanwhile is the push trigger below, and what notices if even that stops is
-`Tools/check-audit-runs.py`; if the probe is still empty after its day, the thing to revisit
-is the watchdog's bound rather than the cron, since a bound that assumes a daily run has to
-move with any decision to stop expecting one.
+`Tools/check-audit-runs.py`. That watchdog's wait for a cron that has never fired now has an
+end, which is what makes zero runs a judgment rather than a blank: the script records the
+moment the schedule reached `main` (2026-12-04T10:02:30Z for `ci.yml`, after that day's
+05:23 slot had already passed), reads the hour from the cron in the workflow, and fails once
+the first slot and the bound have both gone by with no run at all — 2026-12-06T17:23Z for
+that schedule. Its zero runs today are the cron not having come round, not a run GitHub
+dropped: its first slot is 2026-12-05T05:23Z.
 
 That watchdog can only report, so the repair is a second mode of the same script and a
 workflow of its own: `.github/workflows/dispatch-stale-audits.yml` runs
@@ -486,16 +498,13 @@ part of the three audits dispatched.
 
 All three audits also run on a push to `main`. A schedule GitHub does not create at its
 minute is what turned that watchdog into a red required check for a fault only a hand
-dispatch could clear, and no run of any of them has ever been created by `schedule`: read
-from the Actions API on 2026-12-04, not one of the runs it returned for the three was a
-scheduled one — every one was `push` or `workflow_dispatch`, seven `push` to nine dispatches
-for the pin audit, seven to eighteen for the ruleset audit and fourteen to two for
-main-health, whose cron has been due every fifteen minutes since it landed. Each workflow
-is younger than GitHub's ninety-day run retention, so no run has aged out of those lists,
-and those numbers grow: an ordinary push to `main` adds a `push` run to each of them, as a
-merge does unless its message carries `[skip ci]`, while a scheduled run can appear only
-when a cron fires. The merge is the run
-that keeps them fresh — the merge that added the trigger ran both audits on its own push,
+dispatch could clear. What their crons have produced is not written down here, because the
+number goes stale the first time one fires — as it did on 2026-12-04: the header of
+`main-health-audit.yml` records its own, and `Tools/check-audit-runs.py` prints on every
+`Validate` run how many of each audit's runs were created by `schedule`, so the count is
+read from the API instead. The
+merge is the run that keeps them fresh — the merge that added the trigger ran both audits
+on its own push,
 and `main-health-audit.yml` has carried one since it landed — and
 `Tools/check-workflows.py` holds it to staying and to reaching `main`, beside the cron it
 already required. `Tools/check-audit-runs.py` holds the runtime to it as well: it reads
@@ -538,8 +547,10 @@ and `paths-ignore` skips a merge whose changes are all ignored — and so is a `
 is neither a mapping nor null, which GitHub cannot read as a trigger at all.
 
 `.github/workflows/main-health-audit.yml` runs `Tools/check-main-health.py` on every push
-to `main` and on demand; its cron asks for every fifteen minutes and no run has ever been
-created by `schedule`. The required checks block a pull request,
+to `main` and on demand, and its header records what its declared cron had produced when
+that record was last read; `Tools/check-audit-runs.py` prints the current count on every
+run.
+The required checks block a pull request,
 but nothing watched the branch they land on: `main` carried both `Validate` legs red at
 `68811c5` and `Lint` red at `b01f932` on 2026-12-03 and no run said so. The audit reads
 the tip of `main` and judges its check runs against the same list the ruleset audit
@@ -566,16 +577,17 @@ both of those reds cleared within the hour, one by the next merge and one by a r
 the run that matters is the one a merge starts rather than any interval: a tip that a merge
 makes red is judged within seconds of that merge, while a tip that goes red without one — a
 re-run that fails, a run cancelled after its merge — waits for the next push to `main`, with
-no interval to bound it. The cron stays declared because the day GitHub creates one it
-judges the same tip for the same two API calls and closes that gap, not because a reader can
-count on it. The push trigger judges the tip
+no interval to bound it. The cron stays declared because a scheduled run judges the same
+tip for the same two API calls and would close that gap, not because a reader can count on
+it today. The push trigger judges the tip
 as soon as it lands, while its checks are still queued, and is also what gives a brand-new
 audit a successful run on the merge that adds it: `Tools/check-audit-runs.py` fails a
 watched audit that has never succeeded, and a schedule alone could not have one ready by
-that merge: the record above is that it has produced no run at all. It keeps the same
-token, timeout, issue and `simulate_failure` drill as the pin and ruleset audits, and the
-same push-to-`main` trigger, but its report replaces the body of the audit issue instead
-of commenting on it: a comment per run would stack over a body that already names the same
+that merge, since its first run comes at its first honoured slot, not at the merge. It
+keeps the same token, timeout, issue and `simulate_failure` drill as the pin and ruleset
+audits, and the same push-to-`main` trigger, but its report replaces the body of the audit
+issue instead of commenting on it: a comment per run would stack over a body that already
+names the same
 failing checks, so the body is rewritten each time and always
 reads as the current state, leaving only a passing run's close as a comment. The pin and
 ruleset audits run daily and keep their comments as the record of how long a fault
@@ -788,6 +800,18 @@ replaced or wrongly versioned upload fails a check instead of a user. It checks 
 default branch, so a fixed verifier can be dispatched against an already published
 release.
 
+That dispatch is not only for a fix. `release.yml` publishes with the run's
+`GITHUB_TOKEN`, and an event created with that token starts no workflow, so the
+`release: published` trigger does not fire for the release this repository's own
+tag day creates: v1.0.1 published with no verification run behind it, and the one
+dispatched with `tag: v1.0.1` was what checked the bytes GitHub served. The
+publishing job now asks for it itself, in a step after the publish, which names the
+default branch so the verifier is the current one rather than the copy the tag was
+cut with, and the job holds `actions: write` because `gh workflow run` is refused
+without it. `Tools/check-workflows.py` fails a `release.yml` that drops the step,
+the tag, the default-branch ref, the order after the publish or the permission, and
+`Tools/test_check_workflows.py` pins each half.
+
 `Tools/dry-run-verify-release.sh` replays the steps after the download against a
 locally built archive: it stages the committed tree the way a tag checkout would,
 builds `v<VERSION>` from it into a scratch directory, runs the same
@@ -846,8 +870,12 @@ into all of them. To bump:
    release body.
 4. Tag `v1.0.2` and push the tag. `release.yml` refuses a tag that disagrees with
    `VERSION`, and both must be exactly `MAJOR.MINOR.PATCH` with no suffix: a
-   `v1.0.2-rc1` tag is rejected, so tag the final version directly. It runs on a
-   pinned Python 3.12 rather than the runner image's `python3`, builds
+   `v1.0.2-rc1` tag is rejected, so tag the final version directly. A tag created
+   through the API — an annotated tag object and its `refs/tags/` reference — fires
+   the same `push` run as one pushed from a clone: v1.0.1 was cut that way and
+   `release.yml` started on its own, with the step that compares the tag to the
+   triggering commit running rather than being skipped as it is on a dispatch. It
+   runs on a pinned Python 3.12 rather than the runner image's `python3`, builds
    `dist/v<version>` from `VERSION` and runs `check-version.py` before packaging.
 
 `python3 Tools/check-version.py` checks all of it locally: it fails when a site

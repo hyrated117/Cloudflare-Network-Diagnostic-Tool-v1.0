@@ -50,7 +50,7 @@ NOT_HERE = {
     ),
     "check-main-health.py": (
         "asks the GitHub API for the tip of main; main-health-audit.yml judges it on "
-        "every push to main and on demand, on a cron that has never produced a run"
+        "every push to main and on demand, and dates its cron in its header"
     ),
     "check-pins.py": "asks GitHub and Docker Hub; pin-audit.yml runs it daily",
     "check-ruleset.py": (

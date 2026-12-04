@@ -34,17 +34,37 @@ cron fired rather than whether the tree is sound: a red nightly answers it, and 
 is already reported as a required check on the tip. The lookup filters by `event=schedule`
 rather than reading the workflow's newest run, because `ci.yml` runs all day on pushes and
 pull requests and that would read as a fresh cron forever. A `schedule` that has never
-produced a run is `waiting` and not red — a cron that has not come round yet looks exactly
-like one GitHub is dropping — and the line reports the one thing that can tell them
-apart: whether any scheduled workflow in the repository is firing at all, since GitHub's
-scheduler is the repository's. Another workflow's cron firing means the silence is this
-workflow's; nothing firing anywhere leaves the question one level out. Either way the
-first run the cron creates is judged like any other.
+produced a run cannot say whether the cron has not come round yet or GitHub is dropping
+it, so it starts as `waiting` rather than red, and the line reports the one thing that can
+tell the two apart: whether any scheduled workflow in the repository is firing at all,
+since GitHub's scheduler is the repository's. Another workflow's cron firing means the
+silence is this workflow's; nothing firing anywhere leaves the question one level out.
+That reading only covers the length of the wait, because a `waiting` with no end is a
+check that certifies nothing. `NIGHTLY_SINCE` records the moment `ci.yml`'s `schedule`
+reached `main`, the cron is read from the workflow itself, and the first slot after that
+moment is the first time GitHub could have created the run; the same bound is measured
+from there, so a schedule that has had a slot and then the bound past it and has still
+produced nothing fails. That is two opportunities missed rather than the first one
+accusing a cron on the day it arrives, and it is generous because the scheduler here is
+slow to start one: every cron added to this repository had its first slot skipped and its
+first run arrive between ten and forty hours after the file landed, which is what GitHub
+documents — a `schedule` is best effort, has no upper bound on its delay, and a dropped
+occurrence leaves no row at all. Either way the first run the cron creates is judged like
+any other.
 
 Which workflows to watch is read from the tree, by the name this repository writes them
 with. `Tools/check-workflows.py` holds those same files to their triggers, their token
 and their issue, and `Tools/test_check_audit_runs.py` holds this list to that one, so a
 third scheduled audit cannot land unwatched.
+
+What a cron has produced is a reading here rather than a sentence repeated in the docs. The
+header of `main-health-audit.yml` states it once, dated, and every other place that explains
+the trigger says only what a merge does; this prints the count on every judged run: for
+each audit, how many of its runs were created by `schedule`, asked with `event=schedule`. A
+number written in prose goes wrong the first time a scheduled run arrives, which this
+repository's did on 2026-12-04, while a number asked here is the answer as of this run. It
+is a record and not a judgment, so an answer that cannot be read is printed and does not
+fail the run, and a scheduled run appearing is not a failure at all.
 
 A last success is not the whole story, because the run a *merge* creates is the other
 half. Each audit carries a push-to-`main` trigger, and the merge is what keeps it fresh
@@ -102,15 +122,15 @@ blocked by an outage in the API that reports on the audits when nothing in the c
 wrong. A stale date is something the API said; no answer is not.
 
 `GITHUB_TOKEN` lifts the unauthenticated quota, which is 60 requests an hour per address;
-this makes eight — the tip of `main`, one success lookup and one tip lookup per audit,
-filtered by that tip's sha rather than listed and scanned so a page of newer runs cannot
-hide it, and one for the nightly — on each of the two `Validate` legs, plus one more when
-a failure is being confirmed and one for the repository's other scheduled runs while the
-nightly's `schedule` has never produced one. `--dispatch-stale` reads neither the nightly
-nor the tip: a schedule that is not firing is not something that mode can start. Its own
-requests are two per audit — its last success, then the runs already on their way — and up
-to `STARTED_TRIES` more for each audit it starts, reading for the run that dispatch
-created.
+this makes eleven — the tip of `main`, then per audit its newest success, the count of the
+runs `schedule` created and its run at the tip, filtered by that tip's sha rather than
+listed and scanned so a page of newer runs cannot hide it, and one for the nightly — on
+each of the two `Validate` legs, plus one more when a failure is being confirmed and one
+for the repository's other scheduled runs while the nightly's `schedule` has never
+produced one. `--dispatch-stale` skips the counts, the nightly and the tip: a schedule
+that is not firing is not something that mode can start. Its own requests are two per
+audit — its last success, then the runs already on their way — and up to `STARTED_TRIES`
+more for each audit it starts, reading for the run that dispatch created.
 
 `--dispatch-stale` is the repair, and it is deliberately not part of `Validate`. Starting
 a run is `actions: write`, and `ci.yml` is required on every pull request and runs for any
@@ -142,6 +162,7 @@ Usage:
 import argparse
 import json
 import os
+import re
 import sys
 import math
 import time
@@ -158,6 +179,9 @@ WORKFLOWS = ROOT / ".github" / "workflows"
 AUDIT = "*-audit.y*ml"
 # The branch whose merges each audit's push trigger is meant to run for.
 MAIN = "main"
+# The trigger whose record the documentation points at instead of dating it in every file:
+# how many runs it created is asked of the API and printed on every run.
+SCHEDULE = "schedule"
 # One daily run may be late or dropped; two in a row may not, so a day and a half.
 MAX_AGE_HOURS = 36.0
 # The workflow whose own daily `schedule` is the run that judges a tip of `main` nothing
@@ -165,6 +189,17 @@ MAX_AGE_HOURS = 36.0
 # `Tools/test_check_audit_runs.py` holds this name to the workflow the rules name their
 # required checks in, so the two cannot part.
 NIGHTLY_WORKFLOW = "ci.yml"
+# When `ci.yml`'s `schedule` reached `main` (commit 1c3e6be, the merge of #109). A `schedule`
+# that has never produced a run is only decidable against a start: a cron added a moment ago
+# and one GitHub has stopped creating runs for look the same in the run list, and without a
+# recorded start the first would read as the second's failure forever — or, as `waiting`, as
+# nothing at all forever. This is the day, not the slot: the first slot is read forward from
+# it with the cron the workflow carries now, so a schedule moved to another hour moves its
+# own first opportunity with it. Updated only if the schedule is removed and re-added.
+NIGHTLY_SINCE = "2026-12-04T10:02:30Z"
+# A daily cron, as this file reads it out of the workflow: a minute, an hour and `* * *`.
+# `Tools/check-workflows.py` is what holds `ci.yml`'s schedule to firing every day.
+DAILY_CRON = re.compile(r"-\s*cron:\s*['\"](\d{1,2})\s+(\d{1,2})\s+\*\s+\*\s+\*['\"]")
 # How old a tip of `main` has to be before a run missing at it is meant. GitHub creates
 # the audit runs just after the push that triggers them, and another `Validate` can read
 # the new tip in the gap before those rows exist; five minutes is far longer than that
@@ -269,14 +304,111 @@ def verdict(name, run, now, bound):
     return True, f"{name} last succeeded {age:.1f}h ago ({stamp}{by})"
 
 
-def schedule_verdict(name, run, now, bound):
+def nightly_cron(directory=WORKFLOWS):
+    """(minute, hour) of the daily cron `ci.yml` carries, or None when it cannot be read.
+
+    Read from the workflow rather than recorded beside `NIGHTLY_SINCE`, so the day the
+    schedule landed and the hour it fires at cannot part: an edit that moves the cron moves
+    the first slot this counts to. Which is why an unreadable cron is not a failure here —
+    `Tools/check-workflows.py` is what holds that schedule to a daily cron in the first
+    place, and this only needs the hour to say when its wait ends.
+    """
+    try:
+        text = (Path(directory) / NIGHTLY_WORKFLOW).read_text(encoding="utf-8")
+    except OSError:
+        return None
+    match = DAILY_CRON.search(text)
+    if match is None:
+        return None
+    minute, hour = int(match.group(1)), int(match.group(2))
+    return (minute, hour) if minute < 60 and hour < 24 else None
+
+
+def first_slot(since, minute, hour):
+    """The first moment a daily cron could have fired after `since`.
+
+    Strictly after, because a schedule that landed inside its own minute may not have been
+    on the branch when GitHub scanned that minute; the slot after it is 24 hours on, and
+    that is the point the bound is measured from.
+    """
+    slot = since.replace(hour=hour, minute=minute, second=0, microsecond=0)
+    if slot <= since:
+        slot += timedelta(days=1)
+    return slot
+
+
+def nightly_start():
+    """(since, due) for the nightly's `schedule`, or None in either place it cannot be read.
+
+    `since` is `NIGHTLY_SINCE` as a moment and `due` the first slot after it, so the two
+    halves of the start point are one read rather than two that can disagree.
+    """
+    since = stamp_of(NIGHTLY_SINCE)
+    if since is None:
+        return None, None
+    clock = nightly_cron()
+    if clock is None:
+        return since, None
+    return since, first_slot(since, *clock)
+
+
+def never_verdict(name, now, bound, since, due):
+    """(state, message) for a `schedule` that has produced no run at all.
+
+    An absence is only decidable against a start, so this reads one: `since` is when the
+    cron reached the branch and `due` the first moment it could have fired after that. A
+    cron that has not come round looks exactly like one GitHub is dropping, so before the
+    first slot plus the bound the wait is `waiting`, and the line says when it ends. Past
+    that, the cron has had a slot and the next one as well and produced nothing: that fails,
+    because a `waiting` with no end is a check that still certifies nothing. An unreadable
+    cron or recorded start leaves the wait `waiting` and says which half could not be read:
+    a start this could not compute is not evidence that GitHub dropped anything, and the
+    daily cron itself is held in place by `Tools/check-workflows.py`.
+    """
+    if since is None or due is None:
+        missing = (
+            "`NIGHTLY_SINCE` carries no readable date"
+            if since is None
+            else f"no daily `cron:` could be read from .github/workflows/{NIGHTLY_WORKFLOW}"
+        )
+        return "never", (
+            f"{name}: no run has ever been created by its `schedule` event, so nothing has "
+            "judged a quiet tip yet and there is no nightly to age: a cron that has not "
+            "come round and one GitHub is dropping look the same from here, and when it was "
+            f"first due cannot be worked out ({missing}), so this cannot say when the wait "
+            "ends; `Tools/check-workflows.py` holds the daily cron in place"
+        )
+    red = due + timedelta(hours=bound)
+    if now > red:
+        return "overdue", (
+            f"{name}: no run has ever been created by its `schedule` event, and the cron has "
+            f"had a slot since it reached `main` at {since.strftime(STAMP)} — its first was "
+            f"{due.strftime(STAMP)}, and the {bound:g}h bound from it ran out at "
+            f"{red.strftime(STAMP)}. That schedule is the only run that judges a tip of "
+            f"{MAIN} nothing else touches, so this cannot read as 'it has not come round "
+            "yet' for good: a `schedule` in a public repository is disabled after sixty days "
+            "without activity, and a run is dropped when its minute is busy, with no row "
+            "left to say so. Re-enable the workflow's schedule in the Actions tab and "
+            "confirm its cron is unchanged; if the schedule was removed and re-added since, "
+            "record the moment it landed in `NIGHTLY_SINCE` so this ages from it"
+        )
+    return "never", (
+        f"{name}: no run has ever been created by its `schedule` event, so nothing has "
+        "judged a quiet tip yet and there is no nightly to age: a cron that has not come "
+        "round and one GitHub is dropping look the same from here. The cron reached `main` "
+        f"at {since.strftime(STAMP)} and its first slot is {due.strftime(STAMP)}, so "
+        f"`waiting` ends at {red.strftime(STAMP)}"
+    )
+
+
+def schedule_verdict(name, run, now, bound, since=None, due=None):
     """(state, message) for the workflow's own nightly run.
 
     The states are named rather than a True/False/None tri-state because each prints a
-    different word — `fired`, `missed`, `never` and `unknown` — and `never` is not a
-    failure: it is what a cron added a moment ago looks like, and an absence cannot say
-    which of the two silences a reader has. The bound is the audits' own, exclusive, for
-    the same reason: one daily run may be late or dropped, two in a row may not.
+    different word — `fired`, `missed`, `never`, `overdue` and `unknown` — and the two
+    absences are not the same: `never` is a cron whose wait has not ended, `overdue` one
+    that has had its slot and more. The bound is the audits' own, exclusive, for the same
+    reason: one daily run may be late or dropped, two in a row may not.
 
     The run is the newest one the `schedule` event created, whatever its conclusion. The
     question is whether the cron still fires, and a red nightly answers it as well as a
@@ -284,11 +416,7 @@ def schedule_verdict(name, run, now, bound):
     issue `main-health-audit.yml` files for a required check that is red on the tip.
     """
     if run is None:
-        return "never", (
-            f"{name}: no run has ever been created by its `schedule` event, so nothing has "
-            "judged a quiet tip yet and there is no nightly to age: a cron that has not "
-            "come round and one GitHub is dropping look the same from here"
-        )
+        return never_verdict(name, now, bound, since, due)
     moment = moment_of(run)
     if moment is None:
         return "unknown", (
@@ -450,6 +578,32 @@ def any_schedule_runs_url(repo):
     alive here, so the absence is this workflow's own.
     """
     return f"https://api.github.com/repos/{repo}/actions/runs?event=schedule&per_page=1"
+
+
+def scheduled_total(body):
+    """How many runs the answer says `schedule` created, or None when it does not say.
+
+    A body without a number is unreadable rather than zero: zero is the finding worth
+    printing, and a missing count is not the same finding.
+    """
+    count = body.get("total_count") if isinstance(body, dict) else None
+    if isinstance(count, int) and not isinstance(count, bool) and count >= 0:
+        return count
+    return None
+
+
+def scheduled_note(name, body, problem):
+    """The record line: the runs an audit's `schedule` had created when this read it."""
+    if problem:
+        return f"{name}: the runs `{SCHEDULE}` created could not be counted ({problem})"
+    count = scheduled_total(body)
+    if count is None:
+        return f"{name}: the answer did not say how many runs `{SCHEDULE}` created"
+    if count == 0:
+        return f"{name}: no run created by `{SCHEDULE}` so far"
+    if count == 1:
+        return f"{name}: 1 run created by `{SCHEDULE}` so far"
+    return f"{name}: {count} runs created by `{SCHEDULE}` so far"
 
 
 def ask(url, token=None):
@@ -718,6 +872,16 @@ def main(argv=None, request=None, send=None, now=None, pause=None):
             state, message = verdict(
                 name, newest_success(body), moment_now, args.max_age_hours
             )
+        # The count the documentation points at instead of writing down, asked for every
+        # audit on every judged run and printed whatever the audit's own state is: it
+        # records what the trigger has done rather than judging the audit. An answer that
+        # cannot be read is printed and changes nothing, as with every other request here;
+        # the repair mode skips it, reading only what a dispatch needs.
+        if not args.dispatch_stale:
+            counted, trouble = (request or ask)(
+                schedule_runs_url(args.repo, name), token
+            )
+            print(f"record {scheduled_note(name, counted, trouble)}")
         if state is None:
             unknown += 1
             print(f"unknown {message}")
@@ -793,8 +957,14 @@ def main(argv=None, request=None, send=None, now=None, pause=None):
                 "about its nightly run"
             )
         else:
+            nightly_since, nightly_due = nightly_start()
             nightly, nightly_line = schedule_verdict(
-                NIGHTLY_WORKFLOW, newest_run(nightly_body), moment_now, args.max_age_hours
+                NIGHTLY_WORKFLOW,
+                newest_run(nightly_body),
+                moment_now,
+                args.max_age_hours,
+                nightly_since,
+                nightly_due,
             )
             if nightly == "never":
                 # An absence says nothing this can fail on, but it does leave one question
@@ -822,6 +992,13 @@ def main(argv=None, request=None, send=None, now=None, pause=None):
             elif nightly == "unknown":
                 nightly_clause = f"nothing is known about the nightly {NIGHTLY_WORKFLOW}"
                 print(f"unknown {nightly_line}")
+            elif nightly == "overdue":
+                missed += 1
+                nightly_clause = (
+                    f"the nightly {NIGHTLY_WORKFLOW} has produced no run since its schedule "
+                    "reached main"
+                )
+                print(f"FAIL: {nightly_line}", file=sys.stderr)
             else:
                 missed += 1
                 nightly_clause = f"the nightly {NIGHTLY_WORKFLOW} has stopped firing"

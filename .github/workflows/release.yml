@@ -48,6 +48,10 @@ jobs:
     timeout-minutes: 20
     permissions:
       contents: write
+      # A published release cannot start the verifier by itself: GitHub suppresses the
+      # events a workflow's own token creates. The last step dispatches it instead, and
+      # `gh workflow run` needs the Actions API to accept that request.
+      actions: write
     env:
       RELEASE_TAG: ${{ github.event.inputs.tag || github.ref_name }}
     steps:
@@ -231,3 +235,22 @@ jobs:
               "dist/v${VERSION}/mcp-installer-pack.tar.gz" \
               "dist/v${VERSION}/SHA256SUMS"
           fi
+
+      # Publishing with `GITHUB_TOKEN` starts no workflow: GitHub suppresses every event
+      # that token creates, `release: published` included, so `verify-release.yml` never
+      # started on tag day and the bytes it downloads went unread until someone
+      # dispatched it by hand. Asking for the verification is part of publishing instead.
+      # It names the default branch, not the tag, because the verifier has to be the
+      # current one: a check fixed after a tag was cut still has to apply to the release
+      # that tag published. A refused dispatch exits non-zero, and `shell: bash` fails the
+      # step on it, so a release this run published cannot finish green with nothing
+      # having checked what users download.
+      - name: Dispatch verification for the tag
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh workflow run verify-release.yml \
+            --ref "${{ github.event.repository.default_branch }}" \
+            -f "tag=${RELEASE_TAG}"
+          echo "Dispatched verify-release.yml for ${RELEASE_TAG}"

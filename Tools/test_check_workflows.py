@@ -18,7 +18,11 @@ through an expression nothing here can resolve — or waits on that workflow wit
 of, and a bash `run:` block that pipes `gh` — or another command whose failure the step
 exists to report — into a second command without pipefail, where the pipeline reports that
 command's status and a failed lookup reads as an empty result, while the
-same pipeline under `set -o pipefail` or `shell: bash` passes, and each scheduled
+same pipeline under `set -o pipefail` or `shell: bash` passes, and a `release.yml` that
+stops dispatching the verifier for the tag it publishes — or dispatches another workflow,
+without the tag, on the tag's own copy, ahead of the publish, or from a job that grants no
+`actions: write`, since GitHub starts no workflow from an event the publishing token
+creates — while the publish-then-dispatch pair passes, and each scheduled
 audit — the pin audit, the ruleset audit and the main-health audit — which must keep a daily
 cron, a
 push trigger that reaches `main` (a dropped one, one filtered to another branch and one
@@ -1170,6 +1174,133 @@ class ConcurrencyRule(unittest.TestCase):
 
     def test_empty_group_fails(self):
         self.assert_fails({"group": "  "}, "must be an expression")
+
+
+class ReleaseDispatchRule(unittest.TestCase):
+    """`release.yml` must ask for the verification its own token cannot trigger."""
+
+    def setUp(self):
+        check_workflows.problems.clear()
+
+    def failures(self, data):
+        quiet(check_workflows.check_release_dispatch, "release.yml", data)
+        return check_workflows.problems
+
+    def dispatch(self, ref=None, tag=True):
+        field = '\\\n            -f "tag=${RELEASE_TAG}"' if tag else ""
+        return (
+            "gh workflow run verify-release.yml \\\n"
+            f'            --ref "{ref}"' + field
+        )
+
+    def workflow(self, script=None, permissions=None, order=("publish", "dispatch")):
+        if script is None:
+            script = self.dispatch(ref="${{ github.event.repository.default_branch }}")
+        steps = {
+            "publish": {
+                "name": "Create GitHub release",
+                "run": 'gh release create "$RELEASE_TAG" --notes-file notes.md',
+            },
+            "dispatch": {"name": "Dispatch verification for the tag", "run": script},
+        }
+        return {
+            "jobs": {
+                "release": {
+                    "permissions": (
+                        {"contents": "write", "actions": "write"}
+                        if permissions is None
+                        else permissions
+                    ),
+                    "steps": [steps[name] for name in order],
+                }
+            }
+        }
+
+    def assert_fails(self, data, expected):
+        problems = self.failures(data)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn(expected, problems[0])
+
+    def test_publish_then_dispatch_passes(self):
+        self.assertEqual(self.failures(self.workflow()), [])
+
+    def test_no_dispatch_step_fails(self):
+        self.assert_fails(
+            self.workflow(order=("publish",)),
+            "never dispatches verify-release.yml",
+        )
+
+    def test_a_dispatch_of_another_workflow_fails(self):
+        self.assert_fails(
+            self.workflow(script='gh workflow run ci.yml -f "tag=${RELEASE_TAG}"'),
+            "without naming verify-release.yml",
+        )
+
+    def test_a_dispatch_without_the_tag_fails(self):
+        self.assert_fails(
+            self.workflow(
+                script=self.dispatch(
+                    ref="${{ github.event.repository.default_branch }}", tag=False
+                )
+            ),
+            "passes no tag",
+        )
+
+    def test_a_dispatch_on_the_tag_fails(self):
+        # The verifier is checked out from the branch dispatched, so the tag's copy is the
+        # one that cannot be fixed after the release is out.
+        self.assert_fails(
+            self.workflow(script=self.dispatch(ref="${{ github.ref_name }}")),
+            "does not name the default branch",
+        )
+
+    def test_a_dispatch_before_the_publish_fails(self):
+        self.assert_fails(
+            self.workflow(order=("dispatch", "publish")),
+            "before the step that publishes",
+        )
+
+    def test_a_job_without_actions_write_fails(self):
+        self.assert_fails(
+            self.workflow(permissions={"contents": "write"}),
+            "does not grant `actions: write`",
+        )
+
+    def test_a_read_only_actions_permission_fails(self):
+        self.assert_fails(
+            self.workflow(permissions={"contents": "write", "actions": "read"}),
+            "does not grant `actions: write`",
+        )
+
+    def test_two_dispatches_fail(self):
+        data = self.workflow()
+        steps = data["jobs"]["release"]["steps"]
+        steps.append(dict(steps[-1]))
+        self.assert_fails(data, "2 steps run `gh workflow run`")
+
+    def test_a_workflow_without_jobs_fails(self):
+        self.assert_fails({}, "has no jobs mapping")
+
+    def test_a_missing_workflow_fails(self):
+        self.assert_fails(None, "is missing")
+
+    @unittest.skipUnless(HAVE_YAML, "reading the shipped workflows needs PyYAML")
+    def test_the_shipped_release_workflow_passes(self):
+        import yaml
+
+        path = (
+            pathlib.Path(__file__).resolve().parent.parent
+            / ".github"
+            / "workflows"
+            / "release.yml"
+        )
+        check_workflows.problems.clear()
+        quiet(
+            check_workflows.check_release_dispatch,
+            "release.yml",
+            yaml.safe_load(path.read_text(encoding="utf-8")),
+        )
+        self.assertEqual(check_workflows.problems, [])
 
 
 class CopilotSetupStepsRule(unittest.TestCase):
@@ -3112,11 +3243,11 @@ class ShapeDrillRule(RulesetReporter, unittest.TestCase):
 class MainHealthAuditRule(unittest.TestCase):
     """The main-health audit's push trigger, which its watchdog needs like the other two.
 
-    Its cron has never produced a run here either — every run it has is a push or a hand
-    dispatch — so the merge to `main` is what keeps `Tools/check-audit-runs.py` fresh for
-    it, exactly as for the pin and ruleset audits. These cases mutate the shipped workflow rather than
-    a fixture, so the file GitHub reads is the one proved to pass; the rest of its shape is
-    the rule the other two audits are already held to.
+    The merge to `main` is what keeps `Tools/check-audit-runs.py` fresh for it, exactly as
+    for the pin and ruleset audits: its cron is declared and the workflow header is the one
+    place that dates what it has produced. These cases mutate the shipped workflow rather
+    than a fixture, so the file GitHub reads is the one proved to pass; the rest of its
+    shape is the rule the other two audits are already held to.
     """
 
     AUDIT = check_workflows.SCHEDULED_AUDITS[2]

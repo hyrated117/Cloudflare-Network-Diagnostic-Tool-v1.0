@@ -828,6 +828,12 @@ entries have been removed. The first version in this repository is `1.0.0`.
   `Validate` and the entries that described them are gone
 
 ### Changed
+- `main-health-audit.yml`'s header no longer claims `CONTRIBUTING.md` says only what a merge
+  does, because its dispatcher trial records this workflow's first run arriving thirteen
+  hours after the file landed. The claim covers that reading now: the trial is a dated
+  measurement of the same kind as the paragraph above it, a time rather than a count kept
+  current, so the measurement stays where it was written and the sentence holding it is
+  literally true.
 - The claim in `main-health-audit.yml`'s header that the tool docstrings say only what a
   merge does is true again, and `CONTRIBUTING.md`'s pin rule with them: the pin rule said
   the dispatcher "started these runs late", `check_tip_schedule`'s docstring ended with

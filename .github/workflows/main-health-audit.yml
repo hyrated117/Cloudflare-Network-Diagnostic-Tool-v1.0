@@ -89,7 +89,9 @@ name: Main health
 # files opens with the sentence saying nothing was judged — a staged pass is not a judgment
 # of the tip — and then quotes the weaker sentence. `Tools/check-workflows.py` holds that
 # step to running after the audit, writing that log and that state, and failing no job, and
-# the closer to the honest sentence inside the branch the input selects.
+# the closer to the honest sentence inside the branch the input selects. Its two dispatches
+# — one filing the issue, one closing it — are run back-to-back, because a push or a
+# scheduled run judges the tip for real and can close the drilled issue within seconds.
 on:
   # A merge is when the tip changes, and it is also the one run a brand-new audit can have
   # before that merge's required checks ask `Tools/check-audit-runs.py` whether it has ever

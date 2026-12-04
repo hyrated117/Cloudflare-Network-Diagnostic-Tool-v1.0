@@ -13,6 +13,21 @@ entries have been removed. The first version in this repository is `1.0.0`.
 ## [Unreleased]
 
 ### Added
+- `Tools/check-audit-runs.py` can repair what it reports: `--dispatch-stale` starts a run
+  for each audit it would have failed — one that is stale and one that has never succeeded —
+  on `main` (or `--ref`), after asking whether that audit already has a run queued or
+  working and leaving that one alone, because no audit carries a `concurrency:` group and a
+  second run would conclude too and comment on the same issue. A dispatch GitHub refuses
+  fails the mode, since the audit stays stale; a lookup it cannot answer is printed as
+  `unknown` and passes with nothing started, since a guess could double a run. The mode is
+  run by `.github/workflows/dispatch-stale-audits.yml`, a hand dispatch and nothing else:
+  starting a run is `actions: write`, and the required `Validate` job runs for every pull
+  request, so it keeps `actions: read` and the write lives where someone asked for it.
+  `Tools/check-workflows.py`'s seventeenth rule holds the workflow to its one trigger, its
+  single write scope, its command and the job's own token, holds `ci.yml` to `actions:
+  read`, and fails when the flag appears in any other workflow;
+  `Tools/test_check_audit_runs.py` pins the dispatch, the dedupe, the refused dispatch and
+  the unknown lookup.
 - The main-health audit has a second dispatch-only drill, `simulate_drift`, like the
   ruleset audit's: it writes a canned `FAIL: ` line shaped like a finding and fails, so the
   branch that reports a check red on the tip of `main` — and the closing text it prints —
@@ -448,7 +463,7 @@ entries have been removed. The first version in this repository is `1.0.0`.
   which are clean today so any finding fails the job. `shellcheck` is installed in the
   job from its pinned release tarball and checked against the asset's SHA-256, so the
   runner image cannot move it
-- `Tools/check-workflows.py` plus a `Validate` step, asserting the sixteen rules that
+- `Tools/check-workflows.py` plus a `Validate` step, asserting the seventeen rules that
   fail silently on GitHub. It fails when `ci.yml`, `codeql.yml`,
   `dependency-review.yml` or `security-scan.yml` puts a `branches`/`branches-ignore`
   filter back on `pull_request` or drops the trigger (a filter only matches a listed
@@ -579,7 +594,7 @@ entries have been removed. The first version in this repository is `1.0.0`.
   for the shared workflow takes its place, failing when the workflow stops being callable,
   loses a check, or when `macos.yml` drops the call or moves it off macOS.
   `Tools/test_check_workflows.py` pins both halves, and `Tools/check-counts.py` follows
-  the count to sixteen, unchanged
+  the count to seventeen, unchanged
 - `Tools/test_session_survival.py` plus a `Validate` step, `Test session survival after a
   failed tool call`: it drives both servers through the DoH URLs `http.client` rejects or
   cannot encode, wrong-typed arguments and a deeply nested line, then requires `ping`,

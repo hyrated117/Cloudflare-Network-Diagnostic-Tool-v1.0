@@ -60,6 +60,11 @@ check — passes, and the checks `main` requires from `ci.yml`: a `paths`,
 `paths-ignore` or `types` filter on its trigger, a matrix leg renamed, dropped or added, a
 required job renamed or removed, a job that gained an `if:` and a renamed job in
 `core-checks.yml` each fail, while the five jobs and their two legs pass.
+and the hand-only repair that starts a stale audit: a `schedule` or `push` trigger fails
+because it would dispatch without being asked, a missing `actions: write` or a command
+without its flag fails because a hand dispatch would then repair nothing, and the write
+scope or the flag moving into `ci.yml` fails because a required check that runs for every
+pull request must not hold a token that starts runs, while the shipped workflow passes.
 Both halves are asserted for every rule — a break that must fail
 and a sound workflow that must stay quiet — so a change that stops a rule firing, or
 makes it fire on a workflow GitHub would run fine, fails this test.
@@ -4069,6 +4074,172 @@ class RequiredContexts(unittest.TestCase):
         check_workflows.problems.clear()
         quiet(check_workflows.check_triggers, "probe.yml", data)
         self.assertEqual(check_workflows.problems, [])
+
+
+class DispatchStaleRule(unittest.TestCase):
+    """The hand-only repair: what may start a stale audit, and what must not.
+
+    `Tools/check-audit-runs.py` reports a stale audit from inside the required `Validate`
+    job, which holds `actions: read` on purpose: a pull request's own branch, a fork's
+    included, runs that job. So the write that starts a run lives in one workflow that
+    nothing triggers on its own, and each way that can go quiet is a case here — a trigger
+    that dispatches unasked, a scope that makes every dispatch refuse, a command without
+    the flag that repairs nothing, and the write scope or the flag moving into `ci.yml`,
+    where a required check would carry it.
+    """
+
+    LABEL = ".github/workflows/" + check_workflows.DISPATCH_WORKFLOW
+    TOKEN = check_workflows.AUDIT_TOKEN
+
+    def setUp(self):
+        check_workflows.problems.clear()
+
+    def workflow(self):
+        return {
+            "on": {"workflow_dispatch": None},
+            "permissions": {"contents": "read", "actions": "write"},
+            "jobs": {
+                "dispatch": {
+                    "name": "Dispatch the audits that are stale",
+                    "runs-on": "ubuntu-latest",
+                    "timeout-minutes": 10,
+                    "steps": [
+                        {
+                            "name": "Dispatch each stale audit",
+                            "env": {"GITHUB_TOKEN": self.TOKEN},
+                            "run": (
+                                "python " + check_workflows.DISPATCH_SCRIPT + " "
+                                + check_workflows.DISPATCH_FLAG
+                            ),
+                        }
+                    ],
+                }
+            },
+        }
+
+    def failures(self, data, ci=None):
+        loaded = {
+            check_workflows.DISPATCH_WORKFLOW: data,
+            "ci.yml": ci
+            if ci is not None
+            else {"permissions": {"contents": "read", "actions": "read"}},
+        }
+        quiet(check_workflows.check_dispatch_stale, self.LABEL, data, loaded)
+        return check_workflows.problems
+
+    def assert_fails(self, data, needle, ci=None):
+        problems = self.failures(data, ci)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn(needle, problems[0])
+
+    def test_the_repair_as_written_passes(self):
+        self.assertEqual(self.failures(self.workflow()), [])
+
+    def test_a_schedule_trigger_fails(self):
+        data = self.workflow()
+        data["on"]["schedule"] = [{"cron": "43 6 * * *"}]
+        self.assert_fails(data, "also triggers on schedule")
+        self.assertIn("watchdog act on the audits it watches", self.failures(data)[0])
+
+    def test_a_push_trigger_fails(self):
+        data = self.workflow()
+        data["on"]["push"] = {"branches": ["main"]}
+        self.assert_fails(data, "also triggers on push")
+
+    def test_a_missing_dispatch_trigger_fails(self):
+        data = self.workflow()
+        del data["on"]["workflow_dispatch"]
+        self.assert_fails(data, "has no workflow_dispatch")
+
+    def test_an_unreadable_trigger_block_fails(self):
+        data = self.workflow()
+        data["on"] = 7
+        self.assert_fails(data, "has no readable `on:` block")
+
+    def test_actions_read_fails(self):
+        data = self.workflow()
+        data["permissions"]["actions"] = "read"
+        self.assert_fails(data, "grants actions: read, so every dispatch is refused")
+
+    def test_no_permissions_block_fails(self):
+        data = self.workflow()
+        del data["permissions"]
+        self.assert_fails(data, "declares no permissions")
+
+    def test_another_write_scope_fails(self):
+        data = self.workflow()
+        data["permissions"]["contents"] = "write"
+        self.assert_fails(data, "grants contents: write beside the dispatch")
+
+    def test_a_command_without_the_flag_fails(self):
+        data = self.workflow()
+        data["jobs"]["dispatch"]["steps"][0]["run"] = (
+            "python " + check_workflows.DISPATCH_SCRIPT
+        )
+        self.assert_fails(data, "without --dispatch-stale")
+
+    def test_a_workflow_that_runs_no_script_fails(self):
+        data = self.workflow()
+        data["jobs"]["dispatch"]["steps"][0]["run"] = "echo nothing to do"
+        self.assert_fails(data, "no step hands Tools/check-audit-runs.py")
+
+    def test_a_step_with_another_token_fails(self):
+        data = self.workflow()
+        data["jobs"]["dispatch"]["steps"][0]["env"]["GITHUB_TOKEN"] = "${{ github.token }}"
+        self.assert_fails(data, "sets no GITHUB_TOKEN of its own")
+
+    def test_the_job_env_can_carry_the_token(self):
+        data = self.workflow()
+        step = data["jobs"]["dispatch"]["steps"][0]
+        data["jobs"]["dispatch"]["env"] = {"GITHUB_TOKEN": step.pop("env")["GITHUB_TOKEN"]}
+        self.assertEqual(self.failures(data), [])
+
+    def test_ci_granting_actions_write_fails(self):
+        self.assert_fails(
+            self.workflow(),
+            "ci.yml grants the workflow-level token actions: write",
+            ci={"permissions": {"contents": "read", "actions": "write"}},
+        )
+
+    def test_ci_without_the_read_scope_fails(self):
+        self.assert_fails(
+            self.workflow(),
+            "grants the workflow-level token actions: none",
+            ci={"permissions": {"contents": "read"}},
+        )
+
+    def test_the_flag_in_another_workflow_fails(self):
+        flag = check_workflows.DISPATCH_FLAG
+        ci = {
+            "permissions": {"contents": "read", "actions": "read"},
+            "jobs": {
+                "validate": {
+                    "runs-on": "ubuntu-latest",
+                    "timeout-minutes": 15,
+                    "steps": [
+                        {
+                            "name": "Dispatch",
+                            "run": "python Tools/check-audit-runs.py " + flag,
+                        }
+                    ],
+                }
+            },
+        }
+        problems = self.failures(self.workflow(), ci)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("ci.yml: the step in job 'validate' runs --dispatch-stale", problems[0])
+        self.assertIn("belongs to dispatch-stale-audits.yml alone", problems[0])
+
+    @unittest.skipUnless(HAVE_YAML, "check-workflows.py imports PyYAML inside main()")
+    def test_the_shipped_workflow_passes(self):
+        import yaml
+
+        path = pathlib.Path(__file__).resolve().parent.parent / self.LABEL
+        data = yaml.safe_load(path.read_text(encoding="utf-8"))
+        if True in data:  # PyYAML resolves the bare key `on` as the boolean True.
+            data["on"] = data.pop(True)
+        self.assertEqual(data["on"], {"workflow_dispatch": None})
+        self.assertEqual(self.failures(data), [])
 
 
 class Wiring(unittest.TestCase):

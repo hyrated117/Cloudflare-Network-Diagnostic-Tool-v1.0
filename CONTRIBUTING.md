@@ -96,7 +96,7 @@ must be in a family, named in `NOT_HERE` with the workflow that runs it, or name
 belongs to the release procedure, `version_sites.py` is a module the version tools
 import, and `validate-json.py` is a skip because `ci.yml` runs it with a path.
 
-`Tools/check-workflows.py` uses the same pinned PyYAML and asserts sixteen things that
+`Tools/check-workflows.py` uses the same pinned PyYAML and asserts seventeen things that
 fail silently on GitHub. A `branches:` filter on `pull_request` only matches a pull
 request whose base is listed, so with `main` as the one long-lived branch it still
 skips a pull request opened from a fork against its own branch; in `ci.yml`,
@@ -414,6 +414,26 @@ meanwhile is the push trigger below, and what notices if even that stops is
 `Tools/check-audit-runs.py`; if the probe is still empty after its day, the thing to revisit
 is the watchdog's bound rather than the cron, since a bound that assumes a daily run has to
 move with any decision to stop expecting one.
+
+That watchdog can only report, so the repair is a second mode of the same script and a
+workflow of its own: `.github/workflows/dispatch-stale-audits.yml` runs
+`Tools/check-audit-runs.py --dispatch-stale` and nothing but a hand dispatch triggers it.
+Starting a run is `actions: write`, and `ci.yml`'s `validate` job runs for every pull
+request — a fork's included — and for any branch anyone pushes, so it keeps the read scope
+and the write stays on this dispatch; `Tools/check-workflows.py` holds it there, failing
+when that workflow gains a trigger of its own, when it loses `actions: write` or adds
+another write scope beside it, when its step stops passing `--dispatch-stale` or reading
+the job's own `GITHUB_TOKEN`, and when `ci.yml`'s top-level `actions` scope is anything but
+`read` or another workflow runs the flag at all. The script dispatches each audit the
+watchdog would have failed — a stale one and one that has never succeeded — on `main`
+(`--ref`) and prints what it started, but it first asks whether the audit already has a run
+queued or working and leaves that one alone: no audit carries a `concurrency:` group, so a
+second run would conclude as well and both would comment on the one issue that records how
+long a fault lasted. A dispatch GitHub refuses fails the mode, since that leaves the audit
+stale; a lookup it cannot answer is printed as `unknown` and passes with nothing
+dispatched, because an API outage is not a stale audit and a guess could double a run.
+`Tools/test_check_audit_runs.py` pins each of those, and the workflow's own shape is a case
+in `Tools/test_check_workflows.py` against the file GitHub reads.
 
 All three audits also run on a push to `main`. A schedule GitHub does not create at its
 minute is what turned that watchdog into a red required check for a fault only a hand

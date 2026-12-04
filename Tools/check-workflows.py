@@ -3,7 +3,7 @@
 unpinned code, drop half of a command without saying so, discard a command's failure, or
 cancel a run that is waiting for a runner.
 
-All sixteen checks are about failures GitHub reports as nothing at all.
+All seventeen checks are about failures GitHub reports as nothing at all.
 
 Triggers: a `branches:` filter on `pull_request` only matches a pull request whose base
 branch is listed. `main` is the only long-lived branch, so the filter looks harmless,
@@ -235,6 +235,20 @@ interpreter rather than name it in an `echo`; set `GITHUB_TOKEN` to
 `${{ secrets.GITHUB_TOKEN }}` in the step's own env or the job's, since the unauthenticated
 quota fails every lookup with `HTTP 403`; and hold only `contents: read`, because the
 lookups need nothing else.
+
+Stale-audit repair: `.github/workflows/dispatch-stale-audits.yml` starts an audit that
+`Tools/check-audit-runs.py` reports as stale, and it is held apart from the audits
+because it is the one workflow here that writes to the Actions API. The watchdog runs
+inside the required `Validate` job, which holds `actions: read`, and that is deliberate:
+`Validate` runs for every pull request, a fork's included, so the token of a required
+check may ask what the audits did and not start them. So this workflow is a hand dispatch
+and nothing else — a `schedule` would let the watchdog act on the audits it watches, and a
+`push` would dispatch on an ordinary merge — holding `actions: write` and no other write
+scope, running `Tools/check-audit-runs.py --dispatch-stale` through an interpreter with
+the job's own token. A missing `actions: write` makes every dispatch refuse with a 403
+that reads like a disabled workflow, and a command without the flag reports the staleness
+again and repairs none of it. The scope is held read-only in `ci.yml` and the flag to this
+one file, so the write cannot drift into the required check or a branch's run.
 
 Shared checks: `core-checks.yml` is the one copy of the six commands, called by the Linux
 legs of `ci.yml` and by the scheduled `macos.yml` run, with the runner and the runtime pair
@@ -581,6 +595,13 @@ SCHEDULED_AUDITS = (
         },
     },
 )
+# The workflow that repairs a stale audit, and the one place the flag that dispatches may
+# appear. `ci.yml` is required on every pull request and runs for any branch anyone pushes,
+# so it asks the watchdog's question and does not act on the answer: the write lives on a
+# hand dispatch instead.
+DISPATCH_WORKFLOW = "dispatch-stale-audits.yml"
+DISPATCH_SCRIPT = "Tools/check-audit-runs.py"
+DISPATCH_FLAG = "--dispatch-stale"
 # The job's own token, which is what lifts the unauthenticated API quota.
 AUDIT_TOKEN = "${{ secrets.GITHUB_TOKEN }}"
 # Both issue steps find the issue by this title, so it lives in one job-level variable and
@@ -2775,6 +2796,133 @@ past 65,536 characters is refused with a 422 that files nothing.
         )
 
 
+def check_dispatch_stale(label, data, loaded):
+    """The one place a stale audit may be started, and the checks it must keep.
+
+    `Tools/check-audit-runs.py` reports a stale audit from inside the required `Validate`
+    job, which holds `actions: read`: enough to ask, not enough to start a run, on purpose
+    — that job runs for every pull request, a fork's included, so a token that writes to
+    the Actions API is not something a required check may carry. This workflow is the
+    repair, and it is hand-only for the same reason a scope is: a `schedule` would make
+    the watchdog act on the audits it watches, and a `push` would dispatch on an ordinary
+    merge. A missing `actions: write` makes every dispatch refuse with a 403 that reads
+    like a disabled workflow, and a command without `--dispatch-stale` reports the
+    staleness again and repairs none of it. The write scope is held read-only in `ci.yml`
+    and the flag to this one file, so neither can drift into the required check.
+    """
+    if not isinstance(data, dict):
+        # A file that does not parse is already a failure of its own.
+        return
+    before = len(problems)
+    spec = data.get("on", data.get(True, MISSING))
+    events = event_map(spec) if spec is not MISSING else None
+    if not isinstance(events, dict):
+        fail(
+            f"{label} has no readable `on:` block, so nothing says whether it runs only "
+            "when someone asks for it"
+        )
+        return
+    if "workflow_dispatch" not in events:
+        fail(
+            f"{label} has no workflow_dispatch, so the stale audit it repairs cannot be "
+            "started by hand at all"
+        )
+    extra = sorted(str(name) for name in events if name != "workflow_dispatch")
+    if extra:
+        fail(
+            f"{label} also triggers on {', '.join(extra)}, so it dispatches the audits "
+            "without anyone asking: a schedule makes the watchdog act on the audits it "
+            "watches, and a push dispatches on an ordinary merge"
+        )
+    scopes = data.get("permissions")
+    if not isinstance(scopes, dict):
+        fail(
+            f"{label} declares no permissions, so the job's token carries whatever the "
+            "repository default grants instead of the one scope the dispatch needs"
+        )
+    else:
+        actions = str(scopes.get("actions") or "").strip()
+        if actions != "write":
+            fail(
+                f"{label} grants actions: {actions or 'none'}, so every dispatch is "
+                "refused with a 403 that reads like a disabled workflow"
+            )
+        for name, value in sorted(scopes.items()):
+            if name != "actions" and str(value).strip() == "write":
+                fail(
+                    f"{label} grants {name}: write beside the dispatch, so a workflow "
+                    "that starts runs also edits what it is starting them for"
+                )
+    runners = []
+    jobs = data.get("jobs")
+    for job_name, job in (jobs if isinstance(jobs, dict) else {}).items():
+        if not isinstance(job, dict):
+            continue
+        job_env = job.get("env") if isinstance(job.get("env"), dict) else {}
+        for step in job.get("steps") or []:
+            if not isinstance(step, dict):
+                continue
+            run = str(step.get("run") or "")
+            if audit_invocation(DISPATCH_SCRIPT).search(run):
+                step_env = step.get("env") if isinstance(step.get("env"), dict) else {}
+                runners.append((job_name, run, {**job_env, **step_env}))
+    if not runners:
+        fail(
+            f"{label}: no step hands {DISPATCH_SCRIPT} to an interpreter, so a hand "
+            "dispatch repairs nothing"
+        )
+    for job_name, run, env in runners:
+        where = f"the step in job {job_name!r}"
+        if DISPATCH_FLAG not in run:
+            fail(
+                f"{label}: {where} runs {DISPATCH_SCRIPT} without {DISPATCH_FLAG}, so it "
+                "reports the stale audits again and starts none of them"
+            )
+        if str(env.get("GITHUB_TOKEN") or "").strip() != AUDIT_TOKEN:
+            fail(
+                f"{label}: {where} sets no GITHUB_TOKEN of its own, so the dispatch runs "
+                "on the unauthenticated quota and is refused"
+            )
+    # The required job keeps the read scope, and the flag stays in this file: a write here
+    # is a hand's decision, and either one moving is what would put it in front of every
+    # pull request instead.
+    ci = loaded.get(CI_WORKFLOW) if isinstance(loaded, dict) else None
+    if isinstance(ci, dict):
+        ci_scopes = ci.get("permissions")
+        granted = (
+            str((ci_scopes or {}).get("actions") or "").strip()
+            if isinstance(ci_scopes, dict)
+            else ""
+        )
+        if granted != "read":
+            fail(
+                f".github/workflows/{CI_WORKFLOW} grants the workflow-level token "
+                f"actions: {granted or 'none'}, so the required `Validate` check would "
+                "hold a token that starts workflow runs and be able to dispatch beside "
+                "every pull request; the repair belongs here, on a hand dispatch"
+            )
+    for name, other in (loaded or {}).items():
+        if name == DISPATCH_WORKFLOW or not isinstance(other, dict):
+            continue
+        other_jobs = other.get("jobs")
+        for job_name, job in (other_jobs if isinstance(other_jobs, dict) else {}).items():
+            if not isinstance(job, dict):
+                continue
+            for step in job.get("steps") or []:
+                if isinstance(step, dict) and DISPATCH_FLAG in str(step.get("run") or ""):
+                    fail(
+                        f".github/workflows/{name}: the step in job {job_name!r} runs "
+                        f"{DISPATCH_FLAG}, which belongs to {DISPATCH_WORKFLOW} alone: a "
+                        "workflow that runs for a pull request or a branch must not start "
+                        "other runs with its token"
+                    )
+    if len(problems) == before:
+        print(
+            f"ok {label}: a hand dispatch starts each audit the watchdog reports stale, "
+            "with `actions: write` and no other write scope"
+        )
+
+
 def workflow_paths(directory=WORKFLOW_DIR):
     """Every workflow file GitHub accepts there, in name order: `.yml` and `.yaml`.
 
@@ -3375,6 +3523,15 @@ def main():
         check_pin_review(f".github/workflows/{REVIEW_WORKFLOW}", None)
     elif REVIEW_WORKFLOW in loaded:
         check_pin_review(f".github/workflows/{REVIEW_WORKFLOW}", loaded[REVIEW_WORKFLOW])
+
+    if DISPATCH_WORKFLOW not in present:
+        fail(f".github/workflows/{DISPATCH_WORKFLOW} is missing")
+    else:
+        check_dispatch_stale(
+            f".github/workflows/{DISPATCH_WORKFLOW}",
+            loaded.get(DISPATCH_WORKFLOW),
+            loaded,
+        )
 
     check_suite_runner(loaded)
     check_skipped_are_run(loaded)

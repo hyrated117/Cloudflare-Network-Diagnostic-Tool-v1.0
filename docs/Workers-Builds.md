@@ -49,7 +49,7 @@ Repeat for the second account. You now have five facts per Worker: active versio
 ## Part A: account 28812e930e353da2e817e82da88582f1, Worker `cloudflarediagnostictool-v1`
 
 1. Open <https://dash.cloudflare.com> and sign in.
-2. Open the **account switcher** and select the account whose id ends in `852f1`. **[unconfirmed: that the switcher is at the top of the left sidebar, and that the account is listed there by name]** The dependable check is the account id in the address bar, which is the first element of the path: `https://dash.cloudflare.com/28812e930e353da2e817e82da88582f1/workers-and-pages`. **Workers & Pages** also shows the same id under **Account Details**.
+2. Open the **account switcher** and select the account whose id ends in `582f1`. **[unconfirmed: that the switcher is at the top of the left sidebar, and that the account is listed there by name]** The dependable check is the account id in the address bar, which is the first element of the path: `https://dash.cloudflare.com/28812e930e353da2e817e82da88582f1/workers-and-pages`. **Workers & Pages** also shows the same id under **Account Details**.
 3. In the left sidebar, select **Workers & Pages**.
 4. In the **Workers** tab, find `cloudflarediagnostictool-v1` and select the name to open it. Confirm the page heading is that same name; if it is not, you are in the wrong account, so go back to step 2.
 5. Select **Settings**.
@@ -127,7 +127,7 @@ print("pass: no Workers Builds check runs, and %d other checks are listed" % oth
 '
 ```
 
-GitHub resolves `REF` itself: the check-runs endpoint accepts a SHA, branch or tag, and a branch resolves to its current commit, so `bash part-c.sh 8824140 18` and `bash part-c.sh freebuff/workers-builds-docs 18` both work while that branch has not moved. On 2026-12-04 this printed `workers build checks: 2` for the newest `main` commits, `165dbff` and `5e856cc`, before anything was disconnected.
+GitHub resolves `REF` itself: the check-runs endpoint accepts a SHA, branch or tag, and a branch resolves to its current commit. Save the block above as `part-c.sh`, and `bash part-c.sh 8824140 18` and `bash part-c.sh freebuff/workers-builds-docs 18` both work while that branch has not moved. On 2026-12-04 this printed `workers build checks: 2` for the newest `main` commits, `165dbff` and `5e856cc`, before anything was disconnected.
 
 Only the last line decides: `pass: no Workers Builds check runs, and N other checks are listed` is the one pass, and every other ending exits 1 and says why. The floor is what stops an empty list reading as a pass, because a commit with no check runs at all also has zero `Workers Builds:` rows, so the count alone cannot tell a check that stopped from a list GitHub has not posted yet. `inconclusive, not a pass: only … checks are listed that are not Workers Builds, below the … recorded in Step 0` means the list is short or empty: read the same commit again later instead of treating it as clean. That message also appears when you pass a floor larger than the ref ever carries, so pass the floor for the ref you are judging. `inconclusive, not a pass: GitHub reports … and this read only the first …` means more than 100 check runs, so a Workers Builds row could be on a later page. `still firing: …` means at least one Workers Builds check is listed above, and the floor is not consulted. If `workers build checks` reads `1`, wait for a later commit before concluding anything: two of the last twenty `main` commits carried only one check before any change, and it was a different Worker each time. A `1` that repeats for the same Worker is the signal that its account still has a connection. The check name in the row tells you which account to revisit: `cloudflarediagnostictool-v1` is Part A, `cloudflare-network-diagnostic-tool-v1-0` is Part B. A ref that is wrong or deleted, or a floor that is not a whole number of at least 1, prints a one-line message and exits 1.
 
@@ -186,7 +186,7 @@ If a Worker ever needs Git builds again: **Settings** then **Builds** then **Con
 
 ## Short version
 
-In account `28812e93…852f1`, open `cloudflarediagnostictool-v1`, then **Settings**, then **Builds**, then **Disconnect**. In account `3ba49383…f473b`, do the same on `cloudflare-network-diagnostic-tool-v1-0`. Then run the Part C command against the next commit with the Step 0 floor: `pass: no Workers Builds check runs, and N other checks are listed`. Finally confirm each Worker's Deployments tab still shows the version ID and timestamp you recorded before you started.
+In account `28812e93…582f1`, open `cloudflarediagnostictool-v1`, then **Settings**, then **Builds**, then **Disconnect**. In account `3ba49383…f473b`, do the same on `cloudflare-network-diagnostic-tool-v1-0`. Then run the Part C command against the next commit with the Step 0 floor: `pass: no Workers Builds check runs, and N other checks are listed`. Finally confirm each Worker's Deployments tab still shows the version ID and timestamp you recorded before you started.
 
 ## Appendix: clear the [unconfirmed] tags in one pass
 

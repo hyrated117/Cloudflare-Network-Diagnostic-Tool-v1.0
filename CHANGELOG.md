@@ -13,6 +13,18 @@ entries have been removed. The first version in this repository is `1.0.0`.
 ## [Unreleased]
 
 ### Added
+- `Tools/check-runbook-copies.py` fails when `docs/Workers-Builds.md` and the text the
+  Workers Builds runbook artifact serves differ, naming the first line where they do with
+  both lines. The artifact's text is kept beside the doc in
+  `docs/Workers-Builds.artifact.md`, its trailing `[//]: # "fb-suggestion: …"` seal lines
+  included, and `docs/Workers-Builds.state` pins the artifact, the revision the record was
+  read at and the record's digest — so a record that moved after it was pinned is refused
+  rather than compared with a doc edited beside it. An edit made to the doc, the record
+  and the state together still passes: the pin catches one copy moving alone, not a hand
+  made change to all three. Every seal has to decode to one block id, one kind and one
+  hash, used once, because a record without them is the doc copied beside itself.
+  `Tools/test_check_runbook_copies.py` pins the agreeing case and each way the two can
+  differ.
 - `.github/workflows/dispatch-stale-audits.yml` takes a `max_age_hours` input, defaulting to
   the script's 36 hours, and passes it as `--max-age-hours`. A hand dispatch with `0` makes
   every audit stale, which is the only way to exercise the rest of `--dispatch-stale` on
@@ -999,6 +1011,13 @@ entries have been removed. The first version in this repository is `1.0.0`.
   archive cannot be published under a stale version
 
 ### Fixed
+- The Workers Builds runbook's Part A now says to pick the account whose id ends in
+  `582f1`, not `852f1`: `28812e930e353da2e817e82da88582f1` ends in the former, and a reader
+  matching the wrong suffix is how the other account gets opened. The Short version shortens
+  the same id, and the Part C paragraph now says to save the block above as `part-c.sh`
+  before running `bash part-c.sh …`, which the text had assumed. Both copies and the
+  record's pin move together, and `Tools/check-runbook-copies.py` is what catches them
+  parting.
 - The main-health audit's issue now reports the current state of the failing checks instead
   of one comment per run. It runs every fifteen minutes, so a red `main` was stacking dozens
   of near-identical comments a day over an issue whose body still described the first

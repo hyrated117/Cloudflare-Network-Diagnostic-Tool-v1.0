@@ -1,0 +1,220 @@
+#!/usr/bin/env python3
+"""Self-test for the rules in Tools/check-runbook-copies.py.
+
+Each rule is pinned both ways. Copies that agree stay quiet, and every way they can differ
+— a word changed, a line dropped, a line added, a record with no seal lines, a seal that
+is not base64, one that is not JSON, one that carries a field too many, one that repeats a
+member name, one with an empty field, two blocks sharing an id or a hash — fails with a
+message naming the file and the line. The pin is pinned too, on a temporary tree: a record
+whose digest moved is refused, a state that pins no key, a revision that is not a number
+and a record that is not a digest each fail, and a sound tree passes end to end.
+
+    python3 Tools/test_check_runbook_copies.py
+
+Stdlib only, and the repository is only read by the last case, which runs the shipped
+copies through the check.
+"""
+
+import base64
+import contextlib
+import hashlib
+import importlib.util
+import io
+import json
+import pathlib
+import tempfile
+import unittest
+
+TOOL = pathlib.Path(__file__).resolve().parent / "check-runbook-copies.py"
+SPEC = importlib.util.spec_from_file_location("check_runbook_copies", TOOL)
+check = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(check)
+
+DOC_TEXT = "# Runbook\n\nA step.\n\nAnother step.\n"
+ARTIFACT_ID = "01a23e76-3a42-78c9-841f-846707705466"
+
+
+def seal(block, digest, pad=False, **extra):
+    """One seal line, written the way the app writes it: base64 with its padding off."""
+    payload = {"id": block, "kind": "id", "hash": digest}
+    payload.update(extra)
+    encoded = base64.b64encode(json.dumps(payload).encode("utf-8")).decode("ascii")
+    if not pad:
+        encoded = encoded.rstrip("=")
+    return f'[//]: # "fb-suggestion: {encoded}"'
+
+
+def raw_seal(payload):
+    """One seal line holding exactly this JSON text, as the app leaves it: unpadded."""
+    encoded = base64.b64encode(payload.encode("utf-8")).decode("ascii").rstrip("=")
+    return f'[//]: # "fb-suggestion: {encoded}"'
+
+
+def record(body, *seals):
+    """The doc's text, the blank line the app leaves above them, then its seals."""
+    return body + "\n" + "".join(line + "\n" for line in seals)
+
+
+SOUND = record(DOC_TEXT, seal("b-1", "aaa"), seal("b-2", "bbb"))
+
+
+def state(record_text, artifact=ARTIFACT_ID, revision="28", digest=None):
+    digest = digest or hashlib.sha256(record_text.encode("utf-8")).hexdigest()
+    return f"artifact {artifact}\nrevision {revision}\nrecord {digest}\n"
+
+
+class Copies(unittest.TestCase):
+    def problems(self, doc=DOC_TEXT, recorded=SOUND):
+        return check.compare(doc, recorded)
+
+    def assert_refused(self, expected, doc=DOC_TEXT, recorded=SOUND):
+        problems = self.problems(doc, recorded)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn(expected, problems[0])
+
+    def test_agreeing_copies_stay_quiet(self):
+        self.assertEqual(self.problems(), [])
+
+    def test_a_changed_word_is_named_with_both_lines(self):
+        doc = DOC_TEXT.replace("Another", "A second")
+        problems = self.problems(doc=doc)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("line 5", problems[0])
+        self.assertIn("A second step.", problems[0])
+        self.assertIn("Another step.", problems[0])
+
+    def test_a_short_doc_is_named(self):
+        self.assert_refused("ends at line 3", doc="# Runbook\n\nA step.\n")
+
+    def test_a_trailing_blank_line_is_not_a_difference(self):
+        self.assertEqual(self.problems(doc=DOC_TEXT + "\n"), [])
+
+    def test_a_long_doc_is_named(self):
+        self.assert_refused("goes on at line 6", doc=DOC_TEXT + "A step too far.\n")
+
+    def test_a_record_without_seals_is_refused(self):
+        self.assert_refused("carries no app seal lines", recorded=DOC_TEXT)
+
+    def test_a_seal_that_is_not_json_is_refused(self):
+        self.assert_refused(
+            "not one JSON object",
+            recorded=record(DOC_TEXT, seal("b-1", "aaa"), raw_seal("not json")),
+        )
+
+    def test_a_seal_that_is_not_base64_is_refused(self):
+        self.assert_refused(
+            "not base64 text",
+            recorded=record(
+                DOC_TEXT, seal("b-1", "aaa"), '[//]: # "fb-suggestion: a=b="'
+            ),
+        )
+
+    def test_a_seal_that_repeats_a_member_is_refused(self):
+        self.assert_refused(
+            "not one JSON object",
+            recorded=record(
+                DOC_TEXT,
+                seal("b-1", "aaa"),
+                raw_seal('{"id":"b-1","kind":"id","id":"b-2","hash":"aaa"}'),
+            ),
+        )
+
+    def test_the_padded_form_is_read(self):
+        self.assertEqual(
+            self.problems(recorded=record(DOC_TEXT, seal("b-1", "aaa", pad=True))), []
+        )
+
+    def test_a_seal_with_a_field_too_many_is_refused(self):
+        self.assert_refused(
+            "not one block id, kind and hash",
+            recorded=record(DOC_TEXT, seal("b-1", "aaa", extra="x")),
+        )
+
+    def test_a_seal_with_an_empty_field_is_refused(self):
+        self.assert_refused(
+            "empty field", recorded=record(DOC_TEXT, seal("b-1", ""))
+        )
+
+    def test_a_block_sealed_twice_is_refused(self):
+        self.assert_refused(
+            "block 'b-1' is sealed twice",
+            recorded=record(DOC_TEXT, seal("b-1", "aaa"), seal("b-1", "bbb")),
+        )
+
+    def test_a_hash_sealed_twice_is_refused(self):
+        self.assert_refused(
+            "hash 'aaa' is sealed twice",
+            recorded=record(DOC_TEXT, seal("b-1", "aaa"), seal("b-2", "aaa")),
+        )
+
+
+class Pin(unittest.TestCase):
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temporary.cleanup)
+        self.root = pathlib.Path(self.temporary.name)
+        self.write(check.DOC, DOC_TEXT)
+        self.write(check.RECORD, SOUND)
+
+    def write(self, name, text):
+        path = self.root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(text.encode("utf-8"))
+
+    def assert_refused(self, expected):
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output), contextlib.redirect_stderr(output):
+            result = check.main(self.root)
+        self.assertIsInstance(result, str, result)
+        self.assertIn(expected, output.getvalue() + result)
+
+    def test_a_pinned_tree_passes(self):
+        self.write(check.STATE, state(SOUND))
+        self.assertEqual(check.main(self.root), 0)
+
+    def test_a_record_that_moved_is_refused(self):
+        self.write(check.STATE, state(SOUND))
+        self.write(check.RECORD, SOUND.replace("Another", "A second"))
+        self.assert_refused("the record has moved since it was pinned")
+
+    def test_a_state_that_pins_no_key_is_refused(self):
+        self.write(check.STATE, "artifact %s\nrevision 28\n" % ARTIFACT_ID)
+        self.assert_refused("pins no record")
+
+    def test_a_revision_that_is_not_a_number_is_refused(self):
+        self.write(check.STATE, state(SOUND, revision="newest"))
+        self.assert_refused("is not a number")
+
+    def test_a_record_that_is_not_a_digest_is_refused(self):
+        self.write(check.STATE, state(SOUND, digest="abc"))
+        self.assert_refused("is not a sha256 digest")
+
+    def test_a_state_line_that_is_not_a_pair_is_refused(self):
+        self.write(check.STATE, state(SOUND) + "loose words here\n")
+        self.assert_refused("is not `<key> <value>`")
+
+    def test_a_symlinked_copy_is_refused(self):
+        target = self.root / "target.md"
+        target.write_bytes(SOUND.encode("utf-8"))
+        link = self.root / check.RECORD
+        try:
+            link.unlink()
+            link.symlink_to(target)
+        except OSError as error:
+            self.skipTest(f"this filesystem cannot make a symlink: {error}")
+        self.write(check.STATE, state(SOUND))
+        self.assert_refused("is a symlink")
+
+    def test_a_doc_that_is_not_text_is_refused(self):
+        (self.root / check.DOC).write_bytes(b"\xff")
+        self.write(check.STATE, state(SOUND))
+        self.assert_refused("is not UTF-8 text")
+
+
+class Repository(unittest.TestCase):
+    def test_the_shipped_copies_agree(self):
+        self.assertEqual(check.main(check.ROOT), 0)
+
+
+if __name__ == "__main__":
+    unittest.main()

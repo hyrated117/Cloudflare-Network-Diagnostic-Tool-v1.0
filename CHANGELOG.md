@@ -778,6 +778,20 @@ entries have been removed. The first version in this repository is `1.0.0`.
   `Validate` and the entries that described them are gone
 
 ### Changed
+- `Tools/check-runbook-copies.py` annotates a refusal that sits on one line on the file
+  and line that hold it, so those failures point at the text to fix instead of only at
+  this script: a refused seal or a record with no seal on its line in
+  `docs/Workers-Builds.artifact.md`, a state line that is not `<key> <value>` or pins a
+  key twice on that line in `docs/Workers-Builds.state`, a missing key on the file, a
+  malformed artifact id, revision or record digest on the line that pins it, and a record
+  that moved since it was pinned on the `record` line. The doc's own line is still
+  annotated with the doc's text, `%`, CR and LF escaped, and a doc that ends before the
+  record still has no line and no annotation, and a state that pins no key is annotated
+  on the file since no line holds it. `Fault` carries the file, the line (or None) and the
+  message, `refused` writes the log line and the fault together, `read_state` also
+  returns the line each key sits on, and `Tools/test_check_runbook_copies.py`
+  (29 → 42 tests) pins every annotation's file and the line it sits on, the file-level
+  one included.
 - What `main-health-audit.yml`'s cron has produced now lives in one place, dated: the
   workflow header records the one `schedule` run the Actions API shows — 2026-12-04T13:28Z,
   about thirteen hours after the workflow landed, GitHub having skipped the new cron's first
@@ -1138,7 +1152,8 @@ entries have been removed. The first version in this repository is `1.0.0`.
   instead of only at `Tools/check-runbook-copies.py`. The message carries the doc's own
   line, with `%`, CR and LF escaped so a runbook line cannot become another workflow
   command, and no annotation is written when the doc has no line to point at (it ends
-  before the record) or when the fault is in the record or the pin alone.
+  before the record); faults in the record and the pin are annotated on their own lines,
+  recorded under Changed.
   `Tools/test_check_runbook_copies.py` pins the annotated line, an extra doc line, the
   early-ending doc, the escaping and the quiet passing tree.
 

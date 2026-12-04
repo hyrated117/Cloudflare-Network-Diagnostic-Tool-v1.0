@@ -637,6 +637,24 @@ class Merges(unittest.TestCase):
             "the tip of main was not judged, because this run is the push that landed it", out
         )
 
+    def test_a_scheduled_run_judges_the_tip_the_push_that_landed_it_could_not(self):
+        # `ci.yml` carries a daily schedule for this: the push that landed the tip is not
+        # judged, and a repository nothing else touches produces no pull request, dispatch
+        # or later push, so the scheduled run is the one left to read the tip. The sha is
+        # the push's own; the event is what separates the two.
+        status, _, err = run_main(
+            request=replies(healthy(**{
+                "pin-audit.yml/runs?branch=main": (runs(SKIPPED), None),
+            })),
+            environ={
+                "GITHUB_EVENT_NAME": "schedule",
+                "GITHUB_REF": "refs/heads/main",
+                "GITHUB_SHA": TIP,
+            },
+        )
+        self.assertEqual(status, 1)
+        self.assertIn(f"has no run at the tip of main, {TIP[:7]}", err)
+
     def test_a_later_push_judges_the_tip(self):
         status, _, err = run_main(
             request=replies(healthy(**{

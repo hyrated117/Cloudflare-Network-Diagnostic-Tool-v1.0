@@ -96,7 +96,7 @@ must be in a family, named in `NOT_HERE` with the workflow that runs it, or name
 belongs to the release procedure, `version_sites.py` is a module the version tools
 import, and `validate-json.py` is a skip because `ci.yml` runs it with a path.
 
-`Tools/check-workflows.py` uses the same pinned PyYAML and asserts eighteen things that
+`Tools/check-workflows.py` uses the same pinned PyYAML and asserts nineteen things that
 fail silently on GitHub. A `branches:` filter on `pull_request` only matches a pull
 request whose base is listed, so with `main` as the one long-lived branch it still
 skips a pull request opened from a fork against its own branch; in `ci.yml`,
@@ -495,9 +495,12 @@ merge is younger than five minutes (`--grace-minutes`) is not judged at all: Git
 the audit runs just after the push, so a `Validate` that reads the new tip in that gap would
 be racing the runs it looks for, and the commit does not move — whatever run comes next
 against that commit, a pull request, a dispatch or a push, judges it with them present.
-`Validate` is not on a schedule, so a repository that sees no activity leaves such a tip
-unjudged until one arrives, which is the same exposure a skipped merge already has; the
-bound is measured again if the tip moves while a failure is being confirmed. The push
+`Validate` itself carries a daily schedule for exactly that, held there by
+`Tools/check-workflows.py`: a repository that sees no activity still gets one run a day on
+`main`, against a tip hours old with the audit runs long written, and its failure reaches a
+reader through the main-health audit, which files an issue for a required check that
+concluded red on the tip; the bound is measured again if the tip moves while a failure is
+being confirmed. The push
 filter is read the way GitHub reads it,
 with the last matching pattern deciding and `!` excluding, so `["*", "!main"]` lets a
 merge through unrefreshed while `["*", "!main", "main"]` does not; a `branches-ignore:`

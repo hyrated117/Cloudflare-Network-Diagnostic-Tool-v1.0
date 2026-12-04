@@ -41,8 +41,13 @@ entries have been removed. The first version in this repository is `1.0.0`.
   A merge younger than `--grace-minutes` (5) is not judged yet — GitHub writes the three
   audit runs just after the push, so a `Validate` reading the new tip in that gap would be
   racing them. The commit does not move, so the next run against it judges it, and
-  `Validate` is not on a schedule: that run is a pull request, a dispatch or a push, and a
-  repository with no activity leaves the tip unjudged until one comes. The bound is
+  `Validate` now also runs on a daily schedule: the scheduled run starts on `main` against
+  a tip hours old, with the audit runs long written, so a repository with no activity
+  judges the tip the next morning, and a failure there reaches a reader through the
+  main-health audit, which files an issue for a red required check on the tip.
+  `Tools/check-workflows.py`'s nineteenth rule holds that cron, and
+  `Tools/test_check_workflows.py` pins a dropped one and a cron that does not fire every
+  day. The bound is
   measured again if the tip moves while a failure is confirmed, a committer date ahead of
   the clock counts as no age, and a negative, NaN or infinite bound is refused.
   `Tools/test_check_audit_runs.py` pins each way, the young tip included. `--dispatch-stale` does not judge the
@@ -507,7 +512,7 @@ entries have been removed. The first version in this repository is `1.0.0`.
   which are clean today so any finding fails the job. `shellcheck` is installed in the
   job from its pinned release tarball and checked against the asset's SHA-256, so the
   runner image cannot move it
-- `Tools/check-workflows.py` plus a `Validate` step, asserting the eighteen rules that
+- `Tools/check-workflows.py` plus a `Validate` step, asserting the nineteen rules that
   fail silently on GitHub. It fails when `ci.yml`, `codeql.yml`,
   `dependency-review.yml` or `security-scan.yml` puts a `branches`/`branches-ignore`
   filter back on `pull_request` or drops the trigger (a filter only matches a listed
@@ -638,7 +643,7 @@ entries have been removed. The first version in this repository is `1.0.0`.
   for the shared workflow takes its place, failing when the workflow stops being callable,
   loses a check, or when `macos.yml` drops the call or moves it off macOS.
   `Tools/test_check_workflows.py` pins both halves, and `Tools/check-counts.py` follows
-  the count to eighteen, unchanged
+  the count to nineteen, unchanged
 - `Tools/test_session_survival.py` plus a `Validate` step, `Test session survival after a
   failed tool call`: it drives both servers through the DoH URLs `http.client` rejects or
   cannot encode, wrong-typed arguments and a deeply nested line, then requires `ping`,

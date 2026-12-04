@@ -59,7 +59,9 @@ inside the job — a step output the audit is gated on, in a job named for the r
 check — passes, and the checks `main` requires from `ci.yml`: a `paths`,
 `paths-ignore` or `types` filter on its trigger, a matrix leg renamed, dropped or added, a
 required job renamed or removed, a job that gained an `if:` and a renamed job in
-`core-checks.yml` each fail, while the five jobs and their two legs pass.
+`core-checks.yml` each fail, while the five jobs and their two legs pass, and the daily
+schedule on `ci.yml` that judges a tip nothing else touches: a dropped cron and a cron that
+does not fire every day each fail, while the shipped one passes.
 and the hand-only repair that starts a stale audit: a `schedule` or `push` trigger fails
 because it would dispatch without being asked, a missing `actions: write` or a command
 without its flag fails because a hand dispatch would then repair nothing, and the write
@@ -4612,6 +4614,60 @@ class DispatchStaleRule(unittest.TestCase):
         if True in data:  # PyYAML resolves the bare key `on` as the boolean True.
             data["on"] = data.pop(True)
         self.assertEqual(data["on"], {"workflow_dispatch": None})
+        self.assertEqual(self.failures(data), [])
+
+
+class TipSchedule(unittest.TestCase):
+    """`.github/workflows/ci.yml` must keep the daily run that judges a quiet tip."""
+
+    def setUp(self):
+        check_workflows.problems.clear()
+
+    def workflow(self):
+        return {
+            "on": {
+                "push": {"branches": ["main"]},
+                "pull_request": None,
+                "workflow_dispatch": None,
+                "workflow_call": None,
+                "schedule": [{"cron": "23 5 * * *"}],
+            },
+            "jobs": {},
+        }
+
+    def failures(self, data):
+        quiet(check_workflows.check_tip_schedule, ".github/workflows/ci.yml", data)
+        return list(check_workflows.problems)
+
+    def assert_fails(self, data, expected):
+        problems = self.failures(data)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn(expected, problems[0])
+
+    def test_a_missing_file_fails(self):
+        self.assert_fails(None, "is never judged at the tip")
+
+    def test_a_workflow_with_no_schedule_fails(self):
+        data = self.workflow()
+        del data["on"]["schedule"]
+        self.assert_fails(data, "no schedule cron")
+
+    def test_a_cron_that_does_not_fire_every_day_fails(self):
+        data = self.workflow()
+        data["on"]["schedule"] = [{"cron": "23 5 * * 1"}]
+        self.assert_fails(data, "does not run every day")
+
+    @unittest.skipUnless(HAVE_YAML, "check-workflows.py imports PyYAML inside main()")
+    def test_the_shipped_workflow_passes(self):
+        import yaml
+
+        path = (
+            pathlib.Path(__file__).resolve().parent.parent
+            / ".github"
+            / "workflows"
+            / check_workflows.CI_WORKFLOW
+        )
+        data = yaml.safe_load(path.read_text(encoding="utf-8"))
         self.assertEqual(self.failures(data), [])
 
 

@@ -13,6 +13,12 @@ entries have been removed. The first version in this repository is `1.0.0`.
 ## [Unreleased]
 
 ### Added
+- The stale-audit failure line names `.github/workflows/dispatch-stale-audits.yml` instead
+  of telling the reader to dispatch "the workflow" by hand: the required `Validate` job
+  that prints it holds `actions: read`, so the line is the only place a reader reaching it
+  from a red check learns which file can start the missing run.
+  `Tools/test_check_audit_runs.py` pins the path, the Actions-tab step and the absence of
+  the wording it replaced.
 - `Tools/check-audit-runs.py` now also fails when a merge to `main` produced no run for
   one of the three audits. Every audit carries a push-to-`main` trigger, and the merge is
   what keeps it fresh where the cron never fires — but GitHub creates no run at all for a

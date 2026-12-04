@@ -411,7 +411,12 @@ refused, unreachable or unreadable answer prints `unknown` and passes, since a m
 not be blocked by an outage in the API that reports on the audits when nothing in the
 change is wrong. `Tools/test_check_audit_runs.py` pins both sides of the bound, the
 never-succeeded and unknown paths, and the watched list, which it holds equal to the
-`SCHEDULED_AUDITS` entries above, so a third scheduled audit cannot land unwatched.
+`SCHEDULED_AUDITS` entries above, so a third scheduled audit cannot land unwatched. The
+stale line names the audit, its age and the event behind it, and then
+`.github/workflows/dispatch-stale-audits.yml` — not "the workflow": the check that prints
+it holds `actions: read` and cannot start a run, so the one thing the reader needs from a
+red required check is the file that can, and `Tools/test_check_audit_runs.py` pins the
+name.
 
 The cron was then put on trial directly, rather than inferred from the audits: a probe
 workflow merged to `main` on 2026-12-04 at 03:51:30Z carries one trigger — `schedule` with

@@ -3,7 +3,8 @@
 
 The watchdog exists to notice a schedule that stopped firing, so every rule it applies is
 pinned here against injected answers: a success from an hour ago passes while one from
-forty hours ago fails and names both its age and the bound, a run exactly as old as the
+forty hours ago fails and names both its age and the bound plus the workflow that can
+start the missing run, a run exactly as old as the
 bound still passes because the bound is the first age that fails, a workflow whose last
 success never happened fails rather than passing as fresh, and a run whose timestamps do
 not parse is unknown rather than either. `--max-age-hours` is shown to be the number that
@@ -273,6 +274,15 @@ class Verdicts(unittest.TestCase):
         self.assertIn("41.5h ago", message)
         self.assertIn("36h bound", message)
         self.assertIn("sixty days without activity", message)
+
+    def test_the_failure_names_the_workflow_that_starts_the_missing_run(self):
+        # The required job that prints this holds `actions: read`, so the line has to name
+        # the one file that can dispatch; "the workflow" leaves the reader to find it, and
+        # the reader is looking at a red check, not at `.github/workflows`.
+        _, message = self.verdict(answer(41.5))
+        self.assertIn(".github/workflows/dispatch-stale-audits.yml", message)
+        self.assertIn("from the Actions tab", message)
+        self.assertNotIn("the workflow once by hand", message)
 
     def test_never_succeeding_fails_and_says_so(self):
         ok, message = self.verdict({"total_count": 0, "workflow_runs": []})

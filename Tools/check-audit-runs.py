@@ -81,7 +81,10 @@ working: a second run would conclude as well, and no audit carries a `concurrenc
 to stop it, so both would comment on the one issue that records how long a fault lasted.
 A refused dispatch fails the run, since that is the one outcome this mode exists to
 prevent; a request that cannot be answered is still `unknown` and passes, with nothing
-dispatched, because an outage in the API is not a stale audit.
+dispatched, because an outage in the API is not a stale audit. The stale line itself
+names this workflow, so a reader who reaches it from the required check is handed the
+repair rather than an instruction to dispatch something by hand and work out which file
+that means.
 
 Usage:
     python Tools/check-audit-runs.py [--repo owner/name] [--max-age-hours 36]
@@ -157,7 +160,10 @@ def verdict(name, run, now, bound):
     The bound is exclusive — a run exactly `bound` hours old still counts — so the flag
     is the first age that fails and a test can pin both sides of it. The event is named
     when the answer carries one: a dispatch and a schedule both prove the workflow runs,
-    and only the second proves the cron still fires.
+    and only the second proves the cron still fires. The repair is named as the workflow
+    that performs it rather than as a hand dispatch the reader has to find: the required
+    job that prints this holds `actions: read`, so the file it names is the only thing in
+    front of a reader that can start the missing run.
     """
     if run is None:
         return False, (
@@ -180,7 +186,8 @@ def verdict(name, run, now, bound):
             f"{bound:g}h bound. A schedule that stops firing reports nothing: GitHub "
             "disables a `schedule` in a public repository after sixty days without "
             "activity, and a scheduled run is dropped when its minute is busy. Dispatch "
-            "the workflow once by hand, then confirm its schedule is still enabled"
+            "`.github/workflows/dispatch-stale-audits.yml` once from the Actions tab, "
+            "then confirm this audit's schedule is still enabled"
         )
     return True, f"{name} last succeeded {age:.1f}h ago ({stamp}{by})"
 

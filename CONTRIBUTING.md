@@ -398,8 +398,9 @@ scheduled one — every one was `push` or `workflow_dispatch`, seven `push` to n
 for the pin audit, seven to eighteen for the ruleset audit and fourteen to two for
 main-health, whose cron has been due every fifteen minutes since it landed. Each workflow
 is younger than GitHub's ninety-day run retention, so no run has aged out of those lists,
-and those numbers grow: every merge adds a `push` run to each of them, while a scheduled
-run can appear only when a cron fires. The merge is the run
+and those numbers grow: an ordinary push to `main` adds a `push` run to each of them, as a
+merge does unless its message carries `[skip ci]`, while a scheduled run can appear only
+when a cron fires. The merge is the run
 that keeps them fresh — the merge that added the trigger ran both audits on its own push,
 and `main-health-audit.yml` has carried one since it landed — and
 `Tools/check-workflows.py` holds it to staying and to reaching `main`, beside the cron it

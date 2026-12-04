@@ -24,10 +24,12 @@ entries have been removed. The first version in this repository is `1.0.0`.
   whatever event created it, because a dispatch at that tip audits the same state a push
   there would have. The tip is judged rather than a window of commits because a run cannot
   be created for an old commit after the fact: dispatching the three audits closes an open
-  tip, while a later run covers an older one. A tip younger than half an hour is not
-  judged, since the push that landed it is still creating its runs.
-  `Tools/test_check_audit_runs.py` pins each way, including that `--grace-minutes` is the
-  number that decides.
+  tip, while a later run covers an older one. The push that landed the tip is not judged,
+  since it is still creating the three runs the check looks for, and neither is a
+  `workflow_call` from `release.yml`, which gates a tag whose commit is not `main`'s tip;
+  a pull request, a dispatch or a later push judges it. The per-audit lookup filters by
+  the tip's sha rather than listing runs, so a page of newer runs cannot hide it.
+  `Tools/test_check_audit_runs.py` pins each way.
 - The main-health audit has a second dispatch-only drill, `simulate_drift`, like the
   ruleset audit's: it writes a canned `FAIL: ` line shaped like a finding and fails, so the
   branch that reports a check red on the tip of `main` — and the closing text it prints —

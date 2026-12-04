@@ -19,13 +19,12 @@ audit at all is a failure in its own right, because watching nothing would other
 The second half is the merge: every audit carries a push-to-`main` trigger, and GitHub
 creates no run at all for a commit whose message carries the skip token, so a squash
 merge can land with none of the three asked. Pinned here: a tip of `main` that an audit
-has no run at fails and is named by its short sha, a run at the tip passes whatever event
-created it — a dispatch there audits the same state — and an audit with no run on `main`
-at all fails rather than passing as covered. A tip younger than the grace is not judged,
-because the push that landed it is still creating its runs, and `--grace-minutes` is
-shown to be the number that decides rather than the constant. An unreadable tip or
-run-list answer is `unknown` and does not fail the run, for the same reason the success
-lookup's failures do not.
+has no run at fails and is named by its short sha, and a run at the tip passes whatever
+event created it, because a dispatch there audits the same state. Two runs do not judge
+the tip — the push that landed it, which is still creating the runs the check looks for,
+and a `workflow_call` from `release.yml`, which is releasing a tag whose commit is not
+`main`'s tip — while a later push does. An unreadable tip or run-list answer is `unknown`
+and does not fail the run, for the same reason the success lookup's failures do not.
 
 The one thing that is deliberately not a failure is pinned too: a refusal, an unreachable
 host or a body that will not parse prints `unknown` and exits zero, since this runs inside
@@ -319,7 +318,7 @@ class Running(unittest.TestCase):
             )
             self.assertIn(
                 "https://api.github.com/repos/owner/name/actions/workflows/"
-                f"{name}/runs?branch=main&per_page=5",
+                f"{name}/runs?branch=main&head_sha={TIP}&per_page=1",
                 urls,
             )
         for _, token in seen:
@@ -407,40 +406,49 @@ class Merges(unittest.TestCase):
         self.assertEqual(err, "")
         self.assertIn("every audit ran for the tip of main", out)
 
-    def test_an_audit_with_no_run_on_main_at_all_fails(self):
-        status, _, err = run_main(
-            request=replies(healthy(**{"pin-audit.yml/runs?branch=main": (
-                {"total_count": 0, "workflow_runs": []}, None)}))
-        )
-        self.assertEqual(status, 1)
-        self.assertIn("FAIL: pin-audit.yml has no run on main at all", err)
-
-    def test_a_young_tip_is_not_judged(self):
-        def request(url, token=None):
-            if "commits" in url:
-                return commits((TIP, 0.1)), None
-            if "branch=main" in url:
-                raise AssertionError(f"a young tip must not be read past: {url}")
-            return answer(), None
-
-        status, out, err = run_main(request=request)
-        self.assertEqual(status, 0)
-        self.assertEqual(err, "")
-        self.assertIn("younger than the 30m grace", out)
-        self.assertIn("the tip of main is too young to judge", out)
-
-    def test_the_grace_flag_decides_the_age(self):
+    def test_the_push_that_landed_the_tip_is_not_judged(self):
         def request(url, token=None):
             if "commits" in url:
                 return commits((TIP, 1.0)), None
             if "branch=main" in url:
-                raise AssertionError(f"a tip inside the grace must not be read past: {url}")
+                raise AssertionError(f"a push must not judge its own tip: {url}")
             return answer(), None
 
-        status, out, err = run_main(["--grace-minutes", "120"], request=request)
+        status, out, err = run_main(
+            request=request, environ={"GITHUB_EVENT_NAME": "push", "GITHUB_SHA": TIP}
+        )
         self.assertEqual(status, 0)
         self.assertEqual(err, "")
-        self.assertIn("younger than the 120m grace", out)
+        self.assertIn("this run is that push", out)
+        self.assertIn(
+            "the tip of main was not judged, because this run is the push that landed it", out
+        )
+
+    def test_a_later_push_judges_the_tip(self):
+        status, _, err = run_main(
+            request=replies(healthy(**{
+                "pin-audit.yml/runs?branch=main": (runs(SKIPPED), None),
+            })),
+            environ={"GITHUB_EVENT_NAME": "push", "GITHUB_SHA": SKIPPED},
+        )
+        self.assertEqual(status, 1)
+        self.assertIn(f"has no run at the tip of main, {TIP[:7]}", err)
+
+    def test_a_called_run_does_not_judge_the_tip(self):
+        def request(url, token=None):
+            if "commits" in url:
+                return commits((TIP, 1.0)), None
+            if "branch=main" in url:
+                raise AssertionError(f"a tag release must not judge main's tip: {url}")
+            return answer(), None
+
+        status, out, err = run_main(request=request, environ={"GITHUB_EVENT_NAME": "workflow_call"})
+        self.assertEqual(status, 0)
+        self.assertEqual(err, "")
+        self.assertIn("releasing a tag rather than main's tip", out)
+        self.assertIn(
+            "the tip of main was not judged, because this run is releasing a tag", out
+        )
 
     def test_an_unreadable_tip_is_unknown_and_does_not_fail(self):
         status, out, err = run_main(

@@ -41,9 +41,13 @@ That judges the *tip* rather than a window of commits, and the reason is the rep
 run cannot be created for an old commit after the fact: the only thing that can cover one
 is a later run, and once that exists the gap is covered, since the audits read GitHub's
 current state rather than the commit. What is still open is the tip a skipped merge left
-behind, and dispatching the three audits at it closes that. A tip younger than
-`--grace-minutes` is not judged at all: the push that landed it is still creating the
-three runs, and reading the API first would call it skipped.
+behind, and dispatching the three audits at it closes that. The run that is *itself* that
+push is not judged: `GITHUB_SHA` names the tip and the three runs are still being created
+for it, so reading the API first would call a merge skipped for finishing second. Neither
+is a `workflow_call` run, which `release.yml` makes for a tag: the tag's commit is what is
+being released, and `main`'s tip has nothing to do with it. Any other run — a pull
+request, a dispatch, a later push — judges the tip, and those are the runs that would
+report a merge nothing was created for.
 
 The request itself is not a verdict. A refused, unreachable or unreadable answer is printed
 as `unknown` and does not fail the run, which is the opposite of the other checks on
@@ -52,11 +56,12 @@ blocked by an outage in the API that reports on the audits when nothing in the c
 wrong. A stale date is something the API said; no answer is not.
 
 `GITHUB_TOKEN` lifts the unauthenticated quota, which is 60 requests an hour per address;
-this makes one request per audit, on each of the two `Validate` legs.
+this makes four — the tip of `main`, then one per audit, filtered by that tip's sha rather
+than listed and scanned, so a page of newer runs cannot hide it — on each of the two
+`Validate` legs.
 
 Usage:
     python Tools/check-audit-runs.py [--repo owner/name] [--max-age-hours 36]
-                                      [--grace-minutes 30]
 """
 
 import argparse
@@ -76,9 +81,7 @@ WORKFLOWS = ROOT / ".github" / "workflows"
 AUDIT = "*-audit.y*ml"
 # The branch whose merges each audit's push trigger is meant to run for.
 MAIN = "main"
-# How old the tip of `main` must be before its runs are read: a push creates its runs over
-# the seconds after it is accepted, and a read in that window would call it skipped.
-GRACE_MINUTES = 30.0
+
 # One daily run may be late or dropped; two in a row may not, so a day and a half.
 MAX_AGE_HOURS = 36.0
 # The shape GitHub writes both timestamps in.
@@ -172,11 +175,15 @@ def commits_url(repo, branch=MAIN):
     return f"https://api.github.com/repos/{repo}/commits?sha={branch}&per_page=1"
 
 
-def runs_at_url(repo, workflow, branch=MAIN):
-    """The newest runs an audit has on the branch, whatever event produced them."""
+def runs_at_url(repo, workflow, sha, branch=MAIN):
+    """The runs an audit has at one commit of the branch, whatever event produced them.
+
+    Filtered by `head_sha` rather than listed and scanned: a page of runs is the newest
+    ones, and a tip a few merges back would fall off it and read as never run.
+    """
     return (
         f"https://api.github.com/repos/{repo}/actions/workflows/{workflow}/runs"
-        f"?branch={branch}&per_page=5"
+        f"?branch={branch}&head_sha={sha}&per_page=1"
     )
 
 
@@ -225,12 +232,6 @@ def coverage(name, tip, shas):
     a skipped one left, while a run at an older commit says nothing about this one.
     """
     stamp = tip["moment"].strftime(STAMP)
-    if not shas:
-        return False, (
-            f"{name} has no run on {MAIN} at all, so no merge has ever been audited by "
-            "it: the push trigger `Tools/check-workflows.py` requires is missing, or does "
-            "not reach main"
-        )
     if tip["sha"] in shas:
         return True, f"{name} ran for the tip of {MAIN} ({tip['sha'][:7]})"
     return False, (
@@ -275,15 +276,7 @@ def main(argv=None, request=None, now=None):
         default=MAX_AGE_HOURS,
         help=f"hours a last success may be old (default: {MAX_AGE_HOURS:g})",
     )
-    parser.add_argument(
-        "--grace-minutes",
-        type=float,
-        default=GRACE_MINUTES,
-        help=(
-            "minutes the tip of main may be younger than before its runs are read "
-            f"(default: {GRACE_MINUTES:g})"
-        ),
-    )
+
     args = parser.parse_args(argv)
 
     names = audits()
@@ -337,21 +330,26 @@ def main(argv=None, request=None, now=None):
     tip = tip_of(commits_body) if problem is None else None
     if problem is None and tip is None:
         problem = "api.github.com returned something this cannot read (not a commit)"
-    # A push's runs appear over the seconds after it is accepted, so a tip this young is
-    # not judged: the read would be racing the very runs it looks for.
-    young = tip is not None and (
-        (moment_now - tip["moment"]).total_seconds() < args.grace_minutes * 60.0
-    )
+    # Two runs cannot judge the tip. The push that landed it is still creating the three
+    # runs this looks for, so its own run of this step would call it skipped; and a
+    # `workflow_call` run is `release.yml` releasing a tag, whose commit is not main's tip
+    # at all. Everything else — a pull request, a dispatch, a later push — judges it.
+    event = os.environ.get("GITHUB_EVENT_NAME")
+    running_as_tip = event == "push" and tip is not None and os.environ.get("GITHUB_SHA") == tip["sha"]
+    called = event == "workflow_call"
     uncovered = unjudged = 0
-    if young:
-        age = (moment_now - tip["moment"]).total_seconds() / 60.0
+    if called:
         print(
-            f"ok {MAIN} is at {tip['sha'][:7]}, {age:.0f}m old: younger than the "
-            f"{args.grace_minutes:g}m grace, so the runs its push is still creating are "
-            "not judged yet"
+            f"ok this run was called by another workflow, which is releasing a tag rather "
+            f"than {MAIN}'s tip, so the tip is not judged"
+        )
+    elif running_as_tip:
+        print(
+            f"ok {MAIN} is at {tip['sha'][:7]} and this run is that push: the audit runs it "
+            "is creating are not judged yet"
         )
     for name in names:
-        if young:
+        if called or running_as_tip:
             break
         if tip is None:
             unknown += 1
@@ -361,7 +359,7 @@ def main(argv=None, request=None, now=None):
                 "runs there are not judged"
             )
             continue
-        body, problem = (request or ask)(runs_at_url(args.repo, name), token)
+        body, problem = (request or ask)(runs_at_url(args.repo, name, tip["sha"]), token)
         shas = None if problem else ran_for(body)
         if problem is None and shas is None:
             problem = "api.github.com returned something this cannot read (not a run list)"
@@ -381,8 +379,10 @@ def main(argv=None, request=None, now=None):
         pushes = f"{uncovered} audit(s) with no run at the tip of {MAIN}"
     elif unjudged:
         pushes = f"{unjudged} audit(s) not judged at the tip of {MAIN}"
-    elif young:
-        pushes = f"the tip of {MAIN} is too young to judge"
+    elif called:
+        pushes = "the tip of main was not judged, because this run is releasing a tag"
+    elif running_as_tip:
+        pushes = "the tip of main was not judged, because this run is the push that landed it"
     else:
         pushes = f"every audit ran for the tip of {MAIN}"
     print(

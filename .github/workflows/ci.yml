@@ -124,9 +124,10 @@ jobs:
       # a day and a half fails it. So is the run a merge creates: the same script reads the
       # tip of `main` and fails when one of the three has no run there, which is what a
       # merge whose message carries GitHub's skip token leaves behind — GitHub creates no
-      # run at all for that commit, so nothing at that tip can report it. A tip younger
-      # than half an hour is not judged, because the push that landed it is still creating
-      # the runs the step looks for. It is a step of this job rather than a job of its own
+      # run at all for that commit, so nothing at that tip can report it. The push that
+      # landed the tip is not judged, because it is still creating the runs the step looks
+      # for, and neither is a `workflow_call`: `release.yml` calls this workflow to gate a
+      # tag, and that tag's commit is not main's tip. It is a step of this job rather than a job of its own
       # because a new job would report a check nothing requires on `main`. A request that
       # cannot be answered is printed as `unknown` and passes: this job is required, and an
       # outage in the API that reports on the audits must not block a merge with nothing

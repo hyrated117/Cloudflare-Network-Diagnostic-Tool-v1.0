@@ -433,9 +433,10 @@ already required. `Tools/check-audit-runs.py` holds the runtime to it as well: i
 the tip of `main` and fails the required `Validate` job when one of the three has no run
 there, which is what a merge whose message carries `[skip ci]` leaves behind, since GitHub
 creates no run at all for that commit. A dispatch of the three audits at that tip closes
-it; a tip younger than half an hour is not judged, because its push is still creating the
-runs the check looks for. The filter is read the way GitHub reads
-it, with the last matching pattern deciding and `!` excluding, so `["*", "!main"]` lets a
+it; the push that landed the tip is not judged, since it is still creating the three runs
+the check looks for, and neither is a `workflow_call` from `release.yml`, which releases a
+tag whose commit is not `main`'s tip. The push filter is read the way GitHub reads it,
+with the last matching pattern deciding and `!` excluding, so `["*", "!main"]` lets a
 merge through unrefreshed while `["*", "!main", "main"]` does not; a `branches-ignore:`
 naming `main` and a push filtered to tags alone refresh nothing either, since the second
 runs no branch push at all. A `paths:` or `paths-ignore:` filter is refused too, since

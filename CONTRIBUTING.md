@@ -380,12 +380,13 @@ change is wrong. `Tools/test_check_audit_runs.py` pins both sides of the bound, 
 never-succeeded and unknown paths, and the watched list, which it holds equal to the
 `SCHEDULED_AUDITS` entries above, so a third scheduled audit cannot land unwatched.
 
-Both audits also run on a push to `main`: a schedule GitHub does not create at its minute
-is what turned that watchdog into a red required check for a fault only a hand dispatch
-could clear, and neither audit had ever had a scheduled run, only dispatches. The merge is
-the run that keeps them fresh instead — the merge that added the trigger ran both of them
-on its own push — and `Tools/check-workflows.py` holds it to staying and to reaching
-`main`, beside the daily cron it already required. The filter is read the way GitHub reads
+All three audits also run on a push to `main`: a schedule GitHub does not create at its
+minute is what turned that watchdog into a red required check for a fault only a hand
+dispatch could clear, and none of them has ever had a scheduled run here, only dispatches.
+The merge is the run that keeps them fresh instead — the merge that added the trigger ran
+both audits on its own push, and `main-health-audit.yml` has carried one since it landed —
+and `Tools/check-workflows.py` holds it to staying and to reaching
+`main`, beside the cron it already required. The filter is read the way GitHub reads
 it, with the last matching pattern deciding and `!` excluding, so `["*", "!main"]` lets a
 merge through unrefreshed while `["*", "!main", "main"]` does not; a `branches-ignore:`
 naming `main` and a push filtered to tags alone refresh nothing either, since the second
@@ -409,8 +410,9 @@ re-run — so a daily run would have judged a green `main`. The push trigger jud
 as soon as it lands, while its checks are still queued, and is also what gives a brand-new
 audit a successful run on the merge that adds it: `Tools/check-audit-runs.py` fails a
 watched audit that has never succeeded, and a schedule alone could not have one ready by
-that merge. It keeps the same token, timeout, issue report and `simulate_failure` drill as
-the pin and ruleset audits, and `Tools/test_check_main_health.py` pins it offline.
+that merge. It keeps the same token, timeout, issue report, push-to-`main` trigger and
+`simulate_failure` drill as the pin and ruleset audits, and
+`Tools/test_check_main_health.py` pins it offline.
 
 `.github/workflows/pin-review.yml` runs the same audit on a pull request that changes a
 workflow, with its own read-only token, so a pin is judged before the review finishes

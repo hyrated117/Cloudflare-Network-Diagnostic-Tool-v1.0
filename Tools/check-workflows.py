@@ -151,9 +151,9 @@ puts the requests back on the unauthenticated quota, where each one fails with `
 — an error that reads like a stale pin or a missing ruleset — a dropped issue step turns a
 failure into one red row in a list nobody watches, and a dropped close step leaves that
 issue open over a fault already fixed,
-where it reads as current. Both triggers must stay, the cron must fire every day, and the two
+where it reads as current. Both triggers must stay, the cron must fire every day, and the three
 audits the run watchdog reads must also keep a push that reaches `main`: GitHub has never
-created a scheduled run for either of them, so that merge is the run which keeps
+created a scheduled run for any of them here, so that merge is the run which keeps
 `Tools/check-audit-runs.py` green instead of a hand dispatch, and a `branches:` filter that
 leaves `main` out or excludes it after matching it, a `branches-ignore:` naming it, or a
 filter on tags alone refreshes nothing. A job must keep its
@@ -487,6 +487,10 @@ SCHEDULED_AUDITS = (
             "so the audit cannot be asked for after a red tip without waiting for the "
             "schedule"
         ),
+        "nopush": (
+            "so a merge would not judge the new tip and the watchdog in `Validate` would "
+            "go red on a slot GitHub dropped"
+        ),
         "no_token": (
             "so the reads share the unauthenticated quota and a refused read looks like "
             "`main` having no checks at all"
@@ -494,8 +498,8 @@ SCHEDULED_AUDITS = (
         "unchecked": "the job judges nothing and the tip of `main` would go unchecked",
         "resolves": "the tip of `main` is green",
         "summary": (
-            "judges every check required on `main` against its tip, every fifteen minutes "
-            "and on demand"
+            "judges every check required on `main` against its tip, every fifteen minutes, "
+            "on a merge to `main` and on demand"
         ),
         # The dispatch-only drill, for the issue steps a passing run never reaches: a red
         # `main` is not something to stage. `input` is what a dispatch sets, `marker`
@@ -2049,17 +2053,18 @@ def check_scheduled_audit(label, data, audit, sources=None):
     that page, which reads the same way: a second issue filed, or nothing closed.
 
     `audit` is the entry in `SCHEDULED_AUDITS` for this workflow, which names the script
-    and the words its failures use; the rule's shape is identical for both.
+    and the words its failures use; the rule's shape is identical for all three.
 
     An audit whose entry declares `nopush` must also keep the push trigger a merge to
-    `main` fires: GitHub has never created a scheduled run for either audit, so that merge
-    is the run which keeps the required `Tools/check-audit-runs.py` step green instead of a
-    hand dispatch. The trigger has to reach `main`, read through GitHub's own filter
-    syntax: a `branches:` list keeps the last pattern that matches, so `["*", "!main"]`
-    refreshes nothing while `["*", "!main", "main"]` does; a `branches-ignore:` naming
-    `main` does not; and a mapping that filters only tags runs no branch push at all. A
-    bare `push:` and one with no branch filter reach every branch and pass. `main-health-audit.yml` carries the trigger too, but for its own
-    reason and not under this rule, since the watchdog reads only the two audits here.
+    `main` fires: GitHub has never created a scheduled run for any of the three here, so
+    that merge is the run which keeps the required `Tools/check-audit-runs.py` step green
+    instead of a hand dispatch. The trigger has to reach `main`, read through GitHub's own
+    filter syntax: a `branches:` list keeps the last pattern that matches, so
+    `["*", "!main"]` refreshes nothing while `["*", "!main", "main"]` does; a
+    `branches-ignore:` naming `main` does not; and a mapping that filters only tags runs no
+    branch push at all. A bare `push:` and one with no branch filter reach every branch and
+    pass. The watchdog reads every `*-audit.yml`, so every entry in `SCHEDULED_AUDITS`
+    declares it, `main-health-audit.yml` included.
 
     Each audit also carries a drill, for the issue steps a passing run never reaches: a
     step that writes a canned `FAIL: ` line to the log the reporter reads and fails, which

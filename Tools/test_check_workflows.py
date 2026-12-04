@@ -19,7 +19,8 @@ of, and a bash `run:` block that pipes `gh` — or another command whose failure
 exists to report — into a second command without pipefail, where the pipeline reports that
 command's status and a failed lookup reads as an empty result, while the
 same pipeline under `set -o pipefail` or `shell: bash` passes, and each scheduled
-audit — the daily pin audit and the daily ruleset audit — which must keep a daily cron, a
+audit — the pin audit, the ruleset audit and the main-health audit — which must keep a daily
+cron, a
 push trigger that reaches `main` (a dropped one, one filtered to another branch and one
 filtered away from `main` each fail, as does a glob whose later `!main` excludes it or a
 filter on tags alone, while a bare `push:`, a glob covering it, a `+` quantifier naming it
@@ -2965,6 +2966,80 @@ class ShapeDrillRule(RulesetReporter, unittest.TestCase):
 
     def test_the_shape_drills_and_their_sentences_together_pass(self):
         self.assertEqual(self.failures(self.workflow(env=self.token())), [])
+
+
+class MainHealthAuditRule(unittest.TestCase):
+    """The main-health audit's push trigger, which its watchdog needs like the other two.
+
+    Its cron has never produced a run here either — every run it has was a hand dispatch —
+    so the merge to `main` is what keeps `Tools/check-audit-runs.py` fresh for it, exactly
+    as for the pin and ruleset audits. These cases mutate the shipped workflow rather than
+    a fixture, so the file GitHub reads is the one proved to pass; the rest of its shape is
+    the rule the other two audits are already held to.
+    """
+
+    AUDIT = check_workflows.SCHEDULED_AUDITS[2]
+    LABEL = ".github/workflows/main-health-audit.yml"
+
+    def setUp(self):
+        check_workflows.problems.clear()
+
+    def failures(self, data):
+        quiet(check_workflows.check_scheduled_audit, self.LABEL, data, self.AUDIT)
+        return check_workflows.problems
+
+    def shipped(self):
+        """The workflow as GitHub reads it, with the `on:` key spelled the way YAML 1.1 does."""
+        import yaml
+
+        path = pathlib.Path(__file__).resolve().parent.parent / self.LABEL
+        data = yaml.safe_load(path.read_text(encoding="utf-8"))
+        if True in data:  # PyYAML resolves the bare key `on` as the boolean True.
+            data["on"] = data.pop(True)
+        return data
+
+    def test_every_watched_audit_is_held_to_the_push_trigger(self):
+        # The watchdog reads every `*-audit.yml`, and `Tools/test_check_audit_runs.py` holds
+        # that list equal to these entries, so an entry without the rule would be watched
+        # for freshness while nothing kept its trigger in place.
+        self.assertEqual(
+            [audit["workflow"] for audit in check_workflows.SCHEDULED_AUDITS if not audit.get("nopush")],
+            [],
+        )
+
+    @unittest.skipUnless(HAVE_YAML, "check-workflows.py imports PyYAML inside main()")
+    def test_the_shipped_workflow_passes(self):
+        self.assertEqual(self.failures(self.shipped()), [])
+
+    @unittest.skipUnless(HAVE_YAML, "check-workflows.py imports PyYAML inside main()")
+    def test_a_dropped_push_trigger_fails(self):
+        data = self.shipped()
+        del data["on"]["push"]
+        problems = self.failures(data)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("no longer triggers on a push to `main`", problems[0])
+
+    @unittest.skipUnless(HAVE_YAML, "check-workflows.py imports PyYAML inside main()")
+    def test_a_push_that_skips_main_fails(self):
+        data = self.shipped()
+        data["on"]["push"] = {"branches": ["release"]}
+        problems = self.failures(data)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("push trigger does not reach `main`", problems[0])
+
+    @unittest.skipUnless(HAVE_YAML, "check-workflows.py imports PyYAML inside main()")
+    def test_a_push_that_excludes_main_after_matching_it_fails(self):
+        data = self.shipped()
+        data["on"]["push"] = {"branches": ["*", "!main"]}
+        problems = self.failures(data)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("push trigger does not reach `main`", problems[0])
+
+    @unittest.skipUnless(HAVE_YAML, "check-workflows.py imports PyYAML inside main()")
+    def test_a_bare_push_reaches_main_and_passes(self):
+        data = self.shipped()
+        data["on"]["push"] = None
+        self.assertEqual(self.failures(data), [])
 
 
 class SharedChecksRule(unittest.TestCase):

@@ -24,6 +24,15 @@ on:
   # fails a watched audit whose last success is more than a day and a half old, and a
   # scheduled failure is not a red row nobody reads: `main-health-audit.yml` judges the
   # required checks on the tip every fifteen minutes and files an issue for a red one.
+  # The price is the whole suite, measured on the CI run for `1c3e6be`: seven jobs, 133
+  # job-seconds (about 2.2 job-minutes) and 42 seconds wall, the watchdog step itself 1
+  # second on each `Validate` leg, the Windows live trace 3 seconds and the release
+  # archive build under a second. Actions minutes are free for a public repository, so
+  # that is runner time rather than money, and it buys one copy of the command and a
+  # nightly failure a reader is told about. Skipping the rest would take either a
+  # job-level `if:` on a required job — which `Tools/check-workflows.py` refuses, since a
+  # required check that reports `skipped` passes — or a separate workflow whose failure
+  # only a red row in the Actions tab records.
   schedule:
     - cron: '23 5 * * *'
 

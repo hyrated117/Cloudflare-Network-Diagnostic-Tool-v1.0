@@ -29,6 +29,18 @@ few minutes there, so failing on those would turn the audit red on a healthy bra
 counts are printed regardless, so a context that never ran is visible without being called
 a failure.
 
+The required list is not the whole picture. A check nobody requires can still be red on
+every commit: this repository's two `Workers Builds` runs conclude `failure` in the same
+second they start, because the build fails before it reads a byte of the repository, and
+since neither is required it blocks nothing and `judge()` never looks at it. Those runs
+are reported here by check and by app, because a run that started and finished in the same
+second never ran. The report does not fail the audit: the check cannot gate a merge, and no
+push to this repository can repair a build that fails before the checkout, so failing
+would leave `main` health permanently red over the exact condition this paragraph exists
+to tell apart from a real red. The same notices are appended to the run's step summary
+when GitHub provides one, because a green run's log is read by nobody and the summary sits
+on the run's own page; a summary that cannot be written is a warning, not a failure.
+
 A read that fails fails the audit. A run that cannot say whether `main` is green has not
 judged it, and exiting zero would claim something it never saw. The retry, the rate-limit
 test and the required checks are `Tools/check-ruleset.py`'s, imported rather than copied:
@@ -53,6 +65,7 @@ import os
 import sys
 import urllib.error
 import urllib.request
+from datetime import datetime
 from pathlib import Path
 from typing import NamedTuple
 
@@ -67,6 +80,8 @@ TIMEOUT = 30
 PASSING_CONCLUSIONS = frozenset({"success", "neutral", "skipped"})
 # The one status whose conclusion means anything; everything else is still running.
 COMPLETED = "completed"
+# Where GitHub hands a step a file whose Markdown it shows on the run's own page.
+STEP_SUMMARY = "GITHUB_STEP_SUMMARY"
 
 _LOADED = {}
 
@@ -81,6 +96,16 @@ class Outcome(NamedTuple):
     context: str
     # "passed", "failed", "pending" (not completed yet) or "missing" (no run at all).
     state: str
+    conclusion: str
+    url: str
+
+
+class Cosmetic(NamedTuple):
+    """A check nobody requires that concluded red without running."""
+
+    context: str
+    # The app that reported the run, so a reader knows which integration to fix.
+    app: str
     conclusion: str
     url: str
 
@@ -147,6 +172,105 @@ def latest_runs(runs):
         if seen is None or identity(run) >= identity(seen):
             latest[name] = run
     return latest
+
+
+def seconds_between(started, completed):
+    """How long a run took, or `None` when either timestamp is missing or unreadable."""
+    try:
+        start = datetime.fromisoformat(str(started).replace("Z", "+00:00"))
+        end = datetime.fromisoformat(str(completed).replace("Z", "+00:00"))
+    except (TypeError, ValueError):
+        return None
+    return (end - start).total_seconds()
+
+
+def app_of(run):
+    """The app that reported a run, by name, or by slug, or as unnamed."""
+    app = run.get("app")
+    if not isinstance(app, dict):
+        return "an unnamed app"
+    return str(app.get("name") or app.get("slug") or "an unnamed app")
+
+
+def cosmetic_failures(runs, required):
+    """Non-required runs that concluded red in the same second they started.
+
+    A build that fails before it reads the repository reports `started_at ==
+    completed_at`: this repository's two `Workers Builds` runs do it on every commit, red
+    on the pull request and unable to block the merge. `judge()` only walks the required
+    list, so without this they are the silence the audit exists to break.
+
+    The newest run of each name decides, as it does for a required context, so a re-run
+    that went green is not reported and one that went red is. A run with no timestamps is
+    not called instant: a missing duration is not a measured zero.
+    """
+    required_names = set(required)
+    found = []
+    for name, run in latest_runs(runs).items():
+        if name in required_names:
+            continue
+        if str(run.get("status") or "") != COMPLETED:
+            continue
+        conclusion = str(run.get("conclusion") or "")
+        if conclusion in PASSING_CONCLUSIONS:
+            continue
+        seconds = seconds_between(run.get("started_at"), run.get("completed_at"))
+        if seconds is None or seconds > 0:
+            continue
+        found.append(
+            Cosmetic(
+                name,
+                app_of(run),
+                conclusion or "no conclusion",
+                str(run.get("html_url") or ""),
+            )
+        )
+    return sorted(found, key=lambda item: (item.app.casefold(), item.context))
+
+
+def cell(text):
+    """One table cell with the pipe a `|`-separated row would read as a column."""
+    return str(text).replace("|", r"\|")
+
+
+def step_summary(cosmetic):
+    """Append the cosmetic notices to the run's step summary, when it has one.
+
+    A green run's log is read by nobody, so a red check nobody requires would stay
+    unseen however loudly the log said so; the summary is the one surface a green run
+    shows on its own page. Writing it is best effort: a summary that cannot be written
+    must not fail an audit whose verdict was green, so the failure is a warning line
+    and a `False` the caller can ignore, never a `FAIL`.
+    """
+    path = os.environ.get(STEP_SUMMARY)
+    if not path or not cosmetic:
+        return False
+    rows = [
+        "## Non-required checks that are red without running",
+        "",
+        f"{len(cosmetic)} check(s) concluded red in the same second they started, so "
+        "they never ran. None is a required context, so none can block a merge, but "
+        "each one is a red mark on every pull request.",
+        "",
+        "| Check | App | Conclusion | Run |",
+        "| --- | --- | --- | --- |",
+    ]
+    for item in cosmetic:
+        rows.append(
+            f"| `{cell(item.context)}` | {cell(item.app)} | {cell(item.conclusion)} "
+            f"| [build]({item.url}) |"
+        )
+    rows.append("")
+    try:
+        with open(path, "a", encoding="utf-8") as handle:
+            handle.write("\n".join(rows) + "\n")
+    except OSError as error:
+        print(
+            f"warning: could not write the step summary {path}: {error}",
+            file=sys.stderr,
+        )
+        return False
+    return True
 
 
 def judge(runs, required):
@@ -255,7 +379,7 @@ def check_runs_on(repo, sha, token=None):
 
 
 def audit(repo, token=None, read_tip=None, read_runs=None, required=None):
-    """(tip sha, outcomes, problems); a read that fails leaves the outcomes empty.
+    """(tip sha, outcomes, cosmetic, problems); a read that fails leaves the rest empty.
 
     The readers are parameters so the self-test can hand it an answer without the network,
     and so a caller can judge a ref of its own without this file growing a second path.
@@ -267,16 +391,17 @@ def audit(repo, token=None, read_tip=None, read_runs=None, required=None):
         sha = read_tip(repo, token)
         runs = read_runs(repo, sha, token)
     except ReadError as error:
-        return "", [], [str(error)]
-    return sha, judge(runs, contexts), []
+        return "", [], [], [str(error)]
+    return sha, judge(runs, contexts), cosmetic_failures(runs, contexts), []
 
 
-def report(repo, sha, outcomes, problems):
+def report(repo, sha, outcomes, cosmetic, problems):
     """Print every verdict and the summary; return the exit status.
 
     A `FAIL: ` line goes to stderr for each red context, which is what the workflow's
-    issue carries; the passes and the counts go to stdout, so a green run still shows
-    which contexts were judged rather than only that nothing failed.
+    issue carries; the passes, the counts and the cosmetic notices go to stdout, so a
+    green run still shows which contexts were judged and which non-required checks are
+    red without a merge at stake, rather than only that nothing failed.
     """
     for problem in problems:
         print(f"FAIL: {problem}", file=sys.stderr)
@@ -310,7 +435,16 @@ def report(repo, sha, outcomes, problems):
                 f"missing {outcome.context}: no check run on the tip of "
                 f"`{DEFAULT_BRANCH}` at all"
             )
+    for item in cosmetic:
+        print(
+            f"notice {item.context}: {item.app} concluded {item.conclusion} in the same "
+            f"second it started, so the check never ran; it is not required, so it "
+            f"cannot block a merge: {item.url}"
+        )
+    step_summary(cosmetic)
     counts = f"{passed} passed, {red} red, {pending} pending, {missing} missing"
+    if cosmetic:
+        counts = f"{counts}, {len(cosmetic)} non-required red without running"
     if red:
         print(
             f"{red} required check(s) on the tip of `{DEFAULT_BRANCH}` ({shown}) "
@@ -342,8 +476,8 @@ def main(argv=None):
         )
         return 1
     token = os.environ.get("GITHUB_TOKEN") or None
-    sha, outcomes, problems = audit(args.repo, token)
-    return report(args.repo, sha, outcomes, problems)
+    sha, outcomes, cosmetic, problems = audit(args.repo, token)
+    return report(args.repo, sha, outcomes, cosmetic, problems)
 
 
 if __name__ == "__main__":

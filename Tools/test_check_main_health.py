@@ -17,6 +17,16 @@ a `Validate` run saying so:
 - a run still queued or in progress, and a required context with no run at all, are
   printed and counted but do not fail: every push spends minutes there, and a tip with a
   context that never ran is visible without being called red;
+- a non-required check run that concluded red in the same second it started is named with
+  its app and its run, because a build that fails before it reads the repository never
+  ran at all — the two `Workers Builds` runs do this on every commit and nothing else
+  looked at them; it is reported without failing the audit, since a check nobody requires
+  cannot gate a merge, and a non-required run that took time, passed, was still running
+  or carried no timestamps is not called instant;
+- those notices are also appended to `$GITHUB_STEP_SUMMARY` when the variable is set, so
+  a green run shows them on its own page rather than only in a log nobody reads; a run
+  without cosmetic reds writes nothing, and a summary that cannot be written warns
+  without failing the audit;
 - the newest run of a name decides, including one reported by a second app, so a re-run
   that went green is not held against a failure it replaced — and a re-run that went red
   is not hidden by the success before it;
@@ -36,6 +46,7 @@ import importlib.util
 import io
 import json
 import pathlib
+import tempfile
 import unittest
 import urllib.error
 from unittest import mock
@@ -56,17 +67,56 @@ check_workflows = load("check_workflows", "check-workflows.py")
 
 REQUIRED = main_health.required_contexts()
 LINT = "Lint workflows and shell"
+WORKERS = "Workers Builds: cloudflare-network-diagnostic-tool-v1-0"
+WORKERS_APP = "Cloudflare Workers and Pages"
+INSTANT = "2026-12-04T01:32:39Z"
 
 
-def check_run(context, conclusion="success", status="completed", number=1, url=None):
-    """One check run as the API lists it."""
-    return {
+def check_run(
+    context,
+    conclusion="success",
+    status="completed",
+    number=1,
+    url=None,
+    app=None,
+    started=None,
+    completed=None,
+):
+    """One check run as the API lists it; timestamps and app only when given."""
+    run = {
         "name": context,
         "status": status,
         "conclusion": conclusion,
         "id": number,
         "html_url": url or f"https://github.com/o/r/actions/runs/{number}",
     }
+    if started is not None:
+        run["started_at"] = started
+    if completed is not None:
+        run["completed_at"] = completed
+    if app is not None:
+        run["app"] = app
+    return run
+
+
+def workers(
+    conclusion="failure",
+    status="completed",
+    number=700,
+    app=None,
+    started=INSTANT,
+    completed=INSTANT,
+):
+    """The Cloudflare build this audit found red on every commit without running."""
+    return check_run(
+        WORKERS,
+        conclusion,
+        status=status,
+        number=number,
+        app=app if app is not None else {"name": WORKERS_APP},
+        started=started,
+        completed=completed,
+    )
 
 
 def green(number=1):
@@ -197,6 +247,78 @@ class Judge(unittest.TestCase):
         self.assertEqual([], [outcome for outcome in outcomes if outcome.state != "passed"])
 
 
+class CosmeticFailures(unittest.TestCase):
+    """Non-required checks that conclude red in the same second they start."""
+
+    def test_a_non_required_check_that_fails_without_running_is_named_with_its_app(self):
+        found = main_health.cosmetic_failures(green() + [workers()], REQUIRED)
+        self.assertEqual(1, len(found), found)
+        self.assertEqual(WORKERS, found[0].context)
+        self.assertEqual(WORKERS_APP, found[0].app)
+        self.assertEqual("failure", found[0].conclusion)
+        self.assertIn("/runs/700", found[0].url)
+
+    def test_a_required_check_that_fails_without_running_is_left_to_the_required_list(self):
+        self.assertEqual([], main_health.cosmetic_failures(with_lint("failure"), REQUIRED))
+
+    def test_a_non_required_failure_that_took_time_is_not_called_cosmetic(self):
+        ran = workers(completed="2026-12-04T01:47:00Z")
+        self.assertEqual([], main_health.cosmetic_failures(green() + [ran], REQUIRED))
+
+    def test_a_non_required_pass_or_unfinished_run_is_not_cosmetic(self):
+        for run in (
+            workers(conclusion="success"),
+            workers(conclusion="", status="in_progress"),
+        ):
+            with self.subTest(conclusion=run["conclusion"], status=run["status"]):
+                self.assertEqual(
+                    [], main_health.cosmetic_failures(green() + [run], REQUIRED)
+                )
+
+    def test_a_run_with_no_timestamps_is_not_called_instant(self):
+        unmeasured = check_run(
+            WORKERS, "failure", number=701, app={"name": WORKERS_APP}
+        )
+        self.assertEqual(
+            [], main_health.cosmetic_failures(green() + [unmeasured], REQUIRED)
+        )
+
+    def test_the_newest_run_of_a_name_decides(self):
+        replaced = workers(number=1, conclusion="failure")
+        green_now = workers(number=2, conclusion="success")
+        self.assertEqual(
+            [],
+            main_health.cosmetic_failures(green() + [replaced, green_now], REQUIRED),
+        )
+
+        was_green = workers(number=1, conclusion="success")
+        red_now = workers(number=2, conclusion="failure")
+        found = main_health.cosmetic_failures(
+            green() + [was_green, red_now], REQUIRED
+        )
+        self.assertEqual(1, len(found), found)
+
+    def test_the_app_slug_is_named_when_the_app_has_no_name(self):
+        slugged = workers(app={"name": "", "slug": "cloudflare-workers-and-pages"})
+        found = main_health.cosmetic_failures(green() + [slugged], REQUIRED)
+        self.assertEqual("cloudflare-workers-and-pages", found[0].app)
+
+    def test_two_apps_are_listed_by_app_then_check(self):
+        runs = green() + [
+            workers(number=702),
+            check_run(
+                "Build another thing",
+                "failure",
+                number=703,
+                app={"name": "Another App"},
+                started=INSTANT,
+                completed=INSTANT,
+            ),
+        ]
+        found = main_health.cosmetic_failures(runs, REQUIRED)
+        self.assertEqual(["Another App", WORKERS_APP], [item.app for item in found])
+
+
 class Report(unittest.TestCase):
     """What a run says, and the status it exits with."""
 
@@ -269,6 +391,71 @@ class Report(unittest.TestCase):
         self.assertIn("FAIL: HTTP 503 reading", err)
         self.assertNotIn("ok ", out)
 
+    def test_a_cosmetic_red_is_reported_without_failing(self):
+        with self.audit_with(green() + [workers()]):
+            status, out, err = self.invoke(["--repo", "o/r"])
+        self.assertEqual(0, status, err)
+        self.assertIn(f"notice {WORKERS}: {WORKERS_APP} concluded failure", out)
+        self.assertIn("never ran", out)
+        self.assertIn("cannot block a merge", out)
+        self.assertIn("/runs/700", out)
+        self.assertIn("1 non-required red without running", out)
+        self.assertIn("none concluded in a failure state", out)
+        self.assertEqual("", err)
+
+    def test_a_green_run_puts_the_cosmetic_notices_in_the_step_summary(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = pathlib.Path(folder) / "summary.md"
+            with mock.patch.dict(
+                main_health.os.environ, {main_health.STEP_SUMMARY: str(path)}
+            ):
+                with self.audit_with(green() + [workers()]):
+                    status, out, err = self.invoke(["--repo", "o/r"])
+            body = path.read_text(encoding="utf-8")
+        self.assertEqual(0, status, err)
+        self.assertIn("## Non-required checks that are red without running", body)
+        self.assertIn(WORKERS, body)
+        self.assertIn(WORKERS_APP, body)
+        self.assertIn("/runs/700", body)
+        self.assertIn("1 non-required red without running", out)
+
+    def test_a_green_run_without_cosmetic_reds_writes_no_summary(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = pathlib.Path(folder) / "summary.md"
+            with mock.patch.dict(
+                main_health.os.environ, {main_health.STEP_SUMMARY: str(path)}
+            ):
+                with self.audit_with():
+                    status, _out, _err = self.invoke(["--repo", "o/r"])
+            self.assertEqual(0, status)
+            self.assertFalse(path.exists())
+
+    def test_a_step_summary_that_cannot_be_written_does_not_fail_the_audit(self):
+        with tempfile.TemporaryDirectory() as folder:
+            missing = pathlib.Path(folder) / "no-such-dir" / "summary.md"
+            with mock.patch.dict(
+                main_health.os.environ, {main_health.STEP_SUMMARY: str(missing)}
+            ):
+                with self.audit_with(green() + [workers()]):
+                    status, out, err = self.invoke(["--repo", "o/r"])
+        self.assertEqual(0, status, err)
+        self.assertIn("warning: could not write the step summary", err)
+        self.assertNotIn("FAIL", err)
+        self.assertIn(WORKERS, out)
+
+    def test_a_summary_cell_escapes_a_pipe(self):
+        self.assertEqual(r"a\|b", main_health.cell("a|b"))
+
+    def test_a_required_red_still_fails_beside_a_cosmetic_one(self):
+        runs = [run for run in green() if run["name"] != LINT]
+        runs += [check_run(LINT, "failure", number=99), workers()]
+        with self.audit_with(runs):
+            status, out, err = self.invoke(["--repo", "o/r"])
+        self.assertEqual(1, status)
+        self.assertIn(f"FAIL: {LINT}", err)
+        self.assertIn(WORKERS, out)
+        self.assertIn("1 non-required red without running", err)
+
     def test_no_repository_fails_instead_of_judging_nothing(self):
         with mock.patch.dict(main_health.os.environ, {}, clear=True):
             status, out, err = self.invoke([])
@@ -306,7 +493,7 @@ class Reads(unittest.TestCase):
             return {"check_runs": green()}
 
         with mock.patch.object(main_health, "api", api):
-            sha, outcomes, problems = main_health.audit("o/r")
+            sha, outcomes, _cosmetic, problems = main_health.audit("o/r")
 
         self.assertEqual("abc123", sha)
         self.assertEqual([], problems)
@@ -321,7 +508,7 @@ class Reads(unittest.TestCase):
 
     def test_a_tip_with_no_sha_is_not_judged(self):
         with mock.patch.object(main_health, "api", lambda *a, **k: {"message": "Not Found"}):
-            sha, outcomes, problems = main_health.audit("o/r")
+            sha, outcomes, _cosmetic, problems = main_health.audit("o/r")
         self.assertEqual("", sha)
         self.assertEqual([], outcomes)
         self.assertEqual(1, len(problems), problems)
@@ -336,7 +523,7 @@ class Reads(unittest.TestCase):
             io.BytesIO(b'{"message": "Resource not accessible by integration"}'),
         )
         with mock.patch("urllib.request.urlopen", side_effect=[refused]):
-            _sha, _outcomes, problems = main_health.audit("o/r")
+            _sha, _outcomes, _cosmetic, problems = main_health.audit("o/r")
         self.assertEqual(1, len(problems), problems)
         self.assertIn("HTTP 403", problems[0])
         self.assertIn("checks: read", problems[0])
@@ -351,7 +538,7 @@ class Reads(unittest.TestCase):
             io.BytesIO(b'{"message": "API rate limit exceeded"}'),
         )
         with mock.patch("urllib.request.urlopen", side_effect=[limited]):
-            _sha, _outcomes, problems = main_health.audit("o/r")
+            _sha, _outcomes, _cosmetic, problems = main_health.audit("o/r")
         self.assertEqual(1, len(problems), problems)
         self.assertIn("rate-limited", problems[0])
         self.assertIn("quota resets", problems[0])
@@ -370,7 +557,7 @@ class Reads(unittest.TestCase):
             "urllib.request.urlopen", side_effect=[shed, Answer(body)]
         ) as asked:
             with mock.patch("time.sleep"):
-                sha, _outcomes, problems = main_health.audit(
+                sha, _outcomes, _cosmetic, problems = main_health.audit(
                     "o/r",
                     read_runs=lambda _repo, _sha, _token=None: green(),
                     required=REQUIRED,
@@ -383,7 +570,7 @@ class Reads(unittest.TestCase):
         with mock.patch(
             "urllib.request.urlopen", side_effect=[Answer(b"not json")]
         ) as asked:
-            _sha, _outcomes, problems = main_health.audit("o/r")
+            _sha, _outcomes, _cosmetic, problems = main_health.audit("o/r")
         self.assertEqual(1, len(problems), problems)
         self.assertIn("could not parse", problems[0])
         self.assertEqual(1, asked.call_count)

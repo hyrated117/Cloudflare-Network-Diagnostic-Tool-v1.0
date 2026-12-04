@@ -385,9 +385,17 @@ compares the ruleset with — `REQUIRED_CONTEXTS` plus `REVIEW_CHECK`, imported 
 `skipped` are passes, since GitHub counts `skipped` as a success for a required check). A
 context with no check run at all, or one still queued, is printed and counted but does not
 fail the run: every push spends minutes there, and the fault this audit is for is a check
-that concluded red. The schedule is every fifteen minutes rather than daily because the
-tip moves — both of those reds cleared within the hour, one by the next merge and one by a
-re-run — so a daily run would have judged a green `main`. The push trigger judges the tip
+that concluded red. It also names a non-required check run that concluded red in the same
+second it started, with the app that reported it, because a build that fails before it
+reads the repository never ran at all: the two `Workers Builds` runs from the Cloudflare
+app do that on every commit, cannot block a merge (neither is a required context) and no
+push can repair them. Those notices are printed and counted but do not fail the run, since
+a red audit would then never go green over a condition no merge could fix, and they are
+appended to the step summary, the one surface a green run shows on its own page; a summary
+that cannot be written warns without failing the audit. The schedule is
+every fifteen minutes rather than daily because the tip moves — both of those reds cleared
+within the hour, one by the next merge and one by a re-run — so a daily run would have
+judged a green `main`. The push trigger judges the tip
 as soon as it lands, while its checks are still queued, and is also what gives a brand-new
 audit a successful run on the merge that adds it: `Tools/check-audit-runs.py` fails a
 watched audit that has never succeeded, and a schedule alone could not have one ready by

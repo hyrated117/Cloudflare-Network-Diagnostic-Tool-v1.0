@@ -38,7 +38,7 @@ name: Main health
 # hand dispatch — so the merge is the run that refreshes it, as it is for the pin and
 # ruleset audits. `Tools/check-workflows.py` holds the trigger to that now,
 # including that it reaches `main`. It also keeps the tip judged from the moment it lands,
-# which is what the schedule then repeats.
+# which is the job the cron was meant to repeat and has never once done.
 #
 # The job needs `checks: read` to see the check runs and `contents: read` for its
 # checkout; `issues: write` is for the report below, because a scheduled failure is a red
@@ -90,8 +90,10 @@ name: Main health
 # of the tip — and then quotes the weaker sentence. `Tools/check-workflows.py` holds that
 # step to running after the audit, writing that log and that state, and failing no job, and
 # the closer to the honest sentence inside the branch the input selects. Its two dispatches
-# — one filing the issue, one closing it — are run back-to-back, because a push or a
-# scheduled run judges the tip for real and can close the drilled issue within seconds.
+# — one filing the issue, one closing it — are run back-to-back, because the push run a
+# merge to `main` starts judges the tip for real and can close the drilled issue within
+# seconds; this workflow's fifteen-minute cron has never fired here — every run it has is a
+# push or a hand dispatch — so the merge's run is the one that closes a drill.
 on:
   # A merge is when the tip changes, and it is also the one run a brand-new audit can have
   # before that merge's required checks ask `Tools/check-audit-runs.py` whether it has ever

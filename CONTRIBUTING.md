@@ -398,8 +398,10 @@ on a pass. The closer prefixes the sentence saying nothing was judged before it 
 weaker one, and the rule holds the step to its log and that state, to failing no job and to
 sitting after the audit, and the closer to that sentence inside the branch the input
 selects. Its two dispatches — one filing the issue, one closing it — are run back-to-back,
-because a push or a scheduled run judges the tip for real and can close the drilled issue
-within seconds.
+because the push run a merge to `main` starts judges the tip for real and can close the
+drilled issue within seconds; this workflow's fifteen-minute cron has never fired here —
+every run it has is a push or a hand dispatch — so the merge's run is the one that closes a
+drill.
 
 Neither audit can report that it stopped happening: GitHub disables a `schedule` in a
 public repository after sixty days without activity and drops scheduled runs when their

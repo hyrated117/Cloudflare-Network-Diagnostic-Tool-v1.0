@@ -505,7 +505,18 @@ against that commit, a pull request, a dispatch or a push, judges it with them p
 `main`, against a tip hours old with the audit runs long written, and its failure reaches a
 reader through the main-health audit, which files an issue for a required check that
 concluded red on the tip; the bound is measured again if the tip moves while a failure is
-being confirmed. The push
+being confirmed. The run repeats the whole `Validate` suite rather than the one step, and
+the measured price is on record: on the CI run for `1c3e6be` that is seven jobs, 133
+job-seconds (about 2.2 job-minutes) and 42 seconds wall, of which the watchdog step is 1
+second on each of the two `Validate` legs — it judges the same tip twice in one scheduled
+run — the Windows live trace 3 seconds and the release archive build under a second.
+Actions minutes are free for a public repository, so that is runner time rather than money,
+and it buys a single copy of the command in the tree and a nightly failure that
+`main-health-audit.yml` turns into an issue. The alternatives were weighed and not taken: a
+job-level `if:` that skips the rest on a schedule is refused by `Tools/check-workflows.py`
+on a required job, because a required check that reports `skipped` passes, and a separate
+workflow running only the watchdog would be a second copy of the command, with a failure
+that only a red row in the Actions tab records unless it grows the audits' issue machinery. The push
 filter is read the way GitHub reads it,
 with the last matching pattern deciding and `!` excluding, so `["*", "!main"]` lets a
 merge through unrefreshed while `["*", "!main", "main"]` does not; a `branches-ignore:`

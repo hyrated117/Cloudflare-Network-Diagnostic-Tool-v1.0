@@ -390,9 +390,10 @@ and `Tools/check-workflows.py` holds it to staying and to reaching
 it, with the last matching pattern deciding and `!` excluding, so `["*", "!main"]` lets a
 merge through unrefreshed while `["*", "!main", "main"]` does not; a `branches-ignore:`
 naming `main` and a push filtered to tags alone refresh nothing either, since the second
-runs no branch push at all. A `paths:` or `paths-ignore:` filter is refused too — GitHub
-needs both filters to match, so a merge that changes other files runs nothing — and so is a
-`push:` that is not a mapping, which GitHub cannot read as a trigger at all.
+runs no branch push at all. A `paths:` or `paths-ignore:` filter is refused too, since
+either can run nothing for a merge — `paths` runs only when every changed file matches it,
+and `paths-ignore` skips a merge whose changes are all ignored — and so is a `push:` that
+is neither a mapping nor null, which GitHub cannot read as a trigger at all.
 
 `.github/workflows/main-health-audit.yml` runs `Tools/check-main-health.py` on every push
 to `main`, every fifteen minutes and on demand. The required checks block a pull request,

@@ -23,8 +23,9 @@ audit — the pin audit, the ruleset audit and the main-health audit — which m
 cron, a
 push trigger that reaches `main` (a dropped one, one filtered to another branch and one
 filtered away from `main` each fail, as does a glob whose later `!main` excludes it or a
-filter on tags alone, a `paths:` or `paths-ignore:` filter that would skip a merge, and a
-`push:` that is not a mapping, while a bare `push:`, a glob covering it, a `+` quantifier
+filter on tags alone, a `paths:` or `paths-ignore:` filter that can skip a merge, and a
+`push:` that is neither a mapping nor null, while a bare `push:`, a glob covering it, a `+`
+quantifier
 naming it and a re-inclusion after an exclusion pass),
 `workflow_dispatch`, a timeout, its token, a step that invokes its script, and one issue
 whose title lives in the job-level `AUDIT_ISSUE`: a dropped reporter or closer, a reporter

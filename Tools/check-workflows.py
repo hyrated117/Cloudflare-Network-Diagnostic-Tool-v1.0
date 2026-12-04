@@ -156,8 +156,8 @@ audits the run watchdog reads must also keep a push that reaches `main`: GitHub 
 created a scheduled run for any of them here, so that merge is the run which keeps
 `Tools/check-audit-runs.py` green instead of a hand dispatch, and a `branches:` filter that
 leaves `main` out or excludes it after matching it, a `branches-ignore:` naming it, a
-filter on tags alone, a `paths:` or `paths-ignore:` filter that would skip a merge, or a
-`push:` that is not a mapping at all refreshes nothing. A job must keep its
+filter on tags alone, a `paths:` or `paths-ignore:` filter that runs nothing for some
+merges, or a `push:` that is neither a mapping nor null refreshes nothing. A job must keep its
 timeout, the step must hand the audit script (`Tools/check-pins.py`,
 `Tools/check-ruleset.py` and `Tools/check-main-health.py`, one each) to an interpreter
 rather than name it in
@@ -1823,8 +1823,10 @@ def push_trigger_problem(value):
 
     A bare `push:`, and a mapping with no filter, run for every branch push and so reach
     `main` — unless the mapping filters only tags, in which case GitHub runs no branch
-    push at all, or filters by `paths`/`paths-ignore`, in which case a merge that changes
-    other files runs nothing. A `branches:` list keeps the last pattern that matches, so
+    push at all, or filters by `paths`/`paths-ignore`, in which case some merges run
+    nothing: `paths` needs every changed file to match it, and `paths-ignore` runs only
+    when a changed file falls outside it. A `branches:` list keeps the last pattern that
+    matches, so
     `["*", "!main"]` does not reach `main` while `["*", "!main", "main"]` does, and a
     `branches-ignore:` list keeps it out when one of its patterns matches. Anything that is
     neither a mapping nor null is not a trigger GitHub can read, so it refreshes nothing.
@@ -2075,9 +2077,9 @@ def check_scheduled_audit(label, data, audit, sources=None):
     `["*", "!main"]` refreshes nothing while `["*", "!main", "main"]` does; a
     `branches-ignore:` naming `main` does not; and a mapping that filters only tags runs no
     branch push at all. A bare `push:` and one with no branch filter reach every branch and
-    pass. A `paths:` or `paths-ignore:` filter passes only the merges that match it and so
-    refreshes nothing either, and a `push:` that is not a mapping is a trigger GitHub
-    cannot read. The watchdog reads every `*-audit.yml`, so every entry in
+    pass. A `paths:` or `paths-ignore:` filter runs nothing for some merges and so
+    refreshes nothing either, and a `push:` that is neither a mapping nor null is a
+    trigger GitHub cannot read. The watchdog reads every `*-audit.yml`, so every entry in
     `SCHEDULED_AUDITS` declares it, `main-health-audit.yml` included.
 
     Each audit also carries a drill, for the issue steps a passing run never reaches: a

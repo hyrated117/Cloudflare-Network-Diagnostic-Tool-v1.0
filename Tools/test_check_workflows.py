@@ -1394,6 +1394,7 @@ class PinAuditRule(unittest.TestCase):
             run = (
                 ("set -o pipefail\n" if pipefail else "")
                 + "gh issue list --state open --json number,title | head -1\n"
+                + "{ printf '%s\\n' \"$opening\"; } > body.md\n"
                 'gh issue create --title "$AUDIT_ISSUE" --body-file body.md\n'
                 "gh issue comment 7 --body-file body.md"
             )
@@ -1902,6 +1903,7 @@ class PinAuditRule(unittest.TestCase):
             + "\n"
             + 'if [ "${{ inputs.' + input_name + " }}\" = 'true'; then echo drilled; fi\n"
             "gh issue list --state open --json number,title | head -1\n"
+            + "{ printf '%s\\n' \"$opening\"; } > body.md\n"
             'gh issue create --title "$AUDIT_ISSUE" --body-file body.md\n'
             "gh issue comment 7 --body-file body.md"
         )
@@ -1923,6 +1925,22 @@ class PinAuditRule(unittest.TestCase):
 
     def test_a_reporter_that_keeps_the_wording_after_the_drill_passes(self):
         self.assertEqual(self.failures(self.workflow(env=self.token())), [])
+
+    def test_a_reporter_that_posts_a_body_file_nothing_writes_fails(self):
+        # The issue commands read the body from a file this step writes, so a name that no
+        # redirection writes leaves the failure with no issue at all.
+        run = (
+            "set -o pipefail\n"
+            + self.report_chain()
+            + "\ngh issue list --state open --json number,title | head -1\n"
+            'printf "body" > elsewhere.md\n'
+            'gh issue create --title "$AUDIT_ISSUE" --body-file body.md\n'
+            "gh issue comment 7 --body-file body.md"
+        )
+        self.assert_fails(
+            self.workflow(env=self.token(), reporter=self.reporter(run=run, drill=False)),
+            "posts body.md with --body-file but never writes it",
+        )
 
 
 class RulesetAuditRule(PinAuditRule):

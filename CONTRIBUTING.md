@@ -161,8 +161,7 @@ tag. `.github/workflows/core-checks.yml` must stay callable and keep all six com
 the syntax checks, the smoke test, conformance, the differential test, the injection test
 and the session-survival test — because both callers read that one copy.
 `.github/workflows/pin-audit.yml` must keep a `schedule` whose cron fires every day
-(declared for the cadence, not because the dispatcher keeps one — it started these runs
-late, see the record beside the run watchdog), its
+(declared for the cadence the file promises), its
 `workflow_dispatch` trigger, a positive `timeout-minutes`, and a step that hands
 `Tools/check-pins.py` to a python interpreter with `GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}`
 — the path in an `echo` audits nothing, and a literal or other expression authorises
@@ -447,12 +446,12 @@ red required check is the file that can, and `Tools/test_check_audit_runs.py` pi
 name.
 
 The cron was then put on trial directly, rather than inferred from the audits: a probe
-workflow merged to `main` on 2026-12-04 at 03:51:30Z carries one trigger — `schedule` with
+workflow merged to `main` on 2026-12-04 at 03:51:30Z carried one trigger — `schedule` with
 `*/5 * * * *` — one job with no action, no checkout and no token, and a step that prints the
 clock and `$GITHUB_EVENT_NAME`. Seven slots came due (03:55 through 04:25Z) and the Actions
 API returned no run for any of them, `total_count: 0` at 04:28:17Z, while the workflow read
-`state: active`; it stays on `main` for a full day before it is read and removed, because an
-afternoon is shorter than the delay GitHub documents under load. Two things follow. The
+`state: active`; it stayed on `main` until its own run had answered the question, and was
+removed the same day, once that answer was recorded. Two things follow. The
 three audits' crons are not misconfigured: a valid `cron` on the default branch, in a
 repository that is neither a fork nor sixty days idle, is all a schedule needs, and there is
 nothing in those files to repair. And putting the file on `main` — GitHub's own remedy for a

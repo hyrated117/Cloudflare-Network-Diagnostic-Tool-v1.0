@@ -802,17 +802,33 @@ entries have been removed. The first version in this repository is `1.0.0`.
   delivering. The scheduled-audit rule keeps requiring each audit's daily cron anyway:
   a cron costs nothing to declare, it is the only route back to a daily run if the
   dispatcher recovers, and a rule that stopped asking would let a deleted `schedule` pass
-  unnoticed. The probe stays on `main` for a full day before it is removed, and a decision
-  to stop expecting a daily run would have to move `Tools/check-audit-runs.py`'s bound with
-  it, since a bound of a day and a half assumes the cron carries the cadence
+  unnoticed. The probe was removed the same day, once that answer was recorded, and a
+  decision to stop expecting a daily run would have to move
+  `Tools/check-audit-runs.py`'s bound with it, since a bound of a day and a half assumes the
+  cron carries the cadence
 
 ### Removed
+- `.github/workflows/schedule-probe.yml`, the temporary probe whose own note said to remove
+  it once the answer was recorded: a `schedule` in this repository does produce runs, its
+  first at 13:51:30Z on 2026-12-04, ten hours after the file landed, so a cron declared for
+  the cadence is worth declaring and the dispatcher is slow rather than absent. The answer
+  it produced stays in `CONTRIBUTING.md`, and nothing else read the workflow — one job, no
+  action, no checkout, no token
 - `Tools/check-stack.py` and its self-test. Every branch in the stack is merged into
   `main`, so the guard had nothing left to rehearse and printed its own retire signal;
   the tool, `Tools/test_check_stack.py`, the `Self-test the stack check` step in
   `Validate` and the entries that described them are gone
 
 ### Changed
+- The claim in `main-health-audit.yml`'s header that the tool docstrings say only what a
+  merge does is true again, and `CONTRIBUTING.md`'s pin rule with them: the pin rule said
+  the dispatcher "started these runs late", `check_tip_schedule`'s docstring ended with
+  main-health's first scheduled run coming thirteen hours after the file landed,
+  `check_scheduled_audit`'s `nopush` paragraph opened with GitHub starting the crons late
+  "and by no cadence", and the module docstring above it still said GitHub "has never
+  created a scheduled run" for the audits here. Each now says what a merge does and leaves
+  what a cron has produced to the header that dates it and the count
+  `Tools/check-audit-runs.py` prints, which is what the header claims for itself.
 - When the runbook's copies diverge, `Tools/check-runbook-copies.py` prints the whole
   difference as a `difflib.unified_diff` in the log, the doc as `---` and the record as
   `+++`. GitHub keeps ten annotations per step, so a doc changed on more lines than that

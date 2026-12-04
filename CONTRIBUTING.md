@@ -390,10 +390,12 @@ never-succeeded and unknown paths, and the watched list, which it holds equal to
 All three audits also run on a push to `main`. A schedule GitHub does not create at its
 minute is what turned that watchdog into a red required check for a fault only a hand
 dispatch could clear, and no run of any of them has ever been created by `schedule`: read
-from the Actions API on 2026-12-04, every run each one has is `push` or
-`workflow_dispatch` — the pin audit's sixteen runs are seven and nine, the ruleset audit's
-twenty-five are seven and eighteen, and the main-health audit's sixteen are fourteen and
-two, whose cron has been due every fifteen minutes since it landed. The merge is the run
+from the Actions API on 2026-12-04, every run it returns for each is `push` or
+`workflow_dispatch` — the pin audit's sixteen runs are seven `push` and nine
+`workflow_dispatch`, the ruleset audit's twenty-five are seven and eighteen, and the
+main-health audit's sixteen are fourteen and two, whose cron has been due every fifteen
+minutes since it landed. Each of the three is younger than GitHub's ninety-day run
+retention, so no run has aged out of those lists. The merge is the run
 that keeps them fresh — the merge that added the trigger ran both audits on its own push,
 and `main-health-audit.yml` has carried one since it landed — and
 `Tools/check-workflows.py` holds it to staying and to reaching `main`, beside the cron it

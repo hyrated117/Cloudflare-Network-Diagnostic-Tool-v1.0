@@ -3,7 +3,7 @@
 unpinned code, drop half of a command without saying so, discard a command's failure, or
 cancel a run that is waiting for a runner.
 
-All fifteen checks are about failures GitHub reports as nothing at all.
+All sixteen checks are about failures GitHub reports as nothing at all.
 
 Triggers: a `branches:` filter on `pull_request` only matches a pull request whose base
 branch is listed. `main` is the only long-lived branch, so the filter looks harmless,
@@ -34,6 +34,22 @@ callee.
 Pins: an action referenced by tag, branch or nothing can change under a commit that
 already passed. Every `uses:` must name a commit SHA, a docker image digest, or a local
 workflow under ./ that cannot be pinned at all.
+
+Allow-list: the repository's Actions policy permits an action only from a repository the
+owner holds, one GitHub publishes, or one verified in the Marketplace, and GitHub refuses
+the whole workflow at startup when a `uses:` names anything else. The run then arrives as
+a startup failure with no job to read: the file is valid, nothing inside it runs, and no
+check that lives in a workflow can report it — which is how `lint` vanished when its
+container step was refused. So every `uses:` must name an action from `actions`, `github`
+or the owner's own account, and a `docker://` image is refused outright, since the policy
+has no category for one. Verification cannot be read from a reference, so a third-party
+action is refused here whether or not the Marketplace carries its badge: reaching for one
+is a decision to record in `ALLOWED_OWNERS`, with the listing checked by hand. A local
+`uses:` is a path the policy does not judge, but GitHub still refuses the run when it
+names nothing it can execute, so a step's must be a directory under `.github/` holding
+`action.yml` and a job's must be an existing reusable workflow under
+`.github/workflows/` — resolved first, since a path that climbs out with `..` is written
+like an allowed one.
 
 Continuations: a pwsh line break is a backtick and a POSIX one is a backslash, and
 either must be the last character on the line. Whitespace after it ends the line
@@ -587,6 +603,11 @@ MACOS_CHECKS = (
     ("the session-survival test", ("python Tools/test_session_survival.py",)),
 )
 BRANCH_FILTERS = ("branches", "branches-ignore")
+# The owners the repository's Actions allow-list permits: an action from a repository the
+# owner holds, and one GitHub publishes. A Marketplace-verified action is the third
+# source and cannot be read from a reference at all, which is why one is refused rather
+# than guessed at — a `uses:` from a refused owner fails the whole workflow at startup.
+ALLOWED_OWNERS = ("actions", "github", "hyrated117")
 ACTION_PIN = re.compile(r"^[\w.-]+/[\w.-]+(?:/[\w./-]+)?@[0-9a-f]{40}$")
 IMAGE_PIN = re.compile(r"^docker://[\w.-]+(?:/[\w.-]+)*@sha256:[0-9a-f]{64}$")
 # Which character continues a line, per shell, and what to call it in a message.
@@ -1149,6 +1170,96 @@ def check_pins(label, data):
                 "passed"
             )
     print(f"ok {label}: {pinned} action/image reference(s) pinned")
+
+
+def local_uses_problem(value, step, root):
+    """Why GitHub would refuse a local `uses:` path, or None when it accepts it.
+
+    A step's local reference is a directory holding `action.yml` (or `action.yaml`); a
+    job's is a reusable workflow under `.github/workflows/`. Both must stay inside the
+    repository's `.github/`, which is why the path is resolved before it is judged: `./
+    .github/../Tools/run-tests.py` is written like an allowed path and reaches the rest
+    of the tree.
+    """
+    github = (root / ".github").resolve()
+    target = (root / value[2:]).resolve()
+    if github != target and github not in target.parents:
+        return "is not under ./.github/"
+    if step:
+        if not target.is_dir() or not any(
+            (target / name).is_file() for name in ("action.yml", "action.yaml")
+        ):
+            return (
+                "names no action directory; a step's local uses: is a directory "
+                "holding action.yml or action.yaml"
+            )
+        return None
+    if target.parent != (github / "workflows").resolve() or target.suffix not in (
+        ".yml",
+        ".yaml",
+    ):
+        return "is not a reusable workflow under ./.github/workflows/"
+    if not target.is_file():
+        return "is not a file in this repository"
+    return None
+
+
+def check_allowed_actions(label, data, root=ROOT):
+    """Fail on a `uses:` the repository's Actions allow-list would refuse at startup.
+
+    A refusal is the one failure no check inside a workflow can report: GitHub drops the
+    whole run before a job exists, so the Actions tab shows a startup failure with
+    nothing under it, exactly as it did when `lint` used a container image. Three shapes
+    are held here. A `docker://` image is refused outright, because the policy allows
+    actions and a container reference is not one. A remote action must come from an
+    owner the policy permits, which is GitHub itself, the repository's owner, or a
+    Marketplace-verified creator — and verification is not readable from a reference, so
+    every third-party owner is refused rather than assumed. A local `uses:` is a path the
+    policy does not judge, but GitHub refuses the run just the same when it names nothing
+    it can run: a step's must be a directory under `.github/` holding `action.yml`, and a
+    job's must be a reusable workflow under `.github/workflows/` that exists.
+    """
+    before = len(problems)
+    checked = 0
+    for where, value in uses_entries(data):
+        if value.startswith("./"):
+            problem = local_uses_problem(value, " step " in where, root)
+            if problem:
+                fail(
+                    f"{label}: {where} uses the local path {value!r}, which "
+                    f"{problem}; GitHub refuses the whole workflow at startup, so no "
+                    "job runs and nothing reports it"
+                )
+            continue
+        checked += 1
+        if value.startswith("docker://"):
+            fail(
+                f"{label}: {where} uses the container image {value!r}, which the "
+                "Actions allow-list refuses: it permits only actions from "
+                f"{', '.join(ALLOWED_OWNERS)}, and GitHub then refuses the whole "
+                "workflow at startup — no job runs, so nothing reports it. Install the "
+                "tool from its release tarball instead"
+            )
+            continue
+        owner = value.split("/", 1)[0]
+        if "/" not in value:
+            fail(
+                f"{label}: {where} uses {value!r}, which names no action; GitHub "
+                "refuses the workflow at startup"
+            )
+        elif owner.lower() not in ALLOWED_OWNERS:
+            fail(
+                f"{label}: {where} uses {value!r} from {owner!r}, which the Actions "
+                "allow-list refuses unless the action is verified in the Marketplace; "
+                "GitHub then refuses the whole workflow at startup and no job runs. "
+                "Replace it with a `run:` step, or record the owner in "
+                "ALLOWED_OWNERS after checking its Marketplace listing by hand"
+            )
+    if len(problems) == before:
+        print(
+            f"ok {label}: {checked} action reference(s) come from an owner the Actions "
+            "allow-list permits"
+        )
 
 
 def check_concurrency(label, data):
@@ -2856,6 +2967,7 @@ def main():
         loaded[path.name] = data
         check_timeouts(label, data)
         check_pins(label, data)
+        check_allowed_actions(label, data)
         check_piped_status(label, data)
         run_block_count += check_continuations(label, data)
 
@@ -2926,8 +3038,9 @@ def main():
         for message in problems:
             print(f"FAIL: {message}", file=sys.stderr)
         return (
-            f"{len(problems)} problem(s) in the workflows' triggers, timeouts, pins, "
-            "continuations, piped statuses, concurrency, Copilot setup steps, scheduled "
+            f"{len(problems)} problem(s) in the workflows' triggers, timeouts, pins, an "
+            "action the allow-list refuses, continuations, piped statuses, concurrency, "
+            "Copilot setup steps, scheduled "
             "macOS checks, macOS calls in a gate, the shared checks workflow, the "
             "scheduled audits, the suite runner, a skip no named workflow backs or a "
             "tool nothing runs"
@@ -2935,6 +3048,10 @@ def main():
 
     print(f"ok {len(PR_WORKFLOWS)} pull-request workflows: trigger not filtered by branch")
     print(f"ok {len(loaded)} workflows: every job sets a timeout and every use is pinned")
+    print(
+        f"ok {len(loaded)} workflows: every action comes from an owner the Actions "
+        "allow-list permits"
+    )
     print(
         f"ok {run_block_count} run: block(s): no whitespace after a line-continuation "
         "character"

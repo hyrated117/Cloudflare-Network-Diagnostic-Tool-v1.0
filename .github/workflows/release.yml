@@ -155,12 +155,35 @@ jobs:
         run: |
           python3 Tools/check-archive.py "dist/v${VERSION}/mcp-installer-pack.tar.gz" --expect-checksum
 
+      # `gh` ships on the runner and the job already holds `contents: write`, so the
+      # publish needs no action at all. The step used to be
+      # `softprops/action-gh-release`, whose owner is not this repository's owner, GitHub,
+      # or verified in the Marketplace; the Actions allow-list refuses that, and it
+      # refuses the whole workflow before a job starts, so tag day would have shown a
+      # startup failure with nothing under it. `Tools/check-workflows.py` now fails on
+      # such a reference instead of leaving it for the tag to find.
       - name: Create GitHub release
-        uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3.0.5
-        with:
-          tag_name: ${{ env.RELEASE_TAG }}
-          name: ${{ env.RELEASE_TAG }}
-          body_path: release_notes.md
-          files: |
-            dist/v${{ env.VERSION }}/mcp-installer-pack.tar.gz
-            dist/v${{ env.VERSION }}/SHA256SUMS
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          # A dispatch for a tag that already published updates that release instead of
+          # failing on it: `gh release create` refuses a tag whose release exists, and the
+          # note and assets are what the re-run is for.
+          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            gh release edit "$RELEASE_TAG" --notes-file release_notes.md
+            gh release upload "$RELEASE_TAG" --clobber \
+              "dist/v${VERSION}/mcp-installer-pack.tar.gz" \
+              "dist/v${VERSION}/SHA256SUMS"
+            # Publish last. An earlier run that stopped after creating a draft leaves
+            # one here, and a notes-only edit would report success with it unseen;
+            # publishing after the upload also keeps an immutable release from
+            # refusing the assets. A published release is left as it is.
+            gh release edit "$RELEASE_TAG" --draft=false
+          else
+            gh release create "$RELEASE_TAG" \
+              --title "$RELEASE_TAG" \
+              --notes-file release_notes.md \
+              "dist/v${VERSION}/mcp-installer-pack.tar.gz" \
+              "dist/v${VERSION}/SHA256SUMS"
+          fi

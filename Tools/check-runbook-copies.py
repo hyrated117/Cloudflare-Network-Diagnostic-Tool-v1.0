@@ -22,7 +22,9 @@ The pin is what makes the record a claim rather than a second copy: the digest i
 `docs/Workers-Builds.state` is the record's own bytes, so a record that moved after it was
 pinned is refused instead of agreeing with a doc edited beside it. A doc, a record and a
 state edited together still pass: this catches one copy moving alone. Recording a new
-revision means writing the record and the state together, after reading the artifact.
+revision means writing the record and the state together, after reading the artifact. A
+symlinked input is refused rather than followed, since a pinned line read out of a file
+outside the checkout would be printed into the CI log.
 
     python3 Tools/check-runbook-copies.py
 """
@@ -176,6 +178,12 @@ def read_state(text):
 
 def main(root=ROOT):
     """Compare the doc with the record and the record with its pin; 0 or a message."""
+    for name in (DOC, RECORD, STATE):
+        if (root / name).is_symlink():
+            return (
+                f"{name} is a symlink, so what this reads is whatever it points at: "
+                "commit the text itself"
+            )
     try:
         doc_bytes = (root / DOC).read_bytes()
         recorded = (root / RECORD).read_bytes()

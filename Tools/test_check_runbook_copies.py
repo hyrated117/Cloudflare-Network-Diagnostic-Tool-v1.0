@@ -193,6 +193,18 @@ class Pin(unittest.TestCase):
         self.write(check.STATE, state(SOUND) + "loose words here\n")
         self.assert_refused("is not `<key> <value>`")
 
+    def test_a_symlinked_copy_is_refused(self):
+        target = self.root / "target.md"
+        target.write_bytes(SOUND.encode("utf-8"))
+        link = self.root / check.RECORD
+        try:
+            link.unlink()
+            link.symlink_to(target)
+        except OSError as error:
+            self.skipTest(f"this filesystem cannot make a symlink: {error}")
+        self.write(check.STATE, state(SOUND))
+        self.assert_refused("is a symlink")
+
     def test_a_doc_that_is_not_text_is_refused(self):
         (self.root / check.DOC).write_bytes(b"\xff")
         self.write(check.STATE, state(SOUND))

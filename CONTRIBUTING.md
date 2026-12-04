@@ -389,7 +389,15 @@ the weaker sentence, since it has no evidence for the stronger. `Tools/check-wor
 holds the trigger mapping, the claims and the closer's two sentences in place, and
 `Tools/test_check_workflows.py` mutates the shipped workflows to prove a reverted claim, a
 dropped mapping, a step that stops passing `--trigger` or a closer that stops reading the
-state all fail it.
+state all fail it. The weaker sentence itself is reached by a third drill,
+`simulate_partial`: a passing run with a required context still queued or missing inside
+the grace window is a state a settled `main` cannot be made to produce, so its step runs
+after the audit — before it, the real judgment overwrites the staged state — replaces
+`main-health.log` with a canned `state: partial` and succeeds, because the closer only runs
+on a pass. The closer prefixes the sentence saying nothing was judged before it quotes the
+weaker one, and the rule holds the step to its log and that state, to failing no job and to
+sitting after the audit, and the closer to that sentence inside the branch the input
+selects.
 
 Neither audit can report that it stopped happening: GitHub disables a `schedule` in a
 public repository after sixty days without activity and drops scheduled runs when their

@@ -521,7 +521,7 @@ ERREXIT = re.compile(r"(?:^|\s)(?:-[A-Za-z]*e[A-Za-z]*|-o\s+errexit|--errexit)\b
 # either way the step exits 0.
 ISSUE_LIST_DEFAULT = 30
 ISSUE_LOOKUP = re.compile(r"\bgh\s+issue\s+list\b")
-ISSUE_LIMIT = re.compile(r"--limit[\s=]+(\d+)")
+ISSUE_LIMIT = re.compile(r"--limit[=\s]+['\"]?(\d+)")
 
 
 def without_comment(line):
@@ -542,12 +542,43 @@ def without_comment(line):
     return line
 
 
+def command_segments(command):
+    """The commands `command` runs, split where an unquoted `;`, `|`, `||` or `&&` is.
+
+    A lookup carries the limit that is its own argument, so two lookups on one line —
+    `gh issue list; gh issue list --limit 1000` — cannot lend each other one. A `|` inside
+    a quoted jq expression is part of an argument and splits nothing.
+    """
+    segments = []
+    current = ""
+    quoted = None
+    index = 0
+    while index < len(command):
+        char = command[index]
+        if quoted is not None:
+            if char == quoted:
+                quoted = None
+        elif char in "'\"":
+            quoted = char
+        elif char in ";|" or command[index : index + 2] == "&&":
+            segments.append(current)
+            current = ""
+            if command[index : index + 2] in ("||", "|&", "&&"):
+                index += 1
+            index += 1
+            continue
+        current += char
+        index += 1
+    segments.append(current)
+    return segments
+
+
 def issue_lookups(script):
-    """Each `gh issue list` command in `script`, as one command.
+    """Each `gh issue list` lookup in `script`, as one command.
 
     A command split over continued lines is joined before it is judged, so a `--limit` on
-    its second line counts and no false failure is raised; a lookup still has to carry its
-    own limit, since two commands joined into one would let either supply the other's.
+    its second line counts and no false failure is raised; it is then split at the
+    separators, so a lookup is only ever answered by its own arguments.
     """
     commands = []
     for raw in script.splitlines():
@@ -556,7 +587,12 @@ def issue_lookups(script):
             commands[-1] = commands[-1][:-1].rstrip() + " " + line
         else:
             commands.append(line)
-    return [command for command in commands if ISSUE_LOOKUP.search(command)]
+    return [
+        segment
+        for command in commands
+        for segment in command_segments(command)
+        if ISSUE_LOOKUP.search(segment)
+    ]
 
 
 def branch_body(script, marker):

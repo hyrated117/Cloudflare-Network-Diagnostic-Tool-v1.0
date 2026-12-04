@@ -1879,6 +1879,41 @@ class ScheduledAuditRule:
             self.failures(self.workflow(env=self.token(), reporter=self.reporter(run=run))), []
         )
 
+    def test_a_quoted_limit_is_a_limit(self):
+        # `--limit '1000'` is the same argument to the shell, so it is not failed for its
+        # quoting.
+        run = self.reporter()["run"].replace("--limit 1000", "--limit '1000'", 1)
+        self.assertEqual(
+            self.failures(self.workflow(env=self.token(), reporter=self.reporter(run=run))), []
+        )
+
+    def test_a_second_lookup_on_the_same_line_does_not_lend_its_limit(self):
+        # Both lookups are the reporter's own business, but only one has a limit: read as a
+        # whole line, the un-limited one would pass on the other's argument.
+        lookup = "gh issue list --state open --limit 1000 --json number,title | head -1"
+        run = self.reporter()["run"].replace(
+            lookup,
+            "gh issue list --state open | head -1\n" + lookup,
+            1,
+        )
+        self.assert_fails(
+            self.workflow(env=self.token(), reporter=self.reporter(run=run)),
+            "looks the issue up with `gh issue list` and no --limit",
+        )
+
+    def test_a_limit_after_a_pipe_does_not_count_for_the_lookup(self):
+        # `gh issue list | head -1 --limit 1000` gives the limit to `head`; the lookup that
+        # reads the default page is still one that cannot see the audit issue.
+        run = self.reporter()["run"].replace(
+            "gh issue list --state open --limit 1000 --json number,title | head -1",
+            "gh issue list --state open --json number,title | head -1 --limit 1000",
+            1,
+        )
+        self.assert_fails(
+            self.workflow(env=self.token(), reporter=self.reporter(run=run)),
+            "looks the issue up with `gh issue list` and no --limit",
+        )
+
     def test_a_lookup_mentioned_only_in_a_comment_needs_no_limit(self):
         run = (
             "set -o pipefail\n"

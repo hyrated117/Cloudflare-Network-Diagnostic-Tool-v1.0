@@ -13,6 +13,11 @@ entries have been removed. The first version in this repository is `1.0.0`.
 ## [Unreleased]
 
 ### Added
+- `Tools/test_run_tests.py` now fails when a green run of the suite prints an `::error`
+  annotation: a passing child adds only its `::group::` pair, so a line starting with
+  `::error` says a run that did not fail is annotating anyway. The suite printed two of
+  them on every green run until its own self-tests stopped letting the runner's output
+  through, and nothing would have caught the next one.
 - The ruleset audit's issue body now lives in `Tools/ruleset-audit-issue.sh` instead of the
   workflow step, so its four branches — a drilled run, a run that left no log, one whose
   output named no check, and one that found something — are run against fake logs by
@@ -29,6 +34,11 @@ entries have been removed. The first version in this repository is `1.0.0`.
   inside the branch, the claim still printed, and the self-test still launching the script;
   the drill steps, their inputs and the dispatch-only shapes are unchanged, and a dispatch
   that ticks two drills files the first branch that matches instead of being refused.
+- `Tools/test_run_tests.py` now fails when a green run of the suite prints an `::error`
+  annotation: a passing child adds only its `::group::` pair, so a line starting with
+  `::error` says a run that did not fail is annotating anyway. The suite printed two of
+  them on every green run until its own self-tests stopped letting the runner's output
+  through, and nothing would have caught the next one.
 - Two more drills in `.github/workflows/ruleset-audit.yml`, the last the reporter has:
   `simulate_silence` fails the job without writing the log the reporter reads, so its
   branch for a run that printed nothing runs on real GitHub, and `simulate_traceback`

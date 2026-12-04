@@ -41,7 +41,8 @@ NOT_HERE = {
     "check-archive.py": "checks a built archive; ci.yml's package and Windows jobs pass one",
     "check-audit-runs.py": (
         "asks the Actions API for each audit's last success and its runs at the tip of "
-        "main; ci.yml's validate job asks on every pull request"
+        "main; ci.yml's validate job asks on every pull request, and "
+        "dispatch-stale-audits.yml dispatches what it finds stale"
     ),
     "check-conformance.py": (
         "compares the two servers; core-checks.yml runs it on both runtimes and, called "

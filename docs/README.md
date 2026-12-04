@@ -27,6 +27,9 @@ Planned project generator — not implemented.
 
 ## Developer Guides
 
+### [Workers-Builds.md](./Workers-Builds.md)
+Runbook for the two failing Workers Builds checks, and the state of the two Workers.
+
 ### [TROUBLESHOOTING.md](./TROUBLESHOOTING.md)
 Common issues, error codes, and debugging tips.
 

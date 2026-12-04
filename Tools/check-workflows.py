@@ -3,7 +3,7 @@
 unpinned code, drop half of a command without saying so, discard a command's failure, or
 cancel a run that is waiting for a runner.
 
-All sixteen checks are about failures GitHub reports as nothing at all.
+All eighteen checks are about failures GitHub reports as nothing at all.
 
 Triggers: a `branches:` filter on `pull_request` only matches a pull request whose base
 branch is listed. `main` is the only long-lived branch, so the filter looks harmless,
@@ -182,7 +182,14 @@ issue left exactly as it was. And each reads that number through the one lookup 
 whole in `ISSUE_LOOKUP`, whose `--limit 1000` is what keeps the audit issue on the page as
 a list fills, while a reporter that writes its own body caps what it quotes through
 `ISSUE_CAP` before `gh` reads it, since a body past 65,536 characters is refused with a 422
-that files nothing. The issue steps are also the half of each workflow a
+that files nothing. Each claim the issue opens with also names how the run was started —
+`scheduled`, `push-triggered` or `dispatch-triggered`, from `github.event_name` in one
+`trigger` value — rather than calling every run scheduled, which is what a push to `main`
+and a hand dispatch used to be filed as; a body composed in a Tools script is handed the
+same word rather than choosing one. And an audit whose entry declares a `closer` only says
+it judged every check when it did: the grace window lets a passing run leave a required
+context pending or missing, so main-health's closer reads the state the audit recorded and
+makes the weaker claim otherwise. The issue steps are also the half of each workflow a
 passing run never reaches, and the only other way to reach them is the fault they report,
 so each carries a drill: a step that writes a canned `FAIL` line to the log the reporter
 reads and fails, which a dispatch asks for with `simulate_failure`. It is held here
@@ -235,6 +242,20 @@ interpreter rather than name it in an `echo`; set `GITHUB_TOKEN` to
 `${{ secrets.GITHUB_TOKEN }}` in the step's own env or the job's, since the unauthenticated
 quota fails every lookup with `HTTP 403`; and hold only `contents: read`, because the
 lookups need nothing else.
+
+Stale-audit repair: `.github/workflows/dispatch-stale-audits.yml` starts an audit that
+`Tools/check-audit-runs.py` reports as stale, and it is held apart from the audits
+because it is the one workflow here that writes to the Actions API. The watchdog runs
+inside the required `Validate` job, which holds `actions: read`, and that is deliberate:
+`Validate` runs for every pull request, a fork's included, so the token of a required
+check may ask what the audits did and not start them. So this workflow is a hand dispatch
+and nothing else — a `schedule` would let the watchdog act on the audits it watches, and a
+`push` would dispatch on an ordinary merge — holding `actions: write` and no other write
+scope, running `Tools/check-audit-runs.py --dispatch-stale` through an interpreter with
+the job's own token. A missing `actions: write` makes every dispatch refuse with a 403
+that reads like a disabled workflow, and a command without the flag reports the staleness
+again and repairs none of it. The scope is held read-only in `ci.yml` and the flag to this
+one file, so the write cannot drift into the required check or a branch's run.
 
 Shared checks: `core-checks.yml` is the one copy of the six commands, called by the Linux
 legs of `ci.yml` and by the scheduled `macos.yml` run, with the runner and the runtime pair
@@ -392,7 +413,7 @@ SCHEDULED_AUDITS = (
             "input": "simulate_failure",
             "marker": "canned pin-audit drill",
             "log": "pin-audit.log",
-            "claim": "The scheduled pin audit failed",
+            "claim": "pin audit failed",
         },
     },
     {
@@ -439,7 +460,7 @@ SCHEDULED_AUDITS = (
             "input": "simulate_failure",
             "marker": "canned ruleset-audit drill",
             "log": "ruleset-audit.log",
-            "claim": "The scheduled ruleset audit failed",
+            "claim": "ruleset audit failed",
             "never": "the issue steps are never exercised",
             # The issue body is composed in a Tools script rather than in the step, so the
             # branches a dispatch is the only way to reach on real GitHub are still run on
@@ -559,7 +580,7 @@ SCHEDULED_AUDITS = (
             "input": "simulate_failure",
             "marker": "canned main-health drill",
             "log": "main-health.log",
-            "claim": "The scheduled main health audit failed",
+            "claim": "main health audit failed",
             # A second drill writes a failure shaped like a finding, so the branch that
             # reports a check red on the tip — and the closing text it carries — runs on a
             # real dispatch too: the first drill's issue must not read as a fault, so it
@@ -579,8 +600,33 @@ SCHEDULED_AUDITS = (
                 "anchor": "problem(s) with the tip of main",
             },
         },
+        # What the closer may say. A passing run has not necessarily judged every check:
+        # the grace window lets it exit 0 with a required context still queued or not
+        # reported at all, so "every required check passed" is only true when the audit's
+        # own last line says it judged them all. `state` is the branch that selects the
+        # stronger sentence, `log` the file that state is read from, and `never` names what
+        # goes wrong when the stronger sentence escapes that branch.
+        "closer": {
+            "log": "main-health.log",
+            "state": '"$state" = \'complete\'',
+            "complete": "so every required check on the tip of main passed",
+            "partial": (
+                "no required check on the tip of main had concluded in a failure state"
+            ),
+            "never": (
+                "a run that passed with a required check still pending or missing inside "
+                "the grace window would claim every required check passed"
+            ),
+        },
     },
 )
+# The workflow that repairs a stale audit, and the one place the flag that dispatches may
+# appear. `ci.yml` is required on every pull request and runs for any branch anyone pushes,
+# so it asks the watchdog's question and does not act on the answer: the write lives on a
+# hand dispatch instead.
+DISPATCH_WORKFLOW = "dispatch-stale-audits.yml"
+DISPATCH_SCRIPT = "Tools/check-audit-runs.py"
+DISPATCH_FLAG = "--dispatch-stale"
 # The job's own token, which is what lifts the unauthenticated API quota.
 AUDIT_TOKEN = "${{ secrets.GITHUB_TOKEN }}"
 # Both issue steps find the issue by this title, so it lives in one job-level variable and
@@ -2775,6 +2821,270 @@ past 65,536 characters is refused with a 422 that files nothing.
         )
 
 
+# How a reporter names the trigger of the run that filed its issue, pinned whole rather
+# than searched for. Every claim used to open "The scheduled …", which a push to `main`
+# and a hand dispatch printed too: the issue then described a run whose slot may never
+# have fired. The word is derived once from `github.event_name`, so a claim that
+# interpolates it cannot call all three triggers by one name.
+TRIGGER_CASE = re.compile(
+    r"(?m)^\s*trigger=\$\(case \"\$\{\{ github\.event_name \}\}\" in\s*"
+    r"schedule\)\s*printf 'scheduled' ;;\s*"
+    r"push\)\s*printf 'push-triggered' ;;\s*"
+    r"workflow_dispatch\)\s*printf 'dispatch-triggered' ;;\s*"
+    r"\*\)\s*printf '%s-triggered' \"\$\{\{ github\.event_name \}\}\" ;;\s*"
+    r"esac\)"
+)
+# The line that hands the word to a body script, which cannot read the workflow's own
+# mapping: without it the script has to choose a trigger of its own, and the one it used to
+# choose was "scheduled".
+TRIGGER_ARGUMENT = re.compile(r"--trigger\s+\"?\$trigger\b")
+
+
+def check_audit_wording(label, data, audit, sources=None):
+    """The issue must name the trigger the run had, and its closer only what it judged.
+
+    A scheduled failure is a red row nobody watches, which is why each audit files an
+    issue; but a push to `main` and a hand dispatch file that same issue, and every claim
+    opened "The scheduled … audit failed". A reader deciding whether to act was told a
+    scheduled run had found something when no scheduled run had happened, and the record
+    could not tell the cadence anyone worries about from the merge that just landed. The
+    trigger is derived once from `github.event_name` into a `trigger` word, each claim
+    prints it, and an audit that composes its body in a Tools script is handed it rather
+    than picking one of its own.
+
+    The closer is the other half: a passing run has not necessarily judged every check,
+    because the grace window lets a run exit 0 with a required context still queued or not
+    reported at all. An audit whose entry declares `closer` therefore branches on the state
+    the audit recorded: the stronger sentence — every required check passed — sits inside
+    the branch for a complete judgment, and the weaker one — nothing concluded red, some
+    were still pending or missing — is what a run that judged less prints. A closer that
+    cannot read the log makes the weaker claim, since it has no evidence for the stronger.
+    """
+    drill = audit.get("drill") or {}
+    claim = drill.get("claim")
+    if not isinstance(data, dict) or not claim:
+        return
+    steps = [
+        step
+        for job in (data.get("jobs") or {}).values()
+        if isinstance(job, dict)
+        for step in job.get("steps") or []
+        if isinstance(step, dict)
+    ]
+    reporters = [
+        step
+        for step in steps
+        if "gh issue" in str(step.get("run") or "")
+        and "failure" in str(step.get("if") or "")
+    ]
+    if not reporters:
+        # The scheduled-audit rule already says why a failed run files nothing.
+        return
+    reporter = str(reporters[0].get("run") or "")
+    body = drill.get("body") or {}
+    text = body_source(body["script"], sources) if body else None
+    composed = reporter + ("\n" + text if text else "")
+    scheduled = f"The scheduled {claim}"
+    triggered = f"The %s {claim} on run %s"
+    if scheduled in composed:
+        fail(
+            f"{label}: the issue still opens {scheduled!r} for every run, so a merge and a "
+            "hand dispatch are filed as a scheduled failure — a run that may never have "
+            "happened; name the trigger the run actually had instead"
+        )
+    if triggered not in composed:
+        fail(
+            f"{label}: the reporter no longer prints {triggered!r}, the claim that names "
+            "the trigger it had in `$trigger`; keep it and update claim in "
+            "SCHEDULED_AUDITS together with it"
+        )
+    elif not TRIGGER_CASE.search(reporter):
+        fail(
+            f"{label}: the reporter does not derive a `trigger` word from "
+            "github.event_name, so its claim names one trigger whatever started the run"
+        )
+    if body:
+        if text and triggered not in text:
+            fail(
+                f"{label}: {body['script']} no longer prints {triggered!r}, so every body "
+                "it composes would name a trigger the workflow chose for it"
+            )
+        if text and not TRIGGER_ARGUMENT.search(reporter):
+            fail(
+                f"{label}: the step does not pass the run's trigger to "
+                f"{body['script']} as --trigger, so the body would have to choose one"
+            )
+    closer = audit.get("closer")
+    if not closer:
+        return
+    closers = [
+        step
+        for step in steps
+        if "issue close" in str(step.get("run") or "")
+        and "success" in str(step.get("if") or "")
+    ]
+    if not closers:
+        # The scheduled-audit rule already requires a step that closes on a pass.
+        return
+    closing = str(closers[0].get("run") or "")
+    if closer["log"] not in closing:
+        fail(
+            f"{label}: the close step never reads {closer['log']}, the log the audit's "
+            "verdict goes to, so it cannot tell a run that judged every check from one "
+            "that passed inside the grace window"
+        )
+    judged = branch_body(closing, closer["state"])
+    if judged is None:
+        fail(
+            f"{label}: the close step no longer branches on {closer['state']!r}, the "
+            "state the audit records, so every pass makes the same claim whatever it "
+            "judged"
+        )
+    elif closer["complete"] not in judged:
+        fail(
+            f"{label}: the close step does not print {closer['complete']!r} only when "
+            f"the audit judged every check, so {closer['never']}"
+        )
+    elif closer["partial"] in judged:
+        fail(
+            f"{label}: the close step prints {closer['partial']!r} where every check "
+            "was judged, so a complete pass and a partial one read the same"
+        )
+    if closer["partial"] not in closing:
+        fail(
+            f"{label}: the close step no longer prints {closer['partial']!r}, so a run "
+            "that passed with a required check still pending or missing would have only "
+            "the stronger sentence to print"
+        )
+
+
+def check_dispatch_stale(label, data, loaded):
+    """The one place a stale audit may be started, and the checks it must keep.
+
+    `Tools/check-audit-runs.py` reports a stale audit from inside the required `Validate`
+    job, which holds `actions: read`: enough to ask, not enough to start a run, on purpose
+    — that job runs for every pull request, a fork's included, so a token that writes to
+    the Actions API is not something a required check may carry. This workflow is the
+    repair, and it is hand-only for the same reason a scope is: a `schedule` would make
+    the watchdog act on the audits it watches, and a `push` would dispatch on an ordinary
+    merge. A missing `actions: write` makes every dispatch refuse with a 403 that reads
+    like a disabled workflow, and a command without `--dispatch-stale` reports the
+    staleness again and repairs none of it. The write scope is held read-only in `ci.yml`
+    and the flag to this one file, so neither can drift into the required check.
+    """
+    if not isinstance(data, dict):
+        # A file that does not parse is already a failure of its own.
+        return
+    before = len(problems)
+    spec = data.get("on", data.get(True, MISSING))
+    events = event_map(spec) if spec is not MISSING else None
+    if not isinstance(events, dict):
+        fail(
+            f"{label} has no readable `on:` block, so nothing says whether it runs only "
+            "when someone asks for it"
+        )
+        return
+    if "workflow_dispatch" not in events:
+        fail(
+            f"{label} has no workflow_dispatch, so the stale audit it repairs cannot be "
+            "started by hand at all"
+        )
+    extra = sorted(str(name) for name in events if name != "workflow_dispatch")
+    if extra:
+        fail(
+            f"{label} also triggers on {', '.join(extra)}, so it dispatches the audits "
+            "without anyone asking: a schedule makes the watchdog act on the audits it "
+            "watches, and a push dispatches on an ordinary merge"
+        )
+    scopes = data.get("permissions")
+    if not isinstance(scopes, dict):
+        fail(
+            f"{label} declares no permissions, so the job's token carries whatever the "
+            "repository default grants instead of the one scope the dispatch needs"
+        )
+    else:
+        actions = str(scopes.get("actions") or "").strip()
+        if actions != "write":
+            fail(
+                f"{label} grants actions: {actions or 'none'}, so every dispatch is "
+                "refused with a 403 that reads like a disabled workflow"
+            )
+        for name, value in sorted(scopes.items()):
+            if name != "actions" and str(value).strip() == "write":
+                fail(
+                    f"{label} grants {name}: write beside the dispatch, so a workflow "
+                    "that starts runs also edits what it is starting them for"
+                )
+    runners = []
+    jobs = data.get("jobs")
+    for job_name, job in (jobs if isinstance(jobs, dict) else {}).items():
+        if not isinstance(job, dict):
+            continue
+        job_env = job.get("env") if isinstance(job.get("env"), dict) else {}
+        for step in job.get("steps") or []:
+            if not isinstance(step, dict):
+                continue
+            run = str(step.get("run") or "")
+            if audit_invocation(DISPATCH_SCRIPT).search(run):
+                step_env = step.get("env") if isinstance(step.get("env"), dict) else {}
+                runners.append((job_name, run, {**job_env, **step_env}))
+    if not runners:
+        fail(
+            f"{label}: no step hands {DISPATCH_SCRIPT} to an interpreter, so a hand "
+            "dispatch repairs nothing"
+        )
+    for job_name, run, env in runners:
+        where = f"the step in job {job_name!r}"
+        if DISPATCH_FLAG not in run:
+            fail(
+                f"{label}: {where} runs {DISPATCH_SCRIPT} without {DISPATCH_FLAG}, so it "
+                "reports the stale audits again and starts none of them"
+            )
+        if str(env.get("GITHUB_TOKEN") or "").strip() != AUDIT_TOKEN:
+            fail(
+                f"{label}: {where} sets no GITHUB_TOKEN of its own, so the dispatch runs "
+                "on the unauthenticated quota and is refused"
+            )
+    # The required job keeps the read scope, and the flag stays in this file: a write here
+    # is a hand's decision, and either one moving is what would put it in front of every
+    # pull request instead.
+    ci = loaded.get(CI_WORKFLOW) if isinstance(loaded, dict) else None
+    if isinstance(ci, dict):
+        ci_scopes = ci.get("permissions")
+        granted = (
+            str((ci_scopes or {}).get("actions") or "").strip()
+            if isinstance(ci_scopes, dict)
+            else ""
+        )
+        if granted != "read":
+            fail(
+                f".github/workflows/{CI_WORKFLOW} grants the workflow-level token "
+                f"actions: {granted or 'none'}, so the required `Validate` check would "
+                "hold a token that starts workflow runs and be able to dispatch beside "
+                "every pull request; the repair belongs here, on a hand dispatch"
+            )
+    for name, other in (loaded or {}).items():
+        if name == DISPATCH_WORKFLOW or not isinstance(other, dict):
+            continue
+        other_jobs = other.get("jobs")
+        for job_name, job in (other_jobs if isinstance(other_jobs, dict) else {}).items():
+            if not isinstance(job, dict):
+                continue
+            for step in job.get("steps") or []:
+                if isinstance(step, dict) and DISPATCH_FLAG in str(step.get("run") or ""):
+                    fail(
+                        f".github/workflows/{name}: the step in job {job_name!r} runs "
+                        f"{DISPATCH_FLAG}, which belongs to {DISPATCH_WORKFLOW} alone: a "
+                        "workflow that runs for a pull request or a branch must not start "
+                        "other runs with its token"
+                    )
+    if len(problems) == before:
+        print(
+            f"ok {label}: a hand dispatch starts each audit the watchdog reports stale, "
+            "with `actions: write` and no other write scope"
+        )
+
+
 def workflow_paths(directory=WORKFLOW_DIR):
     """Every workflow file GitHub accepts there, in name order: `.yml` and `.yaml`.
 
@@ -3370,11 +3680,21 @@ def main():
             check_scheduled_audit(label, None, audit)
         elif audit["workflow"] in loaded:
             check_scheduled_audit(label, loaded[audit["workflow"]], audit)
+            check_audit_wording(label, loaded[audit["workflow"]], audit)
 
     if REVIEW_WORKFLOW not in present:
         check_pin_review(f".github/workflows/{REVIEW_WORKFLOW}", None)
     elif REVIEW_WORKFLOW in loaded:
         check_pin_review(f".github/workflows/{REVIEW_WORKFLOW}", loaded[REVIEW_WORKFLOW])
+
+    if DISPATCH_WORKFLOW not in present:
+        fail(f".github/workflows/{DISPATCH_WORKFLOW} is missing")
+    else:
+        check_dispatch_stale(
+            f".github/workflows/{DISPATCH_WORKFLOW}",
+            loaded.get(DISPATCH_WORKFLOW),
+            loaded,
+        )
 
     check_suite_runner(loaded)
     check_skipped_are_run(loaded)

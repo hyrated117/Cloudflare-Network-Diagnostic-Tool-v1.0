@@ -32,7 +32,23 @@ entries have been removed. The first version in this repository is `1.0.0`.
   it, and a failure is confirmed from a second read of `main`, so a tip that advances
   mid-check cannot fail it. The per-audit lookup filters by the tip's sha rather than
   listing runs, so a page of newer runs cannot hide it.
-  `Tools/test_check_audit_runs.py` pins each way.
+  `Tools/test_check_audit_runs.py` pins each way. `--dispatch-stale` does not judge the
+  tip: a missing run there is not a stale audit that mode can dispatch.
+- `Tools/check-audit-runs.py` can repair what it reports: `--dispatch-stale` starts a run
+  for each audit it would have failed — one that is stale and one that has never succeeded —
+  on `main` (or `--ref`), after asking whether that audit already has a run queued or
+  working and leaving that one alone, because no audit carries a `concurrency:` group and a
+  second run would conclude too and comment on the same issue. A dispatch GitHub refuses
+  fails the mode, since the audit stays stale; a lookup it cannot answer is printed as
+  `unknown` and passes with nothing started, since a guess could double a run. The mode is
+  run by `.github/workflows/dispatch-stale-audits.yml`, a hand dispatch and nothing else:
+  starting a run is `actions: write`, and the required `Validate` job runs for every pull
+  request, so it keeps `actions: read` and the write lives where someone asked for it.
+  `Tools/check-workflows.py`'s eighteenth rule holds the workflow to its one trigger, its
+  single write scope, its command and the job's own token, holds `ci.yml` to `actions:
+  read`, and fails when the flag appears in any other workflow;
+  `Tools/test_check_audit_runs.py` pins the dispatch, the dedupe, the refused dispatch and
+  the unknown lookup.
 - The main-health audit has a second dispatch-only drill, `simulate_drift`, like the
   ruleset audit's: it writes a canned `FAIL: ` line shaped like a finding and fails, so the
   branch that reports a check red on the tip of `main` — and the closing text it prints —
@@ -468,7 +484,7 @@ entries have been removed. The first version in this repository is `1.0.0`.
   which are clean today so any finding fails the job. `shellcheck` is installed in the
   job from its pinned release tarball and checked against the asset's SHA-256, so the
   runner image cannot move it
-- `Tools/check-workflows.py` plus a `Validate` step, asserting the sixteen rules that
+- `Tools/check-workflows.py` plus a `Validate` step, asserting the eighteen rules that
   fail silently on GitHub. It fails when `ci.yml`, `codeql.yml`,
   `dependency-review.yml` or `security-scan.yml` puts a `branches`/`branches-ignore`
   filter back on `pull_request` or drops the trigger (a filter only matches a listed
@@ -599,7 +615,7 @@ entries have been removed. The first version in this repository is `1.0.0`.
   for the shared workflow takes its place, failing when the workflow stops being callable,
   loses a check, or when `macos.yml` drops the call or moves it off macOS.
   `Tools/test_check_workflows.py` pins both halves, and `Tools/check-counts.py` follows
-  the count to sixteen, unchanged
+  the count to eighteen, unchanged
 - `Tools/test_session_survival.py` plus a `Validate` step, `Test session survival after a
   failed tool call`: it drives both servers through the DoH URLs `http.client` rejects or
   cannot encode, wrong-typed arguments and a deeply nested line, then requires `ping`,
@@ -648,6 +664,28 @@ entries have been removed. The first version in this repository is `1.0.0`.
   `Validate` and the entries that described them are gone
 
 ### Changed
+- The three scheduled audits' issues name how the run that filed them was started —
+  `scheduled`, `push-triggered` or `dispatch-triggered`, from `github.event_name` — instead
+  of opening every claim with "The scheduled … audit failed". A merge and a hand dispatch
+  were filed as scheduled failures that may never have happened, so the record could not
+  tell the cadence anyone worries about from the run that just landed. The word is derived
+  once per reporter into `trigger` and every branch prints it;
+  `Tools/ruleset-audit-issue.sh` is handed it as `--trigger` and refuses to compose without
+  it. `Tools/check-workflows.py` pins the mapping (all three events and the fallback) and the
+  claims, and `Tools/test_check_workflows.py` mutates the shipped workflows to show that a
+  reverted claim, a dropped or mis-mapped trigger, a body that lost the word and a step that
+  stopped passing `--trigger` all fail.
+- The main-health audit's closer says "every required check on the tip of main passed" only
+  when the run judged every one of them. A passing run can leave a required context queued
+  or missing inside the grace window, and it used to make that claim regardless — the same
+  tolerance that lets a merge's push run pass could close an issue over checks it never
+  saw. `Tools/check-main-health.py` now ends a green run with `state: complete` or
+  `state: partial`, and the closer reads that line: the stronger sentence sits inside the
+  branch for a complete judgment, the weaker one says no required check had concluded in a
+  failure state and names the grace window, and a log the closer cannot read takes the weak
+  sentence. `Tools/check-workflows.py` holds both sentences and the state line in place, and
+  three cases mutate the shipped closer to prove an unconditional claim, a dropped weak
+  sentence and a closer that never reads the log all fail.
 - The issue-lookup rule in `Tools/check-workflows.py` now pins the exact lookup line every
   audit's reporter and closer carry, instead of stripping comments and splitting commands
   to find one: a comment naming `gh issue list` is no longer read as a lookup, a command

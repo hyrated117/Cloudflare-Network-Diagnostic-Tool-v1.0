@@ -12,9 +12,14 @@
 # reaches it, and the sentence saying the failure was asked for to sitting inside that
 # branch rather than anywhere in the body.
 #
-#     sh Tools/ruleset-audit-issue.sh --log PATH --run-url URL
+#     sh Tools/ruleset-audit-issue.sh --log PATH --run-url URL --trigger WORD
 #         [--simulate_failure BOOL] [--simulate_drift BOOL]
 #         [--simulate_silence BOOL] [--simulate_traceback BOOL]
+#
+# `--trigger` is how the run that filed the issue was started — `scheduled`, `push-triggered`
+# or `dispatch-triggered`, derived by the workflow from `github.event_name` — and every branch
+# opens with it. It used to say "scheduled" whatever started the run, so a merge and a hand
+# dispatch filed an issue about a scheduled run that may never have happened.
 #
 # Each `--simulate_…` flag is the dispatch input of the same name. It is `true` on the run
 # that asked for that drill and `false` — or empty, which is what an input renders to on a
@@ -39,13 +44,14 @@ body_dir=$(dirname "$0")
 
 log=''
 run_url=''
+trigger=''
 simulate_failure=false
 simulate_drift=false
 simulate_silence=false
 simulate_traceback=false
 
 usage() {
-    printf 'usage: %s --log PATH --run-url URL [--simulate_failure BOOL] [--simulate_drift BOOL] [--simulate_silence BOOL] [--simulate_traceback BOOL]\n' "${0##*/}" >&2
+    printf 'usage: %s --log PATH --run-url URL --trigger WORD [--simulate_failure BOOL] [--simulate_drift BOOL] [--simulate_silence BOOL] [--simulate_traceback BOOL]\n' "${0##*/}" >&2
     exit 2
 }
 
@@ -61,6 +67,9 @@ while [ "$#" -gt 0 ]; do
             ;;
         --run-url)
             run_url=$option_value
+            ;;
+        --trigger)
+            trigger=$option_value
             ;;
         --simulate_failure)
             simulate_failure=$option_value
@@ -82,6 +91,9 @@ done
 
 [ -n "$log" ] || usage
 [ -n "$run_url" ] || usage
+# Without it every branch would have to choose a trigger, and the one it used to choose was
+# "scheduled": a workflow that stopped passing it would file a false one rather than fail.
+[ -n "$trigger" ] || usage
 
 # A drill's value is the input a dispatch renders, so anything else is a mistake in the
 # workflow rather than a false: reading `trueish` as off would file a drilled run's issue as
@@ -112,7 +124,7 @@ if [ "$simulate_failure" = true ]; then
     detail=$failures
     closing='This run asked for the drill by setting simulate_failure, so there is nothing to fix. The next run without it closes this issue.'
 elif [ -z "$output" ]; then
-    opening=$(printf 'The scheduled ruleset audit failed on run %s before it printed anything, so it stopped in a step ahead of the audit and no ruleset check was judged.' "$run_url")
+    opening=$(printf 'The %s ruleset audit failed on run %s before it printed anything, so it stopped in a step ahead of the audit and no ruleset check was judged.' "$trigger" "$run_url")
     detail='no audit output: the job failed before the audit step ran'
     closing='The failure is in a step ahead of the audit, so the run log names it: checkout or the workflow itself.'
     # The silence drill reaches this branch on purpose, and its issue has to say the failure
@@ -124,7 +136,7 @@ elif [ -z "$output" ]; then
         closing='This run asked for the silence drill by setting simulate_silence, so there is nothing to fix. The next run without it closes this issue.'
     fi
 elif [ "$count" = '0' ]; then
-    opening=$(printf 'The scheduled ruleset audit failed on run %s before it could judge the ruleset; the tail of its output is below.' "$run_url")
+    opening=$(printf 'The %s ruleset audit failed on run %s before it could judge the ruleset; the tail of its output is below.' "$trigger" "$run_url")
     detail=$(printf '%s\n' "$output" | tail -20)
     closing='The audit stopped without naming a check, so the run log and the output above are where the cause is.'
     # The traceback drill reaches this branch on purpose, and its issue opens by saying so,
@@ -135,7 +147,7 @@ elif [ "$count" = '0' ]; then
         closing='This run asked for the traceback drill by setting simulate_traceback, so there is nothing to fix. The next run without it closes this issue.'
     fi
 else
-    opening=$(printf 'The scheduled ruleset audit failed on run %s: %s ruleset check(s) failed.' "$run_url" "$count")
+    opening=$(printf 'The %s ruleset audit failed on run %s: %s ruleset check(s) failed.' "$trigger" "$run_url" "$count")
     detail=$failures
     closing='Each line names what the stored ruleset does differently from the checks main pins: a context it dropped (it no longer blocks), a context it carries that nothing pins (it can wait forever), a missing required_status_checks or pull_request rule, a ruleset that is not active, one whose target is not branches (it then enforces on tags while main is blocked by nothing), a bypass actor, or a ref_name condition that no longer covers the default branch. Fix the ruleset, then re-run the audit with workflow_dispatch.'
     # The drift drill reaches this branch on purpose, so the sentence above is the one that

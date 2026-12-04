@@ -24,6 +24,15 @@ entries have been removed. The first version in this repository is `1.0.0`.
   and a leading `!` that a later pattern can undo — so `["*", "!main"]` fails while
   `["*", "!main", "main"]`, `ma+in` and a bare `push:` pass. `Tools/test_check_workflows.py`
   pins each way, and the daily cron the rule already required stays required beside it.
+- That rule now covers `main-health-audit.yml` too: its cron has never produced a run here
+  either — every run it has is a hand dispatch — and `Tools/check-audit-runs.py` reads it
+  from inside the required `Validate` job, so a merge to `main` is what keeps it fresh. The
+  workflow already carried the trigger; the rule and
+  `Tools/test_check_workflows.py`'s cases against the shipped file now keep it there, and
+  `main-health-audit.yml`'s own comment says why. Those cases also cover a `paths:` or
+  `paths-ignore:` filter, either of which can run nothing for a merge — `paths` unless
+  every changed file matches, `paths-ignore` when all of them are ignored — and a `push:`
+  that is neither a mapping nor null, which GitHub cannot read at all.
 - `pin-audit.yml` and `ruleset-audit.yml` now run on a push to `main` as well as on their
   daily cron. `Tools/check-audit-runs.py` fails the required `Validate` job when a watched
   audit has not succeeded for a day and a half, and every run either audit had was a hand

@@ -165,10 +165,10 @@ puts the requests back on the unauthenticated quota, where each one fails with `
 failure into one red row in a list nobody watches, and a dropped close step leaves that
 issue open over a fault already fixed,
 where it reads as current. Both triggers must stay, the cron must fire every day, and the three
-audits the run watchdog reads must also keep a push that reaches `main`: GitHub has never
-created a scheduled run for any of them here, so that merge is the run which keeps
-`Tools/check-audit-runs.py` green instead of a hand dispatch, and a `branches:` filter that
-leaves `main` out or excludes it after matching it, a `branches-ignore:` naming it, a
+audits the run watchdog reads must also keep a push that reaches `main`: that merge is the
+run which keeps `Tools/check-audit-runs.py` green instead of a hand dispatch, and a
+`branches:` filter that leaves `main` out or excludes it after matching it, a
+`branches-ignore:` naming it, a
 filter on tags alone, a `paths:` or `paths-ignore:` filter that runs nothing for some
 merges, or a `push:` that is neither a mapping nor null refreshes nothing. A job must keep its
 timeout, the step must hand the audit script (`Tools/check-pins.py`,
@@ -1043,8 +1043,7 @@ def check_tip_schedule(label, data):
     staleness it reports. A scheduled run's failure also reaches a reader, which a red row
     in the Actions tab does not: `main-health-audit.yml` judges the required checks on the
     tip on the run a merge starts and files an issue for one that concluded red; its header
-    dates what its `schedule` has produced, and the workflow's first scheduled run came
-    thirteen hours after the file landed.
+    dates what its `schedule` has produced.
     """
     if data is None:
         return fail(
@@ -2317,8 +2316,7 @@ def check_scheduled_audit(label, data, audit, sources=None):
     Nothing gates on a scheduled audit, so each of those can go while every run stays
     green. Without the schedule or the dispatch it never runs at all — and the cron is
     required as the cadence the file promises rather than as evidence that a run arrives,
-    since GitHub has created none from any of the three here, the record being the probe
-    and the numbers in CONTRIBUTING — and the fault each
+    a `schedule` being best effort — and the fault each
     exists to catch — a release tag re-pointed under a commit that already passed, a
     stored ruleset edited so a check no longer blocks, or a required check that concluded
     red on the tip of `main` — changes nothing in the tree, so no other check can see it. Without `GITHUB_TOKEN` the requests fall back to the
@@ -2346,11 +2344,9 @@ past 65,536 characters is refused with a 422 that files nothing.
     and the words its failures use; the rule's shape is identical for all three.
 
     An audit whose entry declares `nopush` must also keep the push trigger a merge to
-    `main` fires: GitHub starts their crons late and by no cadence — main-health's first
-    run came thirteen hours after its file landed, and the ruleset audit's has still to
-    arrive — so that merge is the run which keeps the required `Tools/check-audit-runs.py`
-    step green instead of a hand dispatch. The trigger has to reach `main`, read through
-    GitHub's own
+    `main` fires: that merge is the run which keeps the required
+    `Tools/check-audit-runs.py` step green instead of a hand dispatch. The trigger has to
+    reach `main`, read through GitHub's own
     filter syntax: a `branches:` list keeps the last pattern that matches, so
     `["*", "!main"]` refreshes nothing while `["*", "!main", "main"]` does; a
     `branches-ignore:` naming `main` does not; and a mapping that filters only tags runs no

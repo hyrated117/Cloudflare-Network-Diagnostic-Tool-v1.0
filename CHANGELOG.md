@@ -840,6 +840,13 @@ entries have been removed. The first version in this repository is `1.0.0`.
   `Validate` and the entries that described them are gone
 
 ### Changed
+- `main-health-audit.yml`'s header now records both runs its cron has produced rather than
+  one: the Actions API shows a `schedule` run at 2026-12-04T13:28Z and a second at 21:36Z,
+  with the thirty-two quarter-hour slots between them empty, so the dated paragraph no
+  longer reads as a cron that fired once and the trigger note no longer credits "the cron's
+  one run" with the merge's job. The count stays a dated reading — a later run makes the
+  paragraph early, not wrong, and `Tools/check-audit-runs.py` prints the current one on
+  every judged run — so no rule, test or count in the tree changes with it.
 - `main-health-audit.yml`'s header no longer claims `CONTRIBUTING.md` says only what a merge
   does, because its dispatcher trial records this workflow's first run arriving thirteen
   hours after the file landed. The claim covers that reading now: the trial is a dated

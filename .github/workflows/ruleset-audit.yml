@@ -55,8 +55,8 @@ name: Ruleset audit
 # same reason as the drift drill: that wording is what the drill is for. No further drill
 # inputs follow — these are the last branches the reporter can take.
 on:
+  # 06:27 UTC daily, off the hour and clear of the 06:43 pin audit.
   schedule:
-    # 06:27 UTC daily, off the hour and clear of the 06:43 pin audit.
     - cron: '27 6 * * *'
   workflow_dispatch:
     inputs:

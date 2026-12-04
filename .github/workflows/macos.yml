@@ -24,8 +24,8 @@ name: macOS
 #
 # No concurrency group: a dispatch and a scheduled run are not two attempts at one commit.
 on:
+  # 05:17 UTC daily, off the hour: GitHub starts scheduled runs late under load.
   schedule:
-    # 05:17 UTC daily, off the hour: GitHub starts scheduled runs late under load.
     - cron: '17 5 * * *'
   workflow_dispatch:
 

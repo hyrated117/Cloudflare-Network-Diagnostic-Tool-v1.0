@@ -13,6 +13,18 @@ entries have been removed. The first version in this repository is `1.0.0`.
 ## [Unreleased]
 
 ### Added
+- The daily schedule in `ci.yml` records what it costs, in its own comment and in
+  `CONTRIBUTING.md`: the measured price of the nightly `Validate` run — seven jobs, 133
+  job-seconds (about 2.2 job-minutes) and 42 seconds wall on the CI run for `1c3e6be`, the
+  watchdog step 1 second on each of the two `Validate` legs, the Windows live trace 3
+  seconds and the release archive build under a second — beside the two alternatives
+  weighed and not taken: a job-level `if:` that skips the rest on a schedule, refused by
+  `Tools/check-workflows.py` on a required job because a required check that reports
+  `skipped` passes, and a separate workflow running only the watchdog, which is a second
+  copy of the command and a failure that only a red row in the Actions tab records. The
+  schedule itself is unchanged at `23 5 * * *`: the note is what lets a reader judge
+  whether repeating the suite every morning is still worth its runner time, rather than
+  taking the choice on trust.
 - `Tools/check-runbook-copies.py` fails when `docs/Workers-Builds.md` and the text the
   Workers Builds runbook artifact serves differ, naming the first line where they do with
   both lines. The artifact's text is kept beside the doc in

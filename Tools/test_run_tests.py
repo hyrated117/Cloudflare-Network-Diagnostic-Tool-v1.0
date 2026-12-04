@@ -55,27 +55,39 @@ class Running(unittest.TestCase):
             (directory / name).write_text(body, encoding="utf-8")
         return directory
 
+    def status(self, directory):
+        """Run the suite over a temporary tree, keeping its GitHub annotations out of the log.
+
+        `main()` writes the child's `::group::` pairs and failure `::error` lines to stdout,
+        and a real run's reader turns those into annotations. This file runs inside that
+        same suite, so letting them through would annotate every green run with the
+        temporary `test_bad.py` this self-test wrote.
+        """
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            return run_tests.main(directory)
+
     def test_every_child_passing_passes(self):
         directory = self.suite(("test_ok.py", "print('fine')\n"))
-        self.assertEqual(run_tests.main(directory), 0)
+        self.assertEqual(self.status(directory), 0)
 
     def test_a_failing_child_fails_the_run(self):
         directory = self.suite(
             ("test_ok.py", "print('fine')\n"),
             ("test_bad.py", "raise SystemExit(3)\n"),
         )
-        self.assertEqual(run_tests.main(directory), 1)
+        self.assertEqual(self.status(directory), 1)
 
     def test_a_failure_does_not_stop_the_files_after_it(self):
         directory = self.suite(
             ("test_bad.py", "raise SystemExit(3)\n"),
             ("test_z_ok.py", "print('fine')\n"),
         )
-        self.assertEqual(run_tests.main(directory), 1)
+        self.assertEqual(self.status(directory), 1)
 
     def test_no_files_at_all_fails(self):
         directory = self.suite()
-        self.assertEqual(run_tests.main(directory), 1)
+        self.assertEqual(self.status(directory), 1)
 
     def groups(self, path, timeout=run_tests.TIMEOUT):
         out = io.StringIO()

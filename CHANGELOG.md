@@ -1065,6 +1065,12 @@ entries have been removed. The first version in this repository is `1.0.0`.
   early-ending doc, the escaping and the quiet passing tree.
 
 ### Fixed
+- `Tools/test_check_runbook_copies.py` no longer prints the copy guard's failure when the
+  shipped pair parts: the repository case runs the guard with its output captured and puts
+  the message in the assertion, so a divergent pull request posts one `::error` annotation
+  on `docs/Workers-Builds.md` per `Validate` leg instead of the same annotation twice. The
+  capture is pinned on a temporary tree, where the annotation is in the captured text and
+  nothing reaches stdout.
 - The Workers Builds runbook's Part A now says to pick the account whose id ends in
   `582f1`, not `852f1`: `28812e930e353da2e817e82da88582f1` ends in the former, and a reader
   matching the wrong suffix is how the other account gets opened. The Short version shortens

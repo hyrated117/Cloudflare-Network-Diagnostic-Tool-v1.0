@@ -7,9 +7,11 @@ is not base64, one that is not JSON, one that carries a field too many, one that
 member name, one with an empty field, two blocks sharing an id or a hash — fails with a
 message naming the file and the line. The doc line a failure points at is written as a
 GitHub `::error` annotation on that line, escaped for the workflow parser and left out
-when the doc ends before the record. The pin is pinned too, on a temporary tree: a record
-whose digest moved is refused, a state that pins no key, a revision that is not a number
-and a record that is not a digest each fail, and a sound tree passes end to end.
+when the doc ends before the record; the shipped pair's own run captures that output, so
+the suite posts the guard's annotation once rather than twice. The pin is pinned too, on a
+temporary tree: a record whose digest moved is refused, a state that pins no key, a
+revision that is not a number and a record that is not a digest each fail, and a sound
+tree passes end to end.
 
     python3 Tools/test_check_runbook_copies.py
 
@@ -63,6 +65,13 @@ SOUND = record(DOC_TEXT, seal("b-1", "aaa"), seal("b-2", "bbb"))
 def state(record_text, artifact=ARTIFACT_ID, revision="28", digest=None):
     digest = digest or hashlib.sha256(record_text.encode("utf-8")).hexdigest()
     return f"artifact {artifact}\nrevision {revision}\nrecord {digest}\n"
+
+
+def agreed(root):
+    """What `check.main` returns, with its output captured: the suite posts one annotation."""
+    output = io.StringIO()
+    with contextlib.redirect_stdout(output), contextlib.redirect_stderr(output):
+        return check.main(root), output.getvalue()
 
 
 class Copies(unittest.TestCase):
@@ -253,10 +262,21 @@ class Pin(unittest.TestCase):
         self.assertEqual(result, 0)
         self.assertNotIn("::error", stdout)
 
+    def test_a_failing_run_is_captured_rather_than_printed(self):
+        self.write(check.STATE, state(SOUND))
+        self.write(check.DOC, DOC_TEXT.replace("Another", "A second"))
+        printed = io.StringIO()
+        with contextlib.redirect_stdout(printed):
+            result, output = agreed(self.root)
+        self.assertIsInstance(result, str, result)
+        self.assertIn("::error", output)
+        self.assertEqual(printed.getvalue(), "")
+
 
 class Repository(unittest.TestCase):
     def test_the_shipped_copies_agree(self):
-        self.assertEqual(check.main(check.ROOT), 0)
+        result, output = agreed(check.ROOT)
+        self.assertEqual(result, 0, output)
 
 
 if __name__ == "__main__":

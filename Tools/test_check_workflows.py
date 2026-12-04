@@ -1857,6 +1857,28 @@ class ScheduledAuditRule:
             "no more than the default of 30",
         )
 
+    def test_a_limit_written_in_a_comment_is_not_a_limit(self):
+        # The comment still names a limit, but `gh` never sees it: only the command's own
+        # arguments count, so a lookup that comments its limit out still reads one page.
+        run = self.reporter()["run"].replace(" --limit 1000", " # --limit 1000", 1)
+        self.assert_fails(
+            self.workflow(env=self.token(), reporter=self.reporter(run=run)),
+            "looks the issue up with `gh issue list` and no --limit",
+        )
+
+    def test_a_lookup_continued_onto_its_limit_line_passes(self):
+        # The command is one command however it is wrapped, so a limit on its second line
+        # counts rather than failing a workflow that has one.
+        run = self.reporter()["run"].replace(
+            "gh issue list --state open --limit 1000",
+            "gh issue list --state open \\\n  --limit 1000",
+            1,
+        )
+        self.assertIn("\\\n  --limit 1000", run)
+        self.assertEqual(
+            self.failures(self.workflow(env=self.token(), reporter=self.reporter(run=run))), []
+        )
+
     def test_a_lookup_mentioned_only_in_a_comment_needs_no_limit(self):
         run = (
             "set -o pipefail\n"

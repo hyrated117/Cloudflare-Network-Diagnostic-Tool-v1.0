@@ -199,6 +199,17 @@ class IssueBodyRule(unittest.TestCase):
             "The run log has the rest.",
         )
 
+    def test_a_huge_line_with_no_fail_line_is_cut_in_the_tail_branch_too(self):
+        # The other branch quotes the tail of the output rather than its `FAIL: ` lines, and
+        # that is the branch a traceback takes: it has to be capped as well.
+        run = self.compose(log="Traceback (most recent call last):\n" + "z" * 200000 + "\n")
+        self.assert_filed(run)
+        self.assertLess(len(run.stdout), 65536, "a body GitHub would refuse")
+        shown = self.detail(run).split("\n")
+        self.assertEqual(shown[0], INDENT + "Traceback (most recent call last):")
+        self.assertEqual(shown[1], INDENT + "z" * 500)
+        self.assertIn("cut at 500 characters a line", shown[-1])
+
     def test_the_whole_body_stays_under_the_limit_when_everything_is_long(self):
         # Both cuts bite at once — forty-five findings, each five thousand characters — and
         # the body is still one `gh issue create` can file, with one line naming both.

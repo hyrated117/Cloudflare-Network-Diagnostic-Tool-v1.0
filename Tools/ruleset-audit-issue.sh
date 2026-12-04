@@ -30,6 +30,12 @@
 
 set -u
 
+# `cut -c` counts characters, but under the C locale it counts bytes and can split a
+# multi-byte character, leaving the issue body with a broken sequence. The body is UTF-8,
+# so it is cut in a UTF-8 locale; a runner without C.UTF-8 falls back to the old
+# byte-counting, which still bounds the body.
+export LC_ALL=C.UTF-8
+
 log=''
 run_url=''
 simulate_failure=false

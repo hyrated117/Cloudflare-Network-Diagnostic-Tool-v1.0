@@ -524,6 +524,41 @@ ISSUE_LOOKUP = re.compile(r"\bgh\s+issue\s+list\b")
 ISSUE_LIMIT = re.compile(r"--limit[\s=]+(\d+)")
 
 
+def without_comment(line):
+    """`line` up to an unquoted `#`, so a limit written in a comment is not a limit.
+
+    A `#` inside single or double quotes is part of an argument — `--title '#7'` — and is
+    kept, so masking one does not truncate the command before its own arguments.
+    """
+    quoted = None
+    for index, char in enumerate(line):
+        if quoted is not None:
+            if char == quoted:
+                quoted = None
+        elif char in "'\"":
+            quoted = char
+        elif char == "#":
+            return line[:index]
+    return line
+
+
+def issue_lookups(script):
+    """Each `gh issue list` command in `script`, as one command.
+
+    A command split over continued lines is joined before it is judged, so a `--limit` on
+    its second line counts and no false failure is raised; a lookup still has to carry its
+    own limit, since two commands joined into one would let either supply the other's.
+    """
+    commands = []
+    for raw in script.splitlines():
+        line = without_comment(raw).rstrip()
+        if commands and commands[-1].endswith("\\"):
+            commands[-1] = commands[-1][:-1].rstrip() + " " + line
+        else:
+            commands.append(line)
+    return [command for command in commands if ISSUE_LOOKUP.search(command)]
+
+
 def branch_body(script, marker):
     """The lines of the reporter branch that holds `marker`, or None.
 
@@ -2440,23 +2475,23 @@ def check_scheduled_audit(label, data, audit, sources=None):
     # lookup that cannot see it reads as "no issue open", and the step files a second issue
     # or closes nothing while exiting 0. A comment that names the command is not a lookup.
     for when, entry in pair:
-        for line in entry["script"].splitlines():
-            if line.lstrip().startswith("#") or not ISSUE_LOOKUP.search(line):
-                continue
-            limit = ISSUE_LIMIT.search(line)
+        for command in issue_lookups(entry["script"]):
+            limit = ISSUE_LIMIT.search(command)
             if not limit:
                 fail(
                     f"{label}: the step that {when} looks the issue up with `gh issue "
                     "list` and no --limit, which answers with the 30 newest issues: the "
                     "audit issue falls off that page as the list fills, and this step then "
-                    "reads it as missing and files a second one"
+                    "reads it as missing — filing a second issue, or closing nothing, "
+                    "while exiting 0"
                 )
             elif int(limit.group(1)) <= ISSUE_LIST_DEFAULT:
                 fail(
                     f"{label}: the step that {when} gives `gh issue list` --limit "
                     f"{limit.group(1)}, which is no more than the default of "
                     f"{ISSUE_LIST_DEFAULT}: a full page still hides the audit issue, and "
-                    "this step reads it as missing"
+                    "this step reads it as missing — filing a second issue, or closing "
+                    "nothing, while exiting 0"
                 )
     if len(problems) == before:
         print(

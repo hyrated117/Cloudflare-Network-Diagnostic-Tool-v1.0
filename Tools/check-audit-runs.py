@@ -65,10 +65,15 @@ writes the three audit runs a moment after the push that triggers them, and anot
 `Validate` can read the new tip in the gap before those rows exist: the commit is real but
 its runs are not written yet, and failing there would be this check racing GitHub. So the
 tip's own committer date is read, and a merge younger than `--grace-minutes` (5 by
-default) is not judged: the commit does not move, so the next run judges the same tip with
+default) is not judged: the commit does not move, so a later run judges the same tip with
 the runs then present, and a merge that really was skipped is caught then rather than
-never. Its age is taken from the commit rather than the branch's `pushed_at`, because it
-is the merge's own age that says whether its runs have had time to appear.
+never. `Validate` is not on a schedule, so that later run is a pull request, a dispatch or
+a push — the exposure a skipped merge already has to anything noticing it. The bound is
+measured again if the tip moves while a failure is being confirmed, so a merge that lands
+during the check is left the same way, and a tip whose committer date is ahead of the clock
+counts as no age at all, so skew cannot hold it unjudged. Its age is taken from the commit
+rather than the branch's `pushed_at`, because it is the merge's own age that says whether
+its runs have had time to appear.
 
 The request itself is not a verdict. A refused, unreachable or unreadable answer is printed
 as `unknown` and does not fail the run, which is the opposite of the other checks on
@@ -105,6 +110,7 @@ import argparse
 import json
 import os
 import sys
+import math
 import urllib.error
 import urllib.request
 from datetime import datetime, timedelta, timezone
@@ -423,6 +429,10 @@ def main(argv=None, request=None, send=None, now=None):
         help="branch to dispatch on (default: main)",
     )
     args = parser.parse_args(argv)
+    # `float` takes NaN, infinity and negatives, and `timedelta` then either raises or,
+    # for a negative bound, quietly judges nothing: the bound is a length of time.
+    if not math.isfinite(args.grace_minutes) or args.grace_minutes < 0:
+        parser.error("--grace-minutes must be a number of minutes, 0 or more")
 
     names = audits()
     if not names:
@@ -539,21 +549,26 @@ def main(argv=None, request=None, send=None, now=None):
                 f"ok {MAIN} is at {tip['sha'][:7]} and this run is that push: the audit "
                 "runs it is creating are not judged yet"
             )
-        # A merge that landed a moment ago is the case this must not call skipped: GitHub
-        # writes the three audit runs shortly after the push, and this very step can read
-        # the new tip in the gap before they exist. The commit does not move, so the next
-        # run judges it with the runs then present; a tip that really was skipped is still
-        # caught then, and a dispatch now would do nothing a later one would not.
         young = None
         grace = timedelta(minutes=args.grace_minutes)
-        if tip is not None and not (off_branch or running_as_tip):
-            age = moment_now - tip["moment"]
-            if age < grace:
-                young = age
         judgements = {}
         for attempt in (1, 2):
-            if off_branch or running_as_tip or young is not None:
+            if off_branch or running_as_tip:
                 break
+            # A merge that landed a moment ago is the case this must not call skipped:
+            # GitHub writes the three audit runs shortly after the push, and this step can
+            # read the new tip in the gap before they exist. The commit then does not move,
+            # so a later run judges it with the runs present. That is measured on the
+            # second attempt too, because the tip it judges may be one that landed since
+            # the first. A committer date ahead of this clock counts as no age at all, so
+            # clock skew cannot hold a tip unjudged and `--grace-minutes 0` still judges.
+            if tip is not None:
+                age = moment_now - tip["moment"]
+                if age < timedelta(0):
+                    age = timedelta(0)
+                if age < grace:
+                    young = age
+                    break
             judgements = {}
             for name in names:
                 if tip is None:

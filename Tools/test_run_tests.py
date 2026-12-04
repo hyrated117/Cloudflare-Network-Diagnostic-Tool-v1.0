@@ -55,8 +55,8 @@ class Running(unittest.TestCase):
             (directory / name).write_text(body, encoding="utf-8")
         return directory
 
-    def status(self, directory):
-        """Run the suite over a temporary tree, keeping its GitHub annotations out of the log.
+    def capture(self, directory):
+        """Run the suite over a temporary tree; its exit status and its output lines.
 
         `main()` writes the child's `::group::` pairs and failure `::error` lines to stdout,
         and a real run's reader turns those into annotations. This file runs inside that
@@ -65,7 +65,12 @@ class Running(unittest.TestCase):
         """
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
-            return run_tests.main(directory)
+            status = run_tests.main(directory)
+        return status, out.getvalue().splitlines()
+
+    def status(self, directory):
+        """The suite's exit status, with the output `capture` explains kept out of the log."""
+        return self.capture(directory)[0]
 
     def test_every_child_passing_passes(self):
         directory = self.suite(("test_ok.py", "print('fine')\n"))
@@ -88,6 +93,13 @@ class Running(unittest.TestCase):
     def test_no_files_at_all_fails(self):
         directory = self.suite()
         self.assertEqual(self.status(directory), 1)
+
+    def test_a_green_run_emits_no_error_annotation(self):
+        """Every child passed, so the log carries no `::error`: an annotation means a failure."""
+        directory = self.suite(("test_ok.py", "print('fine')\n"))
+        status, lines = self.capture(directory)
+        self.assertEqual(status, 0)
+        self.assertEqual([line for line in lines if line.startswith("::error")], [])
 
     def groups(self, path, timeout=run_tests.TIMEOUT):
         out = io.StringIO()

@@ -490,8 +490,15 @@ it; the push that landed the tip is not judged, since it is still creating the t
 the check looks for, and neither is a tag build — `release.yml` calls `ci.yml`, a called
 workflow receives its caller's event, so that arrives as a push on a tag ref and only
 the ref says the commit being released is not `main`'s tip. A failure is confirmed from a
-second read of `main`, so a tip that advances mid-check cannot fail it. The push filter is
-read the way GitHub reads it,
+second read of `main`, so a tip that advances mid-check cannot fail it, and a tip whose own
+merge is younger than five minutes (`--grace-minutes`) is not judged at all: GitHub writes
+the audit runs just after the push, so a `Validate` that reads the new tip in that gap would
+be racing the runs it looks for, and the commit does not move — whatever run comes next
+against that commit, a pull request, a dispatch or a push, judges it with them present.
+`Validate` is not on a schedule, so a repository that sees no activity leaves such a tip
+unjudged until one arrives, which is the same exposure a skipped merge already has; the
+bound is measured again if the tip moves while a failure is being confirmed. The push
+filter is read the way GitHub reads it,
 with the last matching pattern deciding and `!` excluding, so `["*", "!main"]` lets a
 merge through unrefreshed while `["*", "!main", "main"]` does not; a `branches-ignore:`
 naming `main` and a push filtered to tags alone refresh nothing either, since the second

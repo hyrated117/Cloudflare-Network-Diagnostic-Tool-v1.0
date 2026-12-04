@@ -73,7 +73,12 @@ on `main` (or the `--ref` it is given) with the job's token, an audit that is fr
 already has a run queued or working is left alone, a dispatch GitHub refused fails the run
 while a lookup that could not be answered does not, an audit that never succeeded is
 dispatched too, and without the flag nothing is started at all — the write belongs to a
-hand dispatch, not to the required check.
+hand dispatch, not to the required check. The run each dispatch started is named by its
+address, read from the listing after the answer and told apart from the runs already there
+by its id being newer than any the lookup before the dispatch showed; a run GitHub has not
+written yet is read for again, one the answer gives no address for is addressed by its id,
+and a listing that cannot be read leaves the press passing without an address rather than
+failing a dispatch that succeeded.
 
     python3 Tools/test_check_audit_runs.py
 
@@ -223,12 +228,14 @@ def healthy_at(now, nightly=None):
     }
 
 
-def run_main(argv=(), request=None, send=None, now=NOW, environ=None):
+def run_main(argv=(), request=None, send=None, now=NOW, environ=None, pause=None):
     """`main` with its streams captured: (exit status, stdout, stderr).
 
     The Actions context is dropped from the environment this runs in, because a `Validate`
     job runs this suite with a pull request's event, ref and sha set: left in, they would
-    decide which runs are judged and a test would pass or fail by where it is run.
+    decide which runs are judged and a test would pass or fail by where it is run. `pause`
+    is what the repair waits with between reads for a run GitHub has not written yet, so a
+    test can record the wait instead of taking it.
     """
     out, err = io.StringIO(), io.StringIO()
     ambient = {
@@ -237,7 +244,11 @@ def run_main(argv=(), request=None, send=None, now=NOW, environ=None):
     with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
         with mock.patch.dict(os.environ, {**ambient, **(environ or {})}, clear=True):
             status = check_audit_runs.main(
-                ["--repo", "owner/name", *argv], request=request, send=send, now=now
+                ["--repo", "owner/name", *argv],
+                request=request,
+                send=send,
+                now=now,
+                pause=pause,
             )
     return status, out.getvalue(), err.getvalue()
 
@@ -848,19 +859,37 @@ class Dispatching(unittest.TestCase):
     # One stale audit and two fresh ones, so every case also says what was not started.
     AGES = {"pin-audit.yml": 40.0, "ruleset-audit.yml": 1.0, "main-health-audit.yml": 2.0}
 
+    # The run a dispatch started, as the API writes it into the listing afterwards.
+    STARTED = {
+        "id": 99,
+        "html_url": "https://github.com/owner/name/actions/runs/99",
+    }
+
     def repair(
         self,
         ages=None,
         open_body=None,
         open_trouble=None,
         send_trouble=None,
+        started=({"workflow_runs": [STARTED]}, None),
+        started_reads=(),
         argv=(),
     ):
-        """Run the repair over the tree's audits: (status, stdout, stderr, sends)."""
+        """Run the repair over the tree's audits: (status, stdout, stderr, sends).
+
+        `started` answers the listing read for the run a dispatch created; it is asked for
+        only after a dispatch, and `started_reads` holds the answers to use before it, so a
+        run GitHub has not written yet can be pinned. The listings read and the waits taken
+        are left on the test as `listings` and `pauses`.
+        """
         ages = self.AGES if ages is None else ages
-        sent = []
+        sent, listings, pauses = [], [], []
+        early = list(started_reads)
 
         def request(url, token=None):
+            if "event=workflow_dispatch" in url:
+                listings.append(url)
+                return early.pop(0) if early else started
             if "per_page=10" in url:
                 if open_trouble:
                     return None, open_trouble
@@ -883,7 +912,10 @@ class Dispatching(unittest.TestCase):
             request=request,
             send=send,
             environ={"GITHUB_TOKEN": "a-token"},
+            pause=pauses.append,
         )
+        self.listings = listings
+        self.pauses = pauses
         return status, out, err, sent
 
     def test_a_stale_audit_is_dispatched_on_main_with_the_job_token(self):
@@ -978,6 +1010,90 @@ class Dispatching(unittest.TestCase):
         status, _, _, sent = self.repair(argv=("--ref", "release"))
         self.assertEqual(status, 0)
         self.assertEqual(sent[0][1], "release")
+        self.assertIn("branch=release", self.listings[0])
+
+    def test_the_line_names_the_run_the_dispatch_started(self):
+        status, out, err, _ = self.repair()
+        self.assertEqual(status, 0)
+        self.assertEqual(err, "")
+        self.assertIn(
+            "dispatched pin-audit.yml on main: it last succeeded 40.0h ago, past the 36h "
+            "bound; the run it started is https://github.com/owner/name/actions/runs/99",
+            out,
+        )
+        self.assertEqual(
+            self.listings,
+            [
+                "https://api.github.com/repos/owner/name/actions/workflows/pin-audit.yml"
+                "/runs?branch=main&event=workflow_dispatch&per_page=10"
+            ],
+        )
+        self.assertEqual(self.pauses, [], "the first read found it, so nothing waited")
+
+    def test_an_older_run_is_not_offered_as_the_one_that_was_started(self):
+        # A listing that carries only runs the dedupe lookup already showed is GitHub
+        # writing the new one later than the dispatch's answer: naming the newest of those
+        # would point the press's log at an earlier press's run, so no address is printed.
+        earlier = {"id": 7, "html_url": "https://github.com/owner/name/actions/runs/7"}
+        status, out, err, _ = self.repair(
+            open_body={"workflow_runs": [{"id": 7, "status": "completed"}]},
+            started=({"workflow_runs": [earlier]}, None),
+        )
+        self.assertEqual(status, 0)
+        self.assertEqual(err, "")
+        self.assertIn(
+            "the run it started is not named yet (no newer run is listed yet)", out
+        )
+        self.assertNotIn("actions/runs/7", out)
+        self.assertEqual(
+            len(self.pauses),
+            check_audit_runs.STARTED_TRIES - 1,
+            "the run is read for again before it is given up on",
+        )
+
+    def test_the_run_is_read_for_again_while_github_has_not_written_it(self):
+        status, out, err, _ = self.repair(
+            open_body={"workflow_runs": [{"id": 7, "status": "completed"}]},
+            started_reads=[({"workflow_runs": [{"id": 7}]}, None)],
+        )
+        self.assertEqual(status, 0)
+        self.assertEqual(err, "")
+        self.assertIn(
+            "the run it started is https://github.com/owner/name/actions/runs/99", out
+        )
+        self.assertEqual(len(self.listings), 2)
+
+    def test_a_started_run_without_a_web_address_is_addressed_by_its_id(self):
+        status, out, _, _ = self.repair(started=({"workflow_runs": [{"id": 1234}]}, None))
+        self.assertEqual(status, 0)
+        self.assertIn(
+            "the run it started is https://github.com/owner/name/actions/runs/1234", out
+        )
+
+    def test_a_listing_that_cannot_be_read_does_not_fail_the_press(self):
+        status, out, err, _ = self.repair(
+            started=(None, "api.github.com answered HTTP 500")
+        )
+        self.assertEqual(status, 0)
+        self.assertEqual(err, "")
+        self.assertIn("dispatched pin-audit.yml on main: it last succeeded", out)
+        self.assertIn(
+            "the run it started is not named yet (api.github.com answered HTTP 500)", out
+        )
+
+    def test_the_newest_run_past_the_one_seen_is_the_started_one(self):
+        self.assertEqual(
+            check_audit_runs.started_run({"workflow_runs": [{"id": 9}, {"id": 8}]}, 8),
+            {"id": 9},
+        )
+        self.assertIsNone(check_audit_runs.started_run({"workflow_runs": [{"id": 8}]}, 8))
+        self.assertIsNone(check_audit_runs.started_run({}, 0))
+        self.assertEqual(
+            check_audit_runs.highest_id({"workflow_runs": [{"id": 3}, {"id": 9}]}), 9
+        )
+        self.assertEqual(check_audit_runs.highest_id({"workflow_runs": []}), 0)
+        self.assertEqual(check_audit_runs.highest_id({"workflow_runs": [{"status": "x"}]}), 0)
+        self.assertEqual(check_audit_runs.highest_id(None), 0)
 
     def test_without_the_flag_a_stale_audit_fails_and_nothing_is_started(self):
         sent = []

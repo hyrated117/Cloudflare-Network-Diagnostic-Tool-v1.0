@@ -128,7 +128,9 @@ listed and scanned so a page of newer runs cannot hide it, and one for the night
 each of the two `Validate` legs, plus one more when a failure is being confirmed and one
 for the repository's other scheduled runs while the nightly's `schedule` has never
 produced one. `--dispatch-stale` skips the counts, the nightly and the tip: a schedule
-that is not firing is not something that mode can start.
+that is not firing is not something that mode can start. Its own requests are two per
+audit — its last success, then the runs already on their way — and up to `STARTED_TRIES`
+more for each audit it starts, reading for the run that dispatch created.
 
 `--dispatch-stale` is the repair, and it is deliberately not part of `Validate`. Starting
 a run is `actions: write`, and `ci.yml` is required on every pull request and runs for any
@@ -140,10 +142,17 @@ working: a second run would conclude as well, and no audit carries a `concurrenc
 to stop it, so both would comment on the one issue that records how long a fault lasted.
 A refused dispatch fails the run, since that is the one outcome this mode exists to
 prevent; a request that cannot be answered is still `unknown` and passes, with nothing
-dispatched, because an outage in the API is not a stale audit. The stale line itself
-names this workflow, so a reader who reaches it from the required check is handed the
-repair rather than an instruction to dispatch something by hand and work out which file
-that means.
+dispatched, because an outage in the API is not a stale audit. Each audit it does start is
+printed with the address of the run it created, because a press's log is the record of what
+it actually started and a count alone leaves the reader to find each run among the audits'
+rows. The dispatch's answer is a 204 with no body, so that run is read from the listing
+after it — the newest of the workflow's dispatch runs on the ref whose id is past every id
+the lookup before the dispatch showed, since GitHub numbers runs upwards — and read for a
+few times, because GitHub writes it a moment after the answer. A run still not named is
+said so without failing the press: the dispatch succeeded, and this only reports where it
+went. The stale line itself names this workflow, so a reader who reaches it from the
+required check is handed the repair rather than an instruction to dispatch something by
+hand and work out which file that means.
 
 Usage:
     python Tools/check-audit-runs.py [--repo owner/name] [--max-age-hours 36] [--grace-minutes 5]
@@ -156,6 +165,7 @@ import os
 import re
 import sys
 import math
+import time
 import urllib.error
 import urllib.request
 from datetime import datetime, timedelta, timezone
@@ -197,6 +207,12 @@ DAILY_CRON = re.compile(r"-\s*cron:\s*['\"](\d{1,2})\s+(\d{1,2})\s+\*\s+\*\s+\*[
 GRACE_MINUTES = 5.0
 # The shape GitHub writes both timestamps in.
 STAMP = "%Y-%m-%dT%H:%M:%SZ"
+# How many times the listing is read for the run a dispatch started, and how long between
+# reads. GitHub writes that run a moment after the dispatch answers, so the first read
+# usually finds it and the rest cover a slower write than that; four reads is a few
+# seconds of waiting, which a hand dispatch can afford and a required check could not.
+STARTED_TRIES = 4
+STARTED_PAUSE = 2.0
 
 
 def audits(directory=WORKFLOWS):
@@ -619,6 +635,18 @@ def open_runs_url(repo, workflow):
     )
 
 
+def started_url(repo, workflow, ref):
+    """The listing the run a dispatch started appears in: this workflow's runs on `ref`.
+
+    Filtered by the event and the ref rather than listed and scanned, so a run some other
+    event created, on some other branch, cannot be offered as the one this press started.
+    """
+    return (
+        f"https://api.github.com/repos/{repo}/actions/workflows/{workflow}/runs"
+        f"?branch={ref}&event=workflow_dispatch&per_page=10"
+    )
+
+
 def dispatch_url(repo, workflow):
     """The one request that starts a workflow run on a ref."""
     return (
@@ -645,13 +673,98 @@ def open_run(body):
     return None
 
 
+def highest_id(body):
+    """The highest run id in a listing, or 0 when it names none.
+
+    Read before a dispatch and compared with the listing after it: GitHub numbers runs
+    upwards, so the run a dispatch created is the first one whose id is beyond every id
+    the earlier lookup showed. A page that names no run — the workflow has none, or none
+    this can read an id from — is 0, and then any run found afterwards is newer than what
+    was seen.
+    """
+    runs = body.get("workflow_runs") if isinstance(body, dict) else None
+    if not isinstance(runs, list):
+        return 0
+    ids = [
+        run.get("id")
+        for run in runs
+        if isinstance(run, dict) and isinstance(run.get("id"), int)
+    ]
+    return max(ids, default=0)
+
+
+def started_run(body, seen):
+    """The newest run in a listing that is newer than `seen`, or None when there is none.
+
+    The API answers newest first, so the first run past `seen` is the one the dispatch just
+    created; a run at or below it was already there when the dedupe lookup was made, and
+    naming that one would point a press's log at an earlier press's run.
+    """
+    runs = body.get("workflow_runs") if isinstance(body, dict) else None
+    if not isinstance(runs, list):
+        return None
+    for run in runs:
+        if not isinstance(run, dict):
+            continue
+        identifier = run.get("id")
+        if isinstance(identifier, int) and identifier > seen:
+            return run
+    return None
+
+
+def run_address(run, repo):
+    """A run's web address: the one the API gave, or the one its id implies."""
+    url = run.get("html_url")
+    if isinstance(url, str) and url:
+        return url
+    identifier = run.get("id")
+    if isinstance(identifier, int):
+        return f"https://github.com/{repo}/actions/runs/{identifier}"
+    return None
+
+
+def started_note(repo, workflow, ref, seen, token=None, request=None, pause=None):
+    """The clause naming the run a dispatch started, read from the listing after it.
+
+    A press's log is the record of what it started, and a count alone leaves a reader to
+    find each run among the audits' rows, so the address is printed beside the dispatch.
+    The dispatch's own answer is a 204 with no body, so the run is the newest of the
+    workflow's dispatch runs on `ref` whose id is past every id the dedupe lookup showed.
+    GitHub writes it a moment after the answer, which is why the listing is read again a
+    few times; a run still not named is said so rather than failing, because the dispatch
+    itself succeeded and this only reports where it went.
+    """
+    why = "no newer run is listed yet"
+    for attempt in range(STARTED_TRIES):
+        if attempt:
+            (pause or time.sleep)(STARTED_PAUSE)
+        body, trouble = (request or ask)(started_url(repo, workflow, ref), token)
+        if trouble is None and not isinstance(body, dict):
+            trouble = (
+                "api.github.com returned something this cannot read (not a JSON object)"
+            )
+        if trouble:
+            why = trouble
+            continue
+        run = started_run(body, seen)
+        if run is None:
+            why = "no newer run is listed yet"
+            continue
+        address = run_address(run, repo)
+        if address is None:
+            why = "the run the API named carries no address"
+            continue
+        return f"; the run it started is {address}"
+    return f"; the run it started is not named yet ({why})"
+
+
 def submit(url, ref, token=None):
     """Ask GitHub to start a run of a workflow on `ref`; why it could not, or None.
 
-    The answer is a 204 with no body, so there is no run to name afterwards: the dispatch
-    is recorded by the run it started, which the next look at the audit's newest success
-    finds. Every refusal is one message, as in `ask`, because the reader's next step is the
-    same for all of them — check the token's scope, which is what `actions: write` is for.
+    The answer is a 204 with no body, so the run it started is not in this answer: it is
+    read from the listing afterwards, which is what `started_note` does. Every refusal is
+    one message, as in `ask`, because the reader's next step is the same for all of them —
+    check the token's scope, which is what `actions: write` is for.
     """
     payload = json.dumps({"ref": ref}).encode("utf-8")
     headers = {
@@ -684,7 +797,7 @@ def dispatch_note(run, now, bound):
     return f"last succeeded {age:.1f}h ago, past the {bound:g}h bound"
 
 
-def main(argv=None, request=None, send=None, now=None):
+def main(argv=None, request=None, send=None, now=None, pause=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument(
         "--repo",
@@ -794,6 +907,9 @@ def main(argv=None, request=None, send=None, now=None):
                     "already have a run on its way"
                 )
                 continue
+            # What the lookup before this dispatch showed, so the run found afterwards can
+            # be told apart from the ones already there: GitHub numbers runs upwards.
+            seen = highest_id(waiting)
             running = open_run(waiting)
             if running is not None:
                 queued += 1
@@ -813,7 +929,10 @@ def main(argv=None, request=None, send=None, now=None):
                 continue
             dispatched += 1
             note = dispatch_note(newest_success(body), moment_now, args.max_age_hours)
-            print(f"dispatched {name} on {args.ref}: it {note}")
+            started = started_note(
+                args.repo, name, args.ref, seen, token, request, pause
+            )
+            print(f"dispatched {name} on {args.ref}: it {note}{started}")
 
     # One step further out: the nightly run itself. `ci.yml`'s `schedule` is the only run
     # that judges a tip of `main` nothing else touches, and nothing else here would notice

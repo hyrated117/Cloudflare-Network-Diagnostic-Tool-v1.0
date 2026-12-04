@@ -13,6 +13,16 @@ entries have been removed. The first version in this repository is `1.0.0`.
 ## [Unreleased]
 
 ### Added
+- `.github/workflows/dispatch-stale-audits.yml` prints the address of every run it starts.
+  A dispatch answers 204 with no body, so `Tools/check-audit-runs.py` reads the listing
+  after it and names the newest run of that workflow on that ref whose id is past every id
+  the lookup before the dispatch showed, read again a few times because GitHub writes the
+  run a moment after the answer. A press's log is now the record of what it actually
+  started rather than a count a reader matches against the Actions tab by hand; a run
+  GitHub has not written yet is said so without failing the press, since the dispatch
+  itself succeeded. `Tools/test_check_audit_runs.py` pins the printed address, the older
+  run that must not be offered as the new one, an answer without `html_url`, and a listing
+  that cannot be answered.
 - `release.yml` dispatches `verify-release.yml` for its tag once the publish step has
   published it. A release published with the run's `GITHUB_TOKEN` starts no workflow —
   GitHub suppresses every event that token creates, `release: published` included — so

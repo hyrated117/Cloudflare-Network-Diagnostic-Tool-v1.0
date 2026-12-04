@@ -194,8 +194,8 @@ say here still runs, and a check added tomorrow needs no entry here to run.
   beside the pinned line fails rather than standing in for it, and the reporter refreshes
   it by commenting, since a daily failure's comment is the record it keeps, and a reporter
   that replaced the body instead fails that rule; `main-health-audit.yml` is the one that
-  replaces the body, because at a run every fifteen minutes a comment per run would bury
-  the current state, and `Tools/check-workflows.py` names each audit's form in its
+  replaces the body, because a comment per run would bury the current state, and
+  `Tools/check-workflows.py` names each audit's form in its
   `SCHEDULED_AUDITS` entry and fails the other one, and
   `.github/workflows/ruleset-audit.yml` keeps the same steps for the same reason, since
   nothing gates on it either: a daily cron, `workflow_dispatch` and a timeout; a step that

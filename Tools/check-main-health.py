@@ -68,8 +68,8 @@ every copy of the retry equal to the others, so a third would be a third fix to 
 This is not part of `Validate`. It asks the network, and a pull request's run must judge
 the commit under test rather than whatever `main` currently is — otherwise every pull
 request turns red whenever `main` does. `.github/workflows/main-health-audit.yml` runs it
-on every push to `main`, every fifteen minutes and on demand, and files an issue when it
-fails. `Tools/test_check_main_health.py` pins these rules offline, with the shapes the API
+on every push to `main` and on demand — its cron asks for every fifteen minutes and has
+never produced a run here — and files an issue when it fails. `Tools/test_check_main_health.py` pins these rules offline, with the shapes the API
 returns.
 
 Usage:

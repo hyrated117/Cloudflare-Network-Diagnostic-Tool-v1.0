@@ -724,6 +724,11 @@ entries have been removed. The first version in this repository is `1.0.0`.
   judges the tip every fifteen minutes either: it names the run a merge starts, and records
   that no scheduled run has ever existed. The same file's module docstring was corrected
   with the header it describes.
+- The remaining copies of that claim say the same: `ci.yml`'s note on why it keeps a
+  daily schedule, `main-health-audit.yml`'s step that replaces the issue body,
+  `Tools/check-main-health.py`'s docstring, the reason `Tools/run-tests.py` gives for not
+  running it, `docs/Architecture.md` and the two test comments that explain the refresh
+  form no longer tell a reader the audit judges the tip every fifteen minutes.
 - `main-health-audit.yml`'s header no longer promises that a red tip is seen within fifteen
   minutes. No run of it has ever been created by `schedule`, so the paragraph now says the
   push a merge starts is what judges the tip within seconds of that merge, and that a tip

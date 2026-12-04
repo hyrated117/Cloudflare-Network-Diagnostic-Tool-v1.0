@@ -165,8 +165,9 @@ working; starting a run is `actions: write`, which is why it is a workflow of it
 the required `Validate` job keeps `actions: read`. The dispatch takes a `max_age_hours`
 input, defaulting to the script's own 36 hours, so a press with `0` judges every audit
 stale and exercises the lookup and the dispatch even when all three are current. Every
-press shares one concurrency group, so a second press waits for the first and then finds
-the runs it started already queued instead of starting them again. The failure line names that workflow,
+press shares one concurrency group, so a second press waits for the first and then skips
+the runs it started that are still queued or working; one that finished while it waited is
+started again. The failure line names that workflow,
 so a red check hands the reader the repair instead of an instruction to dispatch by hand. A pull request that changes a workflow runs the same audit through
 `.github/workflows/pin-review.yml` with its own read-only token, so a pin is judged at
 review instead of at the next scheduled run — and the same job also runs on a push to

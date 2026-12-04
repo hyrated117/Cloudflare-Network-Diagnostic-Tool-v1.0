@@ -24,8 +24,11 @@ on:
 # Two presses at once would each read the dedupe lookup before either had dispatched, so
 # both would start the same three runs and the one issue would get a second comment for a
 # fault already reported. Every press shares this group instead of keying on
-# `github.run_id`: the second waits for the first, and by the time it runs the runs the
-# first started are queued, so the lookup skips them. `cancel-in-progress` stays false — a
+# `github.run_id`: the second waits for the first, and its lookup then skips each run the
+# first started that is still queued or working. An audit whose run concluded while the
+# second waited is not skipped — main-health finished in nine seconds during the drill,
+# and the press behind it started it again — so the group narrows the overlap to the runs
+# still held, not to none. `cancel-in-progress` stays false — a
 # press stopped midway would leave some of the three started and the rest stale — and a
 # press that arrives while another waits replaces it, which costs only the click that
 # would have dispatched nothing the running press is not already dispatching. This is the

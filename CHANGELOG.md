@@ -39,10 +39,13 @@ entries have been removed. The first version in this repository is `1.0.0`.
   differ.
 - `.github/workflows/dispatch-stale-audits.yml` carries a concurrency group every press
   shares, so two presses take turns instead of both reading the dedupe lookup before either
-  had dispatched and starting the same three runs. It is the one group in the repository
-  not keyed on `github.run_id`, because the point is for presses to queue behind each
-  other, and `cancel-in-progress` stays false so a press is never stopped with part of the
-  three started. `Tools/check-workflows.py` fails when the group is gone, keyed per run,
+  had dispatched and starting the same three runs. A press that waits skips the runs the
+  first started that are still queued or working when its lookup runs; one that concluded
+  while it waited is dispatched again — main-health finished in nine seconds during the
+  drill — so the group narrows the overlap rather than removing it. It is the one group in
+  the repository not keyed on `github.run_id`, because the point is for presses to queue
+  behind each other, and `cancel-in-progress` stays false so a press is never stopped with
+  part of the three started. `Tools/check-workflows.py` fails when the group is gone, keyed per run,
   nameless or given a `cancel-in-progress` that is not false.
 - `.github/workflows/dispatch-stale-audits.yml` takes a `max_age_hours` input, defaulting to
   the script's 36 hours, and passes it as `--max-age-hours`. A hand dispatch with `0` makes

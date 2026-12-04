@@ -397,7 +397,9 @@ after the audit — before it, the real judgment overwrites the staged state —
 on a pass. The closer prefixes the sentence saying nothing was judged before it quotes the
 weaker one, and the rule holds the step to its log and that state, to failing no job and to
 sitting after the audit, and the closer to that sentence inside the branch the input
-selects.
+selects. Its two dispatches — one filing the issue, one closing it — are run back-to-back,
+because a push or a scheduled run judges the tip for real and can close the drilled issue
+within seconds.
 
 Neither audit can report that it stopped happening: GitHub disables a `schedule` in a
 public repository after sixty days without activity and drops scheduled runs when their

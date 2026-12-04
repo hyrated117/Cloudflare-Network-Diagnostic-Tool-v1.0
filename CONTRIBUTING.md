@@ -550,10 +550,17 @@ but a required context that nothing reports waits forever, which is the other ha
 broken merge gate — a job renamed out of the name the ruleset still requires leaves every
 merge waiting for a status nothing sends, with no check ever concluding red to say so. The
 age is measured from the commit date, since a context with no run has no timestamp of its
-own, and `--grace-minutes` moves the bound. The schedule is every fifteen minutes rather
-than daily because the
-tip moves — both of those reds cleared within the hour, one by the next merge and one by a
-re-run — so a daily run would have judged a green `main`. The push trigger judges the tip
+own, and `--grace-minutes` moves the bound. It also names a non-required check run that
+concluded red with a zero-second duration, with the app that reported it: those timestamps
+say the run did not last a second, which is what the two `Workers Builds` runs from the
+Cloudflare app report on every commit, and neither can block a merge (neither is a required
+context) nor be repaired by any push. Those notices are printed and counted but do not fail
+the run, since a red audit would then never go green over a condition no merge could fix,
+and they are appended to the step summary, the one surface a green run shows on its own
+page; a summary that cannot be written warns without failing the audit. The schedule is
+every fifteen minutes rather than daily because the tip moves — both of those reds cleared
+within the hour, one by the next merge and one by a re-run — so a daily run would have
+judged a green `main`. The push trigger judges the tip
 as soon as it lands, while its checks are still queued, and is also what gives a brand-new
 audit a successful run on the merge that adds it: `Tools/check-audit-runs.py` fails a
 watched audit that has never succeeded, and a schedule alone could not have one ready by

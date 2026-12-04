@@ -46,6 +46,19 @@ and `state: partial` when some were tolerated as early, and the workflow's close
 that line so its comment claims only what the run saw — every required check passed, or
 nothing concluded red while some were still pending or missing.
 
+The required list is not the whole picture. A check nobody requires can still be red on
+every commit: this repository's two `Workers Builds` runs conclude `failure` with a
+zero-second duration, because the build fails before it reads a byte of the repository,
+and since neither is required it blocks nothing and `judge()` never looks at it. Those
+runs are reported here by check and by app, with the duration that was measured rather
+than a claim about what the run did: a zero-second duration is what the timestamps say,
+and the run's own log is where the reason is. The report does not fail the audit: the check cannot gate a merge, and no
+push to this repository can repair a build that fails before the checkout, so failing
+would leave `main` health permanently red over the exact condition this paragraph exists
+to tell apart from a real red. The same notices are appended to the run's step summary
+when GitHub provides one, because a green run's log is read by nobody and the summary sits
+on the run's own page; a summary that cannot be written is a warning, not a failure.
+
 A read that fails fails the audit. A run that cannot say whether `main` is green has not
 judged it, and exiting zero would claim something it never saw. The retry, the rate-limit
 test and the required checks are `Tools/check-ruleset.py`'s, imported rather than copied:
@@ -85,6 +98,8 @@ TIMEOUT = 30
 PASSING_CONCLUSIONS = frozenset({"success", "neutral", "skipped"})
 # The one status whose conclusion means anything; everything else is still running.
 COMPLETED = "completed"
+# Where GitHub hands a step a file whose Markdown it shows on the run's own page.
+STEP_SUMMARY = "GITHUB_STEP_SUMMARY"
 # How long a commit may sit on the tip with a required context not reported or not
 # concluded before that is a finding. A push starts this audit before its own checks
 # exist, and a healthy `main` reports every required context within a few minutes, so
@@ -93,6 +108,11 @@ COMPLETED = "completed"
 GRACE_MINUTES = 30.0
 # The shape GitHub writes a commit date in.
 STAMP = "%Y-%m-%dT%H:%M:%SZ"
+# What one page of check runs holds, and how many pages are walked at most. The ceiling
+# is what keeps a repository that keeps answering full pages from looping forever; ten
+# pages is a thousand runs, far past any commit this audit watches.
+PAGE_SIZE = 100
+MAX_PAGES = 10
 
 _LOADED = {}
 
@@ -107,6 +127,16 @@ class Outcome(NamedTuple):
     context: str
     # "passed", "failed", "pending" (not completed yet) or "missing" (no run at all).
     state: str
+    conclusion: str
+    url: str
+
+
+class Cosmetic(NamedTuple):
+    """A check nobody requires that reported a zero-second duration and a red verdict."""
+
+    context: str
+    # The app that reported the run, so a reader knows which integration to fix.
+    app: str
     conclusion: str
     url: str
 
@@ -185,6 +215,123 @@ def latest_runs(runs):
         if seen is None or identity(run) >= identity(seen):
             latest[name] = run
     return latest
+
+
+def seconds_between(started, completed):
+    """How long a run took, or `None` when either timestamp is missing or unreadable."""
+    try:
+        start = datetime.fromisoformat(str(started).replace("Z", "+00:00"))
+        end = datetime.fromisoformat(str(completed).replace("Z", "+00:00"))
+    except (TypeError, ValueError):
+        return None
+    return (end - start).total_seconds()
+
+
+def app_of(run):
+    """The app that reported a run, by name, or by slug, or as unnamed."""
+    app = run.get("app")
+    if not isinstance(app, dict):
+        return "an unnamed app"
+    return str(app.get("name") or app.get("slug") or "an unnamed app")
+
+
+def cosmetic_failures(runs, required):
+    """Non-required runs that concluded red in the same second they started.
+
+    A build that fails before it reads the repository reports `started_at ==
+    completed_at`: this repository's two `Workers Builds` runs do it on every commit, red
+    on the pull request and unable to block the merge. `judge()` only walks the required
+    list, so without this they are the silence the audit exists to break.
+
+    The newest run of each name decides, as it does for a required context, so a re-run
+    that went green is not reported and one that went red is. A run with no timestamps is
+    not called zero-second, and neither is one whose timestamps put it before it started:
+    a missing duration is not a measured zero, and neither is a negative one.
+    """
+    required_names = set(required)
+    found = []
+    for name, run in latest_runs(runs).items():
+        if name in required_names:
+            continue
+        if str(run.get("status") or "") != COMPLETED:
+            continue
+        conclusion = str(run.get("conclusion") or "")
+        if conclusion in PASSING_CONCLUSIONS:
+            continue
+        seconds = seconds_between(run.get("started_at"), run.get("completed_at"))
+        # Only a measured zero counts: no timestamps, a run that took time, and a run
+        # whose timestamps disagree about which came first are all left alone.
+        if seconds is None or seconds != 0:
+            continue
+        found.append(
+            Cosmetic(
+                name,
+                app_of(run),
+                conclusion or "no conclusion",
+                str(run.get("html_url") or ""),
+            )
+        )
+    return sorted(found, key=lambda item: (item.app.casefold(), item.context))
+
+
+def cell(text):
+    """One table cell, with the Markdown a cell would read as markup escaped.
+
+    A check name is text an app chooses, and a table row is one line of `|`-separated
+    cells. A newline in a name would end the row, a `|` would start a column, `&`, `<`
+    and `>` would be read as HTML, and a backtick would close the code span the name is
+    wrapped in. So the whitespace is collapsed to single spaces — the row stays one line
+    — and everything that is markup is escaped. The pipe becomes its HTML entity rather
+    than a backslash escape, which some table renderers still read as a column break.
+    """
+    flat = " ".join(str(text).split())
+    return (
+        flat.replace("&", "&amp;")
+        .replace("<", "&lt;")
+        .replace(">", "&gt;")
+        .replace("|", "&#124;")
+    )
+
+
+def step_summary(cosmetic):
+    """Append the cosmetic notices to the run's step summary, when it has one.
+
+    A green run's log is read by nobody, so a red check nobody requires would stay
+    unseen however loudly the log said so; the summary is the one surface a green run
+    shows on its own page. Writing it is best effort: a summary that cannot be written
+    must not fail an audit whose verdict was green, so the failure is a warning line
+    and a `False` the caller can ignore, never a `FAIL`.
+    """
+    path = os.environ.get(STEP_SUMMARY)
+    if not path or not cosmetic:
+        return False
+    rows = [
+        "## Non-required checks with a zero-second duration",
+        "",
+        f"{len(cosmetic)} check(s) reported a red conclusion and a zero-second "
+        "duration, so the timestamps say the run did not last a second. None is a "
+        "required context, so none can block a merge, but each one is a red mark on "
+        "every pull request.",
+        "",
+        "| Check | App | Conclusion | Run |",
+        "| --- | --- | --- | --- |",
+    ]
+    for item in cosmetic:
+        rows.append(
+            f"| <code>{cell(item.context)}</code> | {cell(item.app)} "
+            f"| {cell(item.conclusion)} | [build]({item.url}) |"
+        )
+    rows.append("")
+    try:
+        with open(path, "a", encoding="utf-8") as handle:
+            handle.write("\n".join(rows) + "\n")
+    except OSError as error:
+        print(
+            f"warning: could not write the step summary {path}: {error}",
+            file=sys.stderr,
+        )
+        return False
+    return True
 
 
 def judge(runs, required):
@@ -299,19 +446,35 @@ def tip_of(repo, token=None):
 
 
 def check_runs_on(repo, sha, token=None):
-    """Every latest check run the API reports for one commit."""
-    answer = api(repo, f"/commits/{sha}/check-runs?filter=latest&per_page=100", token)
-    runs = answer.get("check_runs") if isinstance(answer, dict) else None
-    if not isinstance(runs, list):
-        raise ReadError(
-            f"the API answered for {sha} with no check_runs list, so the checks on the "
-            "tip of `main` were not read"
+    """Every latest check run the API reports for one commit, page by page.
+
+    One page is not every run: a commit carries more than a hundred check runs as soon
+    as enough apps report on it, and a required context left on page two would be judged
+    missing. GitHub applies `filter=latest` within each page, so the pages are walked
+    until one answers with fewer than a full page, and `latest_runs()` then takes the
+    newest run of each name across all of them.
+    """
+    runs = []
+    for page in range(1, MAX_PAGES + 1):
+        answer = api(
+            repo,
+            f"/commits/{sha}/check-runs?filter=latest&per_page={PAGE_SIZE}&page={page}",
+            token,
         )
-    return [run for run in runs if isinstance(run, dict)]
+        chunk = answer.get("check_runs") if isinstance(answer, dict) else None
+        if not isinstance(chunk, list):
+            raise ReadError(
+                f"the API answered for {sha} with no check_runs list on page {page}, so "
+                "the checks on the tip of `main` were not read"
+            )
+        runs.extend(run for run in chunk if isinstance(run, dict))
+        if len(chunk) < PAGE_SIZE:
+            break
+    return runs
 
 
 def audit(repo, token=None, read_tip=None, read_runs=None, required=None):
-    """(tip, outcomes, problems); a read that fails leaves the outcomes empty.
+    """(tip, outcomes, cosmetic, problems); a read that fails leaves the rest empty.
 
     The readers are parameters so the self-test can hand it an answer without the network,
     and so a caller can judge a ref of its own without this file growing a second path.
@@ -323,8 +486,8 @@ def audit(repo, token=None, read_tip=None, read_runs=None, required=None):
         tip = read_tip(repo, token)
         runs = read_runs(repo, tip.sha, token)
     except ReadError as error:
-        return Tip("", now()), [], [str(error)]
-    return tip, judge(runs, contexts), []
+        return Tip("", now()), [], [], [str(error)]
+    return tip, judge(runs, contexts), cosmetic_failures(runs, contexts), []
 
 
 def minutes_on(tip, at=None):
@@ -333,14 +496,15 @@ def minutes_on(tip, at=None):
     return (at - tip.committed).total_seconds() / 60.0
 
 
-def report(repo, tip, outcomes, problems, at=None, grace=GRACE_MINUTES):
+def report(repo, tip, outcomes, cosmetic, problems, at=None, grace=GRACE_MINUTES):
     """Print every verdict and the summary; return the exit status.
 
     A `FAIL: ` line goes to stderr for each red context, which is what the workflow's
-    issue carries; the passes and the counts go to stdout, so a green run still shows
-    which contexts were judged rather than only that nothing failed. A context that has
-    not reported or not concluded is failed too, once the tip is older than `grace`: a
-    push judges the tip before its own checks exist, so the first minutes say what is
+    issue carries; the passes, the counts and the cosmetic notices go to stdout, so a
+    green run still shows which contexts were judged and which non-required checks are
+    red without a merge at stake, rather than only that nothing failed. A context that
+    has not reported or not concluded is failed too, once the tip is older than `grace`:
+    a push judges the tip before its own checks exist, so the first minutes say what is
     still early rather than what is broken.
     """
     for problem in problems:
@@ -400,7 +564,16 @@ def report(repo, tip, outcomes, problems, at=None, grace=GRACE_MINUTES):
                     f"missing {outcome.context}: no check run on the tip of "
                     f"`{DEFAULT_BRANCH}` at all, {minutes} minute(s) after it landed"
                 )
+    for item in cosmetic:
+        print(
+            f"notice {item.context}: {item.app} reported {item.conclusion} with a "
+            f"zero-second duration, so the check did not run a measurable second; it is "
+            f"not required, so it cannot block a merge: {item.url}"
+        )
+    step_summary(cosmetic)
     counts = f"{passed} passed, {red} red, {pending} pending, {missing} missing"
+    if cosmetic:
+        counts = f"{counts}, {len(cosmetic)} non-required red in zero seconds"
     if red or late:
         print(
             f"{red + late} required check(s) on the tip of `{DEFAULT_BRANCH}` ({shown}) "
@@ -447,8 +620,10 @@ def main(argv=None):
         )
         return 1
     token = os.environ.get("GITHUB_TOKEN") or None
-    tip, outcomes, problems = audit(args.repo, token)
-    return report(args.repo, tip, outcomes, problems, grace=args.grace_minutes)
+    tip, outcomes, cosmetic, problems = audit(args.repo, token)
+    return report(
+        args.repo, tip, outcomes, cosmetic, problems, grace=args.grace_minutes
+    )
 
 
 if __name__ == "__main__":

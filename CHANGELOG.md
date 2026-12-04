@@ -720,6 +720,14 @@ entries have been removed. The first version in this repository is `1.0.0`.
   `Validate` and the entries that described them are gone
 
 ### Changed
+- `main-health-audit.yml`'s header no longer promises that a red tip is seen within fifteen
+  minutes. No run of it has ever been created by `schedule`, so the paragraph now says the
+  push a merge starts is what judges the tip within seconds of that merge, and that a tip
+  which goes red without one waits for the next push to `main` with no interval to bound it;
+  the cron stays declared for the day GitHub creates a run, not as a promise a reader can
+  count on. The body-refresh reason keeps its point without the false cadence.
+  `CONTRIBUTING.md` carries the same account, and `Tools/check-workflows.py` says the same in
+  its docstring and in the line it prints when the workflow passes.
 - `main-health-audit.yml`'s `simulate_partial` note now gives the closer to the run that
   actually closes a drill: the push a merge to `main` starts. It says the workflow's
   fifteen-minute cron has never fired in this repository, so a reader is not told to expect

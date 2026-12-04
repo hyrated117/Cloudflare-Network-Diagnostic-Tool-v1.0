@@ -535,7 +535,8 @@ and `paths-ignore` skips a merge whose changes are all ignored — and so is a `
 is neither a mapping nor null, which GitHub cannot read as a trigger at all.
 
 `.github/workflows/main-health-audit.yml` runs `Tools/check-main-health.py` on every push
-to `main`, every fifteen minutes and on demand. The required checks block a pull request,
+to `main` and on demand; its cron asks for every fifteen minutes and no run has ever been
+created by `schedule`. The required checks block a pull request,
 but nothing watched the branch they land on: `main` carried both `Validate` legs red at
 `68811c5` and `Lint` red at `b01f932` on 2026-12-03 and no run said so. The audit reads
 the tip of `main` and judges its check runs against the same list the ruleset audit
@@ -557,18 +558,22 @@ Cloudflare app report on every commit, and neither can block a merge (neither is
 context) nor be repaired by any push. Those notices are printed and counted but do not fail
 the run, since a red audit would then never go green over a condition no merge could fix,
 and they are appended to the step summary, the one surface a green run shows on its own
-page; a summary that cannot be written warns without failing the audit. The schedule is
-every fifteen minutes rather than daily because the tip moves — both of those reds cleared
-within the hour, one by the next merge and one by a re-run — so a daily run would have
-judged a green `main`. The push trigger judges the tip
+page; a summary that cannot be written warns without failing the audit. The tip moves, and
+both of those reds cleared within the hour, one by the next merge and one by a re-run, so
+the run that matters is the one a merge starts rather than any interval: a tip that a merge
+makes red is judged within seconds of that merge, while a tip that goes red without one — a
+re-run that fails, a run cancelled after its merge — waits for the next push to `main`, with
+no interval to bound it. The cron stays declared because the day GitHub creates one it
+judges the same tip for the same two API calls and closes that gap, not because a reader can
+count on it. The push trigger judges the tip
 as soon as it lands, while its checks are still queued, and is also what gives a brand-new
 audit a successful run on the merge that adds it: `Tools/check-audit-runs.py` fails a
 watched audit that has never succeeded, and a schedule alone could not have one ready by
 that merge: the record above is that it has produced no run at all. It keeps the same
 token, timeout, issue and `simulate_failure` drill as the pin and ruleset audits, and the
 same push-to-`main` trigger, but its report replaces the body of the audit issue instead
-of commenting on it: at a run every fifteen minutes, a comment per run would bury the
-few failing checks under dozens a day, so the body is rewritten each time and always
+of commenting on it: a comment per run would stack over a body that already names the same
+failing checks, so the body is rewritten each time and always
 reads as the current state, leaving only a passing run's close as a comment. The pin and
 ruleset audits run daily and keep their comments as the record of how long a fault
 lasted. `Tools/check-workflows.py` names the form in each audit's `SCHEDULED_AUDITS`

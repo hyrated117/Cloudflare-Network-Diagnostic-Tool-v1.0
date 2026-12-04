@@ -328,9 +328,11 @@ that asked for that drill, empty on a schedule — so no branch is decided in th
 and `Tools/check-workflows.py` holds the step to running the script and passing each
 input, then holds the script to a branch per drill with that drill's sentence inside the
 guard that drill sets, the claim wording still printed, and the self-test still launching
-the script. The step also writes the body itself when a checkout failed before the script
-existed: that is the failure it is there to report, and without a body of its own it would
-die before `gh` and file nothing.
+the script. The step also writes the body itself whenever the script composed none — a
+failed checkout, an unreadable script, or one that exited nonzero — and names `GH_REPO`
+from the context, since a failed checkout leaves `gh` no `origin`: that is the failure it
+is there to report, and without a body of its own it would die before `gh` and file
+nothing.
 
 Neither audit can report that it stopped happening: GitHub disables a `schedule` in a
 public repository after sixty days without activity and drops scheduled runs when their

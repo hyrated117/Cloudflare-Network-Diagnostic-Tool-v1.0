@@ -213,8 +213,9 @@ say here still runs, and a check added tomorrow needs no entry here to run.
   `Tools/ruleset-audit-issue.sh`, not in the step, so its branches are not reachable only
   by dispatch any more: `Tools/test_ruleset_audit_issue.py` feeds the shipped script a log
   per shape, so `Tools/run-tests.py` exercises all four on every run, and the step is held
-  to running the script, passing `--log`, `--run-url` and each drill input, and writing the
-  body itself when a failed checkout left no script — the failure the step exists for. It
+  to running the script, passing `--log`, `--run-url` and each drill input on the command's
+  own lines, and writing the body itself whenever the script composed none — the failure the
+  step exists for — into the same file the issue commands read. It
   also holds
   `.github/workflows/pin-review.yml` to a `pull_request` trigger filtered to the workflow
   directory, never `pull_request_target`, an interpreter invocation of the audit, its own

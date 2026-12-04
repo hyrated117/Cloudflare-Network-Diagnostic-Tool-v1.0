@@ -125,8 +125,11 @@ class IssueBodyRule(unittest.TestCase):
     def test_an_empty_log_is_the_same_shape_as_a_missing_one(self):
         # A checkout that fails leaves no file; an audit that died before it wrote leaves an
         # empty one, and both say the run printed nothing.
-        empty = self.compose(log="")
+        # The missing case runs first, while the fixture directory is empty: composing an
+        # empty log writes the file, so afterwards a "missing" run would find one.
         missing = self.compose(missing=True)
+        empty = self.compose(log="")
+        self.assert_filed(missing)
         self.assert_filed(empty)
         self.assertEqual(empty.stdout, missing.stdout)
 

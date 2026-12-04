@@ -164,6 +164,9 @@ jobs:
         if: failure()
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # A failed checkout leaves no `origin`, so `gh` has no repository to infer: name it
+          # from the context, which resolves whether or not the checkout step ever ran.
+          GH_REPO: ${{ github.repository }}
         run: |
           set -o errexit
           # The issue lookup below pipes `gh` into `head`, and a pipeline reports the status
@@ -178,9 +181,11 @@ jobs:
           # that drill, empty on a schedule — so this file cannot pick a branch of its own.
           #
           # A checkout that fails leaves no tree, so it leaves no script, and that is the
-          # failure these steps exist for: the body is written here when the script is not
-          # there, so the issue still says no check was judged instead of not being filed.
-          # The rule holds that fallback in place beside the invocation.
+          # failure these steps exist for. The script is tried once the tree is there, and
+          # the body is written here whenever it composed nothing — no script, one that
+          # could not be read, or one that exited nonzero — so the issue still says no
+          # check was judged instead of not being filed. The rule holds that fallback in
+          # place beside the invocation and the file it writes.
           if [ -f Tools/ruleset-audit-issue.sh ]; then
             sh Tools/ruleset-audit-issue.sh \
               --log ruleset-audit.log \
@@ -189,11 +194,12 @@ jobs:
               --simulate_drift "${{ inputs.simulate_drift }}" \
               --simulate_silence "${{ inputs.simulate_silence }}" \
               --simulate_traceback "${{ inputs.simulate_traceback }}" \
-              > ruleset-audit-issue.md
-          else
+              > ruleset-audit-issue.md || rm -f ruleset-audit-issue.md
+          fi
+          if [ ! -s ruleset-audit-issue.md ]; then
             {
-              printf 'The ruleset audit failed on run %s before the audit could run, so no ruleset check was judged: the repository could not be loaded.\n\n' "$run_url"
-              printf '%s\n\n' '    no audit output: the workflow could not read the tree, so the body script was not there to run'
+              printf 'The scheduled ruleset audit failed on run %s and no issue body was composed for it, so no ruleset check was judged.\n\n' "$run_url"
+              printf '%s\n\n' '    no audit body: the tree could not be read, or the body script stopped before writing one'
               printf 'The failure is in a step ahead of the audit, so the run log names it: the checkout, or the workflow itself.\n'
             } > ruleset-audit-issue.md
           fi

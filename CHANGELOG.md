@@ -18,11 +18,13 @@ entries have been removed. The first version in this repository is `1.0.0`.
   output named no check, and one that found something — are run against fake logs by
   `Tools/test_ruleset_audit_issue.py` on every `Tools/run-tests.py` run instead of only by
   a dispatch. The step hands the script the log, the run URL and the four drill inputs
-  unchanged, and writes the issue body itself when a failed checkout left no script to run —
-  the failure the step exists for — so that run still files an issue instead of dying before
-  `gh`. `Tools/check-workflows.py` holds the step to starting the script as its own command
-  (an `echo` beside it is a mention, not a run), to passing `--log`, `--run-url` and every
-  drill input, and to keeping that failed-checkout body, then holds the script to a branch
+  unchanged, and writes the issue body itself whenever the script composed none — a failed
+  checkout, an unreadable script, or one that exited nonzero — so that run still files an
+  issue instead of dying before `gh`; it also names `GH_REPO` from the context, since a
+  failed checkout leaves `gh` no `origin` to infer. `Tools/check-workflows.py` holds the
+  step to starting the script as its own command (an `echo` beside it is a mention, not a
+  run), to passing `--log`, `--run-url` and every drill input on the command's own lines,
+  and to keeping that fallback and the file it writes, then holds the script to a branch
   per drill with that drill's sentence inside the guard that drill sets rather than merely
   inside the branch, the claim still printed, and the self-test still launching the script;
   the drill steps, their inputs and the dispatch-only shapes are unchanged, and a dispatch

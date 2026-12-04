@@ -1907,8 +1907,10 @@ class PinAuditRule(ScheduledAuditRule, unittest.TestCase):
         step = {"name": "Open or refresh the audit issue", "run": run}
         if guard is not None:
             step["if"] = guard
+        # Named from the context, because a failed checkout leaves no `origin` for `gh`.
+        step["env"] = {"GH_REPO": "${{ github.repository }}"}
         if token is not False:
-            step["env"] = {"GH_TOKEN": token or "${{ secrets.GITHUB_TOKEN }}"}
+            step["env"]["GH_TOKEN"] = token or "${{ secrets.GITHUB_TOKEN }}"
         return step
 
     def test_a_reporter_that_ignores_the_drill_fails(self):
@@ -1982,6 +1984,7 @@ class RulesetReporter(ScheduledAuditRule):
         fallback so the body a failed checkout writes is the one the rule looks for.
         """
         spec = self.AUDIT["drill"]
+        path = "ruleset-audit-issue.md"
         lines = [
             "          if [ -f " + self.BODY + " ]; then",
             "            sh " + self.BODY + " \\",
@@ -1992,10 +1995,13 @@ class RulesetReporter(ScheduledAuditRule):
             lines.append("              " + self.flag_text(drill["input"]) + " \\")
         lines.extend(
             [
-                "              > ruleset-audit-issue.md",
-                "          else",
-                "            printf 'The repository could not be read, so the run log names "
-                "it: " + spec["body"]["fallback"] + ".\\n' > ruleset-audit-issue.md",
+                "              > " + path + " || rm -f " + path,
+                "          fi",
+                "          if [ ! -s " + path + " ]; then",
+                "            {",
+                "              printf 'The repository could not be read, so the run log names "
+                "it: " + spec["body"]["fallback"] + ".\\n'",
+                "            } > " + path,
                 "          fi",
             ]
         )
@@ -2015,8 +2021,10 @@ class RulesetReporter(ScheduledAuditRule):
         step = {"name": "Open or refresh the audit issue", "run": run}
         if guard is not None:
             step["if"] = guard
+        # Named from the context, because a failed checkout leaves no `origin` for `gh`.
+        step["env"] = {"GH_REPO": "${{ github.repository }}"}
         if token is not False:
-            step["env"] = {"GH_TOKEN": token or "${{ secrets.GITHUB_TOKEN }}"}
+            step["env"]["GH_TOKEN"] = token or "${{ secrets.GITHUB_TOKEN }}"
         return step
 
     def body(self):
@@ -2075,9 +2083,9 @@ class RulesetReporter(ScheduledAuditRule):
             paths[self.TEST] = test
         return paths
 
-    def assert_body_fails(self, data, body, expected):
+    def assert_body_fails(self, data, body, expected, test=True):
         """The rule fails on this body, naming what the change stopped doing."""
-        problems = self.failures(data, body=body)
+        problems = self.failures(data, body=body, test=test)
         self.assertEqual(len(problems), 1, problems)
         self.assertIn(expected, problems[0])
 
@@ -2138,7 +2146,56 @@ class RulesetAuditRule(RulesetReporter, unittest.TestCase):
         )
         self.assert_fails(
             self.workflow(env=self.token(), reporter=self.reporter(run=run)),
-            "has no body of its own for a checkout that failed",
+            "has no body of its own for a run where",
+        )
+
+    def test_a_step_without_gh_repo_fails(self):
+        # A failed checkout leaves no `origin`, so `gh` needs the repository named for it.
+        step = self.reporter()
+        del step["env"]["GH_REPO"]
+        self.assert_fails(self.workflow(env=self.token(), reporter=step), "does not set GH_REPO")
+
+    def test_a_suffixed_script_path_is_not_the_script_fails(self):
+        run = self.reporter()["run"].replace(self.BODY, self.BODY + ".bak")
+        self.assert_fails(
+            self.workflow(env=self.token(), reporter=self.reporter(run=run)),
+            f"does not run {self.BODY} through sh as a command of its own",
+        )
+
+    def test_arguments_outside_the_composer_command_do_not_count(self):
+        # A comment that names `--log` does not pass one, so the check reads the command's
+        # own lines rather than the whole step.
+        run = self.reporter()["run"].replace(
+            "--log " + self.AUDIT["drill"]["log"], "--dry-run"
+        ) + "\n# --log " + self.AUDIT["drill"]["log"] + "\n"
+        self.assert_fails(
+            self.workflow(env=self.token(), reporter=self.reporter(run=run)),
+            "never passes --log a value",
+        )
+
+    def test_a_fallback_written_to_another_file_fails(self):
+        run = self.reporter()["run"].replace(
+            "} > ruleset-audit-issue.md", "} > /dev/null", 1
+        )
+        self.assert_fails(
+            self.workflow(env=self.token(), reporter=self.reporter(run=run)),
+            "but not into ruleset-audit-issue.md",
+        )
+
+    def test_a_step_without_the_empty_body_test_fails(self):
+        run = self.without_line("! -s ruleset-audit-issue.md")
+        self.assert_fails(
+            self.workflow(env=self.token(), reporter=self.reporter(run=run)),
+            "does not test that ruleset-audit-issue.md exists",
+        )
+
+    def test_a_self_test_that_imports_subprocess_without_launching_fails(self):
+        test = "# uses subprocess\nSCRIPT = '" + self.BODY + "'\n"
+        self.assert_body_fails(
+            self.workflow(env=self.token()),
+            self.body(),
+            "never launches it with subprocess",
+            test=test,
         )
 
     def test_a_step_that_drops_a_drill_flag_fails(self):
@@ -2330,6 +2387,25 @@ class DriftDrillRule(RulesetReporter, unittest.TestCase):
             self.workflow(env=self.token()),
             self.without(drift["honest"]),
             f"does not print {drift['honest']!r} inside the guard",
+        )
+
+    def test_a_second_copy_of_the_drift_sentence_outside_its_guard_fails(self):
+        # One copy inside the guard is not enough if another is left in the branch: a real
+        # failure would print the sentence all the same.
+        line = next(
+            line
+            for line in self.body().splitlines(keepends=True)
+            if self.AUDIT["drill"]["drift"]["honest"] in line
+        )
+        body = self.body().replace(
+            "\nfi\n\nprintf '%s\\n\\n' \"$opening\"",
+            "\n" + line + "fi\n\nprintf '%s\\n\\n' \"$opening\"",
+            1,
+        )
+        self.assert_body_fails(
+            self.workflow(env=self.token()),
+            body,
+            "outside the guard for $simulate_drift",
         )
 
     def test_a_drift_sentence_outside_its_guard_fails(self):

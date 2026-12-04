@@ -1509,39 +1509,80 @@ def is_daily(cron):
     return len(fields) == 5 and all(field == "*" for field in fields[2:])
 
 
-def audit_body_script(label, body, reporter, drill, drift, sources):
+def audit_body_script(label, body, entry, drill, drift, sources):
     """An audit that composes its issue body in a Tools script, held through that script.
 
     The step no longer holds a branch, so the four branches are pinned here instead. The
     step has to start the script as its own command — `echo sh Tools/...` is a mention, not
-    a run — pass the arguments the script refuses to work without, hand every drill input
-    to its own flag, and keep a body for the one failure the script cannot outlive: a
-    checkout that failed before the script existed, which is the failure this step is for.
-    The script must still print the wording a real failure uses, and each drill's sentence
-    must sit inside the guard that drill sets, in the branch that drill reaches — a sentence
-    moved into another branch prints for a real failure, and one left outside its guard
-    prints on every run of the branch.
+    a run, and `Tools/...sh.bak` is another file — and hand it, on its own continued lines,
+    the arguments it refuses to work without and every drill input beside its own flag. It
+    has to name the repository for `gh`, since a failed checkout leaves no `origin`, and it
+    has to keep a body for the run where the script composed nothing at all: a failed
+    checkout, an unreadable script, or one that exited nonzero — the failure this step is
+    for. The script must still print the wording a real failure uses, and each drill's
+    sentence must sit inside the guard that drill sets, in the branch that drill reaches —
+    a sentence moved into another branch prints for a real failure, one left outside its
+    guard prints on every run of the branch, and a second copy anywhere else prints both.
     """
     script = body["script"]
-    runner = re.compile(r"(?m)^\s*(?:sh|bash|dash)\s+" + re.escape(script) + r"\b")
-    runs = bool(runner.search(reporter))
-    if not runs:
+    reporter = entry["script"]
+    runner = re.compile(r"(?m)^\s*(?:sh|bash|dash)\s+" + re.escape(script) + r"(?=\s|$)")
+    call = runner.search(reporter)
+    if not call:
         fail(
             f"{label}: the step that reports a failure does not run {script} through sh "
             "as a command of its own, so the issue body is never composed and the branches "
             "it composes are only exercised by a dispatch"
         )
-    # A failed checkout is the failure the issue steps exist for: it leaves no tree, so it
-    # leaves no script either. Without a body for that run the step dies before `gh` and
-    # files nothing, which is the silence it is there to break.
+    # The composer's own lines: the invocation and the continuations it is broken across,
+    # so an argument named in a comment or in the fallback body is not read as one of the
+    # composer's.
+    block = ""
+    if call:
+        lines = reporter[call.start() :].splitlines()
+        kept = [lines[0]]
+        for line in lines[1:]:
+            if not kept[-1].rstrip().endswith("\\"):
+                break
+            kept.append(line)
+        block = "\n".join(kept)
+    # A failed checkout leaves no `origin`, so `gh` has nothing to infer the repository
+    # from; without this the fallback body would be written and never filed.
+    if str(entry.get("env", {}).get("GH_REPO", "")).strip() != "${{ github.repository }}":
+        fail(
+            f"{label}: the step that reports a failure does not set GH_REPO from "
+            "github.repository, so a checkout that failed leaves gh with no repository to "
+            "file the issue in"
+        )
     if body["fallback"] not in reporter:
         fail(
-            f"{label}: the step that reports a failure has no body of its own for a "
-            f"checkout that failed before {script} existed, so that failure would file no "
-            "issue at all"
+            f"{label}: the step that reports a failure has no body of its own for a run "
+            f"where {script} composed nothing, so that failure would file no issue at all"
         )
+    # The file the composer writes and the fallback overwrites, held once the composer is
+    # actually there to write one; with no invocation the check above has already said why.
+    target = re.search(r">\s*(\S+)", block) if block else None
+    if call and target is None:
+        fail(
+            f"{label}: the step does not write {script}'s output to a body file, so the "
+            "issue commands have nothing to file"
+        )
+    elif call:
+        path = target.group(1)
+        if not re.search(r"!\s*-s\s+" + re.escape(path), reporter):
+            fail(
+                f"{label}: the step does not test that {path} exists before writing its own "
+                "body, so a script that exits nonzero would leave no issue at all"
+            )
+        elif body["fallback"] in reporter and not re.search(
+            re.escape(body["fallback"]) + r"[^>]*>\s*" + re.escape(path), reporter
+        ):
+            fail(
+                f"{label}: the step prints {body['fallback']!r} but not into {path}, so the "
+                "body it falls back to is never the one the issue commands read"
+            )
     for argument in ("--log", "--run-url"):
-        if runs and not passes_argument(reporter, argument):
+        if block and not passes_argument(block, argument):
             fail(
                 f"{label}: the step that reports a failure never passes {argument} a "
                 f"value to {script}, which refuses to compose a body without it, so the "
@@ -1553,25 +1594,25 @@ def audit_body_script(label, body, reporter, drill, drift, sources):
     for shape in (drill.get("shapes") or {}).values():
         offered.append((shape, f"the {shape['what']}"))
     for spec, what in offered:
-        if runs and not passes_flag(reporter, "--" + spec["input"], spec["input"]):
+        if block and not passes_flag(block, "--" + spec["input"], spec["input"]):
             fail(
                 f"{label}: the step that reports a failure does not pass "
                 f"inputs.{spec['input']} to {script} as --{spec['input']}, so {what}'s "
                 "issue would not say the failure was asked for"
             )
-    text = body_source(script, sources) if runs else ""
-    if runs and not text:
+    text = body_source(script, sources) if call else ""
+    if call and not text:
         fail(
             f"{label}: {script} is missing or empty, so the step that reports a failure "
             "has no body to file"
         )
         return
-    if not runs:
+    if not call:
         return
     # The branches are only exercised on every run if a self-test feeds the script a log
     # per shape: without one they are back to dispatch-only, which is what moving the body
     # out of the workflow was for. Naming the script is not enough — a comment that names
-    # it would pass that and still leave nothing running it.
+    # it would pass that, and so would a test that imports `subprocess` without a call.
     test = body_source(body.get("test") or "", sources)
     if not test:
         fail(
@@ -1583,10 +1624,10 @@ def audit_body_script(label, body, reporter, drill, drift, sources):
             f"{label}: {body['test']} never names {script.rsplit('/', 1)[-1]}, so it does "
             "not run the script whose branches it is there for"
         )
-    elif "subprocess" not in test:
+    elif not re.search(r"subprocess\.(?:run|call|check_call|check_output|Popen)\(", test):
         fail(
-            f"{label}: {body['test']} names {script} but never launches it, so a script "
-            "that stopped composing a branch would leave those branches green"
+            f"{label}: {body['test']} names {script} but never launches it with subprocess, "
+            "so a script that stopped composing a branch would leave those branches green"
         )
     if drill["claim"] not in text:
         fail(
@@ -1624,7 +1665,7 @@ def audit_body_script(label, body, reporter, drill, drift, sources):
                 f"anything with if [ \"${spec['input']}\" = true ], so {spec['input']} "
                 "alone decides nothing"
             )
-        elif honest not in guarded and honest in inside:
+        elif honest in inside and inside.count(honest) != guarded.count(honest):
             fail(
                 f"{label}: {script} prints {honest!r} outside the guard for "
                 f"${spec['input']} in the branch {branch!r} selects, so a real failure "
@@ -2065,7 +2106,7 @@ def check_scheduled_audit(label, data, audit, sources=None):
     # no longer holds a branch, so the checks below are skipped for it.
     body = drill.get("body") if drill else None
     if drills and body:
-        audit_body_script(label, body, guarded[0]["script"], drill, drift, sources)
+        audit_body_script(label, body, guarded[0], drill, drift, sources)
     if not body:
         # A drilled run is not a fault, so its issue must not open by claiming one. An
         # audit that still keeps its reporter in the workflow is held there: the reporter

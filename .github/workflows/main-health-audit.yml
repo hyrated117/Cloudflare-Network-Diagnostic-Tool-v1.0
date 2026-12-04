@@ -23,9 +23,10 @@ name: Main health
 # A push to `main` runs it as well, and that run judges the tip before its checks have
 # concluded, so it reports them pending rather than red. It is what keeps `Validate`'s
 # `Tools/check-audit-runs.py` step green: that step fails a watched audit which has not
-# succeeded for a day and a half, and this workflow's cron has never produced a run here —
-# every run it has is a hand dispatch — so the merge is the run that refreshes it, as it is
-# for the pin and ruleset audits. `Tools/check-workflows.py` holds the trigger to that now,
+# succeeded for a day and a half, and no run of this workflow has ever been created by
+# `schedule` — its cron is due every fifteen minutes and every run it has is a push or a
+# hand dispatch — so the merge is the run that refreshes it, as it is for the pin and
+# ruleset audits. `Tools/check-workflows.py` holds the trigger to that now,
 # including that it reaches `main`. It also keeps the tip judged from the moment it lands,
 # which is what the schedule then repeats.
 #

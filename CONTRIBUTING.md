@@ -389,11 +389,15 @@ never-succeeded and unknown paths, and the watched list, which it holds equal to
 
 All three audits also run on a push to `main`. A schedule GitHub does not create at its
 minute is what turned that watchdog into a red required check for a fault only a hand
-dispatch could clear, and none of them has ever had a scheduled run here, only dispatches.
-The merge is the run that keeps them fresh instead — the merge that added the trigger ran
-both audits on its own push, and `main-health-audit.yml` has carried one since it landed —
-and `Tools/check-workflows.py` holds it to staying and to reaching
-`main`, beside the cron it already required. The filter is read the way GitHub reads
+dispatch could clear, and no run of any of them has ever been created by `schedule`: read
+from the Actions API on 2026-12-04, every run each one has is `push` or
+`workflow_dispatch` — the pin audit's sixteen runs are seven and nine, the ruleset audit's
+twenty-five are seven and eighteen, and the main-health audit's sixteen are fourteen and
+two, whose cron has been due every fifteen minutes since it landed. The merge is the run
+that keeps them fresh — the merge that added the trigger ran both audits on its own push,
+and `main-health-audit.yml` has carried one since it landed — and
+`Tools/check-workflows.py` holds it to staying and to reaching `main`, beside the cron it
+already required. The filter is read the way GitHub reads
 it, with the last matching pattern deciding and `!` excluding, so `["*", "!main"]` lets a
 merge through unrefreshed while `["*", "!main", "main"]` does not; a `branches-ignore:`
 naming `main` and a push filtered to tags alone refresh nothing either, since the second
@@ -420,7 +424,7 @@ re-run — so a daily run would have judged a green `main`. The push trigger jud
 as soon as it lands, while its checks are still queued, and is also what gives a brand-new
 audit a successful run on the merge that adds it: `Tools/check-audit-runs.py` fails a
 watched audit that has never succeeded, and a schedule alone could not have one ready by
-that merge. It keeps the same token, timeout, issue report, push-to-`main` trigger and
+that merge: the record above is that it has produced no run at all. It keeps the same token, timeout, issue report, push-to-`main` trigger and
 `simulate_failure` drill as the pin and ruleset audits, and
 `Tools/test_check_main_health.py` pins it offline.
 

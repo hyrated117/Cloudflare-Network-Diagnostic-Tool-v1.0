@@ -3562,6 +3562,12 @@ def check_dispatch_stale(label, data, loaded):
     `Tools/check-audit-runs.py` declares, read from the file rather than copied here, so
     the rule cannot agree with a literal the script has left behind.
 
+    The `0` that proves those requests also pays for them: all three audits are started,
+    and each success is a fresh success to the watchdog, so a real fault in the following
+    36 hours waits for the drill's successes to age past the bound. Nothing here enforces
+    that; it is written where the input is read, so someone who lowers the bound knows
+    what the press spends.
+
     The concurrency group is the other half of the same problem: the lookup is a read and
     the dispatch is a write, so two presses that overlap both see no run queued and both
     post. One group every press shares makes the second wait, and by then the runs the

@@ -13,6 +13,14 @@ entries have been removed. The first version in this repository is `1.0.0`.
 ## [Unreleased]
 
 ### Added
+- The `max_age_hours` note in
+  `.github/workflows/dispatch-stale-audits.yml`, `CONTRIBUTING.md`, `README.md` and
+  `Tools/check-workflows.py` now records what a `0` press spends as well as
+  what it proves. It starts all three audits, and each success it starts is a fresh success
+  to the watchdog, so a genuine fault appearing in the following 36 hours — the bound a
+  default press and the required `Validate` check use — is not reported until the drill's
+  own successes age past it. The drill is a log to read, not a repair to run over a tree
+  whose audits may already be red.
 - `.github/workflows/verify-release.yml` reports a verification that fails in an issue
   instead of leaving it a red row on a tag nobody opens again. The `report` job waits on
   both verification jobs with `if: always()` — a job that `needs` them runs only when they

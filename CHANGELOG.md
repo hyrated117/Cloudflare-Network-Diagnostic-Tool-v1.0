@@ -712,6 +712,12 @@ entries have been removed. The first version in this repository is `1.0.0`.
   `Validate` and the entries that described them are gone
 
 ### Changed
+- `main-health-audit.yml`'s `simulate_partial` note now gives the closer to the run that
+  actually closes a drill: the push a merge to `main` starts. It says the workflow's
+  fifteen-minute cron has never fired in this repository, so a reader is not told to expect
+  a scheduled run to do it, and the header's "which is what the schedule then repeats" now
+  says the cron was meant to repeat the merge's judgment and never has. `CONTRIBUTING.md`
+  carries the same two sentences, and its paragraph is unchanged around them.
 - The three scheduled audits' issues name how the run that filed them was started —
   `scheduled`, `push-triggered` or `dispatch-triggered`, from `github.event_name` — instead
   of opening every claim with "The scheduled … audit failed". A merge and a hand dispatch

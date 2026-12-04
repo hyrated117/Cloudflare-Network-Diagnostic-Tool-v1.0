@@ -21,6 +21,12 @@ tree passes end to end.
 
     python3 Tools/test_check_runbook_copies.py
 
+The live mode is pinned too: a read at the pinned revision passes, a read without the seal
+lines is read, a text that moved is refused with the unified diff from the record to the
+read, a newer revision says whether the text moved with it, an older one says to reload the
+doc, a read that is missing or whose revision is not a number is named, and a failing live
+run leaves the record and the state byte for byte as they were.
+
 Stdlib only, and the repository is only read by the last case, which runs the shipped
 copies through the check.
 """
@@ -360,6 +366,7 @@ class Pin(unittest.TestCase):
         _, stderr, _ = self.run_main()
         self.assertIn("the record has moved since it was pinned", stderr)
         self.assertNotIn("--- ", stderr)
+        self.assertNotIn(f"the whole difference between {check.DOC}", stderr)
 
     def test_a_block_sealed_twice_is_annotated_at_the_second_line(self):
         self.write(check.STATE, state(SOUND))
@@ -476,6 +483,97 @@ class Pin(unittest.TestCase):
         stdout, stderr, _ = self.run_main()
         self.assertEqual(stdout.count("::error"), check.STEP_LIMIT)
         self.assertIn(f"{15 - check.STEP_LIMIT} refusal(s) left out", stderr)
+
+
+class Live(unittest.TestCase):
+    """The mode that holds the record and the pin to a read of the doc itself."""
+
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temporary.cleanup)
+        self.root = pathlib.Path(self.temporary.name)
+        self.write(check.DOC, DOC_TEXT)
+        self.write(check.RECORD, SOUND)
+        self.write(check.STATE, state(SOUND))
+
+    def write(self, name, text):
+        path = self.root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(text.encode("utf-8"))
+        return path
+
+    def run_live(self, text, revision="28"):
+        """What a live read writes to each stream, and what it returns."""
+        live = str(self.write("live.md", text))
+        stdout, stderr = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+            result = check.main(self.root, live=live, revision=revision)
+        return stdout.getvalue(), stderr.getvalue(), result
+
+    def test_the_doc_at_the_pinned_revision_passes(self):
+        _, stderr, result = self.run_live(SOUND)
+        self.assertEqual(result, 0, stderr)
+
+    def test_a_read_without_the_seal_lines_is_read(self):
+        _, stderr, result = self.run_live(DOC_TEXT)
+        self.assertEqual(result, 0, stderr)
+
+    def test_a_doc_that_moved_is_refused_with_a_diff(self):
+        _, stderr, result = self.run_live(SOUND.replace("Another", "A second"))
+        self.assertIsInstance(result, str, result)
+        self.assertIn("not the text the doc serves at revision 28", stderr)
+        self.assertIn("-Another step.", stderr)
+        self.assertIn("+A second step.", stderr)
+
+    def test_a_newer_revision_is_refused(self):
+        _, stderr, result = self.run_live(SOUND, revision="29")
+        self.assertIsInstance(result, str, result)
+        self.assertIn("the doc is at revision 29", stderr)
+        self.assertIn("pins 28", stderr)
+        self.assertIn("text is unchanged", stderr)
+        self.assertNotIn(f"the whole difference between {check.DOC}", stderr)
+
+    def test_an_older_revision_is_refused(self):
+        _, stderr, result = self.run_live(SOUND, revision="27")
+        self.assertIsInstance(result, str, result)
+        self.assertIn("older than", stderr)
+        self.assertIn("reload the doc", stderr)
+        self.assertNotIn(f"the whole difference between {check.DOC}", stderr)
+
+    def test_a_revision_that_is_not_a_number_is_refused(self):
+        _, stderr, result = self.run_live(SOUND, revision="newest")
+        self.assertIsInstance(result, str, result)
+        self.assertIn("is not a number", stderr)
+
+    def test_a_live_read_without_a_revision_is_refused(self):
+        live = str(self.write("live.md", SOUND))
+        with contextlib.redirect_stdout(io.StringIO()):
+            result = check.main(self.root, live=live)
+        self.assertIsInstance(result, str, result)
+        self.assertIn("together", result)
+
+    def test_a_live_read_that_cannot_be_read_is_named(self):
+        stdout, stderr = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+            result = check.main(
+                self.root, live=str(self.root / "missing.md"), revision="28"
+            )
+        self.assertIsInstance(result, str, result)
+        self.assertIn("cannot read the live read", stderr.getvalue())
+
+    def test_a_live_run_writes_nothing(self):
+        before = (
+            (self.root / check.RECORD).read_bytes(),
+            (self.root / check.STATE).read_bytes(),
+        )
+        self.run_live(SOUND.replace("Another", "A second"))
+        self.assertEqual(
+            (
+                (self.root / check.RECORD).read_bytes(),
+                (self.root / check.STATE).read_bytes(),
+            ),
+            before,
+        )
 
 
 class Repository(unittest.TestCase):

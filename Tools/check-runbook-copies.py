@@ -41,9 +41,20 @@ revision means writing the record and the state together, after reading the arti
 symlinked input is refused rather than followed, since a pinned line read out of a file
 outside the checkout would be printed into the CI log.
 
+The tree cannot see the doc move: the record and the pin agree with each other whatever
+the doc says, so a doc edited after it was recorded leaves every check here green. Nothing
+in this repository can read the doc either, and CI has no session to read it with, so that
+is a read somebody with the doc open makes: `--live FILE --revision N` takes the doc's text
+as the app serves it — the record's own provenance, seals and all, though a copy without
+the trailing seal lines is read too — and the revision the app shows, and holds the record
+and the pin to it. It never writes: a record that is stale is re-recorded by copying the
+doc and re-pinning both, which is a separate change with its own review.
+
     python3 Tools/check-runbook-copies.py
+    python3 Tools/check-runbook-copies.py --live <doc-as-served.md> --revision <n>
 """
 
+import argparse
 import base64
 import binascii
 import difflib
@@ -236,19 +247,19 @@ def extra(number, left, where):
     return problem, message
 
 
-def difference(doc_lines, record_lines):
+def difference(before, after, before_name=DOC, after_name=RECORD):
     """A unified diff of the two texts, so every change is in the log in one run.
 
     GitHub keeps ten annotations per step, so a doc with more changed lines than that says
     nothing about the rest of them where a pull request shows annotations. The log is not
-    capped, and this is the whole comparison in one place: it transforms the doc into the
-    record, so a `-` line is what the doc has and the `+` under it is what to put there. The
-    lines are the ones `compare` compared, with the seals and the trailing blank lines
+    capped, and this is the whole comparison in one place: it transforms `before` into
+    `after`, so a `-` line is what the first has and the `+` under it is what to put there.
+    The lines are the ones `compare` compared, with the seals and the trailing blank lines
     already set aside, so the diff and the faults cannot disagree about the text.
     """
     return list(
         difflib.unified_diff(
-            doc_lines, record_lines, fromfile=DOC, tofile=RECORD, lineterm=""
+            before, after, fromfile=before_name, tofile=after_name, lineterm=""
         )
     )
 
@@ -362,6 +373,58 @@ def read_state(text):
     return pinned, places, problems, faults
 
 
+def live_read(path, revision, record, pinned):
+    """What a read of the doc itself says about the record and the pin.
+
+    The doc lives outside this repository: CI has no way to read it, so a person or an
+    agent with the doc open copies the text the app serves and names the revision the app
+    shows for it. This is what the tree cannot check for itself — a doc edited after it was
+    recorded leaves a record and a pin that agree with each other and with nothing else.
+
+    Returns the problems, and the unified diff from the record to the read where their
+    texts differ; the seals and the trailing blank lines are set aside on both sides, since
+    the app's own lines and a page's final blank are not the text a reader compares.
+    """
+    if not str(revision).isdigit():
+        return [f"--revision {revision!r} is not a number"], []
+    try:
+        text = Path(path).read_text(encoding="utf-8")
+    except OSError as error:
+        return [f"cannot read the live read at {path}: {error.strerror or error}"], []
+    except UnicodeDecodeError as error:
+        return [f"the live read at {path} is not UTF-8 text: {error}"], []
+    live = int(revision)
+    recorded_body = trimmed(seals(record.splitlines())[0])
+    live_body = trimmed(seals(text.splitlines())[0])
+    problems, diff = [], []
+    if live_body != recorded_body:
+        problems.append(
+            f"{RECORD} is not the text the doc serves at revision {live}: the doc has "
+            "moved since it was recorded, so copy it again and pin the new revision"
+        )
+        diff = difference(
+            recorded_body, live_body, RECORD, f"the doc at revision {live}"
+        )
+    pinned_revision = pinned.get("revision", "")
+    if pinned_revision.isdigit() and live != int(pinned_revision):
+        if live > int(pinned_revision):
+            moved = (
+                "the doc has moved since it was recorded"
+                if live_body != recorded_body
+                else "its text is unchanged, so the pin needs only the new revision"
+            )
+            problems.append(
+                f"the doc is at revision {live} but {STATE} pins {pinned_revision}: "
+                f"{moved}"
+            )
+        else:
+            problems.append(
+                f"this read is at revision {live}, older than {STATE}'s "
+                f"{pinned_revision}: reload the doc and read it again"
+            )
+    return problems, diff
+
+
 def escaped(text):
     """A message GitHub's workflow-command parser reads as text, not as another command."""
     return text.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
@@ -373,7 +436,7 @@ def annotate(path, line, message):
     print(f"::error {where}::{escaped(message)}", flush=True)
 
 
-def main(root=ROOT):
+def main(root=ROOT, live=None, revision=None):
     """Compare the doc with the record and the record with its pin; 0 or a message.
 
     Every fault that sits on one line is annotated there, in the file that holds it: each
@@ -382,6 +445,10 @@ def main(root=ROOT):
     and the whole divergence is also printed there as a unified diff: the annotations are a
     summary a pull request shows, and a doc changed on more lines than ten would otherwise
     say nothing about the rest in one run.
+
+    With `live` and `revision`, the record and the pin are also held to a read of the doc
+    itself — the one thing this tree cannot do for itself — and the command fails when the
+    doc's text or its revision has moved past them.
     """
     for name in (DOC, RECORD, STATE):
         if (root / name).is_symlink():
@@ -407,7 +474,9 @@ def main(root=ROOT):
     doc, record, state = texts[DOC], texts[RECORD], texts[STATE]
 
     comparison = compare(doc, record)
-    problems = comparison.problems
+    # A copy, because `problems +=` below would otherwise grow the comparison's own list and
+    # make the doc-versus-record diff print for a failure that is only the pin's or a read's.
+    problems = list(comparison.problems)
     pinned, places, state_problems, faults = read_state(state)
     problems += state_problems
     faults = list(comparison.doc_faults) + list(comparison.faults) + faults
@@ -420,6 +489,16 @@ def main(root=ROOT):
         )
         problems.append(detail)
         faults.append(Fault(STATE, places.get("record", 1), detail))
+
+    live_problems, live_diff = [], []
+    if live is not None or revision is not None:
+        if live is None or revision is None:
+            return (
+                "pass --live and --revision together: the text is a read of the doc at "
+                "one revision"
+            )
+        live_problems, live_diff = live_read(live, revision, record, pinned)
+        problems += live_problems
 
     for fault in faults[:STEP_LIMIT]:
         annotate(fault.path, fault.line, fault.message)
@@ -436,10 +515,22 @@ def main(root=ROOT):
         for line in comparison.diff:
             print(line, file=sys.stderr)
 
+    if live_diff:
+        print(f"the whole difference from {RECORD} to the live read:", file=sys.stderr)
+        for line in live_diff:
+            print(line, file=sys.stderr)
+
     for problem in problems:
         print(f"FAIL: {problem}", file=sys.stderr)
     if problems:
         return f"{len(problems)} problem(s) in the runbook's two copies"
+
+    if live is not None:
+        print(
+            f"ok the doc's text is the record's at revision {pinned['revision']}, "
+            f"artifact {pinned['artifact']}: the pin is current"
+        )
+        return 0
 
     print(
         f"ok {DOC} and {RECORD} agree line for line ({len(doc.splitlines())} lines); "
@@ -450,7 +541,17 @@ def main(root=ROOT):
 
 
 if __name__ == "__main__":
-    result = main()
+    parser = argparse.ArgumentParser(description="Compare the runbook's two copies.")
+    parser.add_argument(
+        "--live",
+        metavar="FILE",
+        help="the doc's text as the app serves it, read at --revision",
+    )
+    parser.add_argument(
+        "--revision", metavar="N", help="the artifact revision --live was read at"
+    )
+    arguments = parser.parse_args()
+    result = main(live=arguments.live, revision=arguments.revision)
     if isinstance(result, str):
         print(result, file=sys.stderr)
         sys.exit(1)

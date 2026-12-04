@@ -13,6 +13,18 @@ entries have been removed. The first version in this repository is `1.0.0`.
 ## [Unreleased]
 
 ### Added
+- `Tools/check-runbook-copies.py --live <file> --revision <n>` holds the pinned revision and
+  the recorded text to a read of the Freebuff doc itself. The tree can only compare the
+  record and the pin with each other, so a doc edited after it was recorded left every check
+  green while the copy a reader opens had moved; nothing in the repository can read the doc,
+  and CI has no session to, so the read is the doc's text as the app serves it plus the
+  revision the app shows, made by a maintainer or an agent with the doc open. A pass prints
+  the revision and artifact the pin is current at; a text that moved is refused with the
+  unified diff from the record to the read, a newer revision says whether the text moved
+  with it, an older one says to reload the doc, and nothing is written either way.
+  `Tools/test_check_runbook_copies.py` (55 → 64 tests) pins each of those, a read without
+  the seal lines, and that a failing live run leaves the record and the state byte for byte
+  as they were. `CONTRIBUTING.md` says where the read comes from and why CI cannot make it.
 - `.github/workflows/verify-release.yml` reports a verification that fails in an issue
   instead of leaving it a red row on a tag nobody opens again. The `report` job waits on
   both verification jobs with `if: always()` — a job that `needs` them runs only when they

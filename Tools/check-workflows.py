@@ -39,8 +39,8 @@ long written, so the grace no longer applies. Daily rather than less often, beca
 same step fails a watched audit whose last success is more than a day and a half old, and a
 slower cron could not judge a quiet tip before the staleness it reports on. A scheduled
 run's failure is not a red row nobody reads either: `main-health-audit.yml` judges the
-required checks on the tip every fifteen minutes and files an issue for one that concluded
-red.
+required checks on the tip on every merge to `main` and files an issue for one that
+concluded red, on a cron that has never produced a run here.
 
 Timeouts: a job without `timeout-minutes` inherits GitHub's six-hour default, so a hung
 download, trace or upload holds a runner until then. Every job that can set one must
@@ -584,11 +584,11 @@ SCHEDULED_AUDITS = (
         "unchecked": "the job judges nothing and the tip of `main` would go unchecked",
         "resolves": "the tip of `main` is green",
         "summary": (
-            "judges every check required on `main` against its tip, every fifteen minutes, "
-            "on a merge to `main` and on demand"
+            "judges every check required on `main` against its tip, on a merge to `main` "
+            "and on demand, on a cron that has never produced a run here"
         ),
-        # The one audit that runs every fifteen minutes, so a comment per failing run would
-        # pile dozens a day over a body that already said the same thing: it replaces the
+        # The busiest audit, run by every merge, so a comment per failing run would pile
+        # dozens a day over a body that already said the same thing: it replaces the
         # body instead, and the issue always reads as the current state of `main`.
         "refresh": "edit",
         "unrefreshed": (

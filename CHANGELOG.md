@@ -185,9 +185,11 @@ entries have been removed. The first version in this repository is `1.0.0`.
   and a leading `!` that a later pattern can undo — so `["*", "!main"]` fails while
   `["*", "!main", "main"]`, `ma+in` and a bare `push:` pass. `Tools/test_check_workflows.py`
   pins each way, and the daily cron the rule already required stays required beside it.
-- That rule now covers `main-health-audit.yml` too: its cron has never produced a run here
-  either — every run it has is a push or a hand dispatch — and `Tools/check-audit-runs.py`
-  reads it from inside the required `Validate` job, so a merge to `main` keeps it fresh. The
+- That rule now covers `main-health-audit.yml` too: its cron had produced no run when that
+  rule was written, so every run it had was a push or a hand dispatch, and
+  `Tools/check-audit-runs.py` reads it from inside the required `Validate` job, so a merge
+  to `main` keeps it fresh. Its first scheduled run came at 13:28:05Z on 2026-12-04, which
+  the workflow header dates. The
   workflow already carried the trigger; the rule and
   `Tools/test_check_workflows.py`'s cases against the shipped file now keep it there, and
   `main-health-audit.yml`'s own comment says why. Those cases also cover a `paths:` or
@@ -197,10 +199,12 @@ entries have been removed. The first version in this repository is `1.0.0`.
 - `pin-audit.yml` and `ruleset-audit.yml` now run on a push to `main` as well as on their
   daily cron. `Tools/check-audit-runs.py` fails the required `Validate` job when a watched
   audit has not succeeded for a day and a half, and every run either audit had was a hand
-  dispatch: in this repository's record the `schedule` event has produced runs only for the
-  two workflows whose `- cron:` entry sits directly under `schedule:`, and moving the
-  comment that sat between the key and the entry in the four that never fired produced no
-  scheduled run either. A merge refreshes the two audits the watchdog reads, the way
+  dispatch when this was written: moving the comment that sat between the `schedule:` key
+  and its `- cron:` entry produced no run that afternoon either. The pin audit's cron
+  produced its first scheduled run at 06:44:38Z on 2026-12-04 and main-health's at
+  13:28:05Z; the ruleset audit's has still to arrive, and `Tools/check-audit-runs.py`
+  prints the count on every judged run. A merge refreshes the two audits the watchdog
+  reads, the way
   `main-health-audit.yml` already refreshes itself, so a schedule that GitHub does not
   create at its minute is not what makes the watchdog go red.
 - `Tools/test_run_tests.py` now fails when a green run of the suite prints an `::error`
@@ -778,6 +782,15 @@ entries have been removed. The first version in this repository is `1.0.0`.
   `Validate` and the entries that described them are gone
 
 ### Changed
+- The record of the scheduled runs here now agrees with itself. `main-health-audit.yml`'s
+  cron produced its first run at 13:28:05Z on 2026-12-04, thirteen hours after its file
+  landed and fifty-three quarter-hour slots late, and the pin audit's at 06:44:38Z that
+  morning; the ruleset audit's is still the one with none. The workflow header dates that
+  and `Tools/check-audit-runs.py` prints the count, but the pin rule in `CONTRIBUTING.md`,
+  two `Tools/check-workflows.py` docstrings and the probe's note still said no scheduled
+  run had ever been created here. They now say what the crons did, and name the ruleset
+  audit as the only one whose cron has produced nothing, so nothing in the tree
+  contradicts the header.
 - `Tools/check-runbook-copies.py` annotates a refusal that sits on one line on the file
   and line that hold it, so those failures point at the text to fix instead of only at
   this script: a refused seal or a record with no seal on its line in
@@ -828,28 +841,29 @@ entries have been removed. The first version in this repository is `1.0.0`.
   effort with no upper bound on its delay and no row left by a dropped occurrence. The
   audits' crons, their push trigger and the watchdog's bound all stay as they are.
 - `Tools/check-workflows.py`'s `check_tip_schedule` docstring no longer says main-health
-  judges the tip every fifteen minutes either: it names the run a merge starts, and records
-  that no scheduled run has ever existed. The same file's module docstring was corrected
-  with the header it describes.
+  judges the tip every fifteen minutes either: it names the run a merge starts, and points
+  at the header that dates the cron. The same file's module docstring was corrected with
+  the header it describes.
 - The remaining copies of that claim say the same: `ci.yml`'s note on why it keeps a
   daily schedule, `main-health-audit.yml`'s step that replaces the issue body,
   `Tools/check-main-health.py`'s docstring, the reason `Tools/run-tests.py` gives for not
   running it, `docs/Architecture.md` and the two test comments that explain the refresh
   form no longer tell a reader the audit judges the tip every fifteen minutes.
 - `main-health-audit.yml`'s header no longer promises that a red tip is seen within fifteen
-  minutes. No run of it has ever been created by `schedule`, so the paragraph now says the
-  push a merge starts is what judges the tip within seconds of that merge, and that a tip
-  which goes red without one waits for the next push to `main` with no interval to bound it;
-  the cron stays declared for the day GitHub creates a run, not as a promise a reader can
-  count on. The body-refresh reason keeps its point without the false cadence.
-  `CONTRIBUTING.md` carries the same account, and `Tools/check-workflows.py` says the same in
-  its docstring and in the line it prints when the workflow passes.
+  minutes. No run of it had been created by `schedule` when that was written, so the
+  paragraph says the push a merge starts judges the tip within seconds of that merge, and
+  that a tip which goes red without one waits for the next push to `main` or the next
+  scheduled run; the cron stays declared because each run it gets judges the same tip, not
+  as a promise a reader can count on. The header now dates what it has produced. The
+  body-refresh reason keeps its point without the false cadence. `CONTRIBUTING.md` carries
+  the same account, and `Tools/check-workflows.py` says the same in its docstring and in the
+  line it prints when the workflow passes.
 - `main-health-audit.yml`'s `simulate_partial` note now gives the closer to the run that
-  actually closes a drill: the push a merge to `main` starts. It says the workflow's
-  fifteen-minute cron has never fired in this repository, so a reader is not told to expect
-  a scheduled run to do it, and the header's "which is what the schedule then repeats" now
-  says the cron was meant to repeat the merge's judgment and never has. `CONTRIBUTING.md`
-  carries the same two sentences, and its paragraph is unchanged around them.
+  actually closes a drill: the push a merge to `main` starts. It points at the header for
+  what the cron has produced and says a scheduled run only comes at its own minute, so a
+  reader is not told to expect one to do it; the header records that the cron was meant to
+  repeat the merge's judgment. `CONTRIBUTING.md` carries the same account, and its
+  paragraph is unchanged around it.
 - The three scheduled audits' issues name how the run that filed them was started —
   `scheduled`, `push-triggered` or `dispatch-triggered`, from `github.event_name` — instead
   of opening every claim with "The scheduled … audit failed". A merge and a hand dispatch

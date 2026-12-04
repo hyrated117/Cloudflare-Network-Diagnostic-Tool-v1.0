@@ -1874,6 +1874,35 @@ class ScheduledAuditRule:
             "cannot refresh the issue",
         )
 
+    def reporter_as(self, run):
+        """The reporter fixture with exactly this script, whatever its audit's shape is.
+
+        The pin audit's fixture wraps a given script in its branch chain, which a case that
+        has already built the whole script must not get twice; the ruleset audit's has no
+        chain in the step and takes the script as it is.
+        """
+        try:
+            return self.reporter(run=run, drill=False)
+        except TypeError:
+            return self.reporter(run=run)
+
+    def test_a_report_that_refreshes_with_the_other_form_fails(self):
+        # Each audit names how a later failure reaches the issue the first one filed: a
+        # comment for the two that run daily, a replaced body for the one that runs every
+        # fifteen minutes. The other form is a failure, so neither can drift into it.
+        run = self.reporter()["run"].replace("gh issue comment", "gh issue edit")
+        self.assert_fails(
+            self.workflow(env=self.token(), reporter=self.reporter_as(run)),
+            "cannot refresh the issue",
+        )
+
+    def test_a_report_that_refreshes_both_ways_fails(self):
+        run = self.reporter()["run"] + "\ngh issue edit 7 --body x"
+        self.assert_fails(
+            self.workflow(env=self.token(), reporter=self.reporter_as(run)),
+            "also runs `gh issue edit`",
+        )
+
     def test_a_dropped_close_step_fails(self):
         self.assert_fails(
             self.workflow(env=self.token(), closer=False),
@@ -3115,6 +3144,39 @@ class MainHealthAuditRule(unittest.TestCase):
     @unittest.skipUnless(HAVE_YAML, "check-workflows.py imports PyYAML inside main()")
     def test_the_shipped_workflow_passes(self):
         self.assertEqual(self.failures(self.shipped()), [])
+
+    def reporter_step(self, data):
+        """The step that writes the issue on a failure, in the workflow GitHub reads."""
+        return next(
+            step
+            for job in data["jobs"].values()
+            for step in job.get("steps") or []
+            if "gh issue" in str(step.get("run") or "")
+            and "failure" in str(step.get("if") or "")
+        )
+
+    @unittest.skipUnless(HAVE_YAML, "check-workflows.py imports PyYAML inside main()")
+    def test_a_reporter_that_comments_instead_of_rewriting_fails(self):
+        # This audit runs every fifteen minutes, so a comment per failing run would bury the
+        # state the issue exists to show. The body is replaced instead, and a comment is a
+        # failure rather than a harmless extra.
+        data = self.shipped()
+        step = self.reporter_step(data)
+        step["run"] = step["run"].replace("gh issue edit", "gh issue comment")
+        problems = self.failures(data)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("cannot refresh the issue", problems[0])
+        self.assertIn("keep the first failure's wording", problems[0])
+
+    @unittest.skipUnless(HAVE_YAML, "check-workflows.py imports PyYAML inside main()")
+    def test_a_reporter_that_also_comments_fails(self):
+        data = self.shipped()
+        step = self.reporter_step(data)
+        step["run"] = step["run"] + '\ngh issue comment "$number" --body x'
+        problems = self.failures(data)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("also runs `gh issue comment`", problems[0])
+        self.assertIn("stacks one comment per run", problems[0])
 
     @unittest.skipUnless(HAVE_YAML, "check-workflows.py imports PyYAML inside main()")
     def test_a_dropped_push_trigger_fails(self):

@@ -882,6 +882,15 @@ entries have been removed. The first version in this repository is `1.0.0`.
   archive cannot be published under a stale version
 
 ### Fixed
+- The main-health audit's issue now reports the current state of the failing checks instead
+  of one comment per run. It runs every fifteen minutes, so a red `main` was stacking dozens
+  of near-identical comments a day over an issue whose body still described the first
+  failure; each failing run now replaces the body, which always names the newest run, and
+  a passing run closes the issue with one comment as before. `Tools/check-workflows.py`
+  names the refresh form in each audit's `SCHEDULED_AUDITS` entry and holds every reporter
+  to its own — a comment for the daily pin and ruleset audits, `gh issue edit` for
+  main-health — and fails the other form, so neither can drift into the other's way of
+  writing.
 - The main-health audit now fails when a required context has no check run on the tip of
   `main`, or is still queued, once the tip is older than thirty minutes: a required check
   that nothing reports — a job renamed out of the name the stored ruleset still requires —

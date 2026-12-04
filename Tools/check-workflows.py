@@ -164,7 +164,10 @@ rather than name it in
 an `echo`, that step's `GITHUB_TOKEN` must be `${{ secrets.GITHUB_TOKEN }}` — another
 value authorises different requests, or none — and a step guarded by `if: failure()` must
 both open and refresh the issue, so the first failure is filed and later ones are
-comments rather than a new issue each, and a step guarded by `if: success()` must close it
+reported on the same issue rather than a new one each — by a comment, or by replacing the
+body where the audit runs often enough that a comment per run would bury the state, which
+is what `main-health-audit.yml` does and what its entry's `refresh` names — and a step
+guarded by `if: success()` must close it
 again, or the issue outlives the fault it describes. Both steps find the issue by one
 title, kept in a job-level `AUDIT_ISSUE` each step must read: a copy in a step is a second
 place to edit, and one character apart leaves the closer looking for an issue nobody filed.
@@ -366,6 +369,19 @@ SCHEDULED_AUDITS = (
         "unchecked": "the job audits nothing and every pin would go unchecked",
         "resolves": "every pin resolves",
         "summary": "audits every pin daily, on a merge to `main` and on demand",
+        # How a later failure is reported on the issue the first one filed: a comment, which
+        # keeps what the earlier runs found, or `edit`, which replaces the body and so
+        # always reads as the current state. The two reasons are what the rule prints when
+        # that form goes missing, and when the other one is there beside it.
+        "refresh": "comment",
+        "unrefreshed": (
+            "every later failure would stack another issue instead of being reported "
+            "where the first one is"
+        ),
+        "restacked": (
+            "so the issue body is replaced and the record of the failures before this run "
+            "is lost"
+        ),
         # The dispatch-only drill, for the issue steps a passing run never reaches. `input`
         # is what a dispatch sets, `marker` identifies the step that writes the canned
         # failure, `log` is the file the reporter reads, and `claim` is the wording the
@@ -402,6 +418,16 @@ SCHEDULED_AUDITS = (
         "unchecked": "the job audits nothing and the stored ruleset would go unchecked",
         "resolves": "the stored ruleset matches",
         "summary": "audits the stored ruleset daily, on a merge to `main` and on demand",
+        # As for the pin audit: a comment per failure keeps the earlier findings.
+        "refresh": "comment",
+        "unrefreshed": (
+            "every later failure would stack another issue instead of being reported "
+            "where the first one is"
+        ),
+        "restacked": (
+            "so the issue body is replaced and the record of the failures before this run "
+            "is lost"
+        ),
         # The dispatch-only drill for the issue steps, which a passing run never reaches: a
         # real drift is the wrong way to try them, since un-requiring a check reopens merges
         # to `main`. `input` is what a dispatch sets, `marker` is what identifies the step
@@ -509,6 +535,18 @@ SCHEDULED_AUDITS = (
         "summary": (
             "judges every check required on `main` against its tip, every fifteen minutes, "
             "on a merge to `main` and on demand"
+        ),
+        # The one audit that runs every fifteen minutes, so a comment per failing run would
+        # pile dozens a day over a body that already said the same thing: it replaces the
+        # body instead, and the issue always reads as the current state of `main`.
+        "refresh": "edit",
+        "unrefreshed": (
+            "so the issue body would keep the first failure's wording while the tip changed "
+            "under it"
+        ),
+        "restacked": (
+            "so a red `main` stacks one comment per run — dozens a day at the fifteen-minute "
+            "schedule — over a body that already says the same thing"
         ),
         # The dispatch-only drill, for the issue steps a passing run never reaches: a red
         # `main` is not something to stage. `input` is what a dispatch sets, `marker`
@@ -2073,6 +2111,12 @@ past 65,536 characters is refused with a 422 that files nothing.
     that reports that failure is the one such a run reaches, so without it that step writes
     a body and files nothing.
 
+    Which form refreshes the issue is named by the audit's entry: `refresh` is `edit` for
+    the one that runs every fifteen minutes, whose comment per run would bury the state it
+    is trying to show, and `comment` by default for the two that run daily and keep the
+    earlier findings. Each audit must carry its own form and none of the other, so neither
+    drifts into the other's way of writing without a case saying so.
+
     Either way the body has to be written before it is posted, and the rule holds that
     on its own: every `--body-file` the reporter hands `gh` must name a file the same
     step redirects to *earlier in the script*, since a name nothing writes — or one
@@ -2201,17 +2245,41 @@ past 65,536 characters is refused with a 422 that files nothing.
         )
         return
     script = guarded[0]["script"]
+    # Which form refreshes the issue is the audit's own: a comment keeps what the earlier
+    # runs found, and a replaced body always reads as the current state — which is what a
+    # run every fifteen minutes needs, or the same finding buries itself under dozens of
+    # identical comments a day. Each audit is held to one form and barred from the other, so
+    # neither can drift into the other's way of writing without a test saying so.
+    refresh = audit.get("refresh", "comment")
+    if refresh not in ("comment", "edit"):
+        fail(
+            f"{label}: its SCHEDULED_AUDITS entry names refresh {refresh!r}, which is "
+            "neither comment nor edit, so the rule cannot say which form refreshes the issue"
+        )
+        return
+    other = "edit" if refresh == "comment" else "comment"
     if "issue create" not in script:
         fail(
             f"{label}: the failure report cannot open an issue, since `gh issue create` "
             "is gone; the first failure would be written nowhere"
         )
-    if "issue comment" not in script:
+    # One failure, not two: a reporter that swapped its form is already named by the form
+    # that is gone, and saying the other one is also there describes the same edit twice.
+    if f"issue {refresh}" not in script:
         fail(
             f"{label}: the failure report cannot refresh the issue, since `gh issue "
-            "comment` is gone; every later failure would stack another issue"
+            f"{refresh}` is gone; {audit['unrefreshed']}"
         )
-    if "issue create" not in script or "issue comment" not in script:
+    elif f"issue {other}" in script:
+        fail(
+            f"{label}: the failure report also runs `gh issue {other}`, "
+            f"{audit['restacked']}"
+        )
+    if (
+        "issue create" not in script
+        or f"issue {refresh}" not in script
+        or f"issue {other}" in script
+    ):
         return
 
     # An issue that outlives its fault is worse than no issue: it reads as a current

@@ -434,9 +434,17 @@ re-run — so a daily run would have judged a green `main`. The push trigger jud
 as soon as it lands, while its checks are still queued, and is also what gives a brand-new
 audit a successful run on the merge that adds it: `Tools/check-audit-runs.py` fails a
 watched audit that has never succeeded, and a schedule alone could not have one ready by
-that merge: the record above is that it has produced no run at all. It keeps the same token, timeout, issue report, push-to-`main` trigger and
-`simulate_failure` drill as the pin and ruleset audits, and
-`Tools/test_check_main_health.py` pins it offline.
+that merge: the record above is that it has produced no run at all. It keeps the same
+token, timeout, issue and `simulate_failure` drill as the pin and ruleset audits, and the
+same push-to-`main` trigger, but its report replaces the body of the audit issue instead
+of commenting on it: at a run every fifteen minutes, a comment per run would bury the
+few failing checks under dozens a day, so the body is rewritten each time and always
+reads as the current state, leaving only a passing run's close as a comment. The pin and
+ruleset audits run daily and keep their comments as the record of how long a fault
+lasted. `Tools/check-workflows.py` names the form in each audit's `SCHEDULED_AUDITS`
+entry, holds each reporter to it and fails the other one, so neither drifts into the
+other's way of writing without a test saying so. `Tools/test_check_main_health.py`
+pins the audit itself offline.
 
 `.github/workflows/pin-review.yml` runs the same audit on a pull request that changes a
 workflow, with its own read-only token, so a pin is judged before the review finishes

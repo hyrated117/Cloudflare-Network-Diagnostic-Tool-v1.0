@@ -485,6 +485,9 @@ AUDIT_TOKEN = "${{ secrets.GITHUB_TOKEN }}"
 # the rule holds each step to reading `$AUDIT_ISSUE` rather than keeping its own copy.
 AUDIT_TITLE = "AUDIT_ISSUE"
 AUDIT_TITLE_USE = re.compile(r"\$\{?" + AUDIT_TITLE + r"\b")
+# The file a reporter hands `gh` with `--body-file`. The step has to write it first: a
+# name nothing writes makes the post fail, so the failure files no issue at all.
+BODY_FILE_USE = re.compile(r"--body-file[=\s]+[\"']?([^\s\"']+)")
 # A `set` command, which is the only thing that can change either setting by hand.
 SET_COMMAND = re.compile(r"^\s*set\s")
 # `set -o pipefail` (or `set -euo pipefail`) on a line of code, which is what makes a
@@ -1797,6 +1800,13 @@ def check_scheduled_audit(label, data, audit, sources=None):
     branches run against fake logs on every run instead of only by a dispatch. `sources`
     lets the self-tests hand in a mutated copy of the script, so each branch can be moved
     and dropped in a case of its own.
+
+    Either way the body has to be written before it is posted, and the rule holds that
+    on its own: every `--body-file` the reporter hands `gh` must name a file the same
+    step redirects to, since a name nothing writes makes the post fail — and the run it
+    is filed for is the one that already left no log, the fault this whole rule exists
+    to make readable. Kept apart from the sentences, because a branch keeps every word
+    it prints while the write it depends on moves to another name.
     """
     if data is None:
         return fail(f"{label} is missing; {audit['missing']}")
@@ -2235,6 +2245,20 @@ def check_scheduled_audit(label, data, audit, sources=None):
                         "reads as a real fault; keep the sentence and update honest in "
                         "SCHEDULED_AUDITS together with it"
                     )
+
+    # The issue is only as real as the body `gh` reads, and `gh` reads a file this step
+    # writes: a `--body-file` naming a file nothing writes makes the post fail, so the run
+    # that most needs an issue — the one that left no log at all — files none, and the
+    # failure is silent in the one place it was meant to be read. Held apart from the
+    # sentences above, because a branch can keep every word it prints and still hand `gh`
+    # a name nothing writes.
+    for name in sorted(set(BODY_FILE_USE.findall(script))):
+        if not re.search(r">>?\s*[\"']?" + re.escape(name) + r"(?![\w.-])", script):
+            fail(
+                f"{label}: the reporter posts {name} with --body-file but never writes "
+                "it, so `gh` fails and the failure this step exists to report files no "
+                "issue at all"
+            )
 
     # Both steps find the issue by title and nothing else names it, so the title lives in
     # one job-level variable and each step must read it rather than keep a copy that a

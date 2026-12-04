@@ -64,6 +64,13 @@ entries have been removed. The first version in this repository is `1.0.0`.
   reports on the audits. `Tools/test_check_audit_runs.py` pins both sides of the bound, the
   never-succeeded and unknown paths, and the watched list, which it holds equal to
   `SCHEDULED_AUDITS` in `Tools/check-workflows.py` so a third audit cannot land unwatched.
+- The scheduled-audit rule now also fails when a reporter posts its issue body from a file
+  it never writes: `gh issue create` and `gh issue comment` read `--body-file`, so a name
+  no redirection writes makes the post fail and files nothing — and the run it is filed
+  for is the one that already left no log, which is the silence the rule exists to break.
+  The check is independent of the sentence each drill branch prints, since a branch keeps
+  its wording while the write it depends on can move to another file, with
+  `Tools/test_check_workflows.py` pinning the mismatch.
 - `.github/workflows/pin-review.yml` now also triggers on `push` to `main`, so a workflow
   — and any pin in it — pushed straight to the branch is audited within seconds of
   landing instead of at 06:43 the next morning. A push is not a status check, so this

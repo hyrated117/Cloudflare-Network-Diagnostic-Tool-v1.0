@@ -318,7 +318,12 @@ the reporter reads; the traceback step writes a traceback holding no `FAIL: ` li
 branch prefixes the sentence saying the failure was asked for to the wording it prints,
 and the rule holds that sentence *inside* the branch it belongs to rather than anywhere in
 the reporter: one moved into the claim branch would still file a drilled run's issue as a
-real fault, and a branch that stopped printing it would file one with no note at all.
+real fault, and a branch that stopped printing it would file one with no note at all. The
+rule also holds the reporter to writing the file its `gh issue create` and `gh issue
+comment` post with `--body-file`, checked on its own rather than through those sentences: a
+branch can keep every word it prints while the write it depends on moves to another name,
+and the issue that most needs filing — the one for a run that left no log — would then be
+posted from a file that does not exist, so nothing is filed at all.
 
 The ruleset audit composes that issue body in `Tools/ruleset-audit-issue.sh` instead of in
 the step, because a dispatch was the only way those four branches ran: the script takes the

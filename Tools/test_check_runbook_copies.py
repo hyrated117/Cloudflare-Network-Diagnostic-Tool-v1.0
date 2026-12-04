@@ -6,10 +6,11 @@ Each rule is pinned both ways. Copies that agree stay quiet, and every way they 
 is not base64, one that is not JSON, one that carries a field too many, one that repeats a
 member name, one with an empty field, two blocks sharing an id or a hash — fails with a
 message naming the file and the line. The line a failure points at is written as a GitHub
-`::error` annotation on that line — the divergent doc line, a refused seal in the record, a
-state line, and the line that pins the record that moved — escaped for the workflow parser
-and left out where no line holds the fault; the shipped pair's own run captures that output,
-so the suite posts the guard's annotation once rather than twice. The pin is pinned too, on a
+`::error` annotation on that line — every divergent doc line, a refused seal in the record,
+a state line, and the line that pins the record that moved — escaped for the workflow parser
+and left out where no line holds the fault; GitHub keeps ten per step, so a tree with more
+is counted in the log, and the shipped pair's own run captures the output, so the suite
+posts the guard's annotation once rather than twice. The pin is pinned too, on a
 temporary tree: a record whose digest moved is refused, a state that pins no key, a
 revision that is not a number and a record that is not a digest each fail, and a sound
 tree passes end to end.
@@ -366,6 +367,30 @@ class Pin(unittest.TestCase):
         stdout, _, _ = self.run_main()
         self.assertIn(f"::error file={check.STATE},line=3,col=1::", stdout)
         self.assertIn("is not a sha256 digest", stdout)
+
+    def test_every_divergent_doc_line_is_annotated(self):
+        self.write(check.STATE, state(SOUND))
+        self.write(
+            check.DOC,
+            DOC_TEXT.replace("A step.", "A change.").replace(
+                "Another step.", "A second change."
+            ),
+        )
+        stdout, _, _ = self.run_main()
+        self.assertIn(f"::error file={check.DOC},line=3,col=1::", stdout)
+        self.assertIn(f"::error file={check.DOC},line=5,col=1::", stdout)
+        self.assertIn("A change.", stdout)
+        self.assertIn("A second change.", stdout)
+
+    def test_the_annotations_stop_at_the_step_limit(self):
+        body = "".join(f"Step {number}.\n" for number in range(1, 16))
+        sound = record(body, seal("b-1", "aaa"))
+        self.write(check.STATE, state(sound))
+        self.write(check.RECORD, sound)
+        self.write(check.DOC, "".join(f"Changed {number}.\n" for number in range(1, 16)))
+        stdout, stderr, _ = self.run_main()
+        self.assertEqual(stdout.count("::error"), check.STEP_LIMIT)
+        self.assertIn(f"{15 - check.STEP_LIMIT} refusal(s) left out", stderr)
 
 
 class Repository(unittest.TestCase):

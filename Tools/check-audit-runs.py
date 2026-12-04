@@ -67,8 +67,10 @@ its runs are not written yet, and failing there would be this check racing GitHu
 tip's own committer date is read, and a merge younger than `--grace-minutes` (5 by
 default) is not judged: the commit does not move, so a later run judges the same tip with
 the runs then present, and a merge that really was skipped is caught then rather than
-never. `Validate` is not on a schedule, so that later run is a pull request, a dispatch or
-a push — the exposure a skipped merge already has to anything noticing it. The bound is
+never. `Validate` also runs on a daily schedule on `main`, held there by
+`Tools/check-workflows.py`, so a repository that sees no other activity still judges a
+quiet tip the next morning, hours after the merge and with the audit runs long written;
+at that age the grace does not apply. The bound is
 measured again if the tip moves while a failure is being confirmed, so a merge that lands
 during the check is left the same way, and a tip whose committer date is ahead of the clock
 counts as no age at all, so skew cannot hold it unjudged. Its age is taken from the commit

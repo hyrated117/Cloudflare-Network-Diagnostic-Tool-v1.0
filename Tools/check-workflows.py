@@ -3,7 +3,7 @@
 unpinned code, drop half of a command without saying so, discard a command's failure, or
 cancel a run that is waiting for a runner.
 
-All eighteen checks are about failures GitHub reports as nothing at all.
+All nineteen checks are about failures GitHub reports as nothing at all.
 
 Triggers: a `branches:` filter on `pull_request` only matches a pull request whose base
 branch is listed. `main` is the only long-lived branch, so the filter looks harmless,
@@ -27,6 +27,20 @@ dropped or added, a required job renamed or removed, a job-level `if:` that repo
 `skipped` — which passes — instead of checking anything, and a `paths`, `paths-ignore` or
 `types` filter on the trigger, which creates no run at all for a pull request that does
 not match, each fail.
+
+Main tip schedule: `ci.yml` is the one workflow that runs `Tools/check-audit-runs.py`, and
+that check leaves a tip of `main` younger than its grace window to a later run, because
+GitHub writes the audits' runs for a merge just after the push. The later runs it names are
+a pull request, a dispatch and a push, and a repository nobody touches produces none of
+them, so a merge whose message carried the skip token leaves a tip no run ever judges and
+nothing looks again. `ci.yml` must therefore keep a `schedule` whose cron fires every day:
+the scheduled `Validate` starts on `main` against a tip hours old, with the audits' runs
+long written, so the grace no longer applies. Daily rather than less often, because the
+same step fails a watched audit whose last success is more than a day and a half old, and a
+slower cron could not judge a quiet tip before the staleness it reports on. A scheduled
+run's failure is not a red row nobody reads either: `main-health-audit.yml` judges the
+required checks on the tip every fifteen minutes and files an issue for one that concluded
+red.
 
 Timeouts: a job without `timeout-minutes` inherits GitHub's six-hour default, so a hung
 download, trace or upload holds a runner until then. Every job that can set one must
@@ -958,6 +972,63 @@ def required_contexts(label, data, shared):
         print(
             f"ok {label}: {len(REQUIRED_CONTEXTS)} check(s) required on main are reported "
             "for every pull request"
+        )
+
+
+def check_tip_schedule(label, data):
+    """`ci.yml` must carry a daily schedule, so a tip nothing else touches is judged.
+
+    `Tools/check-audit-runs.py` runs in the required `Validate` job and judges the tip of
+    `main`, but it leaves a tip younger than its grace window to a later run: GitHub writes
+    the audits' runs for a merge just after the push, and judging in that gap would be the
+    check racing them. The later runs it names are a pull request, a dispatch and a push,
+    and a repository nobody touches produces none of the three, so a merge whose message
+    carried the skip token leaves a tip unjudged with no run left to notice it. The
+    schedule is that later run: once a day `Validate` starts on `main` against a tip hours
+    old, with the audits' runs long written, and the grace does not apply. Every day rather
+    than less often, because the same step fails a watched audit whose last success is more
+    than a day and a half old, so a slower cron could not judge a quiet tip before the
+    staleness it reports. A scheduled run's failure also reaches a reader, which a red row
+    in the Actions tab does not: `main-health-audit.yml` judges the required checks on the
+    tip every fifteen minutes and files an issue for one that concluded red.
+    """
+    if data is None:
+        return fail(
+            f"{label} is missing, so a merge that lands on a quiet `main` is never judged "
+            "at the tip"
+        )
+
+    before = len(problems)
+    # PyYAML resolves the bare key `on` as the boolean True under YAML 1.1.
+    spec = data.get("on", data.get(True, MISSING))
+    mapping = event_map(spec) if spec is not MISSING else None
+    if not isinstance(mapping, dict):
+        return fail(
+            f"{label} has no on: mapping, so it cannot carry the daily run that judges a "
+            "quiet tip of main"
+        )
+    crons = [
+        str(entry["cron"])
+        for entry in mapping.get("schedule") or []
+        if isinstance(entry, dict) and entry.get("cron")
+    ]
+    if "schedule" not in mapping or not crons:
+        fail(
+            f"{label} has no schedule cron, so a merge that lands in a quiet repository "
+            "is never judged at the tip of main: the tip check leaves a merge younger "
+            "than its grace to a later run, and the later runs it names — a pull request, "
+            "a dispatch, a push — are the ones such a repository does not produce"
+        )
+    elif not any(is_daily(cron) for cron in crons):
+        fail(
+            f"{label}: schedule cron {crons[0]!r} does not run every day, so a tip of "
+            "main that nothing else touches can go that long unjudged, and the same step "
+            "fails an audit whose last success is more than a day and a half old"
+        )
+    if len(problems) == before:
+        print(
+            f"ok {label}: a daily schedule judges the tip of main on a repository that "
+            "sees no other activity"
         )
 
 
@@ -3729,6 +3800,11 @@ def main():
         run_block_count += check_continuations(label, data)
 
     present = {path.name for path in paths}
+    if CI_WORKFLOW not in present:
+        check_tip_schedule(f".github/workflows/{CI_WORKFLOW}", None)
+    elif CI_WORKFLOW in loaded:
+        check_tip_schedule(f".github/workflows/{CI_WORKFLOW}", loaded[CI_WORKFLOW])
+
     for name in PR_WORKFLOWS:
         if name not in present:
             fail(f".github/workflows/{name} is missing")
@@ -3809,8 +3885,8 @@ def main():
             "action the allow-list refuses, continuations, piped statuses, concurrency, "
             "Copilot setup steps, scheduled "
             "macOS checks, macOS calls in a gate, the shared checks workflow, the "
-            "scheduled audits, the suite runner, a skip no named workflow backs or a "
-            "tool nothing runs"
+            "scheduled audits, the daily run that judges a quiet tip of main, the suite "
+            "runner, a skip no named workflow backs or a tool nothing runs"
         )
 
     print(f"ok {len(PR_WORKFLOWS)} pull-request workflows: trigger not filtered by branch")

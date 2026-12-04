@@ -90,13 +90,13 @@ empty: the image check needs the network, and the `lint` job pulls that image an
 it runs there.
 
 The runner discovers by two filename families, so a script under any other name would be
-run by nothing and reported by nothing. A fifteenth rule closes that: every `Tools/*.py`
+run by nothing and reported by nothing. A further rule closes that: every `Tools/*.py`
 must be in a family, named in `NOT_HERE` with the workflow that runs it, or named in
 `NOT_CHECKS` with what it is instead — `stamp-version.py` writes a version bump and
 belongs to the release procedure, `version_sites.py` is a module the version tools
 import, and `validate-json.py` is a skip because `ci.yml` runs it with a path.
 
-`Tools/check-workflows.py` uses the same pinned PyYAML and asserts fifteen things that
+`Tools/check-workflows.py` uses the same pinned PyYAML and asserts sixteen things that
 fail silently on GitHub. A `branches:` filter on `pull_request` only matches a pull
 request whose base is listed, so with `main` as the one long-lived branch it still
 skips a pull request opened from a fork against its own branch; in `ci.yml`,
@@ -108,7 +108,18 @@ because it would inherit the six-hour default; a job that calls a reusable workf
 skipped, since its timeout belongs to the callee. A `uses:` that is not
 `owner/repo@<40-hex SHA>` or `docker://...@sha256:<64-hex digest>` fails too, so a
 tag-pinned action cannot slip in; a local `./...` workflow is exempt because there is
-nothing to pin. A `run:` block line that ends in a continuation character followed by
+nothing to pin. A `uses:` the repository's Actions allow-list would refuse fails beside
+that: a `docker://` image, an action from an owner other than `actions`, `github` or the
+repository's own owner, or a local path GitHub cannot execute — a step's must be a
+directory under `.github/` holding `action.yml` or `action.yaml`, a job's an existing
+reusable workflow under `.github/workflows/`, and the path is resolved first so `..`
+cannot climb out.
+GitHub refuses the whole workflow at startup for any of those, so the run arrives with no
+job under it — the one failure nothing inside a workflow can report, and how the `lint`
+job disappeared when its container step was refused. Verification in the Marketplace
+cannot be read from a reference, so a third-party action is refused rather than assumed;
+`ALLOWED_OWNERS` in the check is where an exception goes, with its listing checked by
+hand. A `run:` block line that ends in a continuation character followed by
 whitespace fails too — a backtick in pwsh, a backslash in bash — because the shell ends
 the line there and runs the rest of the command as its own statement, which only a
 runner would report, and only at run time; which character to look for comes from the

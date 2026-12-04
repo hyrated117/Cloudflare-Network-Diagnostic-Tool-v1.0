@@ -2,8 +2,10 @@
 """Self-test for the rules in Tools/check-workflows.py.
 
 Each rule is pinned against a failure GitHub reports as nothing: a trigger that skips a
-pull request based anywhere but `main`, a job that inherits the six-hour default, a
-`uses:` that can move under a commit that already passed, a continuation character
+pull request based anywhere but `main`, a job that inherits the six-hour default, a `uses:` that can move under a commit that already passed, a `uses:` the repository's
+Actions allow-list would refuse at startup — a container image, an action from a third
+party, or a local path that is not a file under `.github/` — which creates no job at all,
+a continuation character
 followed by whitespace, a `concurrency.group` keyed on the ref, which the next push or
 dispatch replaces so a waiting run is cancelled unseen, and a `copilot-setup-steps` file,
 job or step list that disappeared, or that only prints or checks out, which Copilot reads
@@ -956,6 +958,138 @@ class PinRule(unittest.TestCase):
         problems = self.failures(data)
         self.assertEqual(len(problems), 1, problems)
         self.assertIn("job 'call'", problems[0])
+
+
+class ActionAllowlistRule(unittest.TestCase):
+    def setUp(self):
+        check_workflows.problems.clear()
+
+    def failures(self, data, root=None):
+        quiet(
+            check_workflows.check_allowed_actions,
+            "probe.yml",
+            data,
+            *(() if root is None else (root,)),
+        )
+        return check_workflows.problems
+
+    def steps(self, *uses):
+        return {"jobs": {"probe": {"runs-on": "ubuntu-latest",
+                                   "steps": [{"uses": value} for value in uses]}}}
+
+    def call(self, value):
+        return {"jobs": {"call": {"uses": value}}}
+
+    def tree(self, workflows=(), actions=()):
+        root = pathlib.Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, root, True)
+        for name in workflows:
+            path = root / ".github" / "workflows" / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("on: workflow_call\n", encoding="utf-8")
+        for name in actions:
+            path = root / ".github" / "actions" / name / "action.yml"
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("name: probe\n", encoding="utf-8")
+        return root
+
+    def assert_fails(self, data, expected, root=None):
+        problems = self.failures(data, root)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn(expected, problems[0])
+
+    def test_an_action_github_publishes_passes(self):
+        self.assertEqual(self.failures(self.steps(f"actions/checkout@{SHA}")), [])
+
+    def test_an_owner_in_another_case_passes(self):
+        # GitHub resolves an owner without regard to case, so a reference spelling one
+        # another way is the same action and must not be refused.
+        self.assertEqual(self.failures(self.steps(f"Actions/checkout@{SHA}")), [])
+
+    def test_an_action_from_a_github_org_passes(self):
+        self.assertEqual(
+            self.failures(self.steps(f"github/codeql-action/init@{SHA}")), []
+        )
+
+    def test_a_local_action_directory_passes(self):
+        root = self.tree(actions=("probe",))
+        self.assertEqual(
+            self.failures(self.steps("./.github/actions/probe"), root), []
+        )
+
+    def test_a_local_workflow_called_by_a_job_passes(self):
+        root = self.tree(workflows=("core-checks.yml",))
+        self.assertEqual(
+            self.failures(self.call("./.github/workflows/core-checks.yml"), root), []
+        )
+
+    def test_a_step_referencing_a_workflow_file_fails(self):
+        # A step's local uses: is an action directory, so a workflow file is not one.
+        root = self.tree(workflows=("core-checks.yml",))
+        self.assert_fails(
+            self.steps("./.github/workflows/core-checks.yml"),
+            "names no action directory",
+            root,
+        )
+
+    def test_a_job_calling_something_that_is_not_a_workflow_fails(self):
+        root = self.tree()
+        (root / ".github").mkdir(parents=True, exist_ok=True)
+        (root / ".github" / "notes.md").write_text("x\n", encoding="utf-8")
+        self.assert_fails(
+            self.call("./.github/notes.md"),
+            "is not a reusable workflow under ./.github/workflows/",
+            root,
+        )
+
+    def test_a_container_image_fails(self):
+        # Pinned or not, a container reference is not an action, so the allow-list has no
+        # category that admits it — the way `lint` was refused at startup.
+        self.assert_fails(
+            self.steps(f"docker://rhysd/actionlint@sha256:{DIGEST}"),
+            "the Actions allow-list refuses",
+        )
+
+    def test_a_third_party_action_fails(self):
+        self.assert_fails(
+            self.steps(f"softprops/action-gh-release@{SHA}"),
+            "from 'softprops', which the Actions allow-list refuses",
+        )
+
+    def test_a_local_workflow_that_is_missing_fails(self):
+        root = self.tree()
+        self.assert_fails(
+            self.call("./.github/workflows/gone.yml"),
+            "is not a file in this repository",
+            root,
+        )
+
+    def test_a_local_path_outside_github_fails(self):
+        root = self.tree(actions=("probe",))
+        self.assert_fails(self.steps("./Tools/run-tests.py"), "not under ./.github/", root)
+
+    def test_a_local_path_that_climbs_out_of_github_fails(self):
+        root = self.tree(actions=("probe",))
+        self.assert_fails(
+            self.steps("./.github/../Tools/run-tests.py"), "not under ./.github/", root
+        )
+
+    def test_a_use_that_names_no_action_fails(self):
+        self.assert_fails(self.steps("checkout"), "names no action")
+
+    @unittest.skipUnless(HAVE_YAML, "reading the shipped workflows needs PyYAML")
+    def test_the_shipped_workflows_pass(self):
+        import yaml
+
+        root = pathlib.Path(check_workflows.__file__).resolve().parent.parent
+        for path in sorted((root / ".github" / "workflows").glob("*.yml")):
+            check_workflows.problems.clear()
+            quiet(
+                check_workflows.check_allowed_actions,
+                path.name,
+                yaml.safe_load(path.read_text(encoding="utf-8")),
+            )
+            self.assertEqual(check_workflows.problems, [], path.name)
 
 
 class ConcurrencyRule(unittest.TestCase):

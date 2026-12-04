@@ -34,11 +34,27 @@ entries have been removed. The first version in this repository is `1.0.0`.
   inside the branch, the claim still printed, and the self-test still launching the script;
   the drill steps, their inputs and the dispatch-only shapes are unchanged, and a dispatch
   that ticks two drills files the first branch that matches instead of being refused.
-- `Tools/test_run_tests.py` now fails when a green run of the suite prints an `::error`
-  annotation: a passing child adds only its `::group::` pair, so a line starting with
-  `::error` says a run that did not fail is annotating anyway. The suite printed two of
-  them on every green run until its own self-tests stopped letting the runner's output
-  through, and nothing would have caught the next one.
+- A sixteenth rule in `Tools/check-workflows.py`: every `uses:` must come from an owner
+  the repository's Actions allow-list permits — `actions`, `github`, or the repository's
+  own owner — and a `docker://` image is refused outright, because GitHub refuses the
+  whole workflow at startup for a reference the policy does not allow, and the run then
+  arrives with no job under it to read: no check that lives in a workflow can report it.
+  A local `uses:` must be something GitHub can execute for the same reason — a step's
+  action directory under `.github/` holding `action.yml` or `action.yaml`, a job's
+  existing reusable workflow under `.github/workflows/` — and the path is resolved first,
+  so one written with `..` cannot climb out of `.github/` and pass as an allowed path.
+  Verification cannot be read from a reference, so a third-party action is
+  refused rather than assumed and the owner list is the one place to record an exception.
+  `Tools/test_check_workflows.py` pins each shape and the shipped tree. The sweep that
+  prompted it found one offender: the `softprops/action-gh-release` step in
+  `release.yml`, whose Marketplace listing reports `isVerifiedOwner: false`, so the
+  Release workflow would have failed to start on the next tag.
+- `.github/workflows/release.yml` publishes with `gh` instead of that action: the job
+  already holds `contents: write` and the runner ships `gh`, so the step needs no action
+  at all and the release no longer depends on one the allow-list refuses. A dispatch for
+  a tag whose release already exists edits that release and re-uploads its assets with
+  `--clobber`, which is what the action did; `gh release create` alone would have failed
+  on the existing tag.
 - Two more drills in `.github/workflows/ruleset-audit.yml`, the last the reporter has:
   `simulate_silence` fails the job without writing the log the reporter reads, so its
   branch for a run that printed nothing runs on real GitHub, and `simulate_traceback`
@@ -357,7 +373,7 @@ entries have been removed. The first version in this repository is `1.0.0`.
   which are clean today so any finding fails the job. `shellcheck` is installed in the
   job from its pinned release tarball and checked against the asset's SHA-256, so the
   runner image cannot move it
-- `Tools/check-workflows.py` plus a `Validate` step, asserting the fifteen rules that
+- `Tools/check-workflows.py` plus a `Validate` step, asserting the sixteen rules that
   fail silently on GitHub. It fails when `ci.yml`, `codeql.yml`,
   `dependency-review.yml` or `security-scan.yml` puts a `branches`/`branches-ignore`
   filter back on `pull_request` or drops the trigger (a filter only matches a listed
@@ -488,7 +504,7 @@ entries have been removed. The first version in this repository is `1.0.0`.
   for the shared workflow takes its place, failing when the workflow stops being callable,
   loses a check, or when `macos.yml` drops the call or moves it off macOS.
   `Tools/test_check_workflows.py` pins both halves, and `Tools/check-counts.py` follows
-  the count to fifteen, unchanged
+  the count to sixteen, unchanged
 - `Tools/test_session_survival.py` plus a `Validate` step, `Test session survival after a
   failed tool call`: it drives both servers through the DoH URLs `http.client` rejects or
   cannot encode, wrong-typed arguments and a deeply nested line, then requires `ping`,

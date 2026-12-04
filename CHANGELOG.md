@@ -95,6 +95,17 @@ entries have been removed. The first version in this repository is `1.0.0`.
   step's own `run:` block against a fake `gh` for each state — the create, the update,
   and the draft published last — so the recovery path is exercised on every suite run
   instead of on the tag it exists for.
+- That step now publishes a leftover draft only after reading its assets back: before
+  `--draft=false` it lists the draft's own assets from the same releases list and fails,
+  leaving the draft a draft, unless both `mcp-installer-pack.tar.gz` and `SHA256SUMS` are
+  there. The flip to published is one-way and the release page is what users and
+  `verify-release.yml` read, and until now it rested on `gh release upload`'s exit status:
+  a draft left by a run that stopped between its create and its uploads holds only the
+  files that arrived, and publishing it puts the pack up with no checksum beside it, which
+  the verifier only reports after the fact. The readback is filtered to the draft, so a
+  published release is not asked for its assets and is left published. A failed readback
+  ends the step rather than publishing anyway. `Tools/test_release_publish.py` pins the
+  missing-asset, empty-draft and failed-lookup cases beside the existing ones.
 - Two more drills in `.github/workflows/ruleset-audit.yml`, the last the reporter has:
   `simulate_silence` fails the job without writing the log the reporter reads, so its
   branch for a run that printed nothing runs on real GitHub, and `simulate_traceback`

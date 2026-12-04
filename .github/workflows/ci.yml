@@ -121,12 +121,17 @@ jobs:
       # drops scheduled runs when their minute is busy, and either way the tab keeps the
       # last green row, which looks exactly like an audit that ran this morning. So each
       # audit's own last success is checked here, in a required check, and a run older than
-      # a day and a half fails it. It is a step of this job rather than a job of its own
+      # a day and a half fails it. So is the run a merge creates: the same script reads the
+      # tip of `main` and fails when one of the three has no run there, which is what a
+      # merge whose message carries GitHub's skip token leaves behind — GitHub creates no
+      # run at all for that commit, so nothing at that tip can report it. A tip younger
+      # than half an hour is not judged, because the push that landed it is still creating
+      # the runs the step looks for. It is a step of this job rather than a job of its own
       # because a new job would report a check nothing requires on `main`. A request that
       # cannot be answered is printed as `unknown` and passes: this job is required, and an
       # outage in the API that reports on the audits must not block a merge with nothing
       # wrong in the change.
-      - name: Check the scheduled audits still run
+      - name: Check the scheduled audits still run, and ran for the merge
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: python Tools/check-audit-runs.py

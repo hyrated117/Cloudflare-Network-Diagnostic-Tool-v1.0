@@ -13,6 +13,21 @@ entries have been removed. The first version in this repository is `1.0.0`.
 ## [Unreleased]
 
 ### Added
+- `Tools/check-audit-runs.py` now also fails when a merge to `main` produced no run for
+  one of the three audits. Every audit carries a push-to-`main` trigger, and the merge is
+  what keeps it fresh where the cron never fires — but GitHub creates no run at all for a
+  commit whose message carries its skip token, and a squash merge can carry one in the
+  body it concatenates, so a merge can land with none of the three asked and nothing in
+  the Actions tab to say so. The required `Validate` job read only the last success
+  before, which cannot see that: the success from before the merge is still a day and a
+  half young. It now also reads the tip of `main` and asks each audit for a run there,
+  whatever event created it, because a dispatch at that tip audits the same state a push
+  there would have. The tip is judged rather than a window of commits because a run cannot
+  be created for an old commit after the fact: dispatching the three audits closes an open
+  tip, while a later run covers an older one. A tip younger than half an hour is not
+  judged, since the push that landed it is still creating its runs.
+  `Tools/test_check_audit_runs.py` pins each way, including that `--grace-minutes` is the
+  number that decides.
 - The main-health audit has a second dispatch-only drill, `simulate_drift`, like the
   ruleset audit's: it writes a canned `FAIL: ` line shaped like a finding and fails, so the
   branch that reports a check red on the tip of `main` — and the closing text it prints —

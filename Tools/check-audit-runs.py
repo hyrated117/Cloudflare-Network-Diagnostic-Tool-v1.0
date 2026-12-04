@@ -28,6 +28,23 @@ with. `Tools/check-workflows.py` holds those same files to their triggers, their
 and their issue, and `Tools/test_check_audit_runs.py` holds this list to that one, so a
 third scheduled audit cannot land unwatched.
 
+A last success is not the whole story, because the run a *merge* creates is the other
+half. Each audit carries a push-to-`main` trigger, and the merge is what keeps it fresh
+where a cron never fires; but GitHub creates no run at all for a commit whose message
+carries the skip token, so a squash merge can land with none of the three asked and
+nothing in the Actions tab to say so. The newest success cannot see that: the success
+from before the merge is still a day and a half young. So this also reads the tip of
+`main` and asks each audit for a run at it — any event, because a hand dispatch at that
+tip audits the same state a push there would have — and fails when there is none.
+
+That judges the *tip* rather than a window of commits, and the reason is the repair. A
+run cannot be created for an old commit after the fact: the only thing that can cover one
+is a later run, and once that exists the gap is covered, since the audits read GitHub's
+current state rather than the commit. What is still open is the tip a skipped merge left
+behind, and dispatching the three audits at it closes that. A tip younger than
+`--grace-minutes` is not judged at all: the push that landed it is still creating the
+three runs, and reading the API first would call it skipped.
+
 The request itself is not a verdict. A refused, unreachable or unreadable answer is printed
 as `unknown` and does not fail the run, which is the opposite of the other checks on
 purpose: this runs inside `Validate`, which is required on `main`, and a merge must not be
@@ -39,6 +56,7 @@ this makes one request per audit, on each of the two `Validate` legs.
 
 Usage:
     python Tools/check-audit-runs.py [--repo owner/name] [--max-age-hours 36]
+                                      [--grace-minutes 30]
 """
 
 import argparse
@@ -56,6 +74,11 @@ WORKFLOWS = ROOT / ".github" / "workflows"
 # stops being watched, which is why finding none is a failure of its own rather than a
 # quiet pass over an empty list.
 AUDIT = "*-audit.y*ml"
+# The branch whose merges each audit's push trigger is meant to run for.
+MAIN = "main"
+# How old the tip of `main` must be before its runs are read: a push creates its runs over
+# the seconds after it is accepted, and a read in that window would call it skipped.
+GRACE_MINUTES = 30.0
 # One daily run may be late or dropped; two in a row may not, so a day and a half.
 MAX_AGE_HOURS = 36.0
 # The shape GitHub writes both timestamps in.
@@ -81,6 +104,16 @@ def newest_success(body):
     return first if isinstance(first, dict) else None
 
 
+def stamp_of(value):
+    """A GitHub timestamp as a UTC moment, or None when it is not one."""
+    if isinstance(value, str):
+        try:
+            return datetime.strptime(value, STAMP).replace(tzinfo=timezone.utc)
+        except ValueError:
+            return None
+    return None
+
+
 def moment_of(run):
     """When a run concluded, or None when neither stamp can be read.
 
@@ -89,14 +122,7 @@ def moment_of(run):
     wrong end of its own life if only the second were read, so the first is preferred and
     the second is the fallback for an answer that omits it.
     """
-    for key in ("updated_at", "created_at"):
-        value = run.get(key)
-        if isinstance(value, str):
-            try:
-                return datetime.strptime(value, STAMP).replace(tzinfo=timezone.utc)
-            except ValueError:
-                continue
-    return None
+    return stamp_of(run.get("updated_at")) or stamp_of(run.get("created_at"))
 
 
 def verdict(name, run, now, bound):
@@ -141,6 +167,80 @@ def runs_url(repo, workflow):
     )
 
 
+def commits_url(repo, branch=MAIN):
+    """The tip of the branch the audits run for."""
+    return f"https://api.github.com/repos/{repo}/commits?sha={branch}&per_page=1"
+
+
+def runs_at_url(repo, workflow, branch=MAIN):
+    """The newest runs an audit has on the branch, whatever event produced them."""
+    return (
+        f"https://api.github.com/repos/{repo}/actions/workflows/{workflow}/runs"
+        f"?branch={branch}&per_page=5"
+    )
+
+
+def tip_of(body):
+    """(sha, moment) for the newest commit on the branch, or None when unreadable.
+
+    None means the answer cannot be read as a commit, which is unknown rather than
+    empty: a body that parses to no commit would otherwise report the branch as unborn,
+    and an unborn branch would pass every audit by having no merge to judge.
+    """
+    if not isinstance(body, list) or not body:
+        return None
+    entry = body[0]
+    if not isinstance(entry, dict):
+        return None
+    sha = entry.get("sha")
+    commit = entry.get("commit")
+    committer = commit.get("committer") if isinstance(commit, dict) else None
+    moment = stamp_of(committer.get("date")) if isinstance(committer, dict) else None
+    if not isinstance(sha, str) or not sha or moment is None:
+        return None
+    return {"sha": sha, "moment": moment}
+
+
+def ran_for(body):
+    """The commit shas an audit has a run at, or None when the answer is unreadable."""
+    runs = body.get("workflow_runs") if isinstance(body, dict) else None
+    if not isinstance(runs, list):
+        return None
+    shas = set()
+    for run in runs:
+        if not isinstance(run, dict):
+            return None
+        sha = run.get("head_sha")
+        if not isinstance(sha, str) or not sha:
+            return None
+        shas.add(sha)
+    return shas
+
+
+def coverage(name, tip, shas):
+    """(state, message) for one audit against the tip of `main`.
+
+    A run or no run at that commit is the whole question, whichever event created it: a
+    dispatch at the tip audits the same state the merge would have, so it closes the gap
+    a skipped one left, while a run at an older commit says nothing about this one.
+    """
+    stamp = tip["moment"].strftime(STAMP)
+    if not shas:
+        return False, (
+            f"{name} has no run on {MAIN} at all, so no merge has ever been audited by "
+            "it: the push trigger `Tools/check-workflows.py` requires is missing, or does "
+            "not reach main"
+        )
+    if tip["sha"] in shas:
+        return True, f"{name} ran for the tip of {MAIN} ({tip['sha'][:7]})"
+    return False, (
+        f"{name} has no run at the tip of {MAIN}, {tip['sha'][:7]} ({stamp}), so the "
+        "merge that landed there was never audited by it: GitHub creates no run at all "
+        "for a commit whose message carries the skip token. Dispatch the three audits by "
+        "hand, or merge that change again with a message that does not carry the token"
+    )
+
+
 def ask(url, token=None):
     """The parsed body, or None and why there is none.
 
@@ -174,6 +274,15 @@ def main(argv=None, request=None, now=None):
         type=float,
         default=MAX_AGE_HOURS,
         help=f"hours a last success may be old (default: {MAX_AGE_HOURS:g})",
+    )
+    parser.add_argument(
+        "--grace-minutes",
+        type=float,
+        default=GRACE_MINUTES,
+        help=(
+            "minutes the tip of main may be younger than before its runs are read "
+            f"(default: {GRACE_MINUTES:g})"
+        ),
     )
     args = parser.parse_args(argv)
 
@@ -221,8 +330,65 @@ def main(argv=None, request=None, now=None):
             stale += 1
             print(f"FAIL: {message}", file=sys.stderr)
 
-    print(f"{fresh} of {len(names)} audit(s) fresh, {stale} stale, {unknown} unknown")
-    return 1 if stale else 0
+    # The other half: the merge to `main` that no audit was created for. The tip is read
+    # once for all three, because it is the branch's own and each audit asks the same
+    # question of it.
+    commits_body, problem = (request or ask)(commits_url(args.repo), token)
+    tip = tip_of(commits_body) if problem is None else None
+    if problem is None and tip is None:
+        problem = "api.github.com returned something this cannot read (not a commit)"
+    # A push's runs appear over the seconds after it is accepted, so a tip this young is
+    # not judged: the read would be racing the very runs it looks for.
+    young = tip is not None and (
+        (moment_now - tip["moment"]).total_seconds() < args.grace_minutes * 60.0
+    )
+    uncovered = unjudged = 0
+    if young:
+        age = (moment_now - tip["moment"]).total_seconds() / 60.0
+        print(
+            f"ok {MAIN} is at {tip['sha'][:7]}, {age:.0f}m old: younger than the "
+            f"{args.grace_minutes:g}m grace, so the runs its push is still creating are "
+            "not judged yet"
+        )
+    for name in names:
+        if young:
+            break
+        if tip is None:
+            unknown += 1
+            unjudged += 1
+            print(
+                f"unknown {name}: the tip of {MAIN} could not be read ({problem}), so its "
+                "runs there are not judged"
+            )
+            continue
+        body, problem = (request or ask)(runs_at_url(args.repo, name), token)
+        shas = None if problem else ran_for(body)
+        if problem is None and shas is None:
+            problem = "api.github.com returned something this cannot read (not a run list)"
+        if problem:
+            unknown += 1
+            unjudged += 1
+            print(f"unknown {name}: {problem}, so its runs there are not judged")
+            continue
+        state, message = coverage(name, tip, shas)
+        if state:
+            print(f"ok {message}")
+        else:
+            uncovered += 1
+            print(f"FAIL: {message}", file=sys.stderr)
+
+    if uncovered:
+        pushes = f"{uncovered} audit(s) with no run at the tip of {MAIN}"
+    elif unjudged:
+        pushes = f"{unjudged} audit(s) not judged at the tip of {MAIN}"
+    elif young:
+        pushes = f"the tip of {MAIN} is too young to judge"
+    else:
+        pushes = f"every audit ran for the tip of {MAIN}"
+    print(
+        f"{fresh} of {len(names)} audit(s) fresh, {stale} stale, {unknown} unknown; {pushes}"
+    )
+    return 1 if stale or uncovered else 0
 
 
 if __name__ == "__main__":

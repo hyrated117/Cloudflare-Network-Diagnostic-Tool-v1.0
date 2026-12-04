@@ -1,0 +1,11 @@
+{
+  // Workers Builds deploys this repository's docs/ tree as static assets.
+  // There is no Worker script: the assets directory is the whole deployment.
+  // The name matches the Worker project the Cloudflare GitHub App builds for
+  // this repository.
+  "name": "cloudflare-network-diagnostic-tool-v1-0",
+  "compatibility_date": "2026-12-04",
+  "assets": {
+    "directory": "./docs"
+  }
+}

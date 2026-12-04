@@ -782,6 +782,19 @@ entries have been removed. The first version in this repository is `1.0.0`.
   `Validate` and the entries that described them are gone
 
 ### Changed
+- `Tools/check-runbook-copies.py` lines the runbook's two copies up by content rather than by
+  line number: `difflib.SequenceMatcher` finds the lines they share, so a step inserted in
+  the doc is one annotation on the line inserted instead of a difference on every line below
+  it — which spent the ten annotations on lines that were not wrong and pushed the seal and
+  pin refusals out of the budget. A changed line is still paired with the line it replaced,
+  so one edit is one annotation rather than a deletion and an insertion, and `autojunk` is
+  off because it drops the blank lines a long runbook repeats. Each annotation now quotes
+  the record's line as the text to copy onto the doc's, through a `visible` rendering that
+  writes a tab and a non-breaking space as their escapes and marks trailing, leading and
+  repeated spaces with `·`; a pair that differs in nothing else says "only in whitespace",
+  so two lines that look the same no longer read as one. `Tools/test_check_runbook_copies.py`
+  (44 → 49 tests) pins an inserted line annotating that one line, the record's line in the
+  message, and both whitespace renderings.
 - `Tools/check-runbook-copies.py` annotates every line where the doc and the record
   differ, not only the first, so a doc with two edits is fixed in one red run rather than
   two: each annotation names the doc's own line, and `Fault(DOC, line, …)` carries it with

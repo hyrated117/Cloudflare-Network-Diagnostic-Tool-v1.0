@@ -344,7 +344,10 @@ rule also holds the reporter to writing the file its `gh issue create` and `gh i
 comment` post with `--body-file`, checked on its own rather than through those sentences: a
 branch can keep every word it prints while the write it depends on moves to another name,
 and the issue that most needs filing — the one for a run that left no log — would then be
-posted from a file that does not exist, so nothing is filed at all.
+posted from a file that does not exist, so nothing is filed at all. The write also has to
+come above the post that reads it, not merely somewhere in the step: `gh` reads the file
+when the command runs, so a redirection below `gh issue create` hands it a name that is
+not there yet, and that run files no issue either.
 
 The ruleset audit composes that issue body in `Tools/ruleset-audit-issue.sh` instead of in
 the step, because a dispatch was the only way those four branches ran: the script takes the

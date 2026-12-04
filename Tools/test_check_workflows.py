@@ -2341,6 +2341,26 @@ class PinAuditRule(ScheduledAuditRule, unittest.TestCase):
             "posts body.md with --body-file but never writes it",
         )
 
+    def test_a_reporter_that_writes_the_body_after_the_post_fails(self):
+        # `gh` reads the file when the command runs, so a redirection below the post hands
+        # it a name that is not there yet: the write is in the step and the issue is still
+        # never filed, which is the same silence one line further down.
+        run = (
+            "set -o pipefail\n"
+            + self.report_chain()
+            + "\n"
+            + LOOKUP
+            + "\n"
+            + CAP
+            + 'gh issue create --title "$AUDIT_ISSUE" --body-file body.md\n'
+            "gh issue comment 7 --body-file body.md\n"
+            "{ printf '%s\\n' \"$opening\"; } > body.md"
+        )
+        self.assert_fails(
+            self.workflow(env=self.token(), reporter=self.reporter(run=run, drill=False)),
+            "only after `gh` reads it with --body-file",
+        )
+
     def test_a_report_without_the_issue_cap_fails(self):
         # GitHub refuses a body past 65,536 characters with a 422 and files nothing, and the
         # log quoted here is the one input whose size nobody controls: a single line can

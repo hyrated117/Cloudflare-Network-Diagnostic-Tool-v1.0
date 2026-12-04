@@ -127,6 +127,12 @@ entries have been removed. The first version in this repository is `1.0.0`.
   The check is independent of the sentence each drill branch prints, since a branch keeps
   its wording while the write it depends on can move to another file, with
   `Tools/test_check_workflows.py` pinning the mismatch.
+- That rule now also holds the write to coming *before* the post that reads it: `gh` reads
+  `--body-file` when the command runs, so a redirection below `gh issue create` or `gh
+  issue comment` hands it a name that is not there yet. The write is in the step and the
+  issue is still never filed — the same silence as a name nothing writes, one line further
+  down — so the reporter has to write the file above the command that posts it,
+  `Tools/test_check_workflows.py` pinning that case beside the missing-file one.
 - `.github/workflows/pin-review.yml` now also triggers on `push` to `main`, so a workflow
   — and any pin in it — pushed straight to the branch is audited within seconds of
   landing instead of at 06:43 the next morning. A push is not a status check, so this

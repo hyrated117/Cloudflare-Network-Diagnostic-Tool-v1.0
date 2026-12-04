@@ -21,6 +21,19 @@ on:
         required: false
         default: '36'
 
+# Two presses at once would each read the dedupe lookup before either had dispatched, so
+# both would start the same three runs and the one issue would get a second comment for a
+# fault already reported. Every press shares this group instead of keying on
+# `github.run_id`: the second waits for the first, and by the time it runs the runs the
+# first started are queued, so the lookup skips them. `cancel-in-progress` stays false — a
+# press stopped midway would leave some of the three started and the rest stale — and a
+# press that arrives while another waits replaces it, which costs only the click that
+# would have dispatched nothing the running press is not already dispatching. This is the
+# one group in the repository not keyed on `github.run_id`, and the rule says so.
+concurrency:
+  group: dispatch-stale-audits
+  cancel-in-progress: false
+
 permissions:
   # Nothing here writes to the repository: the runs it starts open and close their own
   # issues with their own tokens. The one scope is the dispatch itself.

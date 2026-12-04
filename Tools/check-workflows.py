@@ -270,12 +270,20 @@ the job's own token. A missing `actions: write` makes every dispatch refuse with
 that reads like a disabled workflow, and a command without the flag reports the staleness
 again and repairs none of it. The scope is held read-only in `ci.yml` and the flag to this
 one file, so the write cannot drift into the required check or a branch's run. It takes
-one input, `max_age_hours`, passed as `--max-age-hours`: at the default of 36 it judges
-what the watchdog judged, and a lower value — `0` most simply — makes audits the watchdog
-called fresh stale, which is the only way a hand dispatch reaches the dedupe lookup and
-the dispatch POST on GitHub rather than printing a fresh line. The input has to be read
-from `inputs.max_age_hours` rather than written into the command, since a literal there
-leaves a field in the Actions tab that changes nothing.
+one input, `max_age_hours`, passed as `--max-age-hours`: at its default it judges what the
+watchdog judged, and a lower value — `0` most simply — makes audits the watchdog called
+fresh stale, which is the only way a hand dispatch reaches the dedupe lookup and the
+dispatch POST on GitHub rather than printing a fresh line. The input has to be read from
+`inputs.max_age_hours` rather than written into the command, since a literal there leaves
+a field in the Actions tab that changes nothing, and its default is read from the script's
+own `MAX_AGE_HOURS` rather than copied into this rule: two literals part in silence, and
+the copy would then certify a workflow the script no longer agrees with. It also carries
+the one concurrency group in this repository not keyed on `github.run_id`. Every press
+shares it and takes turns, because the dedupe lookup is a read and the dispatch is a
+write: two presses that overlap both see no run queued and both post, while a second press
+that waits finds the first one's runs already there and skips them. `cancel-in-progress`
+stays false, since a press stopped midway would leave some of the three audits started and
+the rest stale.
 
 Shared checks: `core-checks.yml` is the one copy of the six commands, called by the Linux
 legs of `ci.yml` and by the scheduled `macos.yml` run, with the runner and the runtime pair
@@ -672,9 +680,17 @@ DISPATCH_INPUT = "max_age_hours"
 DISPATCH_INPUT_USE = re.compile(r"\$\{\{\s*inputs\." + DISPATCH_INPUT + r"\s*\}\}")
 DISPATCH_BOUND_FLAG = "--max-age-hours"
 DISPATCH_BOUND_VAR = "MAX_AGE_HOURS"
-# The script's own default. A dispatch defaulting to anything else would judge a press that
-# passes no value by a different bound than the line that sent the reader here.
-DISPATCH_BOUND = "36"
+# The script's own default, read from its declaration rather than kept as a second copy
+# here: a dispatch defaulting to anything else would judge a press that passes no value by
+# a different bound than the line that sent the reader here, and two literals drift in
+# silence. Matched whole and parsed as a number, so `36` and `36.0` are the same bound.
+DISPATCH_BOUND_DECL = re.compile(
+    r"^MAX_AGE_HOURS\s*=\s*([0-9]+(?:\.[0-9]+)?)\s*$", re.MULTILINE
+)
+# The group every press shares. It is the one group in the repository not keyed on
+# `github.run_id`, on purpose: two presses have to take turns for the dedupe lookup to see
+# the runs the first one started.
+DISPATCH_GROUP = "dispatch-stale-audits"
 # The job's own token, which is what lifts the unauthenticated API quota.
 AUDIT_TOKEN = "${{ secrets.GITHUB_TOKEN }}"
 # Both issue steps find the issue by this title, so it lives in one job-level variable and
@@ -3148,6 +3164,23 @@ def check_audit_wording(label, data, audit, sources=None):
             )
 
 
+def dispatch_bound(path=None):
+    """The bound `Tools/check-audit-runs.py` applies when it is passed no value.
+
+    Read from the script rather than held as a literal here, so the rule cannot certify a
+    workflow default that agrees with a copy which has since parted from the script the
+    dispatch runs. `None` means the script no longer declares a numeric default at all,
+    which the rule reports instead of comparing against a bound nothing applies.
+    """
+    path = ROOT / DISPATCH_SCRIPT if path is None else Path(path)
+    try:
+        text = path.read_text(encoding="utf-8")
+    except OSError:
+        return None
+    match = DISPATCH_BOUND_DECL.search(text)
+    return float(match.group(1)) if match else None
+
+
 def check_dispatch_stale(label, data, loaded):
     """The one place a stale audit may be started, and the checks it must keep.
 
@@ -3165,7 +3198,17 @@ def check_dispatch_stale(label, data, loaded):
     The dispatch's `max_age_hours` input is the same argument from the other side: a step
     that passes a literal, or no `--max-age-hours` at all, leaves a dispatch that can only
     repeat what the watchdog said on a fresh tree, so the dedupe lookup and the POST this
-    workflow exists to prove never run.
+    workflow exists to prove never run. Its default is compared with the bound
+    `Tools/check-audit-runs.py` declares, read from the file rather than copied here, so
+    the rule cannot agree with a literal the script has left behind.
+
+    The concurrency group is the other half of the same problem: the lookup is a read and
+    the dispatch is a write, so two presses that overlap both see no run queued and both
+    post. One group every press shares makes the second wait, and by then the runs the
+    first started answer its lookup. It is the one group here that is not keyed on
+    `github.run_id`, so the rule checks for that key's absence and for
+    `cancel-in-progress` staying false; a cancelled press would leave some of the three
+    audits started and the rest stale.
     """
     if not isinstance(data, dict):
         # A file that does not parse is already a failure of its own.
@@ -3201,12 +3244,71 @@ def check_dispatch_stale(label, data, loaded):
             "judges the same bound the watchdog already reported on: while every audit "
             "is fresh, the dedupe lookup and the dispatch itself are never reached"
         )
-    elif str(bound.get("default", "")).strip() != DISPATCH_BOUND:
+    else:
+        hours = dispatch_bound()
+        declared = str(bound.get("default", "")).strip()
+        if hours is None:
+            fail(
+                f"{DISPATCH_SCRIPT} declares no numeric MAX_AGE_HOURS, so nothing says "
+                f"which bound a press that passes no {DISPATCH_INPUT} value is judged "
+                "against"
+            )
+        else:
+            try:
+                agrees = float(declared) == hours
+            except ValueError:
+                agrees = False
+            if not agrees:
+                fail(
+                    f"{label} defaults {DISPATCH_INPUT} to "
+                    f"{declared or 'nothing'}, so a press that passes no value judges "
+                    f"against another bound than the {hours:g}h {DISPATCH_SCRIPT} "
+                    "itself applies"
+                )
+    # The dedupe lookup is a read and the dispatch is a write, so two presses that overlap
+    # both see no run queued and both post: the second press has to wait for the first for
+    # its lookup to see what the first started. That is the opposite of every other group
+    # here, which keys on `github.run_id` so nothing can join it, so the rule says the
+    # group is shared and that it never cancels the press in flight.
+    block = data.get("concurrency")
+    if block is None:
         fail(
-            f"{label} defaults {DISPATCH_INPUT} to "
-            f"{str(bound.get('default', '')).strip() or 'nothing'}, so a press that "
-            f"passes no value judges against another bound than the {DISPATCH_BOUND}h "
-            "the watchdog fails on"
+            f"{label} has no concurrency group, so two presses run at once: both read "
+            "the dedupe lookup before either dispatches and both start the same runs"
+        )
+    elif isinstance(block, str):
+        group, cancel = block, False
+        if not group.strip():
+            fail(f"{label}: concurrency names no group, got {block!r}")
+        elif "github.run_id" in group:
+            fail(
+                f"{label}: concurrency group {group!r} keys on github.run_id, which "
+                "gives each press a group of its own, so two presses still read the "
+                "lookup before either dispatches and both start the same runs"
+            )
+    elif isinstance(block, dict):
+        group = block.get("group")
+        cancel = block.get("cancel-in-progress")
+        if not isinstance(group, str) or not group.strip():
+            fail(
+                f"{label}: concurrency.group must name the group every press shares, "
+                f"got {group!r}"
+            )
+        elif "github.run_id" in group:
+            fail(
+                f"{label}: concurrency.group {group!r} keys on github.run_id, which "
+                "gives each press a group of its own, so two presses still read the "
+                "lookup before either dispatches and both start the same runs"
+            )
+        if cancel:
+            fail(
+                f"{label}: concurrency.cancel-in-progress cancels the press that is "
+                "running, so a click arrives while some of the three audits are already "
+                "dispatched and the rest are not"
+            )
+    else:
+        fail(
+            f"{label}: concurrency must be a group name or a mapping, got {block!r}"
         )
     scopes = data.get("permissions")
     if not isinstance(scopes, dict):

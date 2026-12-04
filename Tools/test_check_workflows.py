@@ -4462,7 +4462,11 @@ class DispatchStaleRule(unittest.TestCase):
     the flag that repairs nothing, and the write scope or the flag moving into `ci.yml`,
     where a required check would carry it. The `max_age_hours` input is held the same way:
     dropped, defaulting to another bound, or read by no flag, it leaves a hand dispatch
-    that can only judge what the watchdog already called fresh.
+    that can only judge what the watchdog already called fresh; the bound it is compared
+    with is read from `Tools/check-audit-runs.py`, so a change there is followed rather
+    than a second copy agreed with. The concurrency group is what keeps two presses from
+    reading the dedupe lookup before either dispatched: one group every press shares, no
+    `github.run_id` and no cancellation of the press in flight.
     """
 
     LABEL = ".github/workflows/" + check_workflows.DISPATCH_WORKFLOW
@@ -4479,10 +4483,14 @@ class DispatchStaleRule(unittest.TestCase):
                         check_workflows.DISPATCH_INPUT: {
                             "description": "Hours a last success may be old",
                             "required": False,
-                            "default": check_workflows.DISPATCH_BOUND,
+                            "default": f"{check_workflows.dispatch_bound():g}",
                         }
                     }
                 }
+            },
+            "concurrency": {
+                "group": check_workflows.DISPATCH_GROUP,
+                "cancel-in-progress": False,
             },
             "permissions": {"contents": "read", "actions": "write"},
             "jobs": {
@@ -4602,6 +4610,54 @@ class DispatchStaleRule(unittest.TestCase):
         step["env"][check_workflows.DISPATCH_BOUND_VAR] = "36"
         self.assert_fails(data, "rather than ${{ inputs.max_age_hours }}")
 
+    def test_a_script_without_a_bound_fails(self):
+        data = self.workflow()
+        with mock.patch.object(check_workflows, "dispatch_bound", return_value=None):
+            self.assert_fails(data, "declares no numeric MAX_AGE_HOURS")
+
+    def test_the_script_bound_as_a_float_passes(self):
+        data = self.workflow()
+        data["on"]["workflow_dispatch"]["inputs"][check_workflows.DISPATCH_INPUT][
+            "default"
+        ] = check_workflows.dispatch_bound()
+        self.assertEqual(self.failures(data), [])
+
+    def test_a_missing_concurrency_group_fails(self):
+        data = self.workflow()
+        del data["concurrency"]
+        self.assert_fails(data, "has no concurrency group")
+        self.assertIn("both start the same runs", self.failures(data)[0])
+
+    def test_a_group_per_run_fails(self):
+        data = self.workflow()
+        data["concurrency"]["group"] = "dispatch-${{ github.run_id }}"
+        self.assert_fails(data, "keys on github.run_id")
+
+    def test_a_nameless_group_fails(self):
+        data = self.workflow()
+        data["concurrency"]["group"] = "  "
+        self.assert_fails(data, "must name the group every press shares")
+
+    def test_cancelling_the_running_press_fails(self):
+        data = self.workflow()
+        data["concurrency"]["cancel-in-progress"] = True
+        self.assert_fails(data, "cancels the press that is running")
+
+    def test_a_plain_group_name_passes(self):
+        data = self.workflow()
+        data["concurrency"] = check_workflows.DISPATCH_GROUP
+        self.assertEqual(self.failures(data), [])
+
+    def test_a_group_per_run_as_a_plain_name_fails(self):
+        data = self.workflow()
+        data["concurrency"] = "dispatch-${{ github.run_id }}"
+        self.assert_fails(data, "keys on github.run_id")
+
+    def test_an_unreadable_concurrency_block_fails(self):
+        data = self.workflow()
+        data["concurrency"] = ["dispatch"]
+        self.assert_fails(data, "must be a group name or a mapping")
+
     def test_a_command_without_the_flag_fails(self):
         data = self.workflow()
         data["jobs"]["dispatch"]["steps"][0]["run"] = (
@@ -4674,12 +4730,36 @@ class DispatchStaleRule(unittest.TestCase):
             data["on"] = data.pop(True)
         self.assertEqual(list(data["on"]), ["workflow_dispatch"])
         self.assertEqual(
-            data["on"]["workflow_dispatch"]["inputs"][check_workflows.DISPATCH_INPUT][
-                "default"
-            ],
-            check_workflows.DISPATCH_BOUND,
+            float(
+                data["on"]["workflow_dispatch"]["inputs"][
+                    check_workflows.DISPATCH_INPUT
+                ]["default"]
+            ),
+            check_workflows.dispatch_bound(),
         )
+        self.assertEqual(data["concurrency"]["group"], check_workflows.DISPATCH_GROUP)
+        self.assertFalse(data["concurrency"]["cancel-in-progress"])
         self.assertEqual(self.failures(data), [])
+
+    def test_the_bound_is_read_from_the_script(self):
+        # The default in the workflow and the bound the script applies are one number: a
+        # second literal here would certify a workflow the script had already left.
+        path = (
+            pathlib.Path(__file__).resolve().parent.parent
+            / check_workflows.DISPATCH_SCRIPT
+        )
+        spec = importlib.util.spec_from_file_location("check_audit_runs", path)
+        script = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(script)
+        self.assertEqual(check_workflows.dispatch_bound(), script.MAX_AGE_HOURS)
+
+    def test_the_reader_follows_the_script_it_is_given(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = pathlib.Path(directory) / "check-audit-runs.py"
+            path.write_text("MAX_AGE_HOURS = 12.5\n", encoding="utf-8")
+            self.assertEqual(check_workflows.dispatch_bound(path), 12.5)
+            path.write_text('MAX_AGE_HOURS = "36"\n', encoding="utf-8")
+            self.assertIsNone(check_workflows.dispatch_bound(path))
 
 
 class TipSchedule(unittest.TestCase):

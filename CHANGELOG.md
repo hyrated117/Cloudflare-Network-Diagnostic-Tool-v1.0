@@ -25,14 +25,22 @@ entries have been removed. The first version in this repository is `1.0.0`.
   hash, used once, because a record without them is the doc copied beside itself.
   `Tools/test_check_runbook_copies.py` pins the agreeing case and each way the two can
   differ.
+- `.github/workflows/dispatch-stale-audits.yml` carries a concurrency group every press
+  shares, so two presses take turns instead of both reading the dedupe lookup before either
+  had dispatched and starting the same three runs. It is the one group in the repository
+  not keyed on `github.run_id`, because the point is for presses to queue behind each
+  other, and `cancel-in-progress` stays false so a press is never stopped with part of the
+  three started. `Tools/check-workflows.py` fails when the group is gone, keyed per run,
+  nameless or given a `cancel-in-progress` that is not false.
 - `.github/workflows/dispatch-stale-audits.yml` takes a `max_age_hours` input, defaulting to
   the script's 36 hours, and passes it as `--max-age-hours`. A hand dispatch with `0` makes
   every audit stale, which is the only way to exercise the rest of `--dispatch-stale` on
   GitHub: the fresh line returns before both the dedupe lookup and the dispatch POST, so a
   repository whose audits are all current never proves either works. The default keeps an
   unpressed value judging what the watchdog judged, and `Tools/check-workflows.py` fails
-  when the input loses that default, when the step passes a literal bound, and when no
-  `--max-age-hours` is passed at all.
+  when the input loses that default — which it reads from the script's own
+  `MAX_AGE_HOURS`, rather than keeping a second copy that can part from it — when the step
+  passes a literal bound, and when no `--max-age-hours` is passed at all.
 - The stale-audit failure line names `.github/workflows/dispatch-stale-audits.yml` instead
   of telling the reader to dispatch "the workflow" by hand: the required `Validate` job
   that prints it holds `actions: read`, so the line is the only place a reader reaching it

@@ -155,7 +155,8 @@ where it reads as current. Both triggers must stay, the cron must fire every day
 audits the run watchdog reads must also keep a push that reaches `main`: GitHub has never
 created a scheduled run for either of them, so that merge is the run which keeps
 `Tools/check-audit-runs.py` green instead of a hand dispatch, and a `branches:` filter that
-leaves `main` out refreshes nothing. A job must keep its
+leaves `main` out or excludes it after matching it, a `branches-ignore:` naming it, or a
+filter on tags alone refreshes nothing. A job must keep its
 timeout, the step must hand the audit script (`Tools/check-pins.py`,
 `Tools/check-ruleset.py` and `Tools/check-main-health.py`, one each) to an interpreter
 rather than name it in
@@ -1680,27 +1681,81 @@ def is_daily(cron):
     return len(fields) == 5 and all(field == "*" for field in fields[2:])
 
 
+def branch_pattern(pattern):
+    """One GitHub branch-filter pattern, as a regular expression.
+
+    GitHub's glob is not `fnmatch`'s: `*` matches any run without a `/`, `**` any run at
+    all, `?` and `+` are quantifiers on the character before them — zero or one, and one
+    or more — and brackets hold a class, `[!x]` negated. A pattern outside that spelling
+    is matched literally.
+    """
+    out = ""
+    index = 0
+    while index < len(pattern):
+        char = pattern[index]
+        if char == "*" and pattern[index + 1 : index + 2] == "*":
+            out += ".*"
+            index += 2
+            continue
+        if char == "*":
+            out += "[^/]*"
+        elif char in "?+":
+            # A quantifier on the character before it, and a literal when it leads.
+            out += char if out else re.escape(char)
+        elif char == "[":
+            end = pattern.find("]", index + 1)
+            if end == -1:
+                out += r"\["
+            else:
+                body = pattern[index + 1 : end]
+                out += "[" + ("^" + body[1:] if body.startswith("!") else body) + "]"
+                index = end + 1
+                continue
+        else:
+            out += re.escape(char)
+        index += 1
+    return out
+
+
+def branch_filter_matches(patterns, name):
+    """Whether GitHub's branch filter would run for `name`, with its patterns in order.
+
+    A list is read left to right and the last pattern that matches decides, so a leading
+    `!` excludes what an earlier pattern included: `["*", "!main"]` runs everything but
+    `main`, and `["*", "!main", "main"]` runs for it again.
+    """
+    decision = False
+    for pattern in patterns:
+        pattern = str(pattern)
+        negated = pattern.startswith("!")
+        body = pattern[1:] if negated else pattern
+        if re.fullmatch(branch_pattern(body), name):
+            decision = not negated
+    return decision
+
+
 def push_reaches_main(value):
     """Whether a `push:` trigger's configuration reaches `main`.
 
-    A bare `push:`, and a mapping that filters no branches, reach every branch and so
-    reach `main`. A `branches:` or `branches-ignore:` list is matched the way GitHub
-    matches it — a glob per pattern — so `*` covers `main` while a list naming only other
-    branches, or one ignoring `main`, reaches no merge to it.
+    A bare `push:`, and a mapping with no branch filter, run for every branch push and so
+    reach `main` — unless the mapping filters only tags, in which case GitHub runs no
+    branch push at all. A `branches:` list keeps the last pattern that matches, so
+    `["*", "!main"]` does not reach `main` while `["*", "!main", "main"]` does, and a
+    `branches-ignore:` list keeps it out when one of its patterns matches.
     """
     if not isinstance(value, dict):
         return True
     ignored = value.get("branches-ignore")
     if isinstance(ignored, str):
         ignored = [ignored]
-    if any(fnmatch.fnmatchcase("main", str(pattern)) for pattern in ignored or ()):
+    if ignored and branch_filter_matches(ignored, "main"):
         return False
     branches = value.get("branches")
     if branches is None:
-        return True
+        return not (value.get("tags") or value.get("tags-ignore"))
     if isinstance(branches, str):
         branches = [branches]
-    return any(fnmatch.fnmatchcase("main", str(pattern)) for pattern in branches)
+    return branch_filter_matches(branches, "main")
 
 
 def audit_body_script(label, body, entry, drill, drift, sources):
@@ -1917,9 +1972,11 @@ def check_scheduled_audit(label, data, audit, sources=None):
     An audit whose entry declares `nopush` must also keep the push trigger a merge to
     `main` fires: GitHub has never created a scheduled run for either audit, so that merge
     is the run which keeps the required `Tools/check-audit-runs.py` step green instead of a
-    hand dispatch. The trigger has to reach `main` — a `branches:` list without it, or a
-    `branches-ignore:` naming it, refreshes nothing — while a bare `push:` reaches every
-    branch and so passes. `main-health-audit.yml` carries the trigger too, but for its own
+    hand dispatch. The trigger has to reach `main`, read through GitHub's own filter
+    syntax: a `branches:` list keeps the last pattern that matches, so `["*", "!main"]`
+    refreshes nothing while `["*", "!main", "main"]` does; a `branches-ignore:` naming
+    `main` does not; and a mapping that filters only tags runs no branch push at all. A
+    bare `push:` and one with no branch filter reach every branch and pass. `main-health-audit.yml` carries the trigger too, but for its own
     reason and not under this rule, since the watchdog reads only the two audits here.
 
     Each audit also carries a drill, for the issue steps a passing run never reaches: a

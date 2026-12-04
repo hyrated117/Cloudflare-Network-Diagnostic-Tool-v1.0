@@ -778,13 +778,23 @@ entries have been removed. The first version in this repository is `1.0.0`.
   `Validate` and the entries that described them are gone
 
 ### Changed
+- `Tools/check-runbook-copies.py` annotates every line where the doc and the record
+  differ, not only the first, so a doc with two edits is fixed in one red run rather than
+  two: each annotation names the doc's own line, and `Fault(DOC, line, …)` carries it with
+  the refusals. GitHub keeps ten annotations per step, so the guard writes at most
+  `STEP_LIMIT` (10), doc lines first, and counts the rest in the log; the runner's own
+  `::error` for the failed child is the annotation GitHub may drop once all ten are used.
+  `Comparison` carries the divergent doc lines as `doc_faults` beside the refused seals,
+  the doc-ending-early case still has no line to annotate, and
+  `Tools/test_check_runbook_copies.py` (42 → 44 tests) pins two annotations for two edits
+  and the cap on a doc changed on fifteen lines.
 - `Tools/check-runbook-copies.py` annotates a refusal that sits on one line on the file
   and line that hold it, so those failures point at the text to fix instead of only at
   this script: a refused seal or a record with no seal on its line in
   `docs/Workers-Builds.artifact.md`, a state line that is not `<key> <value>` or pins a
   key twice on that line in `docs/Workers-Builds.state`, a missing key on the file, a
   malformed artifact id, revision or record digest on the line that pins it, and a record
-  that moved since it was pinned on the `record` line. The doc's own line is still
+  that moved since it was pinned on the `record` line. A divergent doc line is still
   annotated with the doc's text, `%`, CR and LF escaped, and a doc that ends before the
   record still has no line and no annotation, and a state that pins no key is annotated
   on the file since no line holds it. `Fault` carries the file, the line (or None) and the

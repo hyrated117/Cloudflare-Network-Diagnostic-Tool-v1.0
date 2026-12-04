@@ -8,11 +8,13 @@ can read the doc, so the text it was recorded from is kept beside that copy, in
 `[//]: # "fb-suggestion: …"` seal lines included — and `docs/Workers-Builds.state` names
 the artifact, the revision the record was read at and the record's digest.
 
-The comparison is line for line once the seal lines are set aside, and it names the first
-line where the two differ with both lines: a word changed in the middle of a 200-line
-runbook is otherwise a number to go looking for. That line is also written as a GitHub
-`::error` annotation on `docs/Workers-Builds.md` itself, so a pull request's annotations
-point at the runbook text rather than only at this script. A refused seal, a state line and a
+The comparison is line for line once the seal lines are set aside, and it names every line
+where the two differ with both lines: a word changed in two places in a 200-line runbook is
+otherwise a red run per place to fix them one at a time. Each of those lines is also written
+as a GitHub `::error` annotation on `docs/Workers-Builds.md` itself, so a pull request's
+annotations point at the runbook text rather than only at this script; GitHub keeps ten
+annotations per step, so at most ten are written and the log counts the rest. A refused
+seal, a state line and a
 record that moved since it was pinned are annotated on the line that holds them, in
 `docs/Workers-Builds.artifact.md` and `docs/Workers-Builds.state`, so those failures point
 at the file to fix instead of only at this script. A state that pins no key is annotated on
@@ -58,13 +60,17 @@ ARTIFACT = re.compile(
     r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
 )
 STATE_KEYS = ("artifact", "revision", "record")
+# GitHub keeps ten annotations per step and drops the rest, so a tree with more than ten
+# faults counts the ones it could not annotate in the log: the runner's own line for the
+# failed child is the annotation GitHub may drop when all ten are used.
+STEP_LIMIT = 10
 # One fault on one line of the runbook's copies: the file it sits in, its line, and what is
 # wrong there, carried as that line's annotation.
 Fault = namedtuple("Fault", "path line message")
 
-# What `compare` found: the problems, the doc line the first one sits on (or None), and the
+# What `compare` found: the problems, one fault for every divergent doc line, and the
 # refused seal lines, each with the line it sits on.
-Comparison = namedtuple("Comparison", "problems line faults")
+Comparison = namedtuple("Comparison", "problems doc_faults faults")
 
 
 def refused(problems, faults, path, number, detail):
@@ -158,16 +164,17 @@ def trimmed(lines):
 
 
 def compare(doc, record):
-    """The record's own faults, and the first line where the doc and the record differ.
+    """The record's own faults, and every line where the doc and the record differ.
 
-    `line` is the doc line the failure points at, or None where the doc has none: a doc
-    that ends before the record does, so only the log message names that place. `faults` are
-    the refused seal lines, each with the line it sits on.
+    `doc_faults` carry the doc's own line and text for each difference, so the annotation
+    names the line that has to change; a doc that ends before the record adds the record's
+    extra lines to `problems` and no doc fault, since it has no line to point at. `faults`
+    are the refused seal lines, each with the line it sits on.
     """
     body, problems, faults = seals(record.splitlines())
     lines = trimmed(doc.splitlines())
     body = trimmed(body)
-    line = None
+    doc_faults = []
     for number in range(max(len(lines), len(body))):
         left = lines[number] if number < len(lines) else None
         right = body[number] if number < len(body) else None
@@ -178,19 +185,26 @@ def compare(doc, record):
                 f"{DOC} ends at line {len(lines)} where the record goes on: "
                 f"{RECORD} line {number + 1} reads {right!r}"
             )
-        elif right is None:
+            # Every line after this one is missing from the doc too, and none has a line
+            # to annotate, so the first is the one place the log has to name.
+            break
+        if right is None:
             problems.append(
                 f"{DOC} goes on at line {number + 1}: {left!r}, where the record ends "
                 f"at line {len(body)}"
             )
-            line = number + 1
         else:
             problems.append(
                 f"{DOC} line {number + 1} reads {left!r} where {RECORD} reads {right!r}"
             )
-            line = number + 1
-        break
-    return Comparison(problems, line, faults)
+        doc_faults.append(
+            Fault(
+                DOC,
+                number + 1,
+                f"{DOC} line {number + 1} differs from {RECORD}: {left}",
+            )
+        )
+    return Comparison(problems, doc_faults, faults)
 
 
 def read_state(text):
@@ -257,9 +271,9 @@ def annotate(path, line, message):
 def main(root=ROOT):
     """Compare the doc with the record and the record with its pin; 0 or a message.
 
-    Every fault that sits on one line is annotated there, in the file that holds it: the doc
-    line that differs, a refused seal in the record, a state line, and the record pin that
-    moved.
+    Every fault that sits on one line is annotated there, in the file that holds it: each
+    doc line that differs, a refused seal in the record, a state line, and the record pin
+    that moved. GitHub keeps ten annotations per step, so the rest are counted in the log.
     """
     for name in (DOC, RECORD, STATE):
         if (root / name).is_symlink():
@@ -288,7 +302,7 @@ def main(root=ROOT):
     problems = comparison.problems
     pinned, places, state_problems, faults = read_state(state)
     problems += state_problems
-    faults = list(comparison.faults) + faults
+    faults = list(comparison.doc_faults) + list(comparison.faults) + faults
     digest = hashlib.sha256(recorded).hexdigest()
     pinned_digest = pinned.get("record", "")
     if DIGEST.match(pinned_digest) and pinned_digest != digest:
@@ -299,15 +313,15 @@ def main(root=ROOT):
         problems.append(detail)
         faults.append(Fault(STATE, places.get("record", 1), detail))
 
-    if comparison.line is not None:
-        line = comparison.line
-        annotate(
-            DOC,
-            line,
-            f"{DOC} line {line} differs from {RECORD}: {doc.splitlines()[line - 1]}",
-        )
-    for fault in faults:
+    for fault in faults[:STEP_LIMIT]:
         annotate(fault.path, fault.line, fault.message)
+    left_out = len(faults) - STEP_LIMIT
+    if left_out > 0:
+        print(
+            f"{left_out} refusal(s) left out of the annotations: GitHub keeps "
+            f"{STEP_LIMIT} per step",
+            file=sys.stderr,
+        )
 
     for problem in problems:
         print(f"FAIL: {problem}", file=sys.stderr)

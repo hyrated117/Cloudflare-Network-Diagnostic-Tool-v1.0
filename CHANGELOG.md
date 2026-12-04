@@ -60,6 +60,16 @@ entries have been removed. The first version in this repository is `1.0.0`.
   the wording it reaches — after the entry's `anchor` for main-health, whose earlier
   branches open with the same sentence — and the honest sentence still printed; six cases
   pin it on the shipped workflow.
+- The main-health audit's closer has a third dispatch-only drill, `simulate_partial`: a
+  passing run while a required context is still queued or missing inside the grace window
+  is a state a settled `main` cannot be made to produce, so the drill stages it. Its step
+  runs after the audit — before it, the tip's judgment would overwrite the staged one —
+  replaces `main-health.log` with one canned `state: partial` line and succeeds, because the
+  closer runs only on a pass, and the comment the closer files opens with the sentence
+  saying nothing was judged before quoting the weaker one. `Tools/check-workflows.py` holds
+  the input to a boolean defaulting to false, the step to its marker, its log, that state
+  line, no `exit 1` and a position after the audit, and the closer to that honest sentence
+  inside the branch the input selects; eleven cases pin it on the shipped workflow.
 - The scheduled-audit rule in `Tools/check-workflows.py` now also fails when
   `pin-audit.yml` or `ruleset-audit.yml` loses its push-to-`main` trigger, or keeps one
   that does not reach `main`: a `branches:` list naming only other branches, a

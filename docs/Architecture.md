@@ -217,7 +217,13 @@ say here still runs, and a check added tomorrow needs no entry here to run.
   rather than taken as a branch of its own — the rule holds the drift guard to sitting
   after the claim, or after the entry's `anchor` where that wording also opens the earlier
   branches, since ahead of it the drill would pass while the branch it exists to reach
-  went untested, and holds the sentence to still being printed. Its
+  went untested, and holds the sentence to still being printed. The main-health audit also
+  carries a closer drill, `simulate_partial`, because the weaker sentence needs a passing
+  run that judged the tip while a required context was still queued or missing inside the
+  grace window, and a settled `main` has no such context: its step runs after the audit,
+  replaces the closer's log with a canned `state: partial` and succeeds, since the closer
+  runs only on a pass, and the closer prefixes the sentence saying nothing was judged
+  before it quotes the weaker one. Its
   last two drills, `simulate_silence` and `simulate_traceback`, reach the branches a
   `FAIL: ` line cannot: the first leaves the log unwritten and the second writes a traceback
   naming no check, and the rule holds each drill to the shape that reaches its own branch

@@ -5,7 +5,10 @@ Each rule is pinned both ways. Copies that agree stay quiet, and every way they 
 — a word changed, a line dropped, a line added, a record with no seal lines, a seal that
 is not base64, one that is not JSON, one that carries a field too many, one that repeats a
 member name, one with an empty field, two blocks sharing an id or a hash — fails with a
-message naming the file and the line. The line a failure points at is written as a GitHub
+message naming the file and the line. A line inserted in the doc is pinned as one
+annotation on the line inserted rather than one on every line below it, and a differing
+line's annotation quotes the record's line to copy, with the whitespace a reader cannot see
+marked. The line a failure points at is written as a GitHub
 `::error` annotation on that line — every divergent doc line, a refused seal in the record,
 a state line, and the line that pins the record that moved — escaped for the workflow parser
 and left out where no line holds the fault; GitHub keeps ten per step, so a tree with more
@@ -104,6 +107,16 @@ class Copies(unittest.TestCase):
 
     def test_a_long_doc_is_named(self):
         self.assert_refused("goes on at line 6", doc=DOC_TEXT + "A step too far.\n")
+
+    def test_one_inserted_line_is_one_difference(self):
+        """An insertion shifts the doc, but the lines below it still match the record."""
+        body = "".join(f"Step {number}.\n" for number in range(1, 41))
+        problems = self.problems(
+            doc="A step that comes first.\n" + body,
+            recorded=record(body, seal("b-1", "aaa")),
+        )
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("goes on at line 1", problems[0])
 
     def test_a_record_without_seals_is_refused(self):
         self.assert_refused("carries no app seal lines", recorded=DOC_TEXT)
@@ -381,6 +394,37 @@ class Pin(unittest.TestCase):
         self.assertIn(f"::error file={check.DOC},line=5,col=1::", stdout)
         self.assertIn("A change.", stdout)
         self.assertIn("A second change.", stdout)
+
+    def test_an_inserted_line_annotates_only_that_line(self):
+        body = "".join(f"Step {number}.\n" for number in range(1, 41))
+        sound = record(body, seal("b-1", "aaa"))
+        self.write(check.STATE, state(sound))
+        self.write(check.RECORD, sound)
+        self.write(check.DOC, "A step that comes first.\n" + body)
+        stdout, _, _ = self.run_main()
+        self.assertEqual(stdout.count("::error"), 1, stdout)
+        self.assertIn(f"::error file={check.DOC},line=1,col=1::", stdout)
+        self.assertIn("delete", stdout)
+
+    def test_the_annotation_quotes_the_record_line_to_copy(self):
+        self.write(check.STATE, state(SOUND))
+        self.write(check.DOC, DOC_TEXT.replace("Another", "A second"))
+        stdout, _, _ = self.run_main()
+        self.assertIn("copy 'Another step.' over 'A second step.'", stdout)
+
+    def test_a_trailing_space_is_marked_in_the_annotation(self):
+        self.write(check.STATE, state(SOUND))
+        self.write(check.DOC, DOC_TEXT.replace("A step.", "A step. "))
+        stdout, _, _ = self.run_main()
+        self.assertIn("'A step.·'", stdout)
+        self.assertIn("only in whitespace", stdout)
+
+    def test_a_tab_is_named_in_the_log(self):
+        self.write(check.STATE, state(SOUND))
+        self.write(check.DOC, DOC_TEXT.replace("A step.", "A\tstep."))
+        _, stderr, _ = self.run_main()
+        self.assertIn("only in whitespace", stderr)
+        self.assertIn("'A\\tstep.'", stderr)
 
     def test_the_annotations_stop_at_the_step_limit(self):
         body = "".join(f"Step {number}.\n" for number in range(1, 16))

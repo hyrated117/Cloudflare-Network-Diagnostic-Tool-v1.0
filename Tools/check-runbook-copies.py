@@ -8,12 +8,16 @@ can read the doc, so the text it was recorded from is kept beside that copy, in
 `[//]: # "fb-suggestion: …"` seal lines included — and `docs/Workers-Builds.state` names
 the artifact, the revision the record was read at and the record's digest.
 
-The comparison is line for line once the seal lines are set aside, and it names every line
-where the two differ with both lines: a word changed in two places in a 200-line runbook is
-otherwise a red run per place to fix them one at a time. Each of those lines is also written
-as a GitHub `::error` annotation on `docs/Workers-Builds.md` itself, so a pull request's
-annotations point at the runbook text rather than only at this script; GitHub keeps ten
-annotations per step, so at most ten are written and the log counts the rest. A refused
+The two texts are lined up by content once the seal lines are set aside, not by line number:
+a step inserted in the doc shifts every line below it, and pairing line 5 with line 5 would
+call the whole runbook different and annotate lines that are not wrong. `SequenceMatcher`
+finds the lines the two share, so an inserted step is one fault on the line inserted and the
+runbook below it stays quiet. Every line that does differ is named with both texts, and each
+is also written as a GitHub `::error` annotation on `docs/Workers-Builds.md` itself, quoting
+the record's line as the text to copy onto it and marking the whitespace a reader cannot
+see, so a pull request's annotations point at the runbook text rather than only at this
+script; GitHub keeps ten annotations per step, so at most ten are written and the log counts
+the rest. A refused
 seal, a state line and a
 record that moved since it was pinned are annotated on the line that holds them, in
 `docs/Workers-Builds.artifact.md` and `docs/Workers-Builds.state`, so those failures point
@@ -41,10 +45,12 @@ outside the checkout would be printed into the CI log.
 
 import base64
 import binascii
+import difflib
 import hashlib
 import json
 import re
 import sys
+import unicodedata
 from collections import namedtuple
 from pathlib import Path
 
@@ -163,47 +169,126 @@ def trimmed(lines):
     return lines
 
 
+def invisible(character):
+    """The escape for a character a reader cannot see, or None for one they can."""
+    if character == " ":
+        return None
+    if character == "\t":
+        return "\\t"
+    if unicodedata.category(character) in ("Zs", "Cf"):
+        return f"\\u{ord(character):04x}"
+    return None
+
+
+def visible(line):
+    """One line with the whitespace a reader cannot see written out.
+
+    A trailing space, a tab standing in for padding and a non-breaking space pasted out of
+    a page each leave two different lines looking identical, which is the one difference a
+    copy cannot settle by eye. A tab is written as `\\t` and any other space or formatting
+    character as its `\\u` escape, since neither shows on screen; every space at either end
+    of the line, and every space in a run of two or more, is written as `·`, so the marks
+    say how many there were.
+    """
+    written = []
+    for character in line:
+        escape = invisible(character)
+        written.append(character if escape is None else escape)
+    text = "".join(written)
+    text = re.sub(r" {2,}", lambda run: "·" * len(run.group()), text)
+    if text.startswith(" "):
+        text = "·" + text[1:]
+    if text.endswith(" "):
+        text = text[:-1] + "·"
+    return text
+
+
+def alike(left, right):
+    """Whether two lines differ in nothing but the whitespace between their words."""
+    return " ".join(left.split()) == " ".join(right.split())
+
+
+def differs(number, left, right):
+    """The log line and the annotation for one doc line that reads differently.
+
+    The annotation quotes the record's line as what to copy and the doc's as what stands,
+    both through `visible`, so a difference no reader can see is marked instead of looking
+    the same twice. A pair that differs only in that whitespace says so, because the two
+    quotes would otherwise read as one line printed twice.
+    """
+    note = " only in whitespace" if alike(left, right) else ""
+    problem = (
+        f"{DOC} line {number} reads {left!r} where {RECORD} reads {right!r}{note}"
+    )
+    message = (
+        f"{DOC} line {number} differs from {RECORD}{note}: copy "
+        f"{visible(right)!r} over {visible(left)!r}"
+    )
+    return problem, message
+
+
+def extra(number, left, where):
+    """The log line and the annotation for a doc line the record has no line for."""
+    problem = f"{DOC} goes on at line {number}: {left!r}, {where}"
+    message = f"{DOC} line {number} has no line in {RECORD}: delete {visible(left)!r}"
+    return problem, message
+
+
 def compare(doc, record):
     """The record's own faults, and every line where the doc and the record differ.
 
-    `doc_faults` carry the doc's own line and text for each difference, so the annotation
-    names the line that has to change; a doc that ends before the record adds the record's
-    extra lines to `problems` and no doc fault, since it has no line to point at. `faults`
-    are the refused seal lines, each with the line it sits on.
+    The two texts are lined up by content, not by line number: an inserted step shifts every
+    line below it, and pairing line 5 with line 5 would then call the rest of the runbook
+    different. `SequenceMatcher` finds the lines they share, so an insertion is one fault on
+    the line inserted and the lines below it stay quiet, and a changed line is still paired
+    with the line it replaced rather than read as a deletion and an insertion. `autojunk`
+    is off because it drops the lines a long text repeats, which is what a runbook's blank
+    lines between steps are.
+
+    `doc_faults` carry the doc's own line and both texts for each difference, so the
+    annotation names the line that has to change and quotes the record's line to copy onto
+    it; a doc that ends before the record adds the record's extra lines to `problems` and no
+    doc fault, since it has no line to point at. `faults` are the refused seal lines, each
+    with the line it sits on.
     """
     body, problems, faults = seals(record.splitlines())
     lines = trimmed(doc.splitlines())
     body = trimmed(body)
     doc_faults = []
-    for number in range(max(len(lines), len(body))):
-        left = lines[number] if number < len(lines) else None
-        right = body[number] if number < len(body) else None
-        if left == right:
+    for tag, start, end, recorded, recorded_end in difflib.SequenceMatcher(
+        None, lines, body, autojunk=False
+    ).get_opcodes():
+        if tag == "equal":
             continue
-        if left is None:
+        if tag == "insert":
+            right = body[recorded]
+            if start == len(lines):
+                where = f"{DOC} ends at line {len(lines)}"
+            else:
+                where = f"{DOC} has a gap at line {start + 1}"
             problems.append(
-                f"{DOC} ends at line {len(lines)} where the record goes on: "
-                f"{RECORD} line {number + 1} reads {right!r}"
+                f"{where} where the record goes on: "
+                f"{RECORD} line {recorded + 1} reads {right!r}"
             )
-            # Every line after this one is missing from the doc too, and none has a line
-            # to annotate, so the first is the one place the log has to name.
-            break
-        if right is None:
-            problems.append(
-                f"{DOC} goes on at line {number + 1}: {left!r}, where the record ends "
-                f"at line {len(body)}"
+            continue
+        paired = min(end - start, recorded_end - recorded)
+        for offset in range(paired):
+            number = start + offset + 1
+            problem, message = differs(
+                number, lines[start + offset], body[recorded + offset]
             )
-        else:
-            problems.append(
-                f"{DOC} line {number + 1} reads {left!r} where {RECORD} reads {right!r}"
+            problems.append(problem)
+            doc_faults.append(Fault(DOC, number, message))
+        for number in range(start + paired + 1, end + 1):
+            following = recorded + paired
+            where = (
+                f"where the record ends at line {len(body)}"
+                if following == len(body)
+                else f"where {RECORD} line {following + 1} reads {body[following]!r}"
             )
-        doc_faults.append(
-            Fault(
-                DOC,
-                number + 1,
-                f"{DOC} line {number + 1} differs from {RECORD}: {left}",
-            )
-        )
+            problem, message = extra(number, lines[number - 1], where)
+            problems.append(problem)
+            doc_faults.append(Fault(DOC, number, message))
     return Comparison(problems, doc_faults, faults)
 
 

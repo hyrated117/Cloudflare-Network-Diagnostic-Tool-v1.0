@@ -1042,8 +1042,9 @@ def check_tip_schedule(label, data):
     than a day and a half old, so a slower cron could not judge a quiet tip before the
     staleness it reports. A scheduled run's failure also reaches a reader, which a red row
     in the Actions tab does not: `main-health-audit.yml` judges the required checks on the
-    tip on the run a merge starts and files an issue for one that concluded red, since no
-    run of it has ever been created by `schedule`.
+    tip on the run a merge starts and files an issue for one that concluded red; its header
+    dates what its `schedule` has produced, and the workflow's first scheduled run came
+    thirteen hours after the file landed.
     """
     if data is None:
         return fail(
@@ -2345,9 +2346,11 @@ past 65,536 characters is refused with a 422 that files nothing.
     and the words its failures use; the rule's shape is identical for all three.
 
     An audit whose entry declares `nopush` must also keep the push trigger a merge to
-    `main` fires: GitHub has never created a scheduled run for any of the three here, so
-    that merge is the run which keeps the required `Tools/check-audit-runs.py` step green
-    instead of a hand dispatch. The trigger has to reach `main`, read through GitHub's own
+    `main` fires: GitHub starts their crons late and by no cadence — main-health's first
+    run came thirteen hours after its file landed, and the ruleset audit's has still to
+    arrive — so that merge is the run which keeps the required `Tools/check-audit-runs.py`
+    step green instead of a hand dispatch. The trigger has to reach `main`, read through
+    GitHub's own
     filter syntax: a `branches:` list keeps the last pattern that matches, so
     `["*", "!main"]` refreshes nothing while `["*", "!main", "main"]` does; a
     `branches-ignore:` naming `main` does not; and a mapping that filters only tags runs no

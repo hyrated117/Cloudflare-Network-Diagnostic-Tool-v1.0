@@ -13,6 +13,16 @@ entries have been removed. The first version in this repository is `1.0.0`.
 ## [Unreleased]
 
 ### Added
+- `release.yml` dispatches `verify-release.yml` for its tag once the publish step has
+  published it. A release published with the run's `GITHUB_TOKEN` starts no workflow —
+  GitHub suppresses every event that token creates, `release: published` included — so
+  v1.0.1's tag day went live with no verification run behind it and the served bytes were
+  only checked once one was dispatched by hand. The dispatch names the default branch
+  rather than the tag, so a fix to the verifier still applies to a release already
+  published, and the job now holds `actions: write` for it. `Tools/check-workflows.py`
+  fails a `release.yml` that loses the step, the tag input, the default-branch ref, the
+  order after the publish or the permission, and `Tools/test_check_workflows.py` pins each
+  half.
 - `Tools/check-audit-runs.py` now also asks whether `ci.yml`'s own nightly run still
   happens. That `schedule` is the only run that judges a tip of `main` nothing else
   touches — the tip check leaves a merge younger than its grace to a later run, and a
@@ -133,8 +143,7 @@ entries have been removed. The first version in this repository is `1.0.0`.
   single write scope, its command and the job's own token, holds `ci.yml` to `actions:
   read`, and fails when the flag appears in any other workflow;
   `Tools/test_check_audit_runs.py` pins the dispatch, the dedupe, the refused dispatch and
-  the unknown lookup.
-- The main-health audit has a second dispatch-only drill, `simulate_drift`, like the
+  the unknown lookup.- The main-health audit has a second dispatch-only drill, `simulate_drift`, like the
   ruleset audit's: it writes a canned `FAIL: ` line shaped like a finding and fails, so the
   branch that reports a check red on the tip of `main` — and the closing text it prints —
   runs on real GitHub. The first drill's issue must not read as a fault, so it never
@@ -579,7 +588,7 @@ entries have been removed. The first version in this repository is `1.0.0`.
   which are clean today so any finding fails the job. `shellcheck` is installed in the
   job from its pinned release tarball and checked against the asset's SHA-256, so the
   runner image cannot move it
-- `Tools/check-workflows.py` plus a `Validate` step, asserting the nineteen rules that
+- `Tools/check-workflows.py` plus a `Validate` step, asserting the twenty rules that
   fail silently on GitHub. It fails when `ci.yml`, `codeql.yml`,
   `dependency-review.yml` or `security-scan.yml` puts a `branches`/`branches-ignore`
   filter back on `pull_request` or drops the trigger (a filter only matches a listed
@@ -710,7 +719,7 @@ entries have been removed. The first version in this repository is `1.0.0`.
   for the shared workflow takes its place, failing when the workflow stops being callable,
   loses a check, or when `macos.yml` drops the call or moves it off macOS.
   `Tools/test_check_workflows.py` pins both halves, and `Tools/check-counts.py` follows
-  the count to nineteen, unchanged
+  the count to twenty, unchanged
 - `Tools/test_session_survival.py` plus a `Validate` step, `Test session survival after a
   failed tool call`: it drives both servers through the DoH URLs `http.client` rejects or
   cannot encode, wrong-typed arguments and a deeply nested line, then requires `ping`,

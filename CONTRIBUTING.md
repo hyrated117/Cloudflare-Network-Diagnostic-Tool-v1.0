@@ -96,8 +96,7 @@ must be in a family, named in `NOT_HERE` with the workflow that runs it, or name
 belongs to the release procedure, `version_sites.py` is a module the version tools
 import, and `validate-json.py` is a skip because `ci.yml` runs it with a path.
 
-`Tools/check-workflows.py` uses the same pinned PyYAML and asserts nineteen things that
-fail silently on GitHub. A `branches:` filter on `pull_request` only matches a pull
+`Tools/check-workflows.py` uses the same pinned PyYAML and asserts twenty things thatfail silently on GitHub. A `branches:` filter on `pull_request` only matches a pull
 request whose base is listed, so with `main` as the one long-lived branch it still
 skips a pull request opened from a fork against its own branch; in `ci.yml`,
 `codeql.yml`, `dependency-review.yml` or `security-scan.yml` that filter drops the
@@ -800,6 +799,18 @@ replaced or wrongly versioned upload fails a check instead of a user. It checks 
 default branch, so a fixed verifier can be dispatched against an already published
 release.
 
+That dispatch is not only for a fix. `release.yml` publishes with the run's
+`GITHUB_TOKEN`, and an event created with that token starts no workflow, so the
+`release: published` trigger does not fire for the release this repository's own
+tag day creates: v1.0.1 published with no verification run behind it, and the one
+dispatched with `tag: v1.0.1` was what checked the bytes GitHub served. The
+publishing job now asks for it itself, in a step after the publish, which names the
+default branch so the verifier is the current one rather than the copy the tag was
+cut with, and the job holds `actions: write` because `gh workflow run` is refused
+without it. `Tools/check-workflows.py` fails a `release.yml` that drops the step,
+the tag, the default-branch ref, the order after the publish or the permission, and
+`Tools/test_check_workflows.py` pins each half.
+
 `Tools/dry-run-verify-release.sh` replays the steps after the download against a
 locally built archive: it stages the committed tree the way a tag checkout would,
 builds `v<VERSION>` from it into a scratch directory, runs the same
@@ -858,8 +869,12 @@ into all of them. To bump:
    release body.
 4. Tag `v1.0.2` and push the tag. `release.yml` refuses a tag that disagrees with
    `VERSION`, and both must be exactly `MAJOR.MINOR.PATCH` with no suffix: a
-   `v1.0.2-rc1` tag is rejected, so tag the final version directly. It runs on a
-   pinned Python 3.12 rather than the runner image's `python3`, builds
+   `v1.0.2-rc1` tag is rejected, so tag the final version directly. A tag created
+   through the API — an annotated tag object and its `refs/tags/` reference — fires
+   the same `push` run as one pushed from a clone: v1.0.1 was cut that way and
+   `release.yml` started on its own, with the step that compares the tag to the
+   triggering commit running rather than being skipped as it is on a dispatch. It
+   runs on a pinned Python 3.12 rather than the runner image's `python3`, builds
    `dist/v<version>` from `VERSION` and runs `check-version.py` before packaging.
 
 `python3 Tools/check-version.py` checks all of it locally: it fails when a site

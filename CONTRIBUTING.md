@@ -458,9 +458,12 @@ request — a fork's included — and for any branch anyone pushes, so it keeps 
 and the write stays on this dispatch; `Tools/check-workflows.py` holds it there, failing
 when that workflow gains a trigger of its own, when it loses `actions: write` or adds
 another write scope beside it, when its step stops passing `--dispatch-stale` or reading
-the job's own `GITHUB_TOKEN`, when its `max_age_hours` input loses its 36-hour default or
-stops reaching the script as `--max-age-hours`, and when `ci.yml`'s top-level `actions`
-scope is anything but `read` or another workflow runs the flag at all. The script dispatches each audit the
+the job's own `GITHUB_TOKEN`, when its `max_age_hours` input stops matching the default
+`Tools/check-audit-runs.py` declares — read from the script's `MAX_AGE_HOURS`, not copied
+into the rule — or stops reaching the script as `--max-age-hours`, when its concurrency
+group disappears, keys on `github.run_id` or cancels the press in flight, and when
+`ci.yml`'s top-level `actions` scope is anything but `read` or another workflow runs the
+flag at all. The script dispatches each audit the
 watchdog would have failed — a stale one and one that has never succeeded — on `main`
 (`--ref`) and prints what it started, but it first asks whether the audit already has a run
 queued or working and leaves that one alone: no audit carries a `concurrency:` group, so a
@@ -473,7 +476,10 @@ in `Tools/test_check_workflows.py` against the file GitHub reads. The dispatch t
 `max_age_hours` input, defaulting to the script's 36 hours, so a press that is not stale
 today can still be judged: passing `0` makes every audit stale, and the run then reaches
 the dedupe lookup and the dispatch POST that a fresh tree never gets to, which is how both
-were first seen working on GitHub.
+were first seen working on GitHub. Two presses take turns instead of overlapping: one
+concurrency group is shared by every press, so a second one waits for the first and its
+lookup then finds the runs the first started, and `cancel-in-progress` is false so no
+press is stopped with part of the three audits dispatched.
 
 All three audits also run on a push to `main`. A schedule GitHub does not create at its
 minute is what turned that watchdog into a red required check for a fault only a hand
@@ -724,7 +730,11 @@ run: nothing can join it, so no run is replaced — a redundant push or dispatch
 `workflow_call` run, a repeated publish for one tag, a second verification of it and a
 superseded pull request run each run in full rather than taking another's place.
 `Tools/check-workflows.py` fails any of the three if its group stops naming
-`github.run_id`.
+`github.run_id`. `.github/workflows/dispatch-stale-audits.yml` is the deliberate
+exception: its group is shared by every press, because two presses have to take turns for
+the second one's dedupe lookup to see the runs the first started. A press that arrives
+while another waits replaces the waiting one, and that costs only a press that would have
+dispatched nothing the running one is not already dispatching.
 
 `release.yml`'s publish step decides what to do with a tag from the releases list rather
 than from one by-tag call: `/releases/tags/{tag}` is documented to return published

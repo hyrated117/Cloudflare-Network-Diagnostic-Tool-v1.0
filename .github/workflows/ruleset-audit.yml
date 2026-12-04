@@ -192,7 +192,7 @@ jobs:
               > ruleset-audit-issue.md
           else
             {
-              printf 'The scheduled ruleset audit failed on run %s before the audit could run, so no ruleset check was judged: the repository could not be loaded.\n\n' "$run_url"
+              printf 'The ruleset audit failed on run %s before the audit could run, so no ruleset check was judged: the repository could not be loaded.\n\n' "$run_url"
               printf '%s\n\n' '    no audit output: the workflow could not read the tree, so the body script was not there to run'
               printf 'The failure is in a step ahead of the audit, so the run log names it: the checkout, or the workflow itself.\n'
             } > ruleset-audit-issue.md

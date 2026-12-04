@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
 """Self-test for the step in `release.yml` that decides whether a release exists.
 
-The step used to ask `gh release view`, whose lookup — `GET /releases/tags/{tag}` — returns
-published releases only. A draft left by a run that stopped between the create and its
-upload therefore read as absent, and the create that followed was refused because the tag
-already had a release: the one state the update branch exists for was the one it could not
-see. The step now reads the releases list, which holds drafts for a token that can write,
-and picks one of three paths from what it finds.
+The step used to ask `gh release view`, whose by-tag lookup is `GET /releases/tags/{tag}`,
+documented to return published releases only; the draft that command can also reach comes
+from a second lookup inside the CLI, so whether a leftover draft was seen depended on the
+`gh` the runner shipped. A draft left by a run that stopped between the create and its
+upload could therefore read as absent, and the create that followed was refused because
+the tag already had a release: the one state the update branch exists for. The step now
+reads the releases list, which holds drafts for a token that can write, and picks one of
+three paths from what it finds.
 
 Each path is pinned here by running the workflow's own `run:` block, extracted from
 `release.yml` rather than copied, against a fake `gh` on `PATH` that logs every call and
@@ -55,7 +57,14 @@ PUBLISHED = f"release edit {TAG} --draft=false"
 GH = """#!/usr/bin/env bash
 printf '%s\\n' "$*" >>"${GH_CALLS}"
 case "$*" in
-  api\\ *) cat "${GH_LISTING}"; exit "${GH_LIST_EXIT:-0}" ;;
+  api\\ *)
+    # A lookup that stopped filtering the list to the tag would still match the canned
+    # lines, so the fake refuses it rather than passing the step every state.
+    if [[ "$*" != *tag_name* || "$*" != *"${RELEASE_TAG}"* ]]; then
+      echo "fake gh: the releases lookup is not filtered to ${RELEASE_TAG}: $*" >&2
+      exit 3
+    fi
+    cat "${GH_LISTING}"; exit "${GH_LIST_EXIT:-0}" ;;
   "release upload"*) exit "${GH_UPLOAD_EXIT:-0}" ;;
   "release create"*) exit "${GH_CREATE_EXIT:-0}" ;;
 esac
@@ -187,6 +196,10 @@ class Lookup(unittest.TestCase):
 
     def test_the_step_lists_releases_rather_than_one_by_tag(self):
         self.assertIn("/releases?per_page=", step_script())
+
+    def test_the_lookup_filters_the_list_to_the_release_tag(self):
+        """An unfiltered list would let another tag's release decide this one's path."""
+        self.assertIn(r'select(.tag_name == \"${RELEASE_TAG}\")', step_script())
 
 
 if __name__ == "__main__":

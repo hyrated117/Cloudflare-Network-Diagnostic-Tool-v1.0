@@ -63,10 +63,12 @@ entries have been removed. The first version in this repository is `1.0.0`.
   at all and the release no longer depends on one the allow-list refuses. A dispatch for
   a tag whose release already exists edits that release and re-uploads its assets with
   `--clobber`, which is what the action did; `gh release create` alone would have failed
-  on the existing tag. The step decides that from the releases list rather than from
-  `gh release view`: the by-tag lookup behind that command returns published releases
-  only, so a draft left by a run that stopped between the create and its upload read as
-  absent and the create that followed was refused because the tag already had a release.
+  on the existing tag. The step decides that from the releases list rather than from one
+  by-tag call: `/releases/tags/{tag}` is documented to return published releases only,
+  and the draft `gh release view` can additionally reach comes from a second lookup
+  inside the CLI, so a draft left by a run that stopped between the create and its upload
+  could read as absent and the create that followed was refused because the tag already
+  had a release.
   The list holds drafts for a token that can write, a lookup that fails now fails the
   step instead of reading as "nothing there", and a published release is left published
   instead of being asked to publish again. `Tools/test_release_publish.py` runs the

@@ -167,12 +167,13 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          # Look the tag up in the releases list, not with `gh release view`: the by-tag
-          # endpoint behind that command returns published releases only, so a draft an
-          # interrupted run left behind would read as absent and the create below would
-          # be refused because the tag already has a release. The list holds drafts for a
-          # token that can write, and a failed lookup fails the step instead of reading
-          # as "no release yet".
+          # Look the tag up in the releases list, not in one by-tag call: `/releases/tags/
+          # {tag}` is documented to return published releases only, and the draft
+          # `gh release view` can additionally reach comes from a second lookup inside the
+          # CLI that has changed between versions. Without it a draft an interrupted run
+          # left behind reads as absent, and the create below is refused because the tag
+          # already has a release. The list holds drafts for a token that can write, and a
+          # failed lookup fails the step instead of reading as "no release yet".
           if ! listing="$(gh api --paginate \
             "repos/${GITHUB_REPOSITORY}/releases?per_page=100" \
             --jq ".[] | select(.tag_name == \"${RELEASE_TAG}\") | .draft")"; then

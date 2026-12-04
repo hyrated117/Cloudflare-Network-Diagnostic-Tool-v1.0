@@ -558,10 +558,11 @@ superseded pull request run each run in full rather than taking another's place.
 `github.run_id`.
 
 `release.yml`'s publish step decides what to do with a tag from the releases list rather
-than from `gh release view`: the by-tag lookup behind that command returns published
-releases only, so a draft left by a run that stopped between the create and its upload
-read as absent, and the create that followed was refused because the tag already had a
-release. The list holds drafts for a token that can write, a lookup that fails now fails
+than from one by-tag call: `/releases/tags/{tag}` is documented to return published
+releases only, and the draft `gh release view` can additionally reach comes from a second
+lookup inside the CLI, so a draft left by a run that stopped between the create and its
+upload could read as absent and the create that followed was refused because the tag
+already had a release. The list holds drafts for a token that can write, a lookup that fails now fails
 the step instead of reading as "nothing there", and a published release is left published
 rather than being asked to publish again. `Tools/test_release_publish.py` runs the step's
 own `run:` block, extracted from the workflow rather than copied, against a fake `gh` on

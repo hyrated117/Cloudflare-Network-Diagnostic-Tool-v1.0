@@ -510,6 +510,29 @@ class Merges(unittest.TestCase):
             )
         self.assertIn("3 audit(s) not judged at the tip of main", out)
 
+    def test_an_unreadable_second_tip_read_is_unknown_rather_than_red(self):
+        reads = {"commits": 0}
+
+        def request(url, token=None):
+            if "commits" in url:
+                reads["commits"] += 1
+                if reads["commits"] == 1:
+                    return commits((TIP, 1.0)), None
+                return None, "api.github.com answered HTTP 500"
+            if f"head_sha={TIP}" in url:
+                return runs(SKIPPED), None
+            return answer(), None
+
+        status, out, err = run_main(request=request)
+        self.assertEqual(status, 0)
+        self.assertEqual(err, "")
+        self.assertIn(
+            "unknown pin-audit.yml: main could not be read again to confirm its tip "
+            "(api.github.com answered HTTP 500)",
+            out,
+        )
+        self.assertIn("3 audit(s) not judged at the tip of main", out)
+
     def test_an_unreadable_run_list_is_unknown_and_does_not_fail(self):
         status, out, err = run_main(
             request=replies(healthy(**{"pin-audit.yml/runs?branch=main": (

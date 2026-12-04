@@ -53,7 +53,9 @@ request — which are the runs that would report a merge nothing was created for
 A failing judgment is read twice: if `main` advanced between reading its tip and reading
 the audits' runs there, the newer commit's run is the one that covers the merge, so the
 tip is read again and judged once more before this fails. That is one request more, and
-only on the path that was about to report a merge.
+only on the path that was about to report a merge; if that second read cannot be
+answered, the audits are `unknown` rather than red, for the same reason every other
+unanswerable request is.
 
 The request itself is not a verdict. A refused, unreachable or unreadable answer is printed
 as `unknown` and does not fail the run, which is the opposite of the other checks on
@@ -398,7 +400,20 @@ def main(argv=None, request=None, now=None):
         # commit's run is the one that covers the merge: read it again before failing.
         again_body, problem = (request or ask)(commits_url(args.repo), token)
         again = tip_of(again_body) if problem is None else None
-        if again is None or again["sha"] == tip["sha"]:
+        if again is None:
+            # Which commit covers the merge is now unknown, and an answer this could not
+            # read is never a failure: the red would be this tool's own outage.
+            problem = problem or "api.github.com returned something this cannot read (not a commit)"
+            judgements = {
+                name: (
+                    None,
+                    f"{name}: {MAIN} could not be read again to confirm its tip "
+                    f"({problem}), so its run there is unknown",
+                )
+                for name in names
+            }
+            break
+        if again["sha"] == tip["sha"]:
             break
         tip = again
     for name in names:

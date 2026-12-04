@@ -81,6 +81,16 @@ pointing at the runner, where a check added tomorrow would be the one missing. E
 child that exits non-zero also emits an `::error` annotation naming it and its exit status,
 so the failing file is visible where the step's red X is rather than only inside the group.
 
+One check has a mode CI cannot run. `Tools/check-runbook-copies.py --live <file>
+--revision <n>` holds the pinned revision and the recorded text to a read of the Freebuff
+doc itself, which is the one comparison the tree cannot make: the record and the pin agree
+with each other whatever the doc says, so a doc edited after it was recorded leaves every
+check green. A read is the doc's text as the app serves it — the record's own provenance,
+seals and all — plus the revision the app shows; with no app session there is nothing to
+read, so `ci.yml` runs the check without the flags and a maintainer or an agent with the
+doc open runs it with them. Its docstring says what a pass, a moved doc and an older read
+each mean.
+
 A skip's reason is prose, so the rule holds it to the tree as well: every workflow the
 reason names must exist and must run that file in a `run:` block, a reason that names no
 workflow fails because a file some other step happens to mention backs no claim, and a

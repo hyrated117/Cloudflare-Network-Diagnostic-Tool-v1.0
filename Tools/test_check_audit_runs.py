@@ -434,7 +434,7 @@ class Merges(unittest.TestCase):
         self.assertEqual(status, 1)
         self.assertIn(f"has no run at the tip of main, {TIP[:7]}", err)
 
-    def test_a_called_run_does_not_judge_the_tip(self):
+    def test_a_tag_build_does_not_judge_the_tip(self):
         def request(url, token=None):
             if "commits" in url:
                 return commits((TIP, 1.0)), None
@@ -442,13 +442,41 @@ class Merges(unittest.TestCase):
                 raise AssertionError(f"a tag release must not judge main's tip: {url}")
             return answer(), None
 
-        status, out, err = run_main(request=request, environ={"GITHUB_EVENT_NAME": "workflow_call"})
+        # A called workflow receives its caller's context, so `release.yml`'s tag push
+        # arrives as a push on a tag ref: the event cannot tell it apart, the ref can.
+        status, out, err = run_main(
+            request=request,
+            environ={"GITHUB_EVENT_NAME": "push", "GITHUB_REF": "refs/tags/v1.0.0"},
+        )
         self.assertEqual(status, 0)
         self.assertEqual(err, "")
-        self.assertIn("releasing a tag rather than main's tip", out)
+        self.assertIn("this run is for refs/tags/v1.0.0, not main's tip", out)
         self.assertIn(
             "the tip of main was not judged, because this run is releasing a tag", out
         )
+
+    def test_a_tip_that_moves_before_the_failure_is_judged_again(self):
+        newer = "d" * 40
+        reads = {"commits": 0}
+
+        def request(url, token=None):
+            if "commits" in url:
+                reads["commits"] += 1
+                if reads["commits"] == 1:
+                    return commits((TIP, 1.0)), None
+                return commits((newer, 0.5)), None
+            if f"head_sha={TIP}" in url:
+                return runs(SKIPPED), None
+            if f"head_sha={newer}" in url:
+                return runs(newer), None
+            return answer(), None
+
+        status, out, err = run_main(request=request)
+        self.assertEqual(status, 0)
+        self.assertEqual(err, "")
+        self.assertEqual(reads["commits"], 2, "the tip is read again before failing")
+        self.assertIn(f"ran for the tip of main ({newer[:7]})", out)
+        self.assertIn("every audit ran for the tip of main", out)
 
     def test_an_unreadable_tip_is_unknown_and_does_not_fail(self):
         status, out, err = run_main(

@@ -25,10 +25,13 @@ entries have been removed. The first version in this repository is `1.0.0`.
   there would have. The tip is judged rather than a window of commits because a run cannot
   be created for an old commit after the fact: dispatching the three audits closes an open
   tip, while a later run covers an older one. The push that landed the tip is not judged,
-  since it is still creating the three runs the check looks for, and neither is a
-  `workflow_call` from `release.yml`, which gates a tag whose commit is not `main`'s tip;
-  a pull request, a dispatch or a later push judges it. The per-audit lookup filters by
-  the tip's sha rather than listing runs, so a page of newer runs cannot hide it.
+  since it is still creating the three runs the check looks for, and neither is a tag
+  build: `release.yml` calls `ci.yml`, and a called workflow receives its caller's event
+  and ref, so the tag's push arrives looking like a push and only the ref shows the commit
+  being released is not `main`'s tip. A pull request, a dispatch or a later push judges
+  it, and a failure is confirmed from a second read of `main`, so a tip that advances
+  mid-check cannot fail it. The per-audit lookup filters by the tip's sha rather than
+  listing runs, so a page of newer runs cannot hide it.
   `Tools/test_check_audit_runs.py` pins each way.
 - The main-health audit has a second dispatch-only drill, `simulate_drift`, like the
   ruleset audit's: it writes a canned `FAIL: ` line shaped like a finding and fails, so the

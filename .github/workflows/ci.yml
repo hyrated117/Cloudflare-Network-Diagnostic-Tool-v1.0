@@ -126,8 +126,10 @@ jobs:
       # merge whose message carries GitHub's skip token leaves behind — GitHub creates no
       # run at all for that commit, so nothing at that tip can report it. The push that
       # landed the tip is not judged, because it is still creating the runs the step looks
-      # for, and neither is a `workflow_call`: `release.yml` calls this workflow to gate a
-      # tag, and that tag's commit is not main's tip. It is a step of this job rather than a job of its own
+      # for, and neither is a tag build: a called workflow is given its caller's event and
+      # ref, so `release.yml`'s tag push arrives here as a push, and only the ref says the
+      # commit being released is not main's tip. A failure is confirmed against a second
+      # read of main, so a tip that advanced mid-check cannot fail it. It is a step of this job rather than a job of its own
       # because a new job would report a check nothing requires on `main`. A request that
       # cannot be answered is printed as `unknown` and passes: this job is required, and an
       # outage in the API that reports on the audits must not block a merge with nothing

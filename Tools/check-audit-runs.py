@@ -44,10 +44,16 @@ current state rather than the commit. What is still open is the tip a skipped me
 behind, and dispatching the three audits at it closes that. The run that is *itself* that
 push is not judged: `GITHUB_SHA` names the tip and the three runs are still being created
 for it, so reading the API first would call a merge skipped for finishing second. Neither
-is a `workflow_call` run, which `release.yml` makes for a tag: the tag's commit is what is
-being released, and `main`'s tip has nothing to do with it. Any other run — a pull
-request, a dispatch, a later push — judges the tip, and those are the runs that would
-report a merge nothing was created for.
+is a tag build, which here means `release.yml` calling `ci.yml`: a called workflow gets
+its caller's event and ref, so `release.yml`'s tag push arrives looking like a push, and
+only `GITHUB_REF` says the commit being released is not `main`'s tip. So the tip is
+judged from a branch head or a pull request — a dispatch on `main`, a later push, a pull
+request — which are the runs that would report a merge nothing was created for.
+
+A failing judgment is read twice: if `main` advanced between reading its tip and reading
+the audits' runs there, the newer commit's run is the one that covers the merge, so the
+tip is read again and judged once more before this fails. That is one request more, and
+only on the path that was about to report a merge.
 
 The request itself is not a verdict. A refused, unreachable or unreadable answer is printed
 as `unknown` and does not fail the run, which is the opposite of the other checks on
@@ -58,7 +64,7 @@ wrong. A stale date is something the API said; no answer is not.
 `GITHUB_TOKEN` lifts the unauthenticated quota, which is 60 requests an hour per address;
 this makes four — the tip of `main`, then one per audit, filtered by that tip's sha rather
 than listed and scanned, so a page of newer runs cannot hide it — on each of the two
-`Validate` legs.
+`Validate` legs, and one more when a failure is being confirmed.
 
 Usage:
     python Tools/check-audit-runs.py [--repo owner/name] [--max-age-hours 36]
@@ -331,45 +337,79 @@ def main(argv=None, request=None, now=None):
     if problem is None and tip is None:
         problem = "api.github.com returned something this cannot read (not a commit)"
     # Two runs cannot judge the tip. The push that landed it is still creating the three
-    # runs this looks for, so its own run of this step would call it skipped; and a
-    # `workflow_call` run is `release.yml` releasing a tag, whose commit is not main's tip
-    # at all. Everything else — a pull request, a dispatch, a later push — judges it.
+    # runs this looks for, so its own run of this step would call it skipped; and a tag
+    # build — `release.yml` calling this workflow, which receives the caller's tag push as
+    # its own event, so the event cannot tell it apart — is releasing a commit that is not
+    # main's tip at all. The ref is what separates that: only a branch head or a pull
+    # request is judging `main`. Everything else — a dispatch on `main`, a later push, a
+    # pull request — judges the tip.
     event = os.environ.get("GITHUB_EVENT_NAME")
-    running_as_tip = event == "push" and tip is not None and os.environ.get("GITHUB_SHA") == tip["sha"]
-    called = event == "workflow_call"
+    ref = os.environ.get("GITHUB_REF")
+    off_branch = ref is not None and not (
+        ref.startswith("refs/heads/") or event == "pull_request"
+    )
+    running_as_tip = event == "push" and tip is not None and (
+        os.environ.get("GITHUB_SHA") == tip["sha"]
+    )
     uncovered = unjudged = 0
-    if called:
+    if off_branch:
         print(
-            f"ok this run was called by another workflow, which is releasing a tag rather "
-            f"than {MAIN}'s tip, so the tip is not judged"
+            f"ok this run is for {ref}, not {MAIN}'s tip: a tag release judges its own "
+            "commit, so the tip is not judged"
         )
     elif running_as_tip:
         print(
             f"ok {MAIN} is at {tip['sha'][:7]} and this run is that push: the audit runs it "
             "is creating are not judged yet"
         )
-    for name in names:
-        if called or running_as_tip:
+    judgements = {}
+    for attempt in (1, 2):
+        if off_branch or running_as_tip:
             break
-        if tip is None:
-            unknown += 1
-            unjudged += 1
-            print(
-                f"unknown {name}: the tip of {MAIN} could not be read ({problem}), so its "
-                "runs there are not judged"
+        judgements = {}
+        for name in names:
+            if tip is None:
+                judgements[name] = (
+                    None,
+                    f"{name}: the tip of {MAIN} could not be read ({problem}), so its runs "
+                    "there are not judged",
+                )
+                continue
+            body, problem = (request or ask)(
+                runs_at_url(args.repo, name, tip["sha"]), token
             )
-            continue
-        body, problem = (request or ask)(runs_at_url(args.repo, name, tip["sha"]), token)
-        shas = None if problem else ran_for(body)
-        if problem is None and shas is None:
-            problem = "api.github.com returned something this cannot read (not a run list)"
-        if problem:
+            shas = None if problem else ran_for(body)
+            if problem is None and shas is None:
+                problem = (
+                    "api.github.com returned something this cannot read (not a run list)"
+                )
+            if problem:
+                judgements[name] = (
+                    None,
+                    f"{name}: {problem}, so its runs there are not judged",
+                )
+            else:
+                judgements[name] = coverage(name, tip, shas)
+        if not any(state is False for state, _ in judgements.values()):
+            break
+        if attempt == 2:
+            break
+        # The tip can move between the read above and these lookups, and the newer
+        # commit's run is the one that covers the merge: read it again before failing.
+        again_body, problem = (request or ask)(commits_url(args.repo), token)
+        again = tip_of(again_body) if problem is None else None
+        if again is None or again["sha"] == tip["sha"]:
+            break
+        tip = again
+    for name in names:
+        if name not in judgements:
+            break
+        state, message = judgements[name]
+        if state is None:
             unknown += 1
             unjudged += 1
-            print(f"unknown {name}: {problem}, so its runs there are not judged")
-            continue
-        state, message = coverage(name, tip, shas)
-        if state:
+            print(f"unknown {message}")
+        elif state:
             print(f"ok {message}")
         else:
             uncovered += 1
@@ -379,7 +419,7 @@ def main(argv=None, request=None, now=None):
         pushes = f"{uncovered} audit(s) with no run at the tip of {MAIN}"
     elif unjudged:
         pushes = f"{unjudged} audit(s) not judged at the tip of {MAIN}"
-    elif called:
+    elif off_branch:
         pushes = "the tip of main was not judged, because this run is releasing a tag"
     elif running_as_tip:
         pushes = "the tip of main was not judged, because this run is the push that landed it"

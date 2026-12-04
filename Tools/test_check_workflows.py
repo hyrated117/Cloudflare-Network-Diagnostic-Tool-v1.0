@@ -1895,8 +1895,8 @@ class ScheduledAuditRule:
 
     def test_a_report_that_refreshes_with_the_other_form_fails(self):
         # Each audit names how a later failure reaches the issue the first one filed: a
-        # comment for the two that run daily, a replaced body for the one that runs every
-        # fifteen minutes. The other form is a failure, so neither can drift into it.
+        # comment for the two that run daily, a replaced body for the one every merge runs.
+        # The other form is a failure, so neither can drift into it.
         run = self.reporter()["run"].replace("gh issue comment", "gh issue edit")
         self.assert_fails(
             self.workflow(env=self.token(), reporter=self.reporter_as(run)),
@@ -3164,8 +3164,8 @@ class MainHealthAuditRule(unittest.TestCase):
 
     @unittest.skipUnless(HAVE_YAML, "check-workflows.py imports PyYAML inside main()")
     def test_a_reporter_that_comments_instead_of_rewriting_fails(self):
-        # This audit runs every fifteen minutes, so a comment per failing run would bury the
-        # state the issue exists to show. The body is replaced instead, and a comment is a
+        # This audit runs on every merge, so a comment per failing run would bury the state
+        # the issue exists to show. The body is replaced instead, and a comment is a
         # failure rather than a harmless extra.
         data = self.shipped()
         step = self.reporter_step(data)

@@ -261,9 +261,9 @@ jobs:
           } > main-health-issue.md
           number=$(gh issue list --state open --limit 1000 --json number,title --jq ".[] | select(.title == \"$AUDIT_ISSUE\") | .number" | head -1)
           if [ -n "$number" ]; then
-            # The body is the report, so it is replaced rather than appended to: while
-            # `main` stays red this runs every fifteen minutes, and a comment per run would
-            # bury the failing checks under identical comments within the hour.
+            # The body is the report, so it is replaced rather than appended to: every merge
+            # runs this while `main` stays red, and a comment per run would bury the failing
+            # checks under identical comments within the day.
             gh issue edit "$number" --body-file main-health-issue.md
           else
             gh issue create --title "$AUDIT_ISSUE" --body-file main-health-issue.md

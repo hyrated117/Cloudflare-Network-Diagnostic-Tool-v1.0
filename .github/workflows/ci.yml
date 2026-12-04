@@ -23,7 +23,7 @@ on:
   # with the audit runs long written. Daily rather than less often because the same step
   # fails a watched audit whose last success is more than a day and a half old, and a
   # scheduled failure is not a red row nobody reads: `main-health-audit.yml` judges the
-  # required checks on the tip every fifteen minutes and files an issue for a red one.
+  # required checks on the tip on the run a merge starts and files an issue for a red one.
   # The price is the whole suite, measured on the CI run for `1c3e6be`: seven jobs, 133
   # job-seconds (about 2.2 job-minutes) and 42 seconds wall, the watchdog step itself 1
   # second on each of the two `Validate` legs — the same tip is judged twice in one

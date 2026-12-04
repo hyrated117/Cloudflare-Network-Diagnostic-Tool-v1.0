@@ -20,8 +20,12 @@ name: Main health
 # both of those reds cleared within the hour — one by the next merge, one by a re-run — so
 # a daily run would have judged a green `main` and reported nothing. A red that lasts
 # fifteen minutes is seen, and a run is a checkout and two API calls, so the schedule is
-# cheap. While `main` stays red, each run comments on the same issue: the comments are the
-# record of how long it stayed red, not a new issue each time.
+# cheap. While `main` stays red, each run replaces the body of the same issue rather than
+# adding a comment: at a run every fifteen minutes, a comment per run would bury the state
+# under dozens a day, and what a reader needs is the current set of failing checks, not the
+# history of how many times it was said. The body is rewritten from scratch by each failing
+# run, so it always names the newest run; a passing run closes the issue with one comment
+# saying so.
 #
 # A push to `main` runs it as well, and that run judges the tip before its checks have
 # concluded, so its first minutes read as early rather than broken: a context still queued,
@@ -119,7 +123,7 @@ jobs:
           set -o errexit
           # The issue lookup below pipes `gh` into `head`, and a pipeline reports the status
           # of its last command: without pipefail a failed lookup reads as "no issue", so
-          # this step would file a second issue instead of commenting on one.
+          # this step would file a second issue instead of rewriting the one open.
           set -o pipefail
           # The listing answers with the 30 newest issues unless it is told otherwise, so
           # the audit issue — open since the first failure — is the first to fall off that
@@ -151,7 +155,7 @@ jobs:
           else
             opening=$(printf 'The scheduled main health audit failed on run %s: %s problem(s) with the tip of main.' "$run_url" "$count")
             detail=$failures
-            closing='A line that names a check gives the conclusion it reached and the run that reported it, so a red check on main is repaired by pushing the fix or by re-running it if the failure was the runner. A line that says a check has no run, or was still queued, gives how long the tip has had: a required context nothing reports is repaired by restoring its name to the workflow that reported it. A line that says the API could not be read means main was not judged at all, and the run log has the cause.'
+            closing='A line that names a check gives the conclusion it reached and the run that reported it, so a red check on main is repaired by pushing the fix or by re-running it if the failure was the runner. A line that says a check has no run, or was still queued, gives how long the tip has had: a required context nothing reports is repaired by restoring its name to the workflow that reported it. A line that says the API could not be read means main was not judged at all, and the run log has the cause. This body is replaced by every failing run, so it always names the newest one.'
           fi
           # GitHub refuses a body past 65,536 characters with a 422 and files nothing, and
           # the log quoted above is the one input whose size nobody controls: a single line
@@ -169,14 +173,17 @@ jobs:
           } > main-health-issue.md
           number=$(gh issue list --state open --limit 1000 --json number,title --jq ".[] | select(.title == \"$AUDIT_ISSUE\") | .number" | head -1)
           if [ -n "$number" ]; then
-            gh issue comment "$number" --body-file main-health-issue.md
+            # The body is the report, so it is replaced rather than appended to: while
+            # `main` stays red this runs every fifteen minutes, and a comment per run would
+            # bury the failing checks under identical comments within the hour.
+            gh issue edit "$number" --body-file main-health-issue.md
           else
             gh issue create --title "$AUDIT_ISSUE" --body-file main-health-issue.md
           fi
 
       # An issue that outlives its fault is noise nobody re-reads, so a passing run closes
       # it. The title is the one the failure step searches for, so the next failure opens
-      # the issue again instead of commenting on a closed one.
+      # the issue again instead of rewriting a closed one.
       - name: Close the audit issue when the audit passes
         if: success()
         env:

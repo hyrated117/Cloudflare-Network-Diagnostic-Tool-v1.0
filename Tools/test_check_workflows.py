@@ -30,7 +30,8 @@ naming it and a re-inclusion after an exclusion pass),
 `workflow_dispatch`, a timeout, its token, a step that invokes its script, and one issue
 whose title lives in the job-level `AUDIT_ISSUE`: a dropped reporter or closer, a reporter
 without `if: failure()`, a closer without `if: success()`, a missing `GH_TOKEN` or
-`set -o pipefail` each fail, because a failure there is only a red scheduled row, and so do
+`set -o pipefail`, and a reporter that names no `GH_REPO` or one from another context each
+fail, because a failure there is only a red scheduled row, and so do
  the lookups that are not exactly the one pinned line — a dropped or at-the-default
 `--limit`, a second lookup, a command wrapped over two lines, or a comment naming `gh issue
 list` — and a reporter that does not cap what it quotes through `Tools/cap-issue-body.sh`,
@@ -1930,6 +1931,24 @@ class ScheduledAuditRule:
             "the step that closes the issue on a pass never reads $AUDIT_ISSUE",
         )
 
+    def test_a_report_without_gh_repo_fails(self):
+        # A failed checkout leaves no `origin`, and the step that reports that failure is the
+        # one such a run reaches: without the repository named, `gh` files nothing.
+        step = self.reporter()
+        del step["env"]["GH_REPO"]
+        self.assert_fails(
+            self.workflow(env=self.token(), reporter=step),
+            "does not set GH_REPO from github.repository",
+        )
+
+    def test_a_report_gh_repo_from_somewhere_else_fails(self):
+        step = self.reporter()
+        step["env"]["GH_REPO"] = "${{ env.MY_REPO }}"
+        self.assert_fails(
+            self.workflow(env=self.token(), reporter=step),
+            "does not set GH_REPO from github.repository",
+        )
+
     def test_a_report_without_gh_token_fails(self):
         self.assert_fails(
             self.workflow(env=self.token(), reporter=self.reporter(token=False)),
@@ -2546,12 +2565,6 @@ class RulesetAuditRule(RulesetReporter, unittest.TestCase):
             self.workflow(env=self.token(), reporter=self.reporter(run=run)),
             "has no body of its own for a run where",
         )
-
-    def test_a_step_without_gh_repo_fails(self):
-        # A failed checkout leaves no `origin`, so `gh` needs the repository named for it.
-        step = self.reporter()
-        del step["env"]["GH_REPO"]
-        self.assert_fails(self.workflow(env=self.token(), reporter=step), "does not set GH_REPO")
 
     def test_a_suffixed_script_path_is_not_the_script_fails(self):
         run = self.reporter()["run"].replace(self.BODY, self.BODY + ".bak")

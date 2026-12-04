@@ -189,7 +189,10 @@ second issue filed, or nothing closed. The rule pins that lookup whole, in `ISSU
 in `Tools/check-workflows.py`: every line of either step that names `gh issue list` must be
 that exact `--limit 1000` command, so a comment cannot stand in for it, a command wrapped
 over two lines is not it, and a second lookup beside it fails rather than borrowing its
-arguments. That report step must survive a failure ahead of the
+arguments. The reporter also names `GH_REPO: ${{ github.repository }}` in its own env: a
+failed checkout leaves `gh` no `origin` to infer the repository from, and that reporter is
+the step such a run reaches, so without it the body is written and nothing is filed. That
+report step must survive a failure ahead of the
 audit too: a checkout or setup-python failure leaves no `pin-audit.log`, and reading a
 missing file under `set -o errexit` would kill the step before it filed anything. Nothing gates on that workflow, so every one of them can go
 while the runs stay green, and without the token the lookups fall back to the
@@ -353,10 +356,8 @@ and `Tools/check-workflows.py` holds the step to running the script and passing 
 input, then holds the script to a branch per drill with that drill's sentence inside the
 guard that drill sets, the claim wording still printed, and the self-test still launching
 the script. The step also writes the body itself whenever the script composed none — a
-failed checkout, an unreadable script, or one that exited nonzero — and names `GH_REPO`
-from the context, since a failed checkout leaves `gh` no `origin`: that is the failure it
-is there to report, and without a body of its own it would die before `gh` and file
-nothing. The script also caps what it quotes: an issue body past 65,536 characters is
+failed checkout, an unreadable script, or one that exited nonzero — the failure it is there
+for, and without a body of its own it would die before `gh` and file nothing. The script also caps what it quotes: an issue body past 65,536 characters is
 refused with a 422 that leaves nothing filed, so it keeps the first twenty lines of output,
 each cut to 500 characters, and says what it left out rather than letting a short list read
 as the whole finding. The cap is `Tools/cap-issue-body.sh`, which the pin and main-health

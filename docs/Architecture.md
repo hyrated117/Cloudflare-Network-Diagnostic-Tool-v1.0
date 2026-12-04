@@ -182,7 +182,9 @@ say here still runs, and a check added tomorrow needs no entry here to run.
   job-level `AUDIT_ISSUE`, since the title is the only thing either uses to find the issue
   and a copy in one step would be a second place to drift from, and both must set
   `GH_TOKEN` to `${{ secrets.GITHUB_TOKEN }}` in their own env, since an unauthenticated
-  `gh` refuses the write and the issue would be neither filed nor closed, and both must run
+  `gh` refuses the write and the issue would be neither filed nor closed, and the reporter
+  names `GH_REPO` from the context as well, since a failed checkout leaves `gh` no `origin`
+  to infer and the reporter is the step that failure reaches, and both must run
   under `set -o pipefail`, since each reads the issue number through `gh issue list |
   head -1` and a pipeline reports its last command's status: a failed listing would read as
   "no issue open" and leave the step green with the issue untouched, and both read it

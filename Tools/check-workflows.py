@@ -170,6 +170,8 @@ title, kept in a job-level `AUDIT_ISSUE` each step must read: a copy in a step i
 place to edit, and one character apart leaves the closer looking for an issue nobody filed.
 Both steps must also set `GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}` in their own env, since
 `gh` with no token refuses the write and the failure it exists to report reaches nobody,
+and the reporter must name `GH_REPO: ${{ github.repository }}` as well, since a failed
+checkout leaves `gh` no `origin` to infer and that is the step the failed run reaches,
 and both must run under `set -o pipefail`, because each reads the issue number through
 `gh issue list | head -1` and a pipeline reports only its last command's status: a `gh`
 that failed would otherwise look like "no issue open" and the step would pass with the
@@ -1815,7 +1817,6 @@ def audit_body_script(label, body, entry, drill, drift, sources):
     step has to start the script as its own command — `echo sh Tools/...` is a mention, not
     a run, and `Tools/...sh.bak` is another file — and hand it, on its own continued lines,
     the arguments it refuses to work without and every drill input beside its own flag. It
-    has to name the repository for `gh`, since a failed checkout leaves no `origin`, and it
     has to keep a body for the run where the script composed nothing at all: a failed
     checkout, an unreadable script, or one that exited nonzero — the failure this step is
     for. The script must still print the wording a real failure uses, and each drill's
@@ -1845,14 +1846,6 @@ def audit_body_script(label, body, entry, drill, drift, sources):
                 break
             kept.append(line)
         block = "\n".join(kept)
-    # A failed checkout leaves no `origin`, so `gh` has nothing to infer the repository
-    # from; without this the fallback body would be written and never filed.
-    if str(entry.get("env", {}).get("GH_REPO", "")).strip() != "${{ github.repository }}":
-        fail(
-            f"{label}: the step that reports a failure does not set GH_REPO from "
-            "github.repository, so a checkout that failed leaves gh with no repository to "
-            "file the issue in"
-        )
     if body["fallback"] not in reporter:
         fail(
             f"{label}: the step that reports a failure has no body of its own for a run "
@@ -2073,6 +2066,11 @@ past 65,536 characters is refused with a 422 that files nothing.
     branches run against fake logs on every run instead of only by a dispatch. `sources`
     lets the self-tests hand in a mutated copy of the script, so each branch can be moved
     and dropped in a case of its own.
+
+    Every reporter also has to name the repository for `gh` in its own env, whatever
+    composes its body: a failed checkout leaves no `origin` for `gh` to infer, and the step
+    that reports that failure is the one such a run reaches, so without it that step writes
+    a body and files nothing.
 
     Either way the body has to be written before it is posted, and the rule holds that
     on its own: every `--body-file` the reporter hands `gh` must name a file the same
@@ -2604,6 +2602,18 @@ past 65,536 characters is refused with a 422 that files nothing.
                 f"{entry['env']['GH_TOKEN']!r} instead of {AUDIT_TOKEN}, so the write runs "
                 "under whatever that value authorises, or none"
             )
+
+    # A failed checkout leaves no `origin`, so `gh` has nothing to infer the repository from
+    # and the step that reports that failure — the one such a run reaches — would write its
+    # body and file nothing. `github.repository` is the one context that resolves whether or
+    # not the checkout step ever ran, so the reporter names it in its own env.
+    reporter_env = pair[0][1].get("env", {})
+    if str(reporter_env.get("GH_REPO", "")).strip() != "${{ github.repository }}":
+        fail(
+            f"{label}: the step that reports a failure does not set GH_REPO from "
+            "github.repository, so a checkout that failed leaves gh with no repository to "
+            "file the issue in"
+        )
 
     # Both steps find the issue through `gh issue list | head -1`, and a pipeline's status
     # is its last command's: without pipefail, `gh` failing leaves the step green with the

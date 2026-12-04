@@ -10,6 +10,16 @@ name: Dispatch stale audits
 # watches, and a push would let an ordinary merge dispatch without anyone asking.
 on:
   workflow_dispatch:
+    # The bound the script applies, passed straight through, because a press with no value
+    # has to judge what the watchdog judged: at the default, this starts exactly what the
+    # stale line asked for. Lowering it is how a hand dispatch can reach the rest of the
+    # repair while every audit is fresh — at `0` each one is stale, so the dedupe lookup
+    # and the dispatch POST run instead of the fresh line they never reach otherwise.
+    inputs:
+      max_age_hours:
+        description: 'Hours a last success may be old; 0 makes every audit stale'
+        required: false
+        default: '36'
 
 permissions:
   # Nothing here writes to the repository: the runs it starts open and close their own
@@ -45,4 +55,8 @@ jobs:
       - name: Dispatch each stale audit
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: python Tools/check-audit-runs.py --dispatch-stale
+          # Read from the dispatch's input rather than written here, so the bound a hand
+          # press judges is the one the press chose and not a second default to keep in
+          # step with the script's.
+          MAX_AGE_HOURS: ${{ inputs.max_age_hours }}
+        run: python Tools/check-audit-runs.py --dispatch-stale --max-age-hours "$MAX_AGE_HOURS"

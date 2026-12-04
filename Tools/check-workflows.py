@@ -255,7 +255,13 @@ scope, running `Tools/check-audit-runs.py --dispatch-stale` through an interpret
 the job's own token. A missing `actions: write` makes every dispatch refuse with a 403
 that reads like a disabled workflow, and a command without the flag reports the staleness
 again and repairs none of it. The scope is held read-only in `ci.yml` and the flag to this
-one file, so the write cannot drift into the required check or a branch's run.
+one file, so the write cannot drift into the required check or a branch's run. It takes
+one input, `max_age_hours`, passed as `--max-age-hours`: at the default of 36 it judges
+what the watchdog judged, and a lower value — `0` most simply — makes audits the watchdog
+called fresh stale, which is the only way a hand dispatch reaches the dedupe lookup and
+the dispatch POST on GitHub rather than printing a fresh line. The input has to be read
+from `inputs.max_age_hours` rather than written into the command, since a literal there
+leaves a field in the Actions tab that changes nothing.
 
 Shared checks: `core-checks.yml` is the one copy of the six commands, called by the Linux
 legs of `ci.yml` and by the scheduled `macos.yml` run, with the runner and the runtime pair
@@ -627,6 +633,18 @@ SCHEDULED_AUDITS = (
 DISPATCH_WORKFLOW = "dispatch-stale-audits.yml"
 DISPATCH_SCRIPT = "Tools/check-audit-runs.py"
 DISPATCH_FLAG = "--dispatch-stale"
+# The hand dispatch's one input, and the flag it has to reach the script through. A press
+# that cannot lower the bound only ever judges what the watchdog already called fresh, so
+# the dedupe lookup and the dispatch POST — the two requests this workflow exists for — are
+# never exercised on GitHub; the default is the watchdog's own bound, which is why the
+# input has to be read from the dispatch rather than written into the command.
+DISPATCH_INPUT = "max_age_hours"
+DISPATCH_INPUT_USE = re.compile(r"\$\{\{\s*inputs\." + DISPATCH_INPUT + r"\s*\}\}")
+DISPATCH_BOUND_FLAG = "--max-age-hours"
+DISPATCH_BOUND_VAR = "MAX_AGE_HOURS"
+# The script's own default. A dispatch defaulting to anything else would judge a press that
+# passes no value by a different bound than the line that sent the reader here.
+DISPATCH_BOUND = "36"
 # The job's own token, which is what lifts the unauthenticated API quota.
 AUDIT_TOKEN = "${{ secrets.GITHUB_TOKEN }}"
 # Both issue steps find the issue by this title, so it lives in one job-level variable and
@@ -2971,6 +2989,11 @@ def check_dispatch_stale(label, data, loaded):
     like a disabled workflow, and a command without `--dispatch-stale` reports the
     staleness again and repairs none of it. The write scope is held read-only in `ci.yml`
     and the flag to this one file, so neither can drift into the required check.
+
+    The dispatch's `max_age_hours` input is the same argument from the other side: a step
+    that passes a literal, or no `--max-age-hours` at all, leaves a dispatch that can only
+    repeat what the watchdog said on a fresh tree, so the dedupe lookup and the POST this
+    workflow exists to prove never run.
     """
     if not isinstance(data, dict):
         # A file that does not parse is already a failure of its own.
@@ -2989,12 +3012,29 @@ def check_dispatch_stale(label, data, loaded):
             f"{label} has no workflow_dispatch, so the stale audit it repairs cannot be "
             "started by hand at all"
         )
+        return
     extra = sorted(str(name) for name in events if name != "workflow_dispatch")
     if extra:
         fail(
             f"{label} also triggers on {', '.join(extra)}, so it dispatches the audits "
             "without anyone asking: a schedule makes the watchdog act on the audits it "
             "watches, and a push dispatches on an ordinary merge"
+        )
+    dispatch = events.get("workflow_dispatch")
+    inputs = dispatch.get("inputs") if isinstance(dispatch, dict) else None
+    bound = inputs.get(DISPATCH_INPUT) if isinstance(inputs, dict) else None
+    if not isinstance(bound, dict):
+        fail(
+            f"{label} declares no {DISPATCH_INPUT} input, so a hand dispatch always "
+            "judges the same bound the watchdog already reported on: while every audit "
+            "is fresh, the dedupe lookup and the dispatch itself are never reached"
+        )
+    elif str(bound.get("default", "")).strip() != DISPATCH_BOUND:
+        fail(
+            f"{label} defaults {DISPATCH_INPUT} to "
+            f"{str(bound.get('default', '')).strip() or 'nothing'}, so a press that "
+            f"passes no value judges against another bound than the {DISPATCH_BOUND}h "
+            "the watchdog fails on"
         )
     scopes = data.get("permissions")
     if not isinstance(scopes, dict):
@@ -3044,6 +3084,25 @@ def check_dispatch_stale(label, data, loaded):
             fail(
                 f"{label}: {where} sets no GITHUB_TOKEN of its own, so the dispatch runs "
                 "on the unauthenticated quota and is refused"
+            )
+        if DISPATCH_BOUND_FLAG not in run:
+            fail(
+                f"{label}: {where} runs {DISPATCH_SCRIPT} without {DISPATCH_BOUND_FLAG}, "
+                f"so the {DISPATCH_INPUT} input is read by nothing and a hand dispatch "
+                "cannot lower the bound to reach the dedupe lookup and the dispatch"
+            )
+        elif "$" + DISPATCH_BOUND_VAR not in run:
+            fail(
+                f"{label}: {where} passes {DISPATCH_BOUND_FLAG} without "
+                f"${DISPATCH_BOUND_VAR}, so the bound is a literal in the command and "
+                f"the {DISPATCH_INPUT} input changes nothing"
+            )
+        if not DISPATCH_INPUT_USE.search(str(env.get(DISPATCH_BOUND_VAR) or "")):
+            fail(
+                f"{label}: {where} sets {DISPATCH_BOUND_VAR} to "
+                f"{str(env.get(DISPATCH_BOUND_VAR) or 'nothing')!r} rather than "
+                f"${{{{ inputs.{DISPATCH_INPUT} }}}}, so the workflow's own default "
+                "stands in for the one the person dispatching chose"
             )
     # The required job keeps the read scope, and the flag stays in this file: a write here
     # is a hand's decision, and either one moving is what would put it in front of every

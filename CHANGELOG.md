@@ -13,6 +13,14 @@ entries have been removed. The first version in this repository is `1.0.0`.
 ## [Unreleased]
 
 ### Added
+- `.github/workflows/dispatch-stale-audits.yml` takes a `max_age_hours` input, defaulting to
+  the script's 36 hours, and passes it as `--max-age-hours`. A hand dispatch with `0` makes
+  every audit stale, which is the only way to exercise the rest of `--dispatch-stale` on
+  GitHub: the fresh line returns before both the dedupe lookup and the dispatch POST, so a
+  repository whose audits are all current never proves either works. The default keeps an
+  unpressed value judging what the watchdog judged, and `Tools/check-workflows.py` fails
+  when the input loses that default, when the step passes a literal bound, and when no
+  `--max-age-hours` is passed at all.
 - The stale-audit failure line names `.github/workflows/dispatch-stale-audits.yml` instead
   of telling the reader to dispatch "the workflow" by hand: the required `Validate` job
   that prints it holds `actions: read`, so the line is the only place a reader reaching it

@@ -594,11 +594,20 @@ lookup inside the CLI, so a draft left by a run that stopped between the create 
 upload could read as absent and the create that followed was refused because the tag
 already had a release. The list holds drafts for a token that can write, a lookup that fails now fails
 the step instead of reading as "nothing there", and a published release is left published
-rather than being asked to publish again. `Tools/test_release_publish.py` runs the step's
+rather than being asked to publish again. A draft is published only after its assets are
+read back: the flip to `--draft=false` is one-way and the release page is what users and
+`verify-release.yml` read, so the step lists the draft's own assets from the same list and
+fails, leaving the draft a draft, unless both `mcp-installer-pack.tar.gz` and
+`SHA256SUMS` are named there. The upload's exit status is not the proof: a draft left by a
+run that stopped between its create and its uploads holds only the files that arrived, and
+publishing that would put the pack up with no checksum beside it. The readback is scoped to
+the draft, so a published release is never asked for its assets.
+`Tools/test_release_publish.py` runs the step's
 own `run:` block, extracted from the workflow rather than copied, against a fake `gh` on
 `PATH`: no release creates one, a published release is edited and re-uploaded, a draft is
-edited, uploaded and published last, and each break fails — a lookup error reaching the
-create, a failed upload reaching the publish, and the step asking `gh release view` again.
+edited, uploaded, read back for both assets and published last, and each break fails — a
+lookup error reaching the create, a failed upload or a missing asset reaching the publish,
+a failed asset lookup publishing anyway, and the step asking `gh release view` again.
 
 `verify-release.yml` covers what the publishing job cannot: it runs on
 `release: published` (or when dispatched for an existing tag), downloads

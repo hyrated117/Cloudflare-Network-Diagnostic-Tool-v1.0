@@ -58,11 +58,20 @@ class IssueBodyRule(unittest.TestCase):
         self.directory = pathlib.Path(directory.name)
         self.log = self.directory / "ruleset-audit.log"
 
-    def compose(self, drills=(), log="", missing=False):
+    def compose(self, drills=(), log="", missing=False, trigger="scheduled"):
         """Run the shipped script, with `log` written where it reads unless it is missing."""
         if not missing:
             self.log.write_text(log, encoding="utf-8")
-        arguments = ["sh", str(SCRIPT), "--log", str(self.log), "--run-url", URL]
+        arguments = [
+            "sh",
+            str(SCRIPT),
+            "--log",
+            str(self.log),
+            "--run-url",
+            URL,
+            "--trigger",
+            trigger,
+        ]
         for drill in drills:
             arguments += [f"--simulate_{drill}", "true"]
         return subprocess.run(arguments, capture_output=True, text=True, timeout=60)
@@ -110,6 +119,18 @@ class IssueBodyRule(unittest.TestCase):
         run = self.compose(log="FAIL: only one\n")
         self.assert_filed(run)
         self.assertIn(f"{URL}: 1 ruleset check(s) failed.", self.opening(run))
+
+    def test_the_opening_names_the_trigger_the_run_had(self):
+        # A merge and a hand dispatch file this issue too, and the word used to be
+        # "scheduled" whatever started the run.
+        for trigger in ("scheduled", "push-triggered", "dispatch-triggered"):
+            run = self.compose(log="FAIL: one\n", trigger=trigger)
+            self.assert_filed(run)
+            self.assertEqual(
+                self.opening(run),
+                f"The {trigger} ruleset audit failed on run "
+                f"{URL}: 1 ruleset check(s) failed.",
+            )
 
     def test_a_run_with_no_log_files_the_no_output_body(self):
         run = self.compose(missing=True)
@@ -308,6 +329,8 @@ class IssueBodyRule(unittest.TestCase):
                 str(self.log),
                 "--run-url",
                 URL,
+                "--trigger",
+                "scheduled",
                 "--simulate_drift",
                 value,
             ]
@@ -328,6 +351,8 @@ class IssueBodyRule(unittest.TestCase):
                 str(self.log),
                 "--run-url",
                 URL,
+                "--trigger",
+                "scheduled",
                 "--simulate_silence",
                 "yes",
             ],
@@ -350,7 +375,18 @@ class IssueBodyRule(unittest.TestCase):
 
     def test_an_unknown_argument_is_refused(self):
         run = subprocess.run(
-            ["sh", str(SCRIPT), "--log", str(self.log), "--run-url", URL, "--drill", "x"],
+            [
+                "sh",
+                str(SCRIPT),
+                "--log",
+                str(self.log),
+                "--run-url",
+                URL,
+                "--trigger",
+                "scheduled",
+                "--drill",
+                "x",
+            ],
             capture_output=True,
             text=True,
             timeout=60,
@@ -369,9 +405,26 @@ class IssueBodyRule(unittest.TestCase):
 
     def test_a_run_without_a_log_path_is_refused(self):
         run = subprocess.run(
-            ["sh", str(SCRIPT), "--run-url", URL], capture_output=True, text=True, timeout=60
+            ["sh", str(SCRIPT), "--run-url", URL, "--trigger", "scheduled"],
+            capture_output=True,
+            text=True,
+            timeout=60,
         )
         self.assertEqual(run.returncode, 2)
+        self.assertIn("usage:", run.stderr)
+
+    def test_a_run_without_a_trigger_is_refused(self):
+        # Without it the body would have to choose a trigger of its own, and the one it
+        # chose before was a scheduled run the workflow never had.
+        self.log.write_text("FAIL: one\n", encoding="utf-8")
+        run = subprocess.run(
+            ["sh", str(SCRIPT), "--log", str(self.log), "--run-url", URL],
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+        self.assertEqual(run.returncode, 2)
+        self.assertEqual(run.stdout, "")
         self.assertIn("usage:", run.stderr)
 
 

@@ -39,6 +39,13 @@ few minutes of landing, so the grace is many times what a healthy branch needs. 
 counts are printed either way, so a context that never ran is named before it is a fault
 as well as after.
 
+A passing run also says what it judged, because passing is not the same as judging every
+check: the grace window lets a run exit 0 with a required context still queued or not
+reported at all. Its last line is `state: complete` when every required context was judged
+and `state: partial` when some were tolerated as early, and the workflow's closer reads
+that line so its comment claims only what the run saw — every required check passed, or
+nothing concluded red while some were still pending or missing.
+
 A read that fails fails the audit. A run that cannot say whether `main` is green has not
 judged it, and exiting zero would claim something it never saw. The retry, the rate-limit
 test and the required checks are `Tools/check-ruleset.py`'s, imported rather than copied:
@@ -406,6 +413,11 @@ def report(repo, tip, outcomes, problems, at=None, grace=GRACE_MINUTES):
         f"ok {len(outcomes)} required check(s) on the tip of `{DEFAULT_BRANCH}` ({shown}): "
         f"none concluded in a failure state and none is overdue ({counts})"
     )
+    # What the workflow's closer reads: a run that passed with a context still pending or
+    # missing inside the grace window judged less than every check, and its comment must not
+    # say otherwise. Printed for every passing run, so the closer never has to guess from
+    # the lines above.
+    print(f"state: {'complete' if not (pending or missing) else 'partial'} ({counts})")
     return 0
 
 

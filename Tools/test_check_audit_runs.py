@@ -43,6 +43,12 @@ host or a body that will not parse prints `unknown` and exits zero, since this r
 the required `Validate` job and an outage in the API that reports on the audits must not
 block a merge with nothing wrong in the change.
 
+The record is pinned too: every audit's line says how many of its runs `schedule` created,
+asked with `event=schedule` and the job's token, singular wording for one run and none for
+zero, and an answer that cannot be read printing as unreadable without failing the run —
+a count is a reading, not a judgment, so a scheduled run appearing is what the docs now
+point at rather than a fault.
+
 `--dispatch-stale` is the repair, and it is pinned the same way: a stale audit is started
 on `main` (or the `--ref` it is given) with the job's token, an audit that is fresh or that
 already has a run queued or working is left alone, a dispatch GitHub refused fails the run
@@ -132,11 +138,17 @@ def runs(*shas, event="push", created=3.0):
     }
 
 
+def counted(number):
+    """A count answer: how many runs one trigger created, with the page not read."""
+    return {"total_count": number, "workflow_runs": []}
+
+
 def healthy(**overrides):
     """A passing run's answers: one merge on main and every audit ran for its tip."""
     answers = {
         "runs?branch=main": (runs(TIP), None),
         "commits?sha=main": (commits((TIP, 1.0)), None),
+        "runs?event=schedule": (counted(0), None),
     }
     for name in ("pin-audit.yml", "ruleset-audit.yml", "main-health-audit.yml"):
         answers[name] = (answer(), None)
@@ -152,7 +164,11 @@ def healthy(**overrides):
             return 1
         if needle.startswith("commits"):
             return 2
-        return 3
+        if "/runs?event=schedule" in needle:
+            return 2
+        if "event=schedule" in needle:
+            return 3
+        return 4
 
     return {needle: answers[needle] for needle in sorted(answers, key=rank)}
 
@@ -325,6 +341,102 @@ class Running(unittest.TestCase):
         self.assertIn("3 of 3 audit(s) fresh, 0 stale, 0 unknown", out)
         self.assertEqual(err, "")
 
+    def test_the_scheduled_count_is_printed_for_every_audit(self):
+        status, out, err = run_main(request=replies(healthy()))
+        self.assertEqual(status, 0)
+        for name in ("pin-audit.yml", "ruleset-audit.yml", "main-health-audit.yml"):
+            self.assertIn(f"record {name}: no run created by `schedule` so far", out)
+        self.assertEqual(err, "")
+
+    def test_a_scheduled_run_is_counted_and_named(self):
+        status, out, _ = run_main(
+            request=replies(
+                healthy(**{"main-health-audit.yml/runs?event=schedule": (counted(2), None)})
+            )
+        )
+        self.assertEqual(status, 0)
+        self.assertIn(
+            "record main-health-audit.yml: 2 runs created by `schedule` so far", out
+        )
+        self.assertIn("record pin-audit.yml: no run created by `schedule` so far", out)
+
+    def test_one_scheduled_run_is_not_plural(self):
+        _, out, _ = run_main(
+            request=replies(
+                healthy(**{"main-health-audit.yml/runs?event=schedule": (counted(1), None)})
+            )
+        )
+        self.assertIn(
+            "record main-health-audit.yml: 1 run created by `schedule` so far", out
+        )
+
+    def test_the_count_asks_for_that_event_and_passes_the_token(self):
+        seen = []
+
+        def request(url, token=None):
+            seen.append((url, token))
+            if "/commits" in url:
+                return commits((TIP, 1.0)), None
+            if "branch=main" in url:
+                return runs(TIP), None
+            if "event=schedule" in url:
+                return counted(0), None
+            return answer(), None
+
+        status, _, _ = run_main(request=request, environ={"GITHUB_TOKEN": "a-token"})
+        self.assertEqual(status, 0)
+        counted_urls = [(url, token) for url, token in seen if "event=schedule" in url]
+        self.assertEqual(len(counted_urls), 3)
+        for name in ("pin-audit.yml", "ruleset-audit.yml", "main-health-audit.yml"):
+            self.assertIn(
+                (
+                    "https://api.github.com/repos/owner/name/actions/workflows/"
+                    f"{name}/runs?event=schedule&per_page=1",
+                    "a-token",
+                ),
+                counted_urls,
+            )
+
+    def test_an_unreadable_count_is_printed_and_does_not_fail_the_run(self):
+        status, out, err = run_main(
+            request=replies(
+                healthy(
+                    **{
+                        "main-health-audit.yml/runs?event=schedule": (
+                            None,
+                            "api.github.com answered HTTP 500",
+                        )
+                    }
+                )
+            )
+        )
+        self.assertEqual(status, 0)
+        self.assertIn(
+            "record main-health-audit.yml: the runs `schedule` created could not be counted",
+            out,
+        )
+        self.assertIn("api.github.com answered HTTP 500", out)
+        self.assertEqual(err, "")
+
+    def test_a_count_answer_without_a_number_is_unreadable(self):
+        _, out, _ = run_main(
+            request=replies(
+                healthy(
+                    **{
+                        "main-health-audit.yml/runs?event=schedule": (
+                            {"workflow_runs": []},
+                            None,
+                        )
+                    }
+                )
+            )
+        )
+        self.assertIn(
+            "record main-health-audit.yml: the answer did not say how many runs "
+            "`schedule` created",
+            out,
+        )
+
     def test_the_lookup_asks_for_the_newest_success_and_passes_the_token(self):
         seen = []
 
@@ -342,7 +454,9 @@ class Running(unittest.TestCase):
         self.assertEqual(status, 0)
         urls = [url for url, _ in seen]
         self.assertEqual(
-            len(urls), 7, "three successes, the tip of main, and three run lookups"
+            len(urls),
+            10,
+            "three successes, three counts, the tip of main, and three run lookups",
         )
         self.assertIn(
             "https://api.github.com/repos/owner/name/commits?sha=main&per_page=1", urls
@@ -356,6 +470,11 @@ class Running(unittest.TestCase):
             self.assertIn(
                 "https://api.github.com/repos/owner/name/actions/workflows/"
                 f"{name}/runs?branch=main&head_sha={TIP}&per_page=1",
+                urls,
+            )
+            self.assertIn(
+                "https://api.github.com/repos/owner/name/actions/workflows/"
+                f"{name}/runs?event=schedule&per_page=1",
                 urls,
             )
         for _, token in seen:

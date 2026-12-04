@@ -28,6 +28,15 @@ with. `Tools/check-workflows.py` holds those same files to their triggers, their
 and their issue, and `Tools/test_check_audit_runs.py` holds this list to that one, so a
 third scheduled audit cannot land unwatched.
 
+What a cron has produced is a reading here rather than a sentence repeated in the docs. The
+header of `main-health-audit.yml` states it once, dated, and every other place that explains
+the trigger says only what a merge does; this prints the count on every judged run: for
+each audit, how many of its runs were created by `schedule`, asked with `event=schedule`. A
+number written in prose goes wrong the first time a scheduled run arrives, while a number
+asked here is the answer as of this run. It is a record and not a judgment, so an answer
+that cannot be read is printed and does not fail the run, and a scheduled run appearing is
+not a failure at all.
+
 A last success is not the whole story, because the run a *merge* creates is the other
 half. Each audit carries a push-to-`main` trigger, and the merge is what keeps it fresh
 where a cron never fires; but GitHub creates no run at all for a commit whose message
@@ -84,9 +93,10 @@ blocked by an outage in the API that reports on the audits when nothing in the c
 wrong. A stale date is something the API said; no answer is not.
 
 `GITHUB_TOKEN` lifts the unauthenticated quota, which is 60 requests an hour per address;
-this makes four — the tip of `main`, then one per audit, filtered by that tip's sha rather
-than listed and scanned, so a page of newer runs cannot hide it — on each of the two
-`Validate` legs, and one more when a failure is being confirmed.
+this makes ten — one per audit for its newest success, one per audit for the count
+`schedule` has produced, the tip of `main`, then one per audit at that tip, filtered by its
+sha rather than listed and scanned, so a page of newer runs cannot hide it — on each of the
+two `Validate` legs, and one more when a failure is being confirmed.
 
 `--dispatch-stale` is the repair, and it is deliberately not part of `Validate`. Starting
 a run is `actions: write`, and `ci.yml` is required on every pull request and runs for any
@@ -126,6 +136,9 @@ WORKFLOWS = ROOT / ".github" / "workflows"
 AUDIT = "*-audit.y*ml"
 # The branch whose merges each audit's push trigger is meant to run for.
 MAIN = "main"
+# The trigger whose record the documentation points at instead of dating it in every file:
+# how many runs it created is asked of the API and printed on every run.
+SCHEDULE = "schedule"
 # One daily run may be late or dropped; two in a row may not, so a day and a half.
 MAX_AGE_HOURS = 36.0
 # How old a tip of `main` has to be before a run missing at it is meant. GitHub creates
@@ -301,6 +314,44 @@ def runs_url(repo, workflow):
     )
 
 
+def scheduled_url(repo, workflow):
+    """The one-request count of the runs a workflow's `schedule` trigger created.
+
+    `per_page=1` is asked for only because the count travels beside it in `total_count`;
+    the one run in the answer is not read.
+    """
+    return (
+        f"https://api.github.com/repos/{repo}/actions/workflows/{workflow}/runs"
+        f"?event={SCHEDULE}&per_page=1"
+    )
+
+
+def scheduled_total(body):
+    """How many runs the answer says `schedule` created, or None when it does not say.
+
+    A body without a number is unreadable rather than zero: zero is the finding worth
+    printing, and a missing count is not the same finding.
+    """
+    count = body.get("total_count") if isinstance(body, dict) else None
+    if isinstance(count, int) and not isinstance(count, bool) and count >= 0:
+        return count
+    return None
+
+
+def scheduled_note(name, body, problem):
+    """The record line: the runs an audit's `schedule` had created when this read it."""
+    if problem:
+        return f"{name}: the runs `{SCHEDULE}` created could not be counted ({problem})"
+    count = scheduled_total(body)
+    if count is None:
+        return f"{name}: the answer did not say how many runs `{SCHEDULE}` created"
+    if count == 0:
+        return f"{name}: no run created by `{SCHEDULE}` so far"
+    if count == 1:
+        return f"{name}: 1 run created by `{SCHEDULE}` so far"
+    return f"{name}: {count} runs created by `{SCHEDULE}` so far"
+
+
 def ask(url, token=None):
     """The parsed body, or None and why there is none.
 
@@ -470,6 +521,14 @@ def main(argv=None, request=None, send=None, now=None):
             state, message = verdict(
                 name, newest_success(body), moment_now, args.max_age_hours
             )
+        # The count the documentation points at instead of writing down, asked for every
+        # audit on every judged run and printed whatever the audit's own state is: it
+        # records what the trigger has done rather than judging the audit. An answer that
+        # cannot be read is printed and changes nothing, as with every other request here;
+        # the repair mode skips it, reading only what a dispatch needs.
+        if not args.dispatch_stale:
+            counted, trouble = (request or ask)(scheduled_url(args.repo, name), token)
+            print(f"record {scheduled_note(name, counted, trouble)}")
         if state is None:
             unknown += 1
             print(f"unknown {message}")

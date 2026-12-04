@@ -735,6 +735,14 @@ entries have been removed. The first version in this repository is `1.0.0`.
   `Validate` and the entries that described them are gone
 
 ### Changed
+- The claim that `main-health-audit.yml`'s cron has never produced a run now lives in one
+  place, dated: the workflow header says what the Actions API answered on 2026-12-04, and
+  `CONTRIBUTING.md`, `Tools/check-main-health.py`, `Tools/check-workflows.py`'s docstring
+  and passing line, `Tools/run-tests.py` and `Tools/test_check_workflows.py` say only what
+  a merge does and point at the header. `Tools/check-audit-runs.py` prints, on every run,
+  how many runs each audit was given by `schedule`, asked with `event=schedule`, so the
+  current count is read from the API rather than repeated in prose that would go wrong the
+  day a scheduled run arrives.
 - `Tools/check-workflows.py`'s `check_tip_schedule` docstring no longer says main-health
   judges the tip every fifteen minutes either: it names the run a merge starts, and records
   that no scheduled run has ever existed. The same file's module docstring was corrected

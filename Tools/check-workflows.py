@@ -281,7 +281,8 @@ the copy would then certify a workflow the script no longer agrees with. It also
 the one concurrency group in this repository not keyed on `github.run_id`. Every press
 shares it and takes turns, because the dedupe lookup is a read and the dispatch is a
 write: two presses that overlap both see no run queued and both post, while a second press
-that waits finds the first one's runs already there and skips them. `cancel-in-progress`
+that waits finds the first one's runs still queued or working and skips those, though one
+that concluded while it waited is started again. `cancel-in-progress`
 stays false, since a press stopped midway would leave some of the three audits started and
 the rest stale.
 

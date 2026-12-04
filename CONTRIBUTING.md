@@ -478,8 +478,10 @@ today can still be judged: passing `0` makes every audit stale, and the run then
 the dedupe lookup and the dispatch POST that a fresh tree never gets to, which is how both
 were first seen working on GitHub. Two presses take turns instead of overlapping: one
 concurrency group is shared by every press, so a second one waits for the first and its
-lookup then finds the runs the first started, and `cancel-in-progress` is false so no
-press is stopped with part of the three audits dispatched.
+lookup then skips the runs the first started that are still queued or working; one that
+concluded while it waited is dispatched again, as main-health was after finishing in nine
+seconds during the drill, and `cancel-in-progress` is false so no press is stopped with
+part of the three audits dispatched.
 
 All three audits also run on a push to `main`. A schedule GitHub does not create at its
 minute is what turned that watchdog into a red required check for a fault only a hand
@@ -732,7 +734,9 @@ superseded pull request run each run in full rather than taking another's place.
 `Tools/check-workflows.py` fails any of the three if its group stops naming
 `github.run_id`. `.github/workflows/dispatch-stale-audits.yml` is the deliberate
 exception: its group is shared by every press, because two presses have to take turns for
-the second one's dedupe lookup to see the runs the first started. A press that arrives
+the second one's dedupe lookup to see the runs the first started while they are still
+queued or working — one that concluded in the meantime is started again, so the group
+narrows the overlap rather than removing it. A press that arrives
 while another waits replaces the waiting one, and that costs only a press that would have
 dispatched nothing the running one is not already dispatching.
 

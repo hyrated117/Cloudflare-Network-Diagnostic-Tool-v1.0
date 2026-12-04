@@ -720,6 +720,10 @@ entries have been removed. The first version in this repository is `1.0.0`.
   `Validate` and the entries that described them are gone
 
 ### Changed
+- `Tools/check-workflows.py`'s `check_tip_schedule` docstring no longer says main-health
+  judges the tip every fifteen minutes either: it names the run a merge starts, and records
+  that no scheduled run has ever existed. The same file's module docstring was corrected
+  with the header it describes.
 - `main-health-audit.yml`'s header no longer promises that a red tip is seen within fifteen
   minutes. No run of it has ever been created by `schedule`, so the paragraph now says the
   push a merge starts is what judges the tip within seconds of that merge, and that a tip

@@ -596,8 +596,8 @@ SCHEDULED_AUDITS = (
             "under it"
         ),
         "restacked": (
-            "so a red `main` stacks one comment per run — dozens a day at the fifteen-minute "
-            "schedule — over a body that already says the same thing"
+            "so a red `main` stacks one comment per run — dozens a day at the rate merges run "
+            "it — over a body that already says the same thing"
         ),
         # The dispatch-only drill, for the issue steps a passing run never reaches: a red
         # `main` is not something to stage. `input` is what a dispatch sets, `marker`
@@ -1024,7 +1024,8 @@ def check_tip_schedule(label, data):
     than a day and a half old, so a slower cron could not judge a quiet tip before the
     staleness it reports. A scheduled run's failure also reaches a reader, which a red row
     in the Actions tab does not: `main-health-audit.yml` judges the required checks on the
-    tip every fifteen minutes and files an issue for one that concluded red.
+    tip on the run a merge starts and files an issue for one that concluded red, since no
+    run of it has ever been created by `schedule`.
     """
     if data is None:
         return fail(
@@ -2304,8 +2305,8 @@ past 65,536 characters is refused with a 422 that files nothing.
     a body and files nothing.
 
     Which form refreshes the issue is named by the audit's entry: `refresh` is `edit` for
-    the one that runs every fifteen minutes, whose comment per run would bury the state it
-    is trying to show, and `comment` by default for the two that run daily and keep the
+    the one every merge runs, whose comment per run would bury the state it is trying to
+    show, and `comment` by default for the two that run daily and keep the
     earlier findings. Each audit must carry its own form and none of the other, so neither
     drifts into the other's way of writing without a case saying so.
 
@@ -2439,7 +2440,7 @@ past 65,536 characters is refused with a 422 that files nothing.
     script = guarded[0]["script"]
     # Which form refreshes the issue is the audit's own: a comment keeps what the earlier
     # runs found, and a replaced body always reads as the current state — which is what a
-    # run every fifteen minutes needs, or the same finding buries itself under dozens of
+    # run every merge needs, or the same finding buries itself under dozens of
     # identical comments a day. Each audit is held to one form and barred from the other, so
     # neither can drift into the other's way of writing without a test saying so.
     refresh = audit.get("refresh", "comment")

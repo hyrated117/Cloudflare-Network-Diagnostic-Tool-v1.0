@@ -813,6 +813,13 @@ entries have been removed. The first version in this repository is `1.0.0`.
   `Validate` and the entries that described them are gone
 
 ### Changed
+- `main-health-audit.yml`'s header now records both runs its cron has produced rather than
+  one: the Actions API shows a `schedule` run at 2026-12-04T13:28Z and a second at 21:36Z,
+  with the thirty-two quarter-hour slots between them empty, so the dated paragraph no
+  longer reads as a cron that fired once and the trigger note no longer credits "the cron's
+  one run" with the merge's job. The count stays a dated reading — a later run makes the
+  paragraph early, not wrong, and `Tools/check-audit-runs.py` prints the current one on
+  every judged run — so no rule, test or count in the tree changes with it.
 - When the runbook's copies diverge, `Tools/check-runbook-copies.py` prints the whole
   difference as a `difflib.unified_diff` in the log, the doc as `---` and the record as
   `+++`. GitHub keeps ten annotations per step, so a doc changed on more lines than that

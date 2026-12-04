@@ -15,8 +15,9 @@ runbook is otherwise a number to go looking for. That line is also written as a 
 point at the runbook text rather than only at this script. A refused seal, a state line and a
 record that moved since it was pinned are annotated on the line that holds them, in
 `docs/Workers-Builds.artifact.md` and `docs/Workers-Builds.state`, so those failures point
-at the file to fix instead of only at this script. A doc that ends before the record has no
-line to point at, and then only the log message names the place. A trailing
+at the file to fix instead of only at this script. A state that pins no key is annotated on
+the file, since no line holds it. A doc that ends before the record has no line to point
+at, and then only the log message names the place. A trailing
 blank line is not text, so
 the blank line the app leaves between the page and its seals is not a difference. The
 seal lines are read before they are set aside — each has to decode to one block id, one
@@ -66,6 +67,17 @@ Fault = namedtuple("Fault", "path line message")
 Comparison = namedtuple("Comparison", "problems line faults")
 
 
+def refused(problems, faults, path, number, detail):
+    """One problem in the log, and the fault that annotates the line it sits on.
+
+    `number` is None where the fault sits on no one line, and the annotation then names
+    the file: a state that pins no key has no line to point at.
+    """
+    where = f"{path}:{number}" if number is not None else path
+    problems.append(f"{where}: {detail}")
+    faults.append(Fault(path, number, detail))
+
+
 def unique_members(pairs):
     """One JSON object, refused when a member name is repeated.
 
@@ -101,35 +113,37 @@ def seals(lines):
         faults.append(Fault(RECORD, len(lines) or 1, message))
         return body, problems, faults
     ids, hashes = set(), set()
-
-    def refuse(number, detail):
-        """One problem in the log, and the fault that points an annotation at its line."""
-        problems.append(f"{RECORD}:{number}: {detail}")
-        faults.append(Fault(RECORD, number, detail))
-
     for number, line in enumerate(tail, cut + 1):
         encoded = SEAL.match(line).group(1)
         padded = encoded + "=" * (-len(encoded) % 4)
         try:
             payload = base64.b64decode(padded, validate=True)
         except (binascii.Error, ValueError):
-            refuse(number, "the seal is not base64 text")
+            refused(problems, faults, RECORD, number, "the seal is not base64 text")
             continue
         try:
             seal = json.loads(payload, object_pairs_hook=unique_members)
         except ValueError:
-            refuse(number, "the seal is not one JSON object holding an id, a kind and a hash")
+            refused(
+                problems,
+                faults,
+                RECORD,
+                number,
+                "the seal is not one JSON object holding an id, a kind and a hash",
+            )
             continue
         if not isinstance(seal, dict) or set(seal) != {"id", "kind", "hash"}:
-            refuse(number, "the seal is not one block id, kind and hash")
+            refused(
+                problems, faults, RECORD, number, "the seal is not one block id, kind and hash"
+            )
             continue
         if not all(isinstance(value, str) and value for value in seal.values()):
-            refuse(number, "the seal has an empty field")
+            refused(problems, faults, RECORD, number, "the seal has an empty field")
             continue
         if seal["id"] in ids:
-            refuse(number, f"block {seal['id']!r} is sealed twice")
+            refused(problems, faults, RECORD, number, f"block {seal['id']!r} is sealed twice")
         if seal["hash"] in hashes:
-            refuse(number, f"hash {seal['hash']!r} is sealed twice")
+            refused(problems, faults, RECORD, number, f"hash {seal['hash']!r} is sealed twice")
         ids.add(seal["id"])
         hashes.add(seal["hash"])
     return body, problems, faults
@@ -186,34 +200,46 @@ def read_state(text):
     for number, line in enumerate(text.splitlines(), 1):
         fields = line.split()
         if len(fields) != 2 or fields[0] not in STATE_KEYS:
-            detail = f"{line!r} is not `<key> <value>`"
-            problems.append(f"{STATE}:{number}: {detail}")
-            faults.append(Fault(STATE, number, detail))
+            refused(problems, faults, STATE, number, f"{line!r} is not `<key> <value>`")
             continue
         if fields[0] in pinned:
-            detail = f"{fields[0]} is pinned twice"
-            problems.append(f"{STATE}:{number}: {detail}")
-            faults.append(Fault(STATE, number, detail))
+            refused(problems, faults, STATE, number, f"{fields[0]} is pinned twice")
             continue
         pinned[fields[0]] = fields[1]
         places[fields[0]] = number
     for key in STATE_KEYS:
         if key not in pinned:
-            detail = f"{STATE} pins no {key}, so nothing says what was recorded"
-            problems.append(detail)
-            faults.append(Fault(STATE, 1, detail))
+            refused(
+                problems,
+                faults,
+                STATE,
+                None,
+                f"pins no {key}, so nothing says what was recorded",
+            )
     if "artifact" in pinned and not ARTIFACT.match(pinned["artifact"]):
-        detail = f"{pinned['artifact']!r} is not an artifact id"
-        problems.append(f"{STATE}: {detail}")
-        faults.append(Fault(STATE, places["artifact"], detail))
+        refused(
+            problems,
+            faults,
+            STATE,
+            places["artifact"],
+            f"{pinned['artifact']!r} is not an artifact id",
+        )
     if "revision" in pinned and not pinned["revision"].isdigit():
-        detail = f"revision {pinned['revision']!r} is not a number"
-        problems.append(f"{STATE}: {detail}")
-        faults.append(Fault(STATE, places["revision"], detail))
+        refused(
+            problems,
+            faults,
+            STATE,
+            places["revision"],
+            f"revision {pinned['revision']!r} is not a number",
+        )
     if "record" in pinned and not DIGEST.match(pinned["record"]):
-        detail = f"record {pinned['record']!r} is not a sha256 digest"
-        problems.append(f"{STATE}: {detail}")
-        faults.append(Fault(STATE, places["record"], detail))
+        refused(
+            problems,
+            faults,
+            STATE,
+            places["record"],
+            f"record {pinned['record']!r} is not a sha256 digest",
+        )
     return pinned, places, problems, faults
 
 
@@ -223,8 +249,9 @@ def escaped(text):
 
 
 def annotate(path, line, message):
-    """One `::error` command on a file's line, carrying what is wrong on it."""
-    print(f"::error file={path},line={line},col=1::{escaped(message)}", flush=True)
+    """One `::error` command on a file's line, or on the file where it has no line."""
+    where = f"file={path}" if line is None else f"file={path},line={line},col=1"
+    print(f"::error {where}::{escaped(message)}", flush=True)
 
 
 def main(root=ROOT):

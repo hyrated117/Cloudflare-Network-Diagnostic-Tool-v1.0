@@ -316,6 +316,57 @@ class Pin(unittest.TestCase):
         self.assertIn(f"::error file={check.RECORD},line=8,col=1::", stdout)
         self.assertIn("block 'b-1' is sealed twice", stdout)
 
+    def test_a_seal_that_is_not_base64_is_annotated_at_its_line(self):
+        self.write(check.STATE, state(SOUND))
+        self.write(
+            check.RECORD,
+            record(DOC_TEXT, seal("b-1", "aaa"), '[//]: # "fb-suggestion: a=b="'),
+        )
+        stdout, _, _ = self.run_main()
+        self.assertIn(f"::error file={check.RECORD},line=8,col=1::", stdout)
+        self.assertIn("not base64 text", stdout)
+
+    def test_a_seal_with_an_empty_field_is_annotated_at_its_line(self):
+        self.write(check.STATE, state(SOUND))
+        self.write(check.RECORD, record(DOC_TEXT, seal("b-1", "aaa"), seal("b-2", "")))
+        stdout, _, _ = self.run_main()
+        self.assertIn(f"::error file={check.RECORD},line=8,col=1::", stdout)
+        self.assertIn("empty field", stdout)
+
+    def test_a_hash_sealed_twice_is_annotated_at_its_line(self):
+        self.write(check.STATE, state(SOUND))
+        self.write(
+            check.RECORD,
+            record(DOC_TEXT, seal("b-1", "aaa"), seal("b-2", "aaa")),
+        )
+        stdout, _, _ = self.run_main()
+        self.assertIn(f"::error file={check.RECORD},line=8,col=1::", stdout)
+        self.assertIn("hash 'aaa' is sealed twice", stdout)
+
+    def test_a_state_key_pinned_twice_is_annotated_at_its_line(self):
+        self.write(check.STATE, state(SOUND) + f"artifact {ARTIFACT_ID}\n")
+        stdout, _, _ = self.run_main()
+        self.assertIn(f"::error file={check.STATE},line=4,col=1::", stdout)
+        self.assertIn("artifact is pinned twice", stdout)
+
+    def test_a_missing_key_is_annotated_on_the_file(self):
+        self.write(check.STATE, f"artifact {ARTIFACT_ID}\nrevision 28\n")
+        stdout, _, _ = self.run_main()
+        self.assertIn(f"::error file={check.STATE}::", stdout)
+        self.assertIn("pins no record", stdout)
+
+    def test_a_malformed_artifact_id_is_annotated_at_its_line(self):
+        self.write(check.STATE, state(SOUND, artifact="not-an-id"))
+        stdout, _, _ = self.run_main()
+        self.assertIn(f"::error file={check.STATE},line=1,col=1::", stdout)
+        self.assertIn("is not an artifact id", stdout)
+
+    def test_a_record_that_is_not_a_digest_is_annotated_at_its_line(self):
+        self.write(check.STATE, state(SOUND, digest="abc"))
+        stdout, _, _ = self.run_main()
+        self.assertIn(f"::error file={check.STATE},line=3,col=1::", stdout)
+        self.assertIn("is not a sha256 digest", stdout)
+
 
 class Repository(unittest.TestCase):
     def test_the_shipped_copies_agree(self):

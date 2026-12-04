@@ -767,10 +767,12 @@ entries have been removed. The first version in this repository is `1.0.0`.
   malformed artifact id, revision or record digest on the line that pins it, and a record
   that moved since it was pinned on the `record` line. The doc's own line is still
   annotated with the doc's text, `%`, CR and LF escaped, and a doc that ends before the
-  record still has no line and no annotation. `Fault` carries the file, the line and the
-  message, `read_state` also returns the line each key sits on, and
-  `Tools/test_check_runbook_copies.py` (29 → 35 tests) pins each annotation's file and
-  line.
+  record still has no line and no annotation, and a state that pins no key is annotated
+  on the file since no line holds it. `Fault` carries the file, the line (or None) and the
+  message, `refused` writes the log line and the fault together, `read_state` also
+  returns the line each key sits on, and `Tools/test_check_runbook_copies.py`
+  (29 → 42 tests) pins every annotation's file and the line it sits on, the file-level
+  one included.
 - `Tools/check-audit-runs.py`'s nightly watch no longer waits forever for a `ci.yml`
   `schedule` that has never produced a run. The absence is decided against a recorded
   start: `NIGHTLY_SINCE` holds the moment the cron reached `main` (2026-12-04T10:02:30Z,

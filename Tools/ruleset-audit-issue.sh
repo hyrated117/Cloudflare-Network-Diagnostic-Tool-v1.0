@@ -4,7 +4,7 @@
 #
 # The body has four shapes, one per way the run can end, and only the last happens on its
 # own: a drilled run, a run that left no log at all, a run whose output named no check, and
-# a run that found something. The three drills ask for the first three on purpose, so those
+# a run that found something. The four drills exercise those shapes on purpose, so those
 # branches used to be exercised only when someone dispatched one. They live here instead of in the workflow's
 # `run:` block so `Tools/test_ruleset_audit_issue.py` can feed this script a fake log and
 # check the body for all four shapes, which means `Tools/run-tests.py` exercises every
@@ -84,7 +84,7 @@ for value in "$simulate_failure" "$simulate_drift" "$simulate_silence" "$simulat
     esac
 done
 
-# The audit may never have run: a failed checkout fails the job with no log at all, and a
+# The audit may never have run: a failed checkout fails this job with no log at all, and a
 # missing file is the same shape as an empty one here — no output, so no check was named.
 output=$(cat "$log" 2>/dev/null || true)
 failures=$(printf '%s\n' "$output" | grep '^FAIL' || true)

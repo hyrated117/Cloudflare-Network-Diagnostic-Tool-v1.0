@@ -103,6 +103,10 @@ jobs:
         if: failure()
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # A failed checkout leaves no `origin`, so `gh` has no repository to infer: name it
+          # from the context, which resolves whether or not the checkout step ever ran, or a
+          # failure ahead of the audit would write a body and file nothing.
+          GH_REPO: ${{ github.repository }}
         run: |
           set -o errexit
           # The issue lookup below pipes `gh` into `head`, and a pipeline reports the status

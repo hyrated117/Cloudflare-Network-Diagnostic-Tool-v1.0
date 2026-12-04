@@ -856,6 +856,14 @@ entries have been removed. The first version in this repository is `1.0.0`.
   archive cannot be published under a stale version
 
 ### Fixed
+- The pin and main-health reporters now name `GH_REPO: ${{ github.repository }}` in their
+  own env, as the ruleset audit's already did. A failed checkout leaves `gh` no `origin` to
+  infer the repository from, and the reporter guarded by `if: failure()` is the step such a
+  run reaches: without the name it wrote a body and `gh` filed nothing, which is the
+  silence those steps exist to break. `Tools/check-workflows.py` now holds every audit's
+  reporter to that exact value, not only the one whose body is composed in a script, and
+  `Tools/test_check_workflows.py` pins a missing `GH_REPO` and one taken from another
+  context.
 - The ruleset audit's issue body is capped at what GitHub accepts, so a huge log can no
   longer make the report file nothing. `gh issue create` refuses a body past 65,536
   characters with a 422, and the step then exits under `set -o errexit` having filed

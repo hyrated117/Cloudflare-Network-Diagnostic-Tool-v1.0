@@ -172,6 +172,13 @@ each is held to the shape that reaches that branch and to printing the sentence 
 failure was asked for *inside* it: a sentence left in the claim branch still prints for a
 real failure, which is the accusation the drill exists to keep out of the issue.
 
+The ruleset audit's body is composed in `Tools/ruleset-audit-issue.sh` rather than in the
+step, so those branches are not reachable only by dispatch: the rule holds the step to
+running the script and passing each drill input, and the script to a branch per drill with
+its sentence inside it and the claim still printed, while
+`Tools/test_ruleset_audit_issue.py` feeds the script a log per shape on every
+`Tools/run-tests.py` run.
+
 Pin review: `.github/workflows/pin-review.yml` runs the same audit on pull requests that
 change a workflow, because the daily run answers at 06:43 and a pin merged before it would
 be on `main` with nobody having asked what its SHA resolves to. Its job is named
@@ -358,6 +365,21 @@ SCHEDULED_AUDITS = (
             "marker": "canned ruleset-audit drill",
             "log": "ruleset-audit.log",
             "claim": "The scheduled ruleset audit failed",
+            "never": "the issue steps are never exercised",
+            # The issue body is composed in a Tools script rather than in the step, so the
+            # branches a dispatch is the only way to reach on real GitHub are still run on
+            # every `Tools/run-tests.py`: `script` is the body, `test` the self-test that
+            # feeds it a fake log per shape. `branch` is the shell test that selects the
+            # branch the failure drill reaches, and `honest` the sentence that branch
+            # prints; the drills below carry the same pair, and the drift drill's branch is
+            # inside the wording the claim above prints, so its sentence cannot sit beside
+            # that wording instead of in it.
+            "branch": '[ "$simulate_failure" = true ]',
+            "honest": "was drilled on run",
+            "body": {
+                "script": "Tools/ruleset-audit-issue.sh",
+                "test": "Tools/test_ruleset_audit_issue.py",
+            },
             # A second drill writes a failure shaped like a drift finding, so the branch
             # that reports a real drift runs on a real dispatch too: the first drill never
             # reaches it, since its issue must not read as a fault at all. `marker`
@@ -368,8 +390,14 @@ SCHEDULED_AUDITS = (
             "drift": {
                 "input": "simulate_drift",
                 "marker": "canned ruleset-audit drift",
+                "never": "the branch that reports a real drift is never exercised",
                 "log": "ruleset-audit.log",
                 "honest": "was drilled with drift-shaped output",
+                # The branch this drill reaches is the one that prints the claim above.
+                # That wording alone cannot locate it: the two branches before it open with
+                # the same sentence and go on to say what stopped, so `branch` is the count
+                # phrase only the real-failure wording prints.
+                "branch": "ruleset check(s) failed",
             },
             # The last two drills reach the reporter's remaining branches, and each is held
             # to the shape that reaches its own: the first must leave no log, the second a
@@ -442,6 +470,41 @@ def branch_body(script, marker):
         r"^" + re.escape(indent) + r"(?:elif\b|else\b|fi\b)", re.MULTILINE
     ).search(script, at)
     return script[start : ends.start() if ends else len(script)]
+
+
+def body_source(path, sources=None):
+    """The text of the script that composes an issue body, or None when it is not there.
+
+    `sources` lets the self-tests hand in a mutated copy of the script, so each branch can
+    be moved and dropped in a case of its own; a real run reads the file beside this one.
+    """
+    if sources is not None and path in sources:
+        return sources[path]
+    try:
+        return (ROOT / path).read_text(encoding="utf-8")
+    except OSError:
+        return None
+
+
+def passes_flag(script, flag, input_name):
+    """Whether a line of `script` hands dispatch input `input_name` to the body's `flag`.
+
+    Both halves are required on one line: the flag alone passes an empty value on every
+    run, and the input alone leaves the body reading whatever its own default is. A line
+    that is only a comment is not a call, so it is skipped rather than matched.
+    """
+    guard = re.compile(
+        re.escape(flag)
+        + r"\s+\"?\$\{\{\s*inputs\."
+        + re.escape(input_name)
+        + r"\s*\}\}\"?"
+    )
+    for line in script.splitlines():
+        if line.lstrip().startswith("#"):
+            continue
+        if guard.search(line):
+            return True
+    return False
 
 
 # Each check the shared workflow performs, named for a failure message, with every command
@@ -1430,7 +1493,7 @@ def is_daily(cron):
     return len(fields) == 5 and all(field == "*" for field in fields[2:])
 
 
-def check_scheduled_audit(label, data, audit):
+def check_scheduled_audit(label, data, audit, sources=None):
     """A scheduled audit must keep both triggers, a timeout, its token, its command and
     its issue.
 
@@ -1481,6 +1544,14 @@ def check_scheduled_audit(label, data, audit):
     write it without a `FAIL: ` line, or it would land in the claim branch — and to the
     sentence saying the failure was asked for *inside* that branch, since one in the claim
     branch still reads as a fault on a real run.
+
+    An audit whose body is composed in a Tools script (`drill["body"]`) is held through
+    that script instead of the step: the step has to run it and pass every drill input
+    unchanged, the script has to have a branch per drill with that drill's sentence inside
+    it and the claim wording still printed, and its self-test has to name it, so the four
+    branches run against fake logs on every run instead of only by a dispatch. `sources`
+    lets the self-tests hand in a mutated copy of the script, so each branch can be moved
+    and dropped in a case of its own.
     """
     if data is None:
         return fail(f"{label} is missing; {audit['missing']}")
@@ -1832,9 +1903,103 @@ def check_scheduled_audit(label, data, audit):
                         f"{declared.get('default')!r} instead of false, so a dispatch that "
                         "asks for nothing files the issue instead of auditing the ruleset"
                     )
-        # A drilled run is not a fault, so its issue must not open by claiming one. The
-        # reporter has to ask the input, and it has to ask before it prints the wording a
-        # real failure uses, or the false accusation lands where people read it first. That
+    # An audit whose body was moved into a Tools script is held through that script:
+    # the step must run it and hand it every drill input, and each drill's sentence must
+    # sit inside the branch that drill reaches, so the four branches are pinned where a
+    # self-test can run them against a fake log. The step itself no longer holds a
+    # branch, so the checks below are skipped for it.
+    body = drill.get("body") if drill else None
+    if drills and body:
+        reporter = guarded[0]["script"]
+        runner = re.compile(
+            r"(?:^|\s)(?:sh|bash|dash)\s+" + re.escape(body["script"]) + r"\b"
+        )
+        runs = bool(runner.search(reporter))
+        if not runs:
+            fail(
+                f"{label}: the step that reports a failure does not run "
+                f"{body['script']} through sh, so the issue body is never composed "
+                "and the branches that composes are only exercised by a dispatch"
+            )
+        offered = [(drill, "the failure drill")]
+        if drift and drills:
+            offered.append((drift, "the drift drill"))
+        for shape in (drill.get("shapes") or {}).values():
+            offered.append((shape, f"the {shape['what']}"))
+        for spec, what in offered:
+            if runs and not passes_flag(reporter, "--" + spec["input"], spec["input"]):
+                fail(
+                    f"{label}: the step that reports a failure does not pass "
+                    f"inputs.{spec['input']} to {body['script']} as "
+                    f"--{spec['input']}, so {what}'s issue would not say the failure "
+                    "was asked for"
+                )
+        text = body_source(body["script"], sources) if runs else ""
+        if runs and not text:
+            fail(
+                f"{label}: {body['script']} is missing or empty, so the step that "
+                "reports a failure has no body to file"
+            )
+        elif runs:
+            # The branches are only exercised on every run if a self-test feeds the
+            # script a log per shape: without one they are back to dispatch-only, which
+            # is what moving the body out of the workflow was for.
+            test = body_source(body.get("test") or "", sources)
+            if not test:
+                fail(
+                    f"{label}: {body.get('test')} is missing or empty, so the four "
+                    f"branches of {body['script']} are only exercised by a dispatch"
+                )
+            elif body["script"].rsplit("/", 1)[-1] not in test:
+                fail(
+                    f"{label}: {body['test']} never names "
+                    f"{body['script'].rsplit('/', 1)[-1]}, so it does not run the "
+                    "script whose branches it is there for"
+                )
+            if drill["claim"] not in text:
+                fail(
+                    f"{label}: {body['script']} no longer prints "
+                    f"{drill['claim']!r}, the wording a real failure uses, so the "
+                    "branch the drift drill reaches does not exist; keep the sentence "
+                    "and update the claim in SCHEDULED_AUDITS together with it"
+                )
+            # Each drilled branch, and the shell test that selects it: the failure
+            # drill's own branch, the claim's branch for the drift drill, and one apiece
+            # for the shapes. The sentence must be inside the branch, and the branch
+            # must read the flag that drill sets — a sentence moved into another branch
+            # still prints for a real failure, and a branch that reads no flag prints it
+            # on every run that reaches it.
+            reached = [(drill, drill["branch"], drill["honest"])]
+            if drift and drills:
+                reached.append((drift, drift["branch"], drift["honest"]))
+            for shape in (drill.get("shapes") or {}).values():
+                reached.append((shape, shape["branch"], shape["honest"]))
+            for spec, branch, honest in reached:
+                inside = branch_body(text, branch)
+                if inside is None:
+                    fail(
+                        f"{label}: {body['script']} no longer selects a branch by "
+                        f"{branch!r}, so {spec.get('never', 'the drill reaches nothing')}"
+                    )
+                elif "$" + spec["input"] not in inside:
+                    fail(
+                        f"{label}: the branch {body['script']} selects by "
+                        f"{branch!r} never reads ${spec['input']}, so it prints the "
+                        "sentence saying the failure was asked for on every run that "
+                        "reaches it"
+                    )
+                elif honest not in inside:
+                    fail(
+                        f"{label}: {body['script']} does not print {honest!r} inside "
+                        f"the branch {branch!r} selects, so a drilled run's issue reads "
+                        "as a real fault; keep the sentence and update honest in "
+                        "SCHEDULED_AUDITS together with it"
+                    )
+    if not body:
+        # A drilled run is not a fault, so its issue must not open by claiming one. An
+        # audit that still keeps its reporter in the workflow is held there: the reporter
+        # has to ask the input, and it has to ask before it prints the wording a real
+        # failure uses, or the false accusation lands where people read it first. That
         # wording is the anchor this ordering is judged against, so it has to still be
         # there: a reworded sentence would leave nothing to compare, and the check would
         # pass by finding nothing rather than by finding the drill first.

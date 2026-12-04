@@ -13,6 +13,15 @@ entries have been removed. The first version in this repository is `1.0.0`.
 ## [Unreleased]
 
 ### Added
+- The ruleset audit's issue body now lives in `Tools/ruleset-audit-issue.sh` instead of the
+  workflow step, so its four branches — a drilled run, a run that left no log, one whose
+  output named no check, and one that found something — are run against fake logs by
+  `Tools/test_ruleset_audit_issue.py` on every `Tools/run-tests.py` run instead of only by
+  a dispatch. The step hands the script the log, the run URL and the four drill inputs
+  unchanged, and `Tools/check-workflows.py` holds it to running the script and passing each
+  input, then holds the script to a branch per drill with that drill's sentence inside it,
+  the claim still printed, and the self-test still naming the script; the drill steps,
+  their inputs and the dispatch-only shapes are unchanged.
 - Two more drills in `.github/workflows/ruleset-audit.yml`, the last the reporter has:
   `simulate_silence` fails the job without writing the log the reporter reads, so its
   branch for a run that printed nothing runs on real GitHub, and `simulate_traceback`

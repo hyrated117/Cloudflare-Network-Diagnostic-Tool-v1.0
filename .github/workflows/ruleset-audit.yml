@@ -54,6 +54,15 @@ name: Ruleset audit
 # prefixes the sentence saying the failure was asked for to the wording it prints, for the
 # same reason as the drift drill: that wording is what the drill is for. No further drill
 # inputs follow — these are the last branches the reporter can take.
+#
+# Those four branches are not written here: the body they build lives in
+# `Tools/ruleset-audit-issue.sh`, and this workflow hands it the log and the four inputs.
+# The drills are still the only way the branches run on real GitHub, but a dispatch is not
+# the only way they run at all — `Tools/test_ruleset_audit_issue.py` feeds the script a
+# fake log for each shape, so `Tools/run-tests.py` exercises all four on every run, and a
+# change to the wording is reported by `Validate` instead of by the next dispatch that
+# happens to be drilled. The inputs pass through as they are — `true` on the run that asked
+# for that drill, empty on a schedule — so no branch is decided in this file.
 on:
   schedule:
     # 06:27 UTC daily, off the hour and clear of the 06:43 pin audit.
@@ -162,63 +171,19 @@ jobs:
           # issue", so this step would file a second issue instead of commenting on one.
           set -o pipefail
           run_url="${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
-          # The audit may never have run: a failed checkout fails this job with no log at
-          # all, and reading a missing file would kill this step under errexit, filing
-          # nothing for the failure that most needs reporting.
-          output=$(cat ruleset-audit.log 2>/dev/null || true)
-          failures=$(printf '%s\n' "$output" | grep '^FAIL' || true)
-          count=$(printf '%s\n' "$failures" | grep -c '^FAIL' || true)
-          # A drilled run is not a drift, so it must not read like one: this branch comes
-          # first, before any branch that claims the audit found something, and says that
-          # nothing was judged. The input is empty on a scheduled run, so neither claim
-          # below is ever reached by one.
-          if [ "${{ inputs.simulate_failure }}" = 'true' ]; then
-            opening=$(printf 'The ruleset audit was drilled on run %s by workflow_dispatch (simulate_failure). No ruleset check was judged, so the stored ruleset is not known to be wrong: this issue exists to exercise these steps, and the next run without the input closes it.' "$run_url")
-            detail=$failures
-            closing='This run asked for the drill by setting simulate_failure, so there is nothing to fix. The next run without it closes this issue.'
-          elif [ -z "$output" ]; then
-            opening=$(printf 'The scheduled ruleset audit failed on run %s before it printed anything, so it stopped in a step ahead of the audit and no ruleset check was judged.' "$run_url")
-            detail='no audit output: the job failed before the audit step ran'
-            closing='The failure is in a step ahead of the audit, so the run log names it: checkout or the workflow itself.'
-            # The silence drill reaches this branch on purpose, and its issue has to say the
-            # failure was asked for before it says anything else: a missing log is exactly
-            # what a real checkout failure leaves. The sentence is prefixed to the wording
-            # above rather than given a branch of its own, which would leave that wording
-            # unexercised.
-            if [ "${{ inputs.simulate_silence }}" = 'true' ]; then
-              opening=$(printf 'The ruleset audit was drilled with no audit log at all on run %s by workflow_dispatch (simulate_silence). No ruleset check was judged, so the stored ruleset is not known to be wrong: the failure below was asked for, and the audit never ran.\n\n%s' "$run_url" "$opening")
-              closing='This run asked for the silence drill by setting simulate_silence, so there is nothing to fix. The next run without it closes this issue.'
-            fi
-          elif [ "$count" = '0' ]; then
-            opening=$(printf 'The scheduled ruleset audit failed on run %s before it could judge the ruleset; the tail of its output is below.' "$run_url")
-            detail=$(printf '%s\n' "$output" | tail -20)
-            closing='The audit stopped without naming a check, so the run log and the output above are where the cause is.'
-            # The traceback drill reaches this branch on purpose, and its issue opens by
-            # saying so, for the same reason as the two above: an audit that died and a
-            # drilled one leave the same output.
-            if [ "${{ inputs.simulate_traceback }}" = 'true' ]; then
-              opening=$(printf 'The ruleset audit was drilled with traceback output on run %s by workflow_dispatch (simulate_traceback). No ruleset check was judged, so the stored ruleset is not known to be wrong: the failure below was asked for, and nothing was read from the stored ruleset.\n\n%s' "$run_url" "$opening")
-              closing='This run asked for the traceback drill by setting simulate_traceback, so there is nothing to fix. The next run without it closes this issue.'
-            fi
-          else
-            opening=$(printf 'The scheduled ruleset audit failed on run %s: %s ruleset check(s) failed.' "$run_url" "$count")
-            detail=$failures
-            closing='Each line names what the stored ruleset does differently from the checks main pins: a context it dropped (it no longer blocks), a context it carries that nothing pins (it can wait forever), a missing required_status_checks or pull_request rule, a ruleset that is not active, one whose target is not branches (it then enforces on tags while main is blocked by nothing), a bypass actor, or a ref_name condition that no longer covers the default branch. Fix the ruleset, then re-run the audit with workflow_dispatch.'
-            # The drift drill reaches this branch on purpose, so the sentence above is the
-            # one that gets exercised. Its issue still opens by saying the failure was
-            # asked for, which is why this check sits after that sentence and adds to it
-            # instead of taking a branch of its own: a branch of its own would never reach
-            # the wording the drill exists to exercise.
-            if [ "${{ inputs.simulate_drift }}" = 'true' ]; then
-              opening=$(printf 'The ruleset audit was drilled with drift-shaped output on run %s by workflow_dispatch (simulate_drift). No ruleset check was judged, so the stored ruleset is not known to be wrong: the failure below was asked for, and nothing was read from the stored ruleset.\n\n%s' "$run_url" "$opening")
-              closing='This run asked for the drift drill by setting simulate_drift, so there is nothing to fix. The next run without it closes this issue.'
-            fi
-          fi
-          {
-            printf '%s\n\n' "$opening"
-            printf '%s\n' "$detail" | sed 's/^/    /'
-            printf '\n%s\n' "$closing"
-          } > ruleset-audit-issue.md
+          # The body is composed in `Tools/ruleset-audit-issue.sh`: its four branches are
+          # run against fake logs by `Tools/test_ruleset_audit_issue.py` on every run, which
+          # a dispatch alone could never do. Each flag below is the input of the same name,
+          # passed through rather than decided here — `true` only on the run that asked for
+          # that drill, empty on a schedule — so this file cannot pick a branch of its own.
+          sh Tools/ruleset-audit-issue.sh \
+            --log ruleset-audit.log \
+            --run-url "$run_url" \
+            --simulate_failure "${{ inputs.simulate_failure }}" \
+            --simulate_drift "${{ inputs.simulate_drift }}" \
+            --simulate_silence "${{ inputs.simulate_silence }}" \
+            --simulate_traceback "${{ inputs.simulate_traceback }}" \
+            > ruleset-audit-issue.md
           number=$(gh issue list --state open --json number,title --jq ".[] | select(.title == \"$AUDIT_ISSUE\") | .number" | head -1)
           if [ -n "$number" ]; then
             gh issue comment "$number" --body-file ruleset-audit-issue.md

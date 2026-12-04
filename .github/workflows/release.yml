@@ -167,19 +167,44 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          # A dispatch for a tag that already published updates that release instead of
-          # failing on it: `gh release create` refuses a tag whose release exists, and the
-          # note and assets are what the re-run is for.
-          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+          # Look the tag up in the releases list, not in one by-tag call: `/releases/tags/
+          # {tag}` is documented to return published releases only, and the draft
+          # `gh release view` can additionally reach comes from a second lookup inside the
+          # CLI that has changed between versions. Without it a draft an interrupted run
+          # left behind reads as absent, and the create below is refused because the tag
+          # already has a release. The list holds drafts for a token that can write, and a
+          # failed lookup fails the step instead of reading as "no release yet".
+          if ! listing="$(gh api --paginate \
+            "repos/${GITHUB_REPOSITORY}/releases?per_page=100" \
+            --jq ".[] | select(.tag_name == \"${RELEASE_TAG}\") | .draft")"; then
+            echo "::error::Could not list the releases for ${RELEASE_TAG}" >&2
+            exit 1
+          fi
+          published=false
+          draft=false
+          while read -r listed; do
+            case "$listed" in
+              false) published=true ;;
+              true) draft=true ;;
+            esac
+          done <<< "$listing"
+
+          # A dispatch for a tag that already has a release updates that release instead
+          # of failing on it: `gh release create` refuses a tag whose release exists, and
+          # the notes and assets are what the re-run is for.
+          if [[ "$published" == true || "$draft" == true ]]; then
             gh release edit "$RELEASE_TAG" --notes-file release_notes.md
             gh release upload "$RELEASE_TAG" --clobber \
               "dist/v${VERSION}/mcp-installer-pack.tar.gz" \
               "dist/v${VERSION}/SHA256SUMS"
-            # Publish last. An earlier run that stopped after creating a draft leaves
-            # one here, and a notes-only edit would report success with it unseen;
-            # publishing after the upload also keeps an immutable release from
-            # refusing the assets. A published release is left as it is.
-            gh release edit "$RELEASE_TAG" --draft=false
+            # Publish last, and only a draft. An earlier run that stopped after creating
+            # one leaves it here, and a notes-only edit would report success with it
+            # unseen; uploading first also keeps an immutable release from refusing the
+            # assets. A published release for the tag outranks any draft, so it is left
+            # published.
+            if [[ "$published" != true && "$draft" == true ]]; then
+              gh release edit "$RELEASE_TAG" --draft=false
+            fi
           else
             gh release create "$RELEASE_TAG" \
               --title "$RELEASE_TAG" \

@@ -9,8 +9,10 @@ Triggers: a `branches:` filter on `pull_request` only matches a pull request who
 branch is listed. `main` is the only long-lived branch, so the filter looks harmless,
 but a pull request from a fork targets the fork's own branch, and the filter skips
 exactly the review it should catch: the file still parses, GitHub just never creates the
-run. The five pull-request workflows must therefore carry no branch filter. The push
-trigger is not checked: it stays filtered so a branch is scanned once, when it lands.
+run. The five pull-request workflows must therefore carry no branch filter. Their push
+trigger is not checked: it stays filtered so a branch is scanned once, when it lands. The
+two audits whose runs a required check reads are the exception, for the reason the
+scheduled-audit section gives.
 
 `ci.yml` is held to the checks `main` requires from it: the two `Validate (…)` legs, the
 two `Core checks (…) / Core checks (…)` composites, and the three jobs that name their
@@ -149,7 +151,11 @@ puts the requests back on the unauthenticated quota, where each one fails with `
 — an error that reads like a stale pin or a missing ruleset — a dropped issue step turns a
 failure into one red row in a list nobody watches, and a dropped close step leaves that
 issue open over a fault already fixed,
-where it reads as current. Both triggers must stay, the cron must fire every day, a job must keep its
+where it reads as current. Both triggers must stay, the cron must fire every day, and the two
+audits the run watchdog reads must also keep a push that reaches `main`: GitHub has never
+created a scheduled run for either of them, so that merge is the run which keeps
+`Tools/check-audit-runs.py` green instead of a hand dispatch, and a `branches:` filter that
+leaves `main` out refreshes nothing. A job must keep its
 timeout, the step must hand the audit script (`Tools/check-pins.py`,
 `Tools/check-ruleset.py` and `Tools/check-main-health.py`, one each) to an interpreter
 rather than name it in
@@ -339,13 +345,17 @@ SCHEDULED_AUDITS = (
             "so the audit cannot be asked for after a pin changes without waiting for "
             "the schedule"
         ),
+        "nopush": (
+            "so a merge would not refresh it and the watchdog in `Validate` would go red "
+            "on a slot GitHub dropped"
+        ),
         "no_token": (
             "so the lookups use the unauthenticated quota and every pin reports HTTP "
             "403, which reads like a stale pin"
         ),
         "unchecked": "the job audits nothing and every pin would go unchecked",
         "resolves": "every pin resolves",
-        "summary": "audits every pin daily and on demand",
+        "summary": "audits every pin daily, on a merge to `main` and on demand",
         # The dispatch-only drill, for the issue steps a passing run never reaches. `input`
         # is what a dispatch sets, `marker` identifies the step that writes the canned
         # failure, `log` is the file the reporter reads, and `claim` is the wording the
@@ -371,13 +381,17 @@ SCHEDULED_AUDITS = (
             "so the audit cannot be asked for after the ruleset is edited without "
             "waiting for the schedule"
         ),
+        "nopush": (
+            "so a merge would not refresh it and the watchdog in `Validate` would go red "
+            "on a slot GitHub dropped"
+        ),
         "no_token": (
             "so the reads share the unauthenticated quota and a refused read looks like "
             "a missing ruleset"
         ),
         "unchecked": "the job audits nothing and the stored ruleset would go unchecked",
         "resolves": "the stored ruleset matches",
-        "summary": "audits the stored ruleset daily and on demand",
+        "summary": "audits the stored ruleset daily, on a merge to `main` and on demand",
         # The dispatch-only drill for the issue steps, which a passing run never reaches: a
         # real drift is the wrong way to try them, since un-requiring a check reopens merges
         # to `main`. `input` is what a dispatch sets, `marker` is what identifies the step
@@ -1666,6 +1680,29 @@ def is_daily(cron):
     return len(fields) == 5 and all(field == "*" for field in fields[2:])
 
 
+def push_reaches_main(value):
+    """Whether a `push:` trigger's configuration reaches `main`.
+
+    A bare `push:`, and a mapping that filters no branches, reach every branch and so
+    reach `main`. A `branches:` or `branches-ignore:` list is matched the way GitHub
+    matches it — a glob per pattern — so `*` covers `main` while a list naming only other
+    branches, or one ignoring `main`, reaches no merge to it.
+    """
+    if not isinstance(value, dict):
+        return True
+    ignored = value.get("branches-ignore")
+    if isinstance(ignored, str):
+        ignored = [ignored]
+    if any(fnmatch.fnmatchcase("main", str(pattern)) for pattern in ignored or ()):
+        return False
+    branches = value.get("branches")
+    if branches is None:
+        return True
+    if isinstance(branches, str):
+        branches = [branches]
+    return any(fnmatch.fnmatchcase("main", str(pattern)) for pattern in branches)
+
+
 def audit_body_script(label, body, entry, drill, drift, sources):
     """An audit that composes its issue body in a Tools script, held through that script.
 
@@ -1877,6 +1914,14 @@ def check_scheduled_audit(label, data, audit, sources=None):
     `audit` is the entry in `SCHEDULED_AUDITS` for this workflow, which names the script
     and the words its failures use; the rule's shape is identical for both.
 
+    An audit whose entry declares `nopush` must also keep the push trigger a merge to
+    `main` fires: GitHub has never created a scheduled run for either audit, so that merge
+    is the run which keeps the required `Tools/check-audit-runs.py` step green instead of a
+    hand dispatch. The trigger has to reach `main` — a `branches:` list without it, or a
+    `branches-ignore:` naming it, refreshes nothing — while a bare `push:` reaches every
+    branch and so passes. `main-health-audit.yml` carries the trigger too, but for its own
+    reason and not under this rule, since the watchdog reads only the two audits here.
+
     Each audit also carries a drill, for the issue steps a passing run never reaches: a
     step that writes a canned `FAIL: ` line to the log the reporter reads and fails, which
     a dispatch asks for with the input its entry names. Every way it can go wrong is
@@ -1952,6 +1997,19 @@ def check_scheduled_audit(label, data, audit, sources=None):
                     f"{label} no longer triggers on workflow_dispatch, "
                     f"{audit['undispatched']}"
                 )
+            # The merge that keeps the run watchdog green where a cron's slot is dropped:
+            # a filter that leaves `main` out, or ignores it, refreshes nothing.
+            if audit.get("nopush"):
+                if "push" not in mapping:
+                    fail(
+                        f"{label} no longer triggers on a push to `main`, "
+                        f"{audit['nopush']}"
+                    )
+                elif not push_reaches_main(mapping["push"]):
+                    fail(
+                        f"{label}: its push trigger does not reach `main`, "
+                        f"{audit['nopush']}"
+                    )
 
     jobs = data.get("jobs")
     if not isinstance(jobs, dict) or not jobs:

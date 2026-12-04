@@ -12,8 +12,9 @@ marked. The line a failure points at is written as a GitHub
 `::error` annotation on that line — every divergent doc line, a refused seal in the record,
 a state line, and the line that pins the record that moved — escaped for the workflow parser
 and left out where no line holds the fault; GitHub keeps ten per step, so a tree with more
-is counted in the log, and the shipped pair's own run captures the output, so the suite
-posts the guard's annotation once rather than twice. The pin is pinned too, on a
+is counted in the log, the whole divergence is printed there as a unified diff, which the cap
+does not touch, and the shipped pair's own run captures the output, so the suite posts the
+guard's annotation once rather than twice. The pin is pinned too, on a
 temporary tree: a record whose digest moved is refused, a state that pins no key, a
 revision that is not a number and a record that is not a digest each fail, and a sound
 tree passes end to end.
@@ -90,6 +91,20 @@ class Copies(unittest.TestCase):
 
     def test_agreeing_copies_stay_quiet(self):
         self.assertEqual(self.problems(), [])
+
+    def test_agreeing_copies_have_no_diff(self):
+        self.assertEqual(check.compare(DOC_TEXT, SOUND).diff, [])
+
+    def test_the_diff_shows_a_changed_line_both_ways(self):
+        diff = check.compare(DOC_TEXT.replace("Another", "A second"), SOUND).diff
+        self.assertIn(f"--- {check.DOC}", diff)
+        self.assertIn(f"+++ {check.RECORD}", diff)
+        self.assertIn("-A second step.", diff)
+        self.assertIn("+Another step.", diff)
+
+    def test_the_diff_shows_a_line_the_record_lacks(self):
+        diff = check.compare("A step that comes first.\n" + DOC_TEXT, SOUND).diff
+        self.assertIn("-A step that comes first.", diff)
 
     def test_a_changed_word_is_named_with_both_lines(self):
         doc = DOC_TEXT.replace("Another", "A second")
@@ -319,6 +334,32 @@ class Pin(unittest.TestCase):
         stdout, _, _ = self.run_main()
         self.assertIn(f"::error file={check.STATE},line=3,col=1::", stdout)
         self.assertIn("the record has moved since it was pinned", stdout)
+
+    def test_a_divergence_prints_the_whole_diff(self):
+        self.write(check.STATE, state(SOUND))
+        self.write(check.DOC, DOC_TEXT.replace("Another", "A second"))
+        _, stderr, _ = self.run_main()
+        self.assertIn(f"--- {check.DOC}", stderr)
+        self.assertIn(f"+++ {check.RECORD}", stderr)
+        self.assertIn("-A second step.", stderr)
+        self.assertIn("+Another step.", stderr)
+
+    def test_the_diff_shows_the_changes_past_the_annotation_cap(self):
+        body = "".join(f"Step {number}.\n" for number in range(1, 16))
+        sound = record(body, seal("b-1", "aaa"))
+        self.write(check.STATE, state(sound))
+        self.write(check.RECORD, sound)
+        self.write(check.DOC, "".join(f"Changed {number}.\n" for number in range(1, 16)))
+        stdout, stderr, _ = self.run_main()
+        self.assertEqual(stdout.count("::error"), check.STEP_LIMIT)
+        self.assertIn("-Changed 15.", stderr)
+        self.assertIn("+Step 15.", stderr)
+
+    def test_a_moved_pin_alone_prints_no_diff(self):
+        self.write(check.STATE, state(SOUND, digest="0" * 64))
+        _, stderr, _ = self.run_main()
+        self.assertIn("the record has moved since it was pinned", stderr)
+        self.assertNotIn("--- ", stderr)
 
     def test_a_block_sealed_twice_is_annotated_at_the_second_line(self):
         self.write(check.STATE, state(SOUND))

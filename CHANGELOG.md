@@ -813,6 +813,16 @@ entries have been removed. The first version in this repository is `1.0.0`.
   `Validate` and the entries that described them are gone
 
 ### Changed
+- When the runbook's copies diverge, `Tools/check-runbook-copies.py` prints the whole
+  difference as a `difflib.unified_diff` in the log, the doc as `---` and the record as
+  `+++`. GitHub keeps ten annotations per step, so a doc changed on more lines than that
+  said nothing about the rest of them in the annotations; the log is not capped, so every
+  change is readable in one run. The diff is printed only when the doc and the record
+  differ — a moved pin or a refused seal leaves the copies agreeing and prints none — and
+  it is the same trimmed, seal-free text `compare` compared, so the diff and the faults
+  cannot disagree. `Tools/test_check_runbook_copies.py` (49 → 55 tests) pins a changed line
+  both ways, a line the record lacks, the fifteenth change still visible beside ten
+  annotations, and no diff when only the pin moved.
 - `Tools/check-runbook-copies.py` lines the runbook's two copies up by content rather than by
   line number: `difflib.SequenceMatcher` finds the lines they share, so a step inserted in
   the doc is one annotation on the line inserted instead of a difference on every line below

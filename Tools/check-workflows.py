@@ -2051,7 +2051,10 @@ def check_scheduled_audit(label, data, audit, sources=None):
     its issue.
 
     Nothing gates on a scheduled audit, so each of those can go while every run stays
-    green. Without the schedule or the dispatch it never runs at all; and the fault each
+    green. Without the schedule or the dispatch it never runs at all — and the cron is
+    required as the cadence the file promises rather than as evidence that a run arrives,
+    since GitHub has created none from any of the three here, the record being the probe
+    and the numbers in CONTRIBUTING — and the fault each
     exists to catch — a release tag re-pointed under a commit that already passed, a
     stored ruleset edited so a check no longer blocks, or a required check that concluded
     red on the tip of `main` — changes nothing in the tree, so no other check can see it. Without `GITHUB_TOKEN` the requests fall back to the

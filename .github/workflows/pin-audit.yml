@@ -98,8 +98,8 @@ jobs:
         run: |
           set -o errexit
           # The issue lookup below pipes `gh` into `head`, and a pipeline reports the status
-          # of its last command: without pipefail a failed `gh issue list` reads as "no
-          # issue", so this step would file a second issue instead of commenting on one.
+          # of its last command: without pipefail a failed lookup reads as "no issue", so
+          # this step would file a second issue instead of commenting on one.
           set -o pipefail
           # The listing answers with the 30 newest issues unless it is told otherwise, so
           # the audit issue — open since the first failure — is the first to fall off that
@@ -133,6 +133,15 @@ jobs:
             detail=$failures
             closing='Each line names the pin, the release its comment claims and where it is written. A pin lands here when its tag no longer points at the pinned commit, when the release was deleted, or when the token could not make the lookup at all (HTTP 403). Fix the pin or the tag, then re-run the audit with workflow_dispatch.'
           fi
+          # GitHub refuses a body past 65,536 characters with a 422 and files nothing, and
+          # the log quoted above is the one input whose size nobody controls: a single line
+          # can hold a whole HTTP response. The cap keeps the first lines, each cut to a
+          # width, and says what it left out. It is read from the tree, which a failed
+          # checkout may not have — and with no checkout there is no log either, so the body
+          # is already fixed wording and needs no cap.
+          if [ -f Tools/cap-issue-body.sh ]; then
+            detail=$(printf '%s\n' "$detail" | sh Tools/cap-issue-body.sh)
+          fi
           {
             printf '%s\n\n' "$opening"
             printf '%s\n' "$detail" | sed 's/^/    /'
@@ -155,9 +164,9 @@ jobs:
         run: |
           set -o errexit
           # `head` is the last command of the pipeline, so on its own it decides the
-          # pipeline's status: a refused or failed `gh issue list` would look like "no
-          # issue open", the step would exit 0, and the issue would stay open over a
-          # fault already fixed. pipefail makes that failure the step's own.
+          # pipeline's status: a refused or failed lookup would look like "no issue open",
+          # the step would exit 0, and the issue would stay open over a fault already
+          # fixed. pipefail makes that failure the step's own.
           set -o pipefail
           # The lookup reads the same page: without a limit of its own, `gh` answers with
           # the 30 newest issues, the audit issue falls off that page, and this step closes

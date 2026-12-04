@@ -27,7 +27,11 @@ and a re-inclusion after an exclusion pass),
 `workflow_dispatch`, a timeout, its token, a step that invokes its script, and one issue
 whose title lives in the job-level `AUDIT_ISSUE`: a dropped reporter or closer, a reporter
 without `if: failure()`, a closer without `if: success()`, a missing `GH_TOKEN` or
-`set -o pipefail` each fail, because a failure there is only a red scheduled row,
+`set -o pipefail` each fail, because a failure there is only a red scheduled row, and so do
+ the lookups that are not exactly the one pinned line — a dropped or at-the-default
+`--limit`, a second lookup, a command wrapped over two lines, or a comment naming `gh issue
+list` — and a reporter that does not cap what it quotes through `Tools/cap-issue-body.sh`,
+since GitHub refuses a body past 65,536 characters with a 422 that files nothing,
 and each audit's drill — the dispatch-only step that exercises its issue steps from
 canned output — which must be gated on a `boolean` input defaulting to false, write a
 `FAIL` line to the log its reporter reads, and never be the gate on the audit step
@@ -81,6 +85,16 @@ HAVE_YAML = importlib.util.find_spec("yaml") is not None
 SPEC = importlib.util.spec_from_file_location("check_workflows", TOOL)
 check_workflows = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(check_workflows)
+
+# The lookup line every issue step carries, and the cap a reporter that writes its own body
+# applies to what it quotes: both are pinned whole in `Tools/check-workflows.py`, so the
+# fixtures carry them word for word.
+LOOKUP = check_workflows.ISSUE_LOOKUP
+CAP = (
+    "if [ -f " + check_workflows.ISSUE_CAP + " ]; then\n"
+    "  detail=$(printf '%s\\n' \"$detail\" | sh " + check_workflows.ISSUE_CAP + ")\n"
+    "fi\n"
+)
 
 SHA = "a" * 40
 DIGEST = "b" * 64
@@ -1558,7 +1572,8 @@ class ScheduledAuditRule:
             "if": "success()",
             "run": run
             or ("set -o pipefail\n" if pipefail else "")
-            + "gh issue list --state open --limit 1000 --json number,title | head -1\n"
+            + LOOKUP
+            + "\n"
             'gh issue close 7 --comment "$AUDIT_ISSUE"',
         }
         if token is not False:
@@ -1627,6 +1642,15 @@ class ScheduledAuditRule:
         problems = self.failures(data)
         self.assertEqual(len(problems), 1, problems)
         self.assertIn(expected, problems[0])
+
+    def assert_reports(self, data, expected):
+        """The rule fails, and one of its messages names `expected`.
+
+        For a break two rules see at once: a step with no pinned lookup also reads no
+        `$AUDIT_ISSUE`, and each rule says its own part rather than one hiding the other.
+        """
+        problems = self.failures(data)
+        self.assertTrue(any(expected in problem for problem in problems), problems)
 
     def test_the_shipped_shape_passes(self):
         self.assertEqual(self.failures(self.workflow(env=self.token())), [])
@@ -1804,9 +1828,7 @@ class ScheduledAuditRule:
         self.assert_fails(
             self.workflow(
                 env=self.token(),
-                reporter=self.reporter(
-                    run="gh issue list --limit 1000\ngh issue comment 7 --body x"
-                ),
+                reporter=self.reporter(run=LOOKUP + "\n" + CAP + "gh issue comment 7 --body x"),
             ),
             "cannot open an issue",
         )
@@ -1815,7 +1837,9 @@ class ScheduledAuditRule:
         self.assert_fails(
             self.workflow(
                 env=self.token(),
-                reporter=self.reporter(run="gh issue create --title audit --body x"),
+                reporter=self.reporter(
+                    run=LOOKUP + "\n" + CAP + "gh issue create --title audit --body x"
+                ),
             ),
             "cannot refresh the issue",
         )
@@ -1848,7 +1872,10 @@ class ScheduledAuditRule:
         )
 
     def test_a_report_that_keeps_its_own_title_fails(self):
-        self.assert_fails(
+        # A step that files the issue under a title of its own drifts from the closer's copy
+        # by a character, and the closer then finds nothing. It has no pinned lookup either,
+        # so the lookup rule fails beside this one rather than instead of it.
+        self.assert_reports(
             self.workflow(
                 env=self.token(),
                 reporter=self.reporter(
@@ -1862,10 +1889,14 @@ class ScheduledAuditRule:
         )
 
     def test_a_closer_that_keeps_its_own_title_fails(self):
-        self.assert_fails(
+        # A closer searching a title of its own closes nothing the reporter opened, and one
+        # with no pinned lookup is reported by the lookup rule too.
+        self.assert_reports(
             self.workflow(
                 env=self.token(),
-                closer=self.closer(run="set -o pipefail\ngh issue close 7 --comment 'fixed'"),
+                closer=self.closer(
+                    run="set -o pipefail\ngh issue close 7 --comment 'fixed'"
+                ),
             ),
             "the step that closes the issue on a pass never reads $AUDIT_ISSUE",
         )
@@ -1907,13 +1938,14 @@ class ScheduledAuditRule:
         )
 
     def test_a_report_without_an_issue_limit_fails(self):
-        # `gh issue list` answers with the 30 newest issues unless told otherwise, and the
-        # audit issue is open from the first failure: as the list fills it falls off that
-        # page, the lookup reads it as "no issue open", and this step files a second one.
+        # The lookup is pinned whole, so dropping its limit is a different line. `gh issue
+        # list` answers with the 30 newest issues unless told otherwise, and the audit issue
+        # — open from the first failure — is the first to fall off that page: the step would
+        # read it as "no issue open" and file a second one.
         run = self.reporter()["run"].replace(" --limit 1000", "", 1)
         self.assert_fails(
             self.workflow(env=self.token(), reporter=self.reporter(run=run)),
-            "looks the issue up with `gh issue list` and no --limit",
+            "must find the issue through exactly one `gh issue list` line",
         )
 
     def test_a_closer_without_an_issue_limit_fails(self):
@@ -1921,96 +1953,59 @@ class ScheduledAuditRule:
         run = self.closer()["run"].replace(" --limit 1000", "", 1)
         self.assert_fails(
             self.workflow(env=self.token(), closer=self.closer(run=run)),
-            "the step that closes the issue on a pass looks the issue up",
+            "the step that closes the issue on a pass must find the issue through",
         )
 
-    def test_an_issue_limit_at_ghs_default_fails(self):
-        # A limit at the default is the same page, so the audit issue is still the first to
-        # drop; only a limit past the default reads the list it is looking for.
+    def test_a_lookup_at_ghs_default_limit_fails(self):
+        # A limit at the default reads the same page, so the audit issue is still the first
+        # to drop; the pinned line carries 1000.
         run = self.reporter()["run"].replace("--limit 1000", "--limit 30", 1)
         self.assert_fails(
             self.workflow(env=self.token(), reporter=self.reporter(run=run)),
-            "no more than the default of 30",
+            "must find the issue through exactly one `gh issue list` line",
         )
 
-    def test_a_limit_written_in_a_comment_is_not_a_limit(self):
-        # The comment still names a limit, but `gh` never sees it: only the command's own
-        # arguments count, so a lookup that comments its limit out still reads one page.
-        run = self.reporter()["run"].replace(" --limit 1000", " # --limit 1000", 1)
+    def test_a_second_lookup_beside_the_pinned_one_fails(self):
+        # A lookup added beside the pinned one is not covered by its arguments, and the rule
+        # stops at the pin rather than guessing what the second line meant.
+        run = self.reporter()["run"].replace(
+            LOOKUP, "gh issue list --state open | head -1\n" + LOOKUP, 1
+        )
         self.assert_fails(
             self.workflow(env=self.token(), reporter=self.reporter(run=run)),
-            "looks the issue up with `gh issue list` and no --limit",
+            "has 2 line(s) naming it",
         )
 
-    def test_a_lookup_continued_onto_its_limit_line_passes(self):
-        # The command is one command however it is wrapped, so a limit on its second line
-        # counts rather than failing a workflow that has one.
+    def test_a_lookup_split_over_two_lines_fails(self):
+        # The pin is one line, so a command wrapped over two is a different line even when it
+        # means the same thing: the step has to carry the form that was judged.
         run = self.reporter()["run"].replace(
             "gh issue list --state open --limit 1000",
             "gh issue list --state open \\\n  --limit 1000",
             1,
         )
-        self.assertIn("\\\n  --limit 1000", run)
-        self.assertEqual(
-            self.failures(self.workflow(env=self.token(), reporter=self.reporter(run=run))), []
+        self.assert_fails(
+            self.workflow(env=self.token(), reporter=self.reporter(run=run)),
+            "must find the issue through exactly one `gh issue list` line",
         )
 
-    def test_a_quoted_limit_is_a_limit(self):
-        # `--limit '1000'` is the same argument to the shell, so it is not failed for its
-        # quoting.
-        run = self.reporter()["run"].replace("--limit 1000", "--limit '1000'", 1)
-        self.assertEqual(
-            self.failures(self.workflow(env=self.token(), reporter=self.reporter(run=run))), []
-        )
-
-    def test_a_second_lookup_on_the_same_line_does_not_lend_its_limit(self):
-        # Both lookups are the reporter's own business, but only one has a limit: read as a
-        # whole line, the un-limited one would pass on the other's argument.
-        lookup = "gh issue list --state open --limit 1000 --json number,title | head -1"
+    def test_a_comment_naming_the_lookup_fails(self):
+        # Nothing but the pinned line may name the command: a comment that names it was read
+        # as code by the old rule, and one kept here would hide a second lookup from anyone
+        # reading this rule.
         run = self.reporter()["run"].replace(
-            lookup,
-            "gh issue list --state open | head -1\n" + lookup,
-            1,
+            LOOKUP, LOOKUP + "\n# the lookup used to be gh issue list | head -1"
         )
         self.assert_fails(
             self.workflow(env=self.token(), reporter=self.reporter(run=run)),
-            "looks the issue up with `gh issue list` and no --limit",
+            "has 2 line(s) naming it",
         )
 
-    def test_a_limit_after_a_pipe_does_not_count_for_the_lookup(self):
-        # `gh issue list | head -1 --limit 1000` gives the limit to `head`; the lookup that
-        # reads the default page is still one that cannot see the audit issue.
-        run = self.reporter()["run"].replace(
-            "gh issue list --state open --limit 1000 --json number,title | head -1",
-            "gh issue list --state open --json number,title | head -1 --limit 1000",
-            1,
-        )
+    def test_a_closer_with_no_lookup_at_all_fails(self):
+        run = "set -o pipefail\ngh issue close 7 --comment \"$AUDIT_ISSUE\""
         self.assert_fails(
-            self.workflow(env=self.token(), reporter=self.reporter(run=run)),
-            "looks the issue up with `gh issue list` and no --limit",
-        )
-
-    def test_a_lookup_mentioned_only_in_a_comment_needs_no_limit(self):
-        run = (
-            "set -o pipefail\n"
-            "# the lookup used to be gh issue list | head -1\n"
-            'gh issue close 7 --comment "$AUDIT_ISSUE"'
-        )
-        self.assertEqual(
-            self.failures(self.workflow(env=self.token(), closer=self.closer(run=run))), []
-        )
-
-    def test_a_closer_that_only_mentions_pipefail_fails(self):
-        self.assert_fails(
-            self.workflow(
-                env=self.token(),
-                closer=self.closer(
-                    run="# set -o pipefail\n"
-                    "gh issue list --state open --limit 1000 --json number,title | head -1\n"
-                    'gh issue close 7 --comment "$AUDIT_ISSUE"'
-                ),
-            ),
-            "the step that closes the issue on a pass does not set `set -o pipefail`",
+            self.workflow(env=self.token(), closer=self.closer(run=run)),
+            "the step that closes the issue on a pass must find the issue through",
         )
 
     def test_the_combined_set_spelling_passes(self):
@@ -2020,12 +2015,27 @@ class ScheduledAuditRule:
                     env=self.token(),
                     closer=self.closer(
                         run="set -euo pipefail\n"
-                        "number=$(gh issue list --state open --limit 1000 --json number,title | head -1)\n"
+                        + LOOKUP
+                        + "\n"
                         'gh issue close "$number" --comment "$AUDIT_ISSUE"'
                     ),
                 )
             ),
             [],
+        )
+
+    def test_a_closer_that_only_mentions_pipefail_fails(self):
+        self.assert_fails(
+            self.workflow(
+                env=self.token(),
+                closer=self.closer(
+                    run="# set -o pipefail\n"
+                    + LOOKUP
+                    + "\n"
+                    'gh issue close 7 --comment "$AUDIT_ISSUE"'
+                ),
+            ),
+            "the step that closes the issue on a pass does not set `set -o pipefail`",
         )
 
     def test_the_reporter_and_the_closer_together_pass(self):
@@ -2204,7 +2214,9 @@ class PinAuditRule(ScheduledAuditRule, unittest.TestCase):
         if run is None:
             run = (
                 ("set -o pipefail\n" if pipefail else "")
-                + "gh issue list --state open --limit 1000 --json number,title | head -1\n"
+                + LOOKUP
+                + "\n"
+                + CAP
                 + "{ printf '%s\\n' \"$opening\"; } > body.md\n"
                 'gh issue create --title "$AUDIT_ISSUE" --body-file body.md\n'
                 "gh issue comment 7 --body-file body.md"
@@ -2236,7 +2248,9 @@ class PinAuditRule(ScheduledAuditRule, unittest.TestCase):
             + self.report_chain(ask_first=False)
             + "\n"
             + 'if [ "${{ inputs.' + input_name + " }}\" = 'true'; then echo drilled; fi\n"
-            "gh issue list --state open --limit 1000 --json number,title | head -1\n"
+            + LOOKUP
+            + "\n"
+            + CAP
             + "{ printf '%s\\n' \"$opening\"; } > body.md\n"
             'gh issue create --title "$AUDIT_ISSUE" --body-file body.md\n'
             "gh issue comment 7 --body-file body.md"
@@ -2266,14 +2280,43 @@ class PinAuditRule(ScheduledAuditRule, unittest.TestCase):
         run = (
             "set -o pipefail\n"
             + self.report_chain()
-            + "\ngh issue list --state open --limit 1000 --json number,title | head -1\n"
-            'printf "body" > elsewhere.md\n'
+            + "\n"
+            + LOOKUP
+            + "\n"
+            + CAP
+            + 'printf "body" > elsewhere.md\n'
             'gh issue create --title "$AUDIT_ISSUE" --body-file body.md\n'
             "gh issue comment 7 --body-file body.md"
         )
         self.assert_fails(
             self.workflow(env=self.token(), reporter=self.reporter(run=run, drill=False)),
             "posts body.md with --body-file but never writes it",
+        )
+
+    def test_a_report_without_the_issue_cap_fails(self):
+        # GitHub refuses a body past 65,536 characters with a 422 and files nothing, and the
+        # log quoted here is the one input whose size nobody controls: a single line can
+        # hold a whole HTTP response. The cap is pinned as the three lines it is.
+        run = "\n".join(
+            line
+            for line in self.reporter()["run"].splitlines()
+            if check_workflows.ISSUE_CAP not in line
+        )
+        self.assert_fails(
+            self.workflow(env=self.token(), reporter=self.reporter(run=run)),
+            f"does not cap what it quotes through {check_workflows.ISSUE_CAP}",
+        )
+
+    def test_a_cap_that_drops_its_tree_check_fails(self):
+        # A failed checkout leaves no cap script, and the step that reports that failure
+        # must still file a body, so reading it only when the tree has it is part of the
+        # form the rule pins.
+        run = self.reporter()["run"].replace(
+            "if [ -f " + check_workflows.ISSUE_CAP + " ]; then\n", "", 1
+        )
+        self.assert_fails(
+            self.workflow(env=self.token(), reporter=self.reporter(run=run)),
+            f"does not cap what it quotes through {check_workflows.ISSUE_CAP}",
         )
 
 
@@ -2339,7 +2382,8 @@ class RulesetReporter(ScheduledAuditRule):
                 + 'run_url="https://github.com/example/repo/actions/runs/7"\n'
                 + self.body_call()
                 + "\n"
-                "gh issue list --state open --limit 1000 --json number,title | head -1\n"
+                + LOOKUP
+                + "\n"
                 'gh issue create --title "$AUDIT_ISSUE" --body-file ruleset-audit-issue.md\n'
                 "gh issue comment 7 --body-file ruleset-audit-issue.md"
             )

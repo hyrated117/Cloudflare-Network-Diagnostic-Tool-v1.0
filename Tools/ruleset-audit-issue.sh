@@ -19,7 +19,8 @@
 # Each `--simulate_…` flag is the dispatch input of the same name. It is `true` on the run
 # that asked for that drill and `false` — or empty, which is what an input renders to on a
 # schedule — on every other, so nothing here decides anything on a real failure. The body
-# goes to stdout. Nothing here reads GitHub or the tree.
+# goes to stdout. Nothing here reads GitHub, and the only file it reads is the cap script
+# beside it.
 #
 # The body is capped at what GitHub accepts. An issue body past 65,536 characters is refused
 # with a 422, and `gh issue create` then exits nonzero having filed nothing at all — the
@@ -30,11 +31,11 @@
 
 set -u
 
-# `cut -c` counts characters, but under the C locale it counts bytes and can split a
-# multi-byte character, leaving the issue body with a broken sequence. The body is UTF-8,
-# so it is cut in a UTF-8 locale; a runner without C.UTF-8 falls back to the old
-# byte-counting, which still bounds the body.
-export LC_ALL=C.UTF-8
+# The cap on what the body quotes lives beside this script, in `Tools/cap-issue-body.sh`, so
+# this reporter and the pin and main-health ones cut the same way and none of the three can
+# keep a cap another lost. A checkout that fails leaves neither file, which the workflow
+# covers with a body of its own.
+body_dir=$(dirname "$0")
 
 log=''
 run_url=''
@@ -97,32 +98,6 @@ for value in "$simulate_failure" "$simulate_drift" "$simulate_silence" "$simulat
     esac
 done
 
-# What an issue body can carry: 65,536 characters, past which GitHub refuses it with a 422
-# and nothing is filed. Twenty lines of 500 characters leave the fixed opening and closing
-# far inside that. The lines are read from the start — a finding is named near the top of an
-# audit's output, and the branch for output that named no check already quotes from the end.
-DETAIL_LINES=20
-DETAIL_CHARS=500
-
-# The detail as the body carries it, with what was left out named on a line of its own.
-# `cut -c` is POSIX and counts characters, so a cut lands between them rather than inside
-# one, and anything left past the budget means a line was cut.
-fit_detail() {
-    kept=$(printf '%s\n' "$1" | cut -c "1-$DETAIL_CHARS" | head -n "$DETAIL_LINES")
-    printf '%s\n' "$kept"
-    note=''
-    lines=$(printf '%s\n' "$1" | grep -c '')
-    if [ "$lines" -gt "$DETAIL_LINES" ]; then
-        note="$((lines - DETAIL_LINES)) more line(s)"
-    fi
-    if printf '%s\n' "$1" | cut -c "$((DETAIL_CHARS + 1))-" | grep -q .; then
-        note="${note:+$note, and }cut at $DETAIL_CHARS characters a line"
-    fi
-    if [ -n "$note" ]; then
-        printf '… the output above is cut: %s. The run log has the rest.\n' "$note"
-    fi
-}
-
 # The audit may never have run: a failed checkout fails this job with no log at all, and a
 # missing file is the same shape as an empty one here — no output, so no check was named.
 output=$(cat "$log" 2>/dev/null || true)
@@ -175,8 +150,9 @@ else
 fi
 
 # Cut to fit the issue before it is printed, so a log whose size nobody controls cannot
-# turn the report into the 422 that files nothing.
-detail=$(fit_detail "$detail")
+# turn the report into the 422 that files nothing. A tree without the cap script composes
+# nothing here rather than an uncapped body: the workflow writes its own body for that run.
+detail=$(printf '%s\n' "$detail" | sh "$body_dir/cap-issue-body.sh") || exit 1
 
 printf '%s\n\n' "$opening"
 printf '%s\n' "$detail" | sed 's/^/    /'

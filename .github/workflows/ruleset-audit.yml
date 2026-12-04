@@ -178,6 +178,10 @@ jobs:
           # of its last command: without pipefail a failed `gh issue list` reads as "no
           # issue", so this step would file a second issue instead of commenting on one.
           set -o pipefail
+          # The listing answers with the 30 newest issues unless it is told otherwise, so
+          # the audit issue — open since the first failure — is the first to fall off that
+          # page as the list fills: the lookup would read it as missing and file a second
+          # one. The limit is far past any list this repository is likely to hold.
           run_url="${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
           # The body is composed in `Tools/ruleset-audit-issue.sh`: its four branches are
           # run against fake logs by `Tools/test_ruleset_audit_issue.py` on every run, which
@@ -208,7 +212,7 @@ jobs:
               printf 'A drill this run asked for is not named here either. The failure is in a step ahead of the audit, so the run log names it: the checkout, or the workflow itself.\n'
             } > ruleset-audit-issue.md
           fi
-          number=$(gh issue list --state open --json number,title --jq ".[] | select(.title == \"$AUDIT_ISSUE\") | .number" | head -1)
+          number=$(gh issue list --state open --limit 1000 --json number,title --jq ".[] | select(.title == \"$AUDIT_ISSUE\") | .number" | head -1)
           if [ -n "$number" ]; then
             gh issue comment "$number" --body-file ruleset-audit-issue.md
           else
@@ -229,7 +233,10 @@ jobs:
           # issue open", the step would exit 0, and the issue would stay open over a
           # fault already fixed. pipefail makes that failure the step's own.
           set -o pipefail
-          number=$(gh issue list --state open --json number,title --jq ".[] | select(.title == \"$AUDIT_ISSUE\") | .number" | head -1)
+          # The lookup reads the same page: without a limit of its own, `gh` answers with
+          # the 30 newest issues, the audit issue falls off that page, and this step closes
+          # nothing while staying green.
+          number=$(gh issue list --state open --limit 1000 --json number,title --jq ".[] | select(.title == \"$AUDIT_ISSUE\") | .number" | head -1)
           if [ -n "$number" ]; then
             gh issue close "$number" --comment "The ruleset audit passes again as of run ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}, so the stored ruleset still requires exactly the checks main pins. The next failure opens this again."
           fi

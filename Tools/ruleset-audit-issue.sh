@@ -20,6 +20,13 @@
 # that asked for that drill and `false` — or empty, which is what an input renders to on a
 # schedule — on every other, so nothing here decides anything on a real failure. The body
 # goes to stdout. Nothing here reads GitHub or the tree.
+#
+# The body is capped at what GitHub accepts. An issue body past 65,536 characters is refused
+# with a 422, and `gh issue create` then exits nonzero having filed nothing at all — the
+# silence this reporter exists to break — while the log is the one input whose size nobody
+# controls: a single line can hold a whole HTTP response. So the output quoted here keeps
+# its first lines, each cut to a line, and says what it left out, rather than letting a
+# short list be read as the whole finding.
 
 set -u
 
@@ -84,6 +91,32 @@ for value in "$simulate_failure" "$simulate_drift" "$simulate_silence" "$simulat
     esac
 done
 
+# What an issue body can carry: 65,536 characters, past which GitHub refuses it with a 422
+# and nothing is filed. Twenty lines of 500 characters leave the fixed opening and closing
+# far inside that. The lines are read from the start — a finding is named near the top of an
+# audit's output, and the branch for output that named no check already quotes from the end.
+DETAIL_LINES=20
+DETAIL_CHARS=500
+
+# The detail as the body carries it, with what was left out named on a line of its own.
+# `cut -c` is POSIX and counts characters, so a cut lands between them rather than inside
+# one, and anything left past the budget means a line was cut.
+fit_detail() {
+    kept=$(printf '%s\n' "$1" | cut -c "1-$DETAIL_CHARS" | head -n "$DETAIL_LINES")
+    printf '%s\n' "$kept"
+    note=''
+    lines=$(printf '%s\n' "$1" | grep -c '')
+    if [ "$lines" -gt "$DETAIL_LINES" ]; then
+        note="$((lines - DETAIL_LINES)) more line(s)"
+    fi
+    if printf '%s\n' "$1" | cut -c "$((DETAIL_CHARS + 1))-" | grep -q .; then
+        note="${note:+$note, and }cut at $DETAIL_CHARS characters a line"
+    fi
+    if [ -n "$note" ]; then
+        printf '… the output above is cut: %s. The run log has the rest.\n' "$note"
+    fi
+}
+
 # The audit may never have run: a failed checkout fails this job with no log at all, and a
 # missing file is the same shape as an empty one here — no output, so no check was named.
 output=$(cat "$log" 2>/dev/null || true)
@@ -134,6 +167,10 @@ else
         closing='This run asked for the drift drill by setting simulate_drift, so there is nothing to fix. The next run without it closes this issue.'
     fi
 fi
+
+# Cut to fit the issue before it is printed, so a log whose size nobody controls cannot
+# turn the report into the 422 that files nothing.
+detail=$(fit_detail "$detail")
 
 printf '%s\n\n' "$opening"
 printf '%s\n' "$detail" | sed 's/^/    /'

@@ -514,6 +514,14 @@ PIPEFAIL_SET = re.compile(r"^\s*set\s+[^\n]*\bpipefail\b", re.MULTILINE)
 # The `errexit` a `set` or a shell string asks for: `-e`, `-eu`, `-euo pipefail`,
 # `-o errexit` and `--errexit` all stop the script at a failed command.
 ERREXIT = re.compile(r"(?:^|\s)(?:-[A-Za-z]*e[A-Za-z]*|-o\s+errexit|--errexit)\b")
+# `gh issue list` answers with this many issues unless it is told otherwise, newest first,
+# so an issue open since the first failure is the first to fall off the page as a list
+# fills. Both issue steps look the audit issue up by title and read the number through
+# `head -1`, so a lookup that cannot see it files a second issue or closes nothing, and
+# either way the step exits 0.
+ISSUE_LIST_DEFAULT = 30
+ISSUE_LOOKUP = re.compile(r"\bgh\s+issue\s+list\b")
+ISSUE_LIMIT = re.compile(r"--limit[\s=]+(\d+)")
 
 
 def branch_body(script, marker):
@@ -1872,7 +1880,10 @@ def check_scheduled_audit(label, data, audit, sources=None):
     because an unauthenticated `gh` refuses the write and the issue is never filed or never
     closed; and each must run under `set -o pipefail`, since both read the issue number out
     of `gh issue list | head -1`, whose status is `head`'s alone: a failed `gh` would read
-    as "no issue" and the step would pass with the issue untouched.
+    as "no issue" and the step would pass with the issue untouched; and each lookup must
+    tell `gh issue list` a `--limit` above its default of 30, since the listing is the 30
+    newest issues and an audit issue open since the first failure is the first to fall off
+    that page, which reads the same way: a second issue filed, or nothing closed.
 
     `audit` is the entry in `SCHEDULED_AUDITS` for this workflow, which names the script
     and the words its failures use; the rule's shape is identical for both.
@@ -2422,6 +2433,31 @@ def check_scheduled_audit(label, data, audit, sources=None):
                 "`gh issue list` it reads through `head` can fail while the step exits "
                 "0 and leaves the issue as it was"
             )
+
+    # Both steps find the issue through `gh issue list`, which answers with the 30 newest
+    # issues unless it is told otherwise. The audit issue is open from the first failure, so
+    # it is the oldest open one and the first to fall off that page as the list fills; a
+    # lookup that cannot see it reads as "no issue open", and the step files a second issue
+    # or closes nothing while exiting 0. A comment that names the command is not a lookup.
+    for when, entry in pair:
+        for line in entry["script"].splitlines():
+            if line.lstrip().startswith("#") or not ISSUE_LOOKUP.search(line):
+                continue
+            limit = ISSUE_LIMIT.search(line)
+            if not limit:
+                fail(
+                    f"{label}: the step that {when} looks the issue up with `gh issue "
+                    "list` and no --limit, which answers with the 30 newest issues: the "
+                    "audit issue falls off that page as the list fills, and this step then "
+                    "reads it as missing and files a second one"
+                )
+            elif int(limit.group(1)) <= ISSUE_LIST_DEFAULT:
+                fail(
+                    f"{label}: the step that {when} gives `gh issue list` --limit "
+                    f"{limit.group(1)}, which is no more than the default of "
+                    f"{ISSUE_LIST_DEFAULT}: a full page still hides the audit issue, and "
+                    "this step reads it as missing"
+                )
     if len(problems) == before:
         print(
             f"ok {label}: {audit['summary']}, with its own token, reporting its "

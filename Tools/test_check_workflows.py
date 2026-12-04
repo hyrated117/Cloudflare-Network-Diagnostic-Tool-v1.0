@@ -1554,7 +1554,7 @@ class ScheduledAuditRule:
             "if": "success()",
             "run": run
             or ("set -o pipefail\n" if pipefail else "")
-            + "gh issue list --state open --json number,title | head -1\n"
+            + "gh issue list --state open --limit 1000 --json number,title | head -1\n"
             'gh issue close 7 --comment "$AUDIT_ISSUE"',
         }
         if token is not False:
@@ -1728,7 +1728,9 @@ class ScheduledAuditRule:
         self.assert_fails(
             self.workflow(
                 env=self.token(),
-                reporter=self.reporter(run="gh issue list\ngh issue comment 7 --body x"),
+                reporter=self.reporter(
+                    run="gh issue list --limit 1000\ngh issue comment 7 --body x"
+                ),
             ),
             "cannot open an issue",
         )
@@ -1828,13 +1830,50 @@ class ScheduledAuditRule:
             "the step that closes the issue on a pass does not set `set -o pipefail`",
         )
 
+    def test_a_report_without_an_issue_limit_fails(self):
+        # `gh issue list` answers with the 30 newest issues unless told otherwise, and the
+        # audit issue is open from the first failure: as the list fills it falls off that
+        # page, the lookup reads it as "no issue open", and this step files a second one.
+        run = self.reporter()["run"].replace(" --limit 1000", "", 1)
+        self.assert_fails(
+            self.workflow(env=self.token(), reporter=self.reporter(run=run)),
+            "looks the issue up with `gh issue list` and no --limit",
+        )
+
+    def test_a_closer_without_an_issue_limit_fails(self):
+        # The same truncation leaves the closer green over an issue it never closed.
+        run = self.closer()["run"].replace(" --limit 1000", "", 1)
+        self.assert_fails(
+            self.workflow(env=self.token(), closer=self.closer(run=run)),
+            "the step that closes the issue on a pass looks the issue up",
+        )
+
+    def test_an_issue_limit_at_ghs_default_fails(self):
+        # A limit at the default is the same page, so the audit issue is still the first to
+        # drop; only a limit past the default reads the list it is looking for.
+        run = self.reporter()["run"].replace("--limit 1000", "--limit 30", 1)
+        self.assert_fails(
+            self.workflow(env=self.token(), reporter=self.reporter(run=run)),
+            "no more than the default of 30",
+        )
+
+    def test_a_lookup_mentioned_only_in_a_comment_needs_no_limit(self):
+        run = (
+            "set -o pipefail\n"
+            "# the lookup used to be gh issue list | head -1\n"
+            'gh issue close 7 --comment "$AUDIT_ISSUE"'
+        )
+        self.assertEqual(
+            self.failures(self.workflow(env=self.token(), closer=self.closer(run=run))), []
+        )
+
     def test_a_closer_that_only_mentions_pipefail_fails(self):
         self.assert_fails(
             self.workflow(
                 env=self.token(),
                 closer=self.closer(
                     run="# set -o pipefail\n"
-                    "gh issue list --state open --json number,title | head -1\n"
+                    "gh issue list --state open --limit 1000 --json number,title | head -1\n"
                     'gh issue close 7 --comment "$AUDIT_ISSUE"'
                 ),
             ),
@@ -1848,7 +1887,7 @@ class ScheduledAuditRule:
                     env=self.token(),
                     closer=self.closer(
                         run="set -euo pipefail\n"
-                        "number=$(gh issue list --state open --json number,title | head -1)\n"
+                        "number=$(gh issue list --state open --limit 1000 --json number,title | head -1)\n"
                         'gh issue close "$number" --comment "$AUDIT_ISSUE"'
                     ),
                 )
@@ -2032,7 +2071,7 @@ class PinAuditRule(ScheduledAuditRule, unittest.TestCase):
         if run is None:
             run = (
                 ("set -o pipefail\n" if pipefail else "")
-                + "gh issue list --state open --json number,title | head -1\n"
+                + "gh issue list --state open --limit 1000 --json number,title | head -1\n"
                 + "{ printf '%s\\n' \"$opening\"; } > body.md\n"
                 'gh issue create --title "$AUDIT_ISSUE" --body-file body.md\n'
                 "gh issue comment 7 --body-file body.md"
@@ -2064,7 +2103,7 @@ class PinAuditRule(ScheduledAuditRule, unittest.TestCase):
             + self.report_chain(ask_first=False)
             + "\n"
             + 'if [ "${{ inputs.' + input_name + " }}\" = 'true'; then echo drilled; fi\n"
-            "gh issue list --state open --json number,title | head -1\n"
+            "gh issue list --state open --limit 1000 --json number,title | head -1\n"
             + "{ printf '%s\\n' \"$opening\"; } > body.md\n"
             'gh issue create --title "$AUDIT_ISSUE" --body-file body.md\n'
             "gh issue comment 7 --body-file body.md"
@@ -2094,7 +2133,7 @@ class PinAuditRule(ScheduledAuditRule, unittest.TestCase):
         run = (
             "set -o pipefail\n"
             + self.report_chain()
-            + "\ngh issue list --state open --json number,title | head -1\n"
+            + "\ngh issue list --state open --limit 1000 --json number,title | head -1\n"
             'printf "body" > elsewhere.md\n'
             'gh issue create --title "$AUDIT_ISSUE" --body-file body.md\n'
             "gh issue comment 7 --body-file body.md"
@@ -2167,7 +2206,7 @@ class RulesetReporter(ScheduledAuditRule):
                 + 'run_url="https://github.com/example/repo/actions/runs/7"\n'
                 + self.body_call()
                 + "\n"
-                "gh issue list --state open --json number,title | head -1\n"
+                "gh issue list --state open --limit 1000 --json number,title | head -1\n"
                 'gh issue create --title "$AUDIT_ISSUE" --body-file ruleset-audit-issue.md\n'
                 "gh issue comment 7 --body-file ruleset-audit-issue.md"
             )
@@ -2559,11 +2598,10 @@ class DriftDrillRule(RulesetReporter, unittest.TestCase):
             for line in self.body().splitlines(keepends=True)
             if self.AUDIT["drill"]["drift"]["honest"] in line
         )
-        body = self.body().replace(
-            "\nfi\n\nprintf '%s\\n\\n' \"$opening\"",
-            "\n" + line + "fi\n\nprintf '%s\\n\\n' \"$opening\"",
-            1,
-        )
+        # The drift guard is the last one in the chain, so `    fi` closing it and `fi`
+        # closing the reporter's `if` are the one place a line sits in that branch and
+        # outside every drill's guard.
+        body = self.body().replace("    fi\nfi\n", "    fi\n" + line + "fi\n", 1)
         self.assert_body_fails(
             self.workflow(env=self.token()),
             body,

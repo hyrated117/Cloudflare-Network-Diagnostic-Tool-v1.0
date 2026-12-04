@@ -826,6 +826,25 @@ entries have been removed. The first version in this repository is `1.0.0`.
   archive cannot be published under a stale version
 
 ### Fixed
+- The ruleset audit's issue body is capped at what GitHub accepts, so a huge log can no
+  longer make the report file nothing. `gh issue create` refuses a body past 65,536
+  characters with a 422, and the step then exits under `set -o errexit` having filed
+  nothing at all — the silence the reporter exists to break — while the log is the one
+  input whose size nobody controls: a minified API response or a traceback holding a whole
+  body is a single line. `Tools/ruleset-audit-issue.sh` now quotes at most its first twenty
+  lines, each cut to 500 characters, and says on a line of its own what it left out and
+  where the rest is, so a short list is not read as the whole finding; the count in the
+  opening sentence still counts every `FAIL: ` line the run printed.
+  `Tools/test_ruleset_audit_issue.py` files a 200,000-character line, a forty-five-line log
+  and both at once, and holds each body under the limit GitHub refuses.
+- The issue steps of every scheduled audit now tell `gh issue list` how much of the list to
+  read. `gh` answers with the 30 newest issues unless it is given `--limit`, so as a
+  repository's issue list fills, the audit issue — open since the first failure — is the
+  first to fall off that page: the reporter reads it as "no issue open" and files a second
+  issue, and the closer closes nothing, both exiting 0. Each of the six lookups passes
+  `--limit 1000`, and `Tools/check-workflows.py` fails any lookup that carries none, or a
+  value no larger than `gh`'s default, with `Tools/test_check_workflows.py` pinning the
+  missing and at-the-default cases in both steps of every audit.
 - CI runs are no longer cancelled while they wait for a runner. `ci.yml` shared one
   concurrency group per ref, and GitHub keeps only one pending run in a group: each new
   push or dispatch replaced the queued run, so the pushes on 2026-12-02 produced runs that

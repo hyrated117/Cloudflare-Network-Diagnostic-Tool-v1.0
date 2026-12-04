@@ -22,6 +22,10 @@ What is pinned, per branch:
   leaves;
 - a log with output but no `FAIL: ` line lands in the no-check branch, and its detail is
   the last twenty lines — a traceback is read from its end;
+- a body stays inside what GitHub accepts: the quoted output keeps its first twenty
+  lines, each at most 500 characters, and says on a line of its own what it left out —
+  an issue body past 65,536 characters is refused with a 422 and `gh issue create` then
+  files nothing at all, which is the silence this reporter exists to break;
 - a `FAIL: ` line is counted, plural or singular, and printed as the detail;
 - a value that is not `true`, `false` or empty is refused rather than read as off, since
   reading it as off would file a drilled run's issue as a real fault; two drills in one run
@@ -159,6 +163,55 @@ class IssueBodyRule(unittest.TestCase):
         self.assert_filed(run)
         for line in self.detail(run).split("\n"):
             self.assertTrue(line.startswith(INDENT), line)
+
+    # ---------------------------------------------------------------- the size cap
+
+    def test_one_enormous_line_is_cut_to_fit_the_body(self):
+        # A single line can hold a whole HTTP response. GitHub refuses a body past 65,536
+        # characters, and `gh issue create` then files nothing at all, so the line is cut
+        # here instead of at the API.
+        line = "FAIL: " + "x" * 200000
+        run = self.compose(log=line + "\n")
+        self.assert_filed(run)
+        self.assertLess(len(run.stdout), 65536, "a body GitHub would refuse")
+        shown = self.detail(run).split("\n")
+        self.assertEqual(shown[0], INDENT + line[:500])
+        self.assertEqual(
+            shown[-1],
+            INDENT + f"… the output above is cut: cut at 500 characters a line. "
+            "The run log has the rest.",
+        )
+        # The count is still the whole finding, not the part that fits.
+        self.assertIn(f"{URL}: 1 ruleset check(s) failed.", self.opening(run))
+
+    def test_more_failing_lines_than_the_body_carries_are_counted_and_named(self):
+        lines = [f"FAIL: finding {number}" for number in range(1, 46)]
+        run = self.compose(log="\n".join(lines) + "\n")
+        self.assert_filed(run)
+        self.assertIn(f"{URL}: 45 ruleset check(s) failed.", self.opening(run))
+        shown = self.detail(run).split("\n")
+        self.assertEqual(len(shown), 21, shown)
+        self.assertEqual(shown[0], INDENT + "FAIL: finding 1")
+        self.assertEqual(shown[19], INDENT + "FAIL: finding 20")
+        self.assertEqual(
+            shown[-1],
+            INDENT + "… the output above is cut: 25 more line(s). "
+            "The run log has the rest.",
+        )
+
+    def test_the_whole_body_stays_under_the_limit_when_everything_is_long(self):
+        # Both cuts bite at once — forty-five findings, each five thousand characters — and
+        # the body is still one `gh issue create` can file, with one line naming both.
+        lines = ["FAIL: " + "y" * 5000 for _ in range(45)]
+        run = self.compose(log="\n".join(lines) + "\n")
+        self.assert_filed(run)
+        self.assertLess(len(run.stdout), 65536, "a body GitHub would refuse")
+        self.assertIn(f"{URL}: 45 ruleset check(s) failed.", self.opening(run))
+        self.assertIn(
+            INDENT + "… the output above is cut: 25 more line(s), and cut at 500 "
+            "characters a line. The run log has the rest.",
+            run.stdout,
+        )
 
     # ---------------------------------------------------------------- the drills
 

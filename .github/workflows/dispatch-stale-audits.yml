@@ -1,0 +1,48 @@
+name: Dispatch stale audits
+
+# The repair for what `Tools/check-audit-runs.py` reports from inside `Validate`: that job
+# asks every audit's last success and fails the pull request when one is older than a day
+# and a half, but it holds `actions: read` — enough to see a stale audit and not enough to
+# start one. Dispatching is `actions: write`, and `Validate` is required on every pull
+# request and runs for any branch anyone pushes, so a token that writes to the Actions API
+# does not belong in that check; the write lives here instead, on a dispatch someone asks
+# for. Nothing runs this on its own: a schedule would make the watchdog act on the audits it
+# watches, and a push would let an ordinary merge dispatch without anyone asking.
+on:
+  workflow_dispatch:
+
+permissions:
+  # Nothing here writes to the repository: the runs it starts open and close their own
+  # issues with their own tokens. The one scope is the dispatch itself.
+  contents: read
+  actions: write
+
+jobs:
+  dispatch:
+    name: Dispatch the audits that are stale
+    runs-on: ubuntu-latest
+    # Two requests per audit — its last success, then whether a run is already on its way —
+    # plus the dispatch, so this takes minutes at most; without a timeout a hung request
+    # would hold the runner for the six-hour default.
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # The interpreter is pinned the way `ci.yml` pins it, because the script's output and
+      # its `--max-age-hours` default are what decide which audits are started.
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+
+      # The script reads which workflows to watch from the tree, which is why this checks
+      # out; `--dispatch-stale` is what turns a stale audit into a run instead of a red
+      # line, and it skips an audit that already has one queued or working so a second
+      # press does not double the comment on that audit's issue. The step fails only on a
+      # dispatch GitHub refused — a 403 here means the token is missing `actions: write` —
+      # or on an audit it could not dispatch, not on one it started.
+      - name: Dispatch each stale audit
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: python Tools/check-audit-runs.py --dispatch-stale

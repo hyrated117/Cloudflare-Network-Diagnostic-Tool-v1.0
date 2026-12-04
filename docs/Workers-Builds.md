@@ -107,6 +107,8 @@ for c in hits:
 
 On 2026-12-04 this printed `workers build checks: 2` for the newest `main` commits, `165dbff` and `5e856cc`, before anything was disconnected. After both parts it must print `workers build checks: 0`. If it prints `1`, push again before concluding anything: two of the last twenty `main` commits carried only one check before any change, and it was a different Worker each time. A `1` that repeats for the same Worker is the signal that its account still has a connection.
 
+**The removal is not done until a new commit is clean.** After the app was removed on 2026-12-04, both checks still posted: `2d2eab0`, the push to `freebuff/actionlint-retry-window`, received both at 04:37:51Z, and `main`'s newest commit `04f0d7d` received both at 04:27:25Z and 04:27:27Z. Both still linked to `/production/builds/…` in the two accounts, so the app was still building from this repository at that point. Continue with Part D, and do not count the removal as complete until a commit pushed after it reads `workers build checks: 0`.
+
 Two caveats so you do not misread the result:
 
 - **Old commits keep their red checks.** `165dbff` keeps both failures, and no step here retracts them. Judge only the newest commit.

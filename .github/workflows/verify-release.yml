@@ -6,6 +6,10 @@ name: Verify release
 # published assets again and applies the same contract to them. Both runners check the
 # archive itself — it is Python, so the verdict cannot differ — and each handshakes the
 # installers it can run: the POSIX ones on Linux, the PowerShell ones on Windows.
+#
+# A verification that concludes red is reported from here too: the `report` job below files
+# one issue naming the tag, both assets and the digest the served archive actually hashes
+# to, because a red run on a tag is a row in a list nobody opens again.
 on:
   release:
     types: [ published ]
@@ -135,3 +139,146 @@ jobs:
       - name: Handshake the packaged PowerShell installers
         shell: pwsh
         run: ./Tools/check-installers.ps1 -InstallersRoot dist/pack
+
+  # Nothing on `main` reads a tag's runs: `main-health-audit.yml` judges the tip of `main`,
+  # the verifier's runs are not on that tip, and `release.yml`'s dispatch stopped at
+  # `gh workflow run`, which asks for a run and learns nothing. So a verification that
+  # downloads the published assets and finds them wrong leaves the release live with a red
+  # row on a tag nobody opens. This job says it in an issue, and says it with the finding
+  # rather than a link: the tag, both assets and their sizes, and the digest the served
+  # archive actually hashes to against the one `SHA256SUMS` records, so the reader sees
+  # where the bytes diverged without opening the log. A later verification of the same tag
+  # closes the issue again.
+  report:
+    name: Report a verification that failed
+    needs: [verify, verify-windows]
+    # `always()`, because a job that needs the verifications runs only when both pass
+    # without it: the failure report would never be reached, and the issue would be filed
+    # by nothing. The two steps carry the real guards, `failure()` and `success()`, so a
+    # cancelled run files nothing about a verification nobody concluded.
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      # The checkout and the asset download are reads. The issue is the one write, granted
+      # on this job alone: the two verification jobs need nothing but reads.
+      contents: read
+      issues: write
+    env:
+      RELEASE_TAG: ${{ github.event.release.tag_name || inputs.tag }}
+      # One title for both steps. Each finds the issue by it, so a second copy in a step
+      # could drift by a character and leave the closer looking for nothing.
+      AUDIT_ISSUE: 'Verify release: a published release failed verification'
+    steps:
+      - name: Checkout the reporter
+        uses: *checkout
+        with:
+          persist-credentials: false
+
+      - name: File the failure against the tag
+        if: failure()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # A failed checkout leaves no `origin`, so `gh` has no repository to infer: name
+          # it from the context, which resolves whether or not the checkout step ran, or a
+          # failure ahead of the download would write a body and file nothing.
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -o errexit
+          # The issue lookup below pipes `gh` into `head`, and a pipeline reports the status
+          # of its last command: without pipefail a failed lookup reads as "no issue", so
+          # this step would file a second issue instead of commenting on the open one.
+          set -o pipefail
+          run_url="${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+          # `gh workflow run` asks for the run and learns nothing, so the issue has to say
+          # which half was red: a Linux failure is the published bytes, a Windows failure is
+          # the PowerShell handshake against them.
+          outcomes=''
+          if [ "${{ needs.verify.result }}" != 'success' ]; then
+            outcomes="the Linux job concluded ${{ needs.verify.result }}"
+          fi
+          if [ "${{ needs.verify-windows.result }}" != 'success' ]; then
+            outcomes="${outcomes:+$outcomes; }the Windows job concluded ${{ needs.verify-windows.result }}"
+          fi
+          # The same two assets the verifier reads, downloaded again: the issue names what
+          # the release actually serves rather than what it was meant to. A failed download
+          # is the finding, not a reason to file nothing, so its output is kept and the
+          # digest below says what is missing.
+          mkdir -p dist/report
+          download=$(gh release download "$RELEASE_TAG" \
+            --pattern mcp-installer-pack.tar.gz \
+            --pattern SHA256SUMS \
+            --dir dist/report 2>&1) || true
+          archive='dist/report/mcp-installer-pack.tar.gz'
+          listing=''
+          for name in mcp-installer-pack.tar.gz SHA256SUMS; do
+            if [ -f "dist/report/$name" ]; then
+              listing="${listing}${name}: $(wc -c < "dist/report/$name" | tr -d ' ') bytes"$'\n'
+            else
+              listing="${listing}${name}: not in the release"$'\n'
+            fi
+          done
+          # What SHA256SUMS records for the archive, and what the served archive hashes to.
+          # The pair is the point of the issue: a matching pair means the bytes arrived and
+          # the failure is past the checksum, and a differing pair is where they diverged.
+          recorded=''
+          if [ -f dist/report/SHA256SUMS ]; then
+            recorded=$(grep -m 1 'mcp-installer-pack\.tar\.gz' dist/report/SHA256SUMS \
+              | cut -d ' ' -f 1 | tr 'A-F' 'a-f' || true)
+          fi
+          actual=''
+          if [ -f "$archive" ]; then
+            actual=$(sha256sum "$archive" | cut -d ' ' -f 1)
+          fi
+          if [ ! -f "$archive" ]; then
+            digest='there is no mcp-installer-pack.tar.gz in the release, so there are no bytes to hash: the publish or its upload is where this diverged.'
+          elif [ ! -f dist/report/SHA256SUMS ]; then
+            digest="the release carries no SHA256SUMS, so no digest is published beside the archive; the served archive hashes to $actual."
+          elif [ -z "$recorded" ]; then
+            digest="SHA256SUMS does not name mcp-installer-pack.tar.gz, so nothing published records a digest for it; the served archive hashes to $actual."
+          elif [ "$recorded" = "$actual" ]; then
+            digest="the served archive hashes to $actual, which is what SHA256SUMS records: the bytes match, so the divergence is past the checksum — a required file, the stamped version, an installer handshake or the Windows job — and the failing job's log names it."
+          else
+            digest="the served archive hashes to $actual but SHA256SUMS records $recorded: the bytes GitHub serves are not the ones the checksum was written for, and that is where this diverged."
+          fi
+          detail=$(printf 'assets:\n%sdigest: %s' "$listing" "$digest")
+          if [ -n "$download" ]; then
+            detail=$(printf '%s\ndownload: %s' "$detail" "$download")
+          fi
+          # A body past 65,536 characters is refused with a 422 and `gh issue create` files
+          # nothing at all, and a `gh` error is the one input nobody here bounds. The guard
+          # is part of the call: a failed checkout leaves no script, and this step must
+          # still file a body.
+          if [ -f Tools/cap-issue-body.sh ]; then
+            detail=$(printf '%s\n' "$detail" | sh Tools/cap-issue-body.sh)
+          fi
+          {
+            printf 'Verifying %s failed on run %s: %s.\n\n' "$RELEASE_TAG" "$run_url" "$outcomes"
+            printf '%s\n' "$detail" | sed 's/^/    /'
+            printf '\nReplace the assets on the release so the served archive matches its checksum — or delete the release and publish the tag again — then verify it with gh workflow run verify-release.yml -f tag=%s: the verifier is checked out from the default branch, so a fixed one applies to a release already published. The release is at %s and a verification that passes closes this issue.\n' "$RELEASE_TAG" "${{ github.server_url }}/${{ github.repository }}/releases/tag/$RELEASE_TAG"
+          } > verify-report-issue.md
+          number=$(gh issue list --state open --limit 1000 --json number,title --jq ".[] | select(.title == \"$AUDIT_ISSUE\") | .number" | head -1)
+          if [ -n "$number" ]; then
+            gh issue comment "$number" --body-file verify-report-issue.md
+          else
+            gh issue create --title "$AUDIT_ISSUE" --body-file verify-report-issue.md
+          fi
+
+      # An issue that outlives its fault is noise nobody re-reads, so a verification that
+      # passes closes it. The title is the one the failure step searches for, so the next
+      # failure opens the issue again instead of commenting on a closed one.
+      - name: Close the issue when the release verifies
+        if: success()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -o errexit
+          # `head` is the last command of the pipeline, so on its own it decides its status:
+          # a refused lookup would look like "no issue open", and the issue would stay open
+          # over a release that verifies again.
+          set -o pipefail
+          number=$(gh issue list --state open --limit 1000 --json number,title --jq ".[] | select(.title == \"$AUDIT_ISSUE\") | .number" | head -1)
+          if [ -n "$number" ]; then
+            gh issue close "$number" --comment "Verifying $RELEASE_TAG passes again as of run ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}, so both jobs applied the release contract to the bytes GitHub serves. The next failure opens this again."
+          fi

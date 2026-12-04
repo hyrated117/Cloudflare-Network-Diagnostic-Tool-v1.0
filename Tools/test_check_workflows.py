@@ -1303,6 +1303,232 @@ class ReleaseDispatchRule(unittest.TestCase):
         self.assertEqual(check_workflows.problems, [])
 
 
+class VerifyReportRule(unittest.TestCase):
+    """`verify-release.yml` must file a failed verification, not only conclude red."""
+
+    def setUp(self):
+        check_workflows.problems.clear()
+
+    def failures(self, data):
+        quiet(check_workflows.check_verify_report, "verify-release.yml", data)
+        return check_workflows.problems
+
+    def filing(self):
+        """What the filing step must carry: the assets, the digest, the lookup, the cap."""
+        return "\n".join(
+            [
+                "set -o errexit",
+                "set -o pipefail",
+                'gh release download "$RELEASE_TAG" \\',
+                "  --pattern mcp-installer-pack.tar.gz --pattern SHA256SUMS --dir dist/report",
+                'actual=$(sha256sum dist/report/mcp-installer-pack.tar.gz | cut -d " " -f 1)',
+                *check_workflows.ISSUE_CAP_LINES,
+                check_workflows.ISSUE_LOOKUP,
+                'if [ -n "$number" ]; then',
+                '  gh issue comment "$number" --body-file verify-report-issue.md',
+                "else",
+                '  gh issue create --title "$AUDIT_ISSUE" --body-file verify-report-issue.md',
+                "fi",
+            ]
+        )
+
+    def closing(self):
+        return "\n".join(
+            [
+                "set -o errexit",
+                "set -o pipefail",
+                check_workflows.ISSUE_LOOKUP,
+                'if [ -n "$number" ]; then',
+                '  gh issue close "$number" --comment "Verifying $RELEASE_TAG passes again"',
+                "fi",
+            ]
+        )
+
+    def reporter(self, filing=None, closing=None):
+        step_env = {
+            "GH_TOKEN": check_workflows.AUDIT_TOKEN,
+            "GH_REPO": check_workflows.REPO_CONTEXT,
+        }
+        return {
+            "needs": ["verify", "verify-windows"],
+            "if": "always()",
+            "permissions": {"contents": "read", "issues": "write"},
+            "env": {
+                "RELEASE_TAG": "${{ github.event.release.tag_name || inputs.tag }}",
+                "AUDIT_ISSUE": "Verify release: a published release failed verification",
+            },
+            "steps": [
+                {
+                    "name": "File the failure against the tag",
+                    "if": "failure()",
+                    "env": dict(step_env),
+                    "run": self.filing() if filing is None else filing,
+                },
+                {
+                    "name": "Close the issue when the release verifies",
+                    "if": "success()",
+                    "env": dict(step_env),
+                    "run": self.closing() if closing is None else closing,
+                },
+            ],
+        }
+
+    def workflow(self, filing=None, closing=None, **fields):
+        report = self.reporter(filing, closing)
+        report.update(fields)
+        return {
+            "jobs": {
+                "verify": {"steps": []},
+                "verify-windows": {"steps": []},
+                "report": report,
+            }
+        }
+
+    def assert_fails(self, data, expected):
+        problems = self.failures(data)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn(expected, problems[0])
+
+    def test_the_report_job_passes(self):
+        self.assertEqual(self.failures(self.workflow()), [])
+
+    def test_a_workflow_without_jobs_fails(self):
+        self.assert_fails({}, "has no jobs mapping")
+
+    def test_a_missing_workflow_fails(self):
+        self.assert_fails(None, "is missing")
+
+    def test_a_workflow_with_no_reporter_fails(self):
+        data = self.workflow()
+        data["jobs"]["report"]["steps"] = [{"name": "Say nothing", "run": "echo ok"}]
+        self.assert_fails(data, "files no issue when a verification fails")
+
+    def test_two_reporters_fail(self):
+        data = self.workflow()
+        steps = data["jobs"]["report"]["steps"]
+        steps.append(dict(steps[0]))
+        self.assert_fails(data, "2 steps run `gh issue create`")
+
+    def test_a_filing_step_without_a_failure_guard_fails(self):
+        data = self.workflow()
+        data["jobs"]["report"]["steps"][0].pop("if")
+        self.assert_fails(data, "not guarded by `if: failure()`")
+
+    def test_a_report_job_without_always_fails(self):
+        # `needs` with no `if` runs the job only when both verifications pass, so the
+        # failure report would be the one thing never reached.
+        data = self.workflow()
+        data["jobs"]["report"].pop("if")
+        self.assert_fails(data, "runs only when the verifications pass")
+
+    def test_a_report_job_that_waits_on_one_verification_fails(self):
+        data = self.workflow()
+        data["jobs"]["report"]["needs"] = ["verify"]
+        self.assert_fails(data, "does not wait on verify-windows")
+
+    def test_a_report_job_without_issues_write_fails(self):
+        data = self.workflow()
+        data["jobs"]["report"]["permissions"].pop("issues")
+        self.assert_fails(data, "does not grant `issues: write`")
+
+    def test_a_report_job_without_a_title_fails(self):
+        data = self.workflow()
+        data["jobs"]["report"]["env"].pop("AUDIT_ISSUE")
+        self.assert_fails(data, "keeps no `AUDIT_ISSUE` title")
+
+    def test_a_filing_step_with_its_own_title_fails(self):
+        script = self.filing().replace("$AUDIT_ISSUE", "Verify release: failed")
+        self.assert_fails(
+            self.workflow(filing=script), "names its own copy of the title"
+        )
+
+    def test_a_report_job_without_the_tag_fails(self):
+        data = self.workflow()
+        data["jobs"]["report"]["env"]["RELEASE_TAG"] = "${{ github.ref_name }}"
+        self.assert_fails(data, "does not carry the tag")
+
+    def test_a_filing_step_without_a_token_fails(self):
+        data = self.workflow()
+        data["jobs"]["report"]["steps"][0]["env"].pop("GH_TOKEN")
+        self.assert_fails(data, "does not set `GH_TOKEN")
+
+    def test_a_filing_step_without_the_repository_fails(self):
+        data = self.workflow()
+        data["jobs"]["report"]["steps"][0]["env"].pop("GH_REPO")
+        self.assert_fails(data, "does not name `GH_REPO")
+
+    def test_a_filing_step_without_pipefail_fails(self):
+        script = self.filing().replace("set -o pipefail\n", "")
+        self.assert_fails(
+            self.workflow(filing=script), "does not run under `set -o pipefail`"
+        )
+
+    def test_a_report_that_names_only_one_asset_fails(self):
+        script = self.filing().replace(" --pattern SHA256SUMS", "")
+        self.assert_fails(
+            self.workflow(filing=script), "does not name SHA256SUMS"
+        )
+
+    def test_a_report_that_hashes_nothing_fails(self):
+        script = self.filing().replace("sha256sum", "cat")
+        self.assert_fails(
+            self.workflow(filing=script), "does not hash the served archive"
+        )
+
+    def test_a_report_with_its_own_lookup_fails(self):
+        script = self.filing().replace(
+            check_workflows.ISSUE_LOOKUP,
+            'number=$(gh issue list --state open --json number,title --jq ".[] | '
+            'select(.title == \\"$AUDIT_ISSUE\\") | .number" | head -1)',
+        )
+        self.assert_fails(
+            self.workflow(filing=script),
+            "does not read the issue through the one lookup",
+        )
+
+    def test_a_report_that_does_not_cap_its_body_fails(self):
+        script = self.filing().replace(
+            "\n".join(check_workflows.ISSUE_CAP_LINES), ""
+        )
+        self.assert_fails(
+            self.workflow(filing=script), "without capping it"
+        )
+
+    def test_a_workflow_with_no_closer_fails(self):
+        data = self.workflow()
+        del data["jobs"]["report"]["steps"][1]
+        self.assert_fails(data, "never closes the report issue")
+
+    def test_a_closer_without_a_success_guard_fails(self):
+        data = self.workflow()
+        data["jobs"]["report"]["steps"][1].pop("if")
+        self.assert_fails(data, "not guarded by `if: success()`")
+
+    def test_a_closer_without_pipefail_fails(self):
+        script = self.closing().replace("set -o pipefail\n", "")
+        self.assert_fails(
+            self.workflow(closing=script), "does not run under `set -o pipefail`"
+        )
+
+    @unittest.skipUnless(HAVE_YAML, "reading the shipped workflows needs PyYAML")
+    def test_the_shipped_verifier_passes(self):
+        import yaml
+
+        path = (
+            pathlib.Path(__file__).resolve().parent.parent
+            / ".github"
+            / "workflows"
+            / "verify-release.yml"
+        )
+        check_workflows.problems.clear()
+        quiet(
+            check_workflows.check_verify_report,
+            "verify-release.yml",
+            yaml.safe_load(path.read_text(encoding="utf-8")),
+        )
+        self.assertEqual(check_workflows.problems, [])
+
+
 class CopilotSetupStepsRule(unittest.TestCase):
     def setUp(self):
         check_workflows.problems.clear()

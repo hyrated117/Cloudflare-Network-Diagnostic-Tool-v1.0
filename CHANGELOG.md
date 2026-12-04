@@ -13,6 +13,21 @@ entries have been removed. The first version in this repository is `1.0.0`.
 ## [Unreleased]
 
 ### Added
+- `.github/workflows/verify-release.yml` reports a verification that fails in an issue
+  instead of leaving it a red row on a tag nobody opens again. The `report` job waits on
+  both verification jobs with `if: always()` — a job that `needs` them runs only when they
+  pass, so the failure report would be the one thing never reached — and files from the
+  step guarded by `if: failure()` the tag, both assets with their sizes and the digest the
+  served archive hashes to against the one `SHA256SUMS` records: where the bytes diverged,
+  so the issue is the finding rather than a pointer to a log, and which of the two jobs
+  was red. The body quotes the download's error through `Tools/cap-issue-body.sh`, since a
+  `gh` error is the one input nobody bounds, and a later verification of the same tag
+  closes the issue from the step guarded by `if: success()`. `Tools/check-workflows.py`
+  gains a `check_verify_report` rule, so a `verify-release.yml` that drops the reporter,
+  the job's `always()` or its two guards, either verification from `needs`,
+  `issues: write`, the title, the tag, a token or repository, pipefail, either asset, the
+  digest comparison, the pinned lookup, the cap or the closer fails `Validate`; it takes
+  the workflow-check count from twenty to 21.
 - `.github/workflows/verify-release-audit.yml` reads every published release back for a
   green `verify-release.yml` run created after it was published. The dispatch in
   `release.yml` only asks GitHub for a run: a refused dispatch, a verifier that concluded
@@ -618,7 +633,7 @@ entries have been removed. The first version in this repository is `1.0.0`.
   which are clean today so any finding fails the job. `shellcheck` is installed in the
   job from its pinned release tarball and checked against the asset's SHA-256, so the
   runner image cannot move it
-- `Tools/check-workflows.py` plus a `Validate` step, asserting the twenty rules that
+- `Tools/check-workflows.py` plus a `Validate` step, asserting the 21 rules that
   fail silently on GitHub. It fails when `ci.yml`, `codeql.yml`,
   `dependency-review.yml` or `security-scan.yml` puts a `branches`/`branches-ignore`
   filter back on `pull_request` or drops the trigger (a filter only matches a listed
@@ -749,7 +764,7 @@ entries have been removed. The first version in this repository is `1.0.0`.
   for the shared workflow takes its place, failing when the workflow stops being callable,
   loses a check, or when `macos.yml` drops the call or moves it off macOS.
   `Tools/test_check_workflows.py` pins both halves, and `Tools/check-counts.py` follows
-  the count to twenty, unchanged
+  the workflow-check count, which that swap left unchanged
 - `Tools/test_session_survival.py` plus a `Validate` step, `Test session survival after a
   failed tool call`: it drives both servers through the DoH URLs `http.client` rejects or
   cannot encode, wrong-typed arguments and a deeply nested line, then requires `ping`,

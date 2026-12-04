@@ -3,14 +3,16 @@
 unpinned code, drop half of a command without saying so, discard a command's failure, or
 cancel a run that is waiting for a runner.
 
-All sixteen checks are about failures GitHub reports as nothing at all.
+All nineteen checks are about failures GitHub reports as nothing at all.
 
 Triggers: a `branches:` filter on `pull_request` only matches a pull request whose base
 branch is listed. `main` is the only long-lived branch, so the filter looks harmless,
 but a pull request from a fork targets the fork's own branch, and the filter skips
 exactly the review it should catch: the file still parses, GitHub just never creates the
-run. The five pull-request workflows must therefore carry no branch filter. The push
-trigger is not checked: it stays filtered so a branch is scanned once, when it lands.
+run. The five pull-request workflows must therefore carry no branch filter. Their push
+trigger is not checked: it stays filtered so a branch is scanned once, when it lands. The
+two audits whose runs a required check reads are the exception, for the reason the
+scheduled-audit section gives.
 
 `ci.yml` is held to the checks `main` requires from it: the two `Validate (…)` legs, the
 two `Core checks (…) / Core checks (…)` composites, and the three jobs that name their
@@ -25,6 +27,20 @@ dropped or added, a required job renamed or removed, a job-level `if:` that repo
 `skipped` — which passes — instead of checking anything, and a `paths`, `paths-ignore` or
 `types` filter on the trigger, which creates no run at all for a pull request that does
 not match, each fail.
+
+Main tip schedule: `ci.yml` is the one workflow that runs `Tools/check-audit-runs.py`, and
+that check leaves a tip of `main` younger than its grace window to a later run, because
+GitHub writes the audits' runs for a merge just after the push. The later runs it names are
+a pull request, a dispatch and a push, and a repository nobody touches produces none of
+them, so a merge whose message carried the skip token leaves a tip no run ever judges and
+nothing looks again. `ci.yml` must therefore keep a `schedule` whose cron fires every day:
+the scheduled `Validate` starts on `main` against a tip hours old, with the audits' runs
+long written, so the grace no longer applies. Daily rather than less often, because the
+same step fails a watched audit whose last success is more than a day and a half old, and a
+slower cron could not judge a quiet tip before the staleness it reports on. A scheduled
+run's failure is not a red row nobody reads either: `main-health-audit.yml` judges the
+required checks on the tip every fifteen minutes and files an issue for one that concluded
+red.
 
 Timeouts: a job without `timeout-minutes` inherits GitHub's six-hour default, so a hung
 download, trace or upload holds a runner until then. Every job that can set one must
@@ -149,23 +165,45 @@ puts the requests back on the unauthenticated quota, where each one fails with `
 — an error that reads like a stale pin or a missing ruleset — a dropped issue step turns a
 failure into one red row in a list nobody watches, and a dropped close step leaves that
 issue open over a fault already fixed,
-where it reads as current. Both triggers must stay, the cron must fire every day, a job must keep its
+where it reads as current. Both triggers must stay, the cron must fire every day, and the three
+audits the run watchdog reads must also keep a push that reaches `main`: GitHub has never
+created a scheduled run for any of them here, so that merge is the run which keeps
+`Tools/check-audit-runs.py` green instead of a hand dispatch, and a `branches:` filter that
+leaves `main` out or excludes it after matching it, a `branches-ignore:` naming it, a
+filter on tags alone, a `paths:` or `paths-ignore:` filter that runs nothing for some
+merges, or a `push:` that is neither a mapping nor null refreshes nothing. A job must keep its
 timeout, the step must hand the audit script (`Tools/check-pins.py`,
 `Tools/check-ruleset.py` and `Tools/check-main-health.py`, one each) to an interpreter
 rather than name it in
 an `echo`, that step's `GITHUB_TOKEN` must be `${{ secrets.GITHUB_TOKEN }}` — another
 value authorises different requests, or none — and a step guarded by `if: failure()` must
 both open and refresh the issue, so the first failure is filed and later ones are
-comments rather than a new issue each, and a step guarded by `if: success()` must close it
+reported on the same issue rather than a new one each — by a comment, or by replacing the
+body where the audit runs often enough that a comment per run would bury the state, which
+is what `main-health-audit.yml` does and what its entry's `refresh` names — and a step
+guarded by `if: success()` must close it
 again, or the issue outlives the fault it describes. Both steps find the issue by one
 title, kept in a job-level `AUDIT_ISSUE` each step must read: a copy in a step is a second
 place to edit, and one character apart leaves the closer looking for an issue nobody filed.
 Both steps must also set `GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}` in their own env, since
 `gh` with no token refuses the write and the failure it exists to report reaches nobody,
+and the reporter must name `GH_REPO: ${{ github.repository }}` as well, since a failed
+checkout leaves `gh` no `origin` to infer and that is the step the failed run reaches,
 and both must run under `set -o pipefail`, because each reads the issue number through
 `gh issue list | head -1` and a pipeline reports only its last command's status: a `gh`
 that failed would otherwise look like "no issue open" and the step would pass with the
-issue left exactly as it was. The issue steps are also the half of each workflow a
+issue left exactly as it was. And each reads that number through the one lookup pinned
+whole in `ISSUE_LOOKUP`, whose `--limit 1000` is what keeps the audit issue on the page as
+a list fills, while a reporter that writes its own body caps what it quotes through
+`ISSUE_CAP` before `gh` reads it, since a body past 65,536 characters is refused with a 422
+that files nothing. Each claim the issue opens with also names how the run was started —
+`scheduled`, `push-triggered` or `dispatch-triggered`, from `github.event_name` in one
+`trigger` value — rather than calling every run scheduled, which is what a push to `main`
+and a hand dispatch used to be filed as; a body composed in a Tools script is handed the
+same word rather than choosing one. And an audit whose entry declares a `closer` only says
+it judged every check when it did: the grace window lets a passing run leave a required
+context pending or missing, so main-health's closer reads the state the audit recorded and
+makes the weaker claim otherwise. The issue steps are also the half of each workflow a
 passing run never reaches, and the only other way to reach them is the fault they report,
 so each carries a drill: a step that writes a canned `FAIL` line to the log the reporter
 reads and fails, which a dispatch asks for with `simulate_failure`. It is held here
@@ -177,11 +215,13 @@ dispatch skip the read altogether, and a reporter that never asks the input — 
 after the wording it prints for a real failure — files a drilled run's issue as though a
 check had failed, which is a false accusation in the place people read. That wording is
 what the ordering is judged against, so it must still be printed: a reworded sentence
-fails the rule rather than quietly leaving nothing to compare. The ruleset audit also
-carries a drift drill, `simulate_drift`: it writes a failure shaped like a finding, so the
-branch that prints the real-failure wording is exercised on a real dispatch, and its guard
-has to sit after that wording — not ahead of it — with the honest sentence still printed,
-or the drill would pass while the branch it exists to reach went untested. Two more drills
+fails the rule rather than quietly leaving nothing to compare. The ruleset and main-health
+audits also carry a drift drill, `simulate_drift`: it writes a failure shaped like a
+finding, so the branch that prints the real-failure wording is exercised on a real
+dispatch, and its guard has to sit after that wording — not ahead of it, and after the
+entry's `anchor` where the wording also opens the branches before the one it reaches —
+with the honest sentence still printed, or the drill would pass while the branch it exists
+to reach went untested. Two more drills
 reach the branches a `FAIL: ` line cannot: one leaves the log the reporter reads
 unwritten, so the branch for a run that printed nothing runs, and one leaves it written
 with no `FAIL: ` line, so the branch for an audit that stopped before naming a check runs.
@@ -196,7 +236,9 @@ step, so those branches are not reachable only by dispatch: the rule holds the s
 running the script and passing each drill input, and the script to a branch per drill with
 its sentence inside it and the claim still printed, while
 `Tools/test_ruleset_audit_issue.py` feeds the script a log per shape on every
-`Tools/run-tests.py` run.
+`Tools/run-tests.py` run. The cap it applies to what the body quotes is
+`Tools/cap-issue-body.sh`, the same script the pin and main-health reporters run, so the
+three cannot cut differently.
 
 Pin review: `.github/workflows/pin-review.yml` runs the same audit on pull requests that
 change a workflow, because the daily run answers at 06:43 and a pin merged before it would
@@ -214,6 +256,26 @@ interpreter rather than name it in an `echo`; set `GITHUB_TOKEN` to
 `${{ secrets.GITHUB_TOKEN }}` in the step's own env or the job's, since the unauthenticated
 quota fails every lookup with `HTTP 403`; and hold only `contents: read`, because the
 lookups need nothing else.
+
+Stale-audit repair: `.github/workflows/dispatch-stale-audits.yml` starts an audit that
+`Tools/check-audit-runs.py` reports as stale, and it is held apart from the audits
+because it is the one workflow here that writes to the Actions API. The watchdog runs
+inside the required `Validate` job, which holds `actions: read`, and that is deliberate:
+`Validate` runs for every pull request, a fork's included, so the token of a required
+check may ask what the audits did and not start them. So this workflow is a hand dispatch
+and nothing else — a `schedule` would let the watchdog act on the audits it watches, and a
+`push` would dispatch on an ordinary merge — holding `actions: write` and no other write
+scope, running `Tools/check-audit-runs.py --dispatch-stale` through an interpreter with
+the job's own token. A missing `actions: write` makes every dispatch refuse with a 403
+that reads like a disabled workflow, and a command without the flag reports the staleness
+again and repairs none of it. The scope is held read-only in `ci.yml` and the flag to this
+one file, so the write cannot drift into the required check or a branch's run. It takes
+one input, `max_age_hours`, passed as `--max-age-hours`: at the default of 36 it judges
+what the watchdog judged, and a lower value — `0` most simply — makes audits the watchdog
+called fresh stale, which is the only way a hand dispatch reaches the dedupe lookup and
+the dispatch POST on GitHub rather than printing a fresh line. The input has to be read
+from `inputs.max_age_hours` rather than written into the command, since a literal there
+leaves a field in the Actions tab that changes nothing.
 
 Shared checks: `core-checks.yml` is the one copy of the six commands, called by the Linux
 legs of `ci.yml` and by the scheduled `macos.yml` run, with the runner and the runtime pair
@@ -339,13 +401,30 @@ SCHEDULED_AUDITS = (
             "so the audit cannot be asked for after a pin changes without waiting for "
             "the schedule"
         ),
+        "nopush": (
+            "so merges would not refresh it and the watchdog in `Validate` would go red "
+            "on a slot GitHub dropped"
+        ),
         "no_token": (
             "so the lookups use the unauthenticated quota and every pin reports HTTP "
             "403, which reads like a stale pin"
         ),
         "unchecked": "the job audits nothing and every pin would go unchecked",
         "resolves": "every pin resolves",
-        "summary": "audits every pin daily and on demand",
+        "summary": "audits every pin daily, on a merge to `main` and on demand",
+        # How a later failure is reported on the issue the first one filed: a comment, which
+        # keeps what the earlier runs found, or `edit`, which replaces the body and so
+        # always reads as the current state. The two reasons are what the rule prints when
+        # that form goes missing, and when the other one is there beside it.
+        "refresh": "comment",
+        "unrefreshed": (
+            "every later failure would stack another issue instead of being reported "
+            "where the first one is"
+        ),
+        "restacked": (
+            "so the issue body is replaced and the record of the failures before this run "
+            "is lost"
+        ),
         # The dispatch-only drill, for the issue steps a passing run never reaches. `input`
         # is what a dispatch sets, `marker` identifies the step that writes the canned
         # failure, `log` is the file the reporter reads, and `claim` is the wording the
@@ -354,7 +433,7 @@ SCHEDULED_AUDITS = (
             "input": "simulate_failure",
             "marker": "canned pin-audit drill",
             "log": "pin-audit.log",
-            "claim": "The scheduled pin audit failed",
+            "claim": "pin audit failed",
         },
     },
     {
@@ -371,13 +450,27 @@ SCHEDULED_AUDITS = (
             "so the audit cannot be asked for after the ruleset is edited without "
             "waiting for the schedule"
         ),
+        "nopush": (
+            "so merges would not refresh it and the watchdog in `Validate` would go red "
+            "on a slot GitHub dropped"
+        ),
         "no_token": (
             "so the reads share the unauthenticated quota and a refused read looks like "
             "a missing ruleset"
         ),
         "unchecked": "the job audits nothing and the stored ruleset would go unchecked",
         "resolves": "the stored ruleset matches",
-        "summary": "audits the stored ruleset daily and on demand",
+        "summary": "audits the stored ruleset daily, on a merge to `main` and on demand",
+        # As for the pin audit: a comment per failure keeps the earlier findings.
+        "refresh": "comment",
+        "unrefreshed": (
+            "every later failure would stack another issue instead of being reported "
+            "where the first one is"
+        ),
+        "restacked": (
+            "so the issue body is replaced and the record of the failures before this run "
+            "is lost"
+        ),
         # The dispatch-only drill for the issue steps, which a passing run never reaches: a
         # real drift is the wrong way to try them, since un-requiring a check reopens merges
         # to `main`. `input` is what a dispatch sets, `marker` is what identifies the step
@@ -387,7 +480,7 @@ SCHEDULED_AUDITS = (
             "input": "simulate_failure",
             "marker": "canned ruleset-audit drill",
             "log": "ruleset-audit.log",
-            "claim": "The scheduled ruleset audit failed",
+            "claim": "ruleset audit failed",
             "never": "the issue steps are never exercised",
             # The issue body is composed in a Tools script rather than in the step, so the
             # branches a dispatch is the only way to reach on real GitHub are still run on
@@ -472,6 +565,10 @@ SCHEDULED_AUDITS = (
             "so the audit cannot be asked for after a red tip without waiting for the "
             "schedule"
         ),
+        "nopush": (
+            "so merges would not judge the new tip and the watchdog in `Validate` would "
+            "go red on a slot GitHub dropped"
+        ),
         "no_token": (
             "so the reads share the unauthenticated quota and a refused read looks like "
             "`main` having no checks at all"
@@ -479,8 +576,20 @@ SCHEDULED_AUDITS = (
         "unchecked": "the job judges nothing and the tip of `main` would go unchecked",
         "resolves": "the tip of `main` is green",
         "summary": (
-            "judges every check required on `main` against its tip, every fifteen minutes "
-            "and on demand"
+            "judges every check required on `main` against its tip, every fifteen minutes, "
+            "on a merge to `main` and on demand"
+        ),
+        # The one audit that runs every fifteen minutes, so a comment per failing run would
+        # pile dozens a day over a body that already said the same thing: it replaces the
+        # body instead, and the issue always reads as the current state of `main`.
+        "refresh": "edit",
+        "unrefreshed": (
+            "so the issue body would keep the first failure's wording while the tip changed "
+            "under it"
+        ),
+        "restacked": (
+            "so a red `main` stacks one comment per run — dozens a day at the fifteen-minute "
+            "schedule — over a body that already says the same thing"
         ),
         # The dispatch-only drill, for the issue steps a passing run never reaches: a red
         # `main` is not something to stage. `input` is what a dispatch sets, `marker`
@@ -491,10 +600,81 @@ SCHEDULED_AUDITS = (
             "input": "simulate_failure",
             "marker": "canned main-health drill",
             "log": "main-health.log",
-            "claim": "The scheduled main health audit failed",
+            "claim": "main health audit failed",
+            # A second drill writes a failure shaped like a finding, so the branch that
+            # reports a check red on the tip — and the closing text it carries — runs on a
+            # real dispatch too: the first drill's issue must not read as a fault, so it
+            # never reaches that branch. `honest` is the sentence its issue still opens
+            # with, printed inside the claim rather than instead of it, because a branch of
+            # its own would skip the wording this drill exists to exercise.
+            "drift": {
+                "input": "simulate_drift",
+                "marker": "canned main-health drift",
+                "never": "the branch that reports a finding on the tip is never exercised",
+                "log": "main-health.log",
+                "honest": "was drilled with a check-shaped failure",
+                # The two branches before the real one open with the same sentence a finding
+                # does, so `claim` alone would find the first of those and read a guard
+                # sitting before the branch this drill reaches as one after it. The count
+                # phrase is only in the branch that reports a finding.
+                "anchor": "problem(s) with the tip of main",
+            },
+            # The closer's weaker sentence needs a state a settled `main` cannot produce on
+            # demand: a passing run while a required context is still queued or has no run
+            # at all. So the third drill stages it after the audit, and every way that can
+            # go wrong is silent: a staged state a schedule can reach closes an issue on a
+            # judgment nobody made, one that fails the job never lets the closer run, one
+            # that writes another file or a complete state leaves the stronger sentence as
+            # the one that runs, one placed before the audit has its log overwritten by the
+            # tip's real judgment, and a closer without the honest sentence files a staged
+            # pass as one it judged.
+            "partial": {
+                "input": "simulate_partial",
+                "marker": "canned main-health partial",
+                "log": "main-health.log",
+                "honest": "was drilled with simulate_partial",
+                "never": "the closer's weaker sentence is never exercised",
+            },
+        },
+        # What the closer may say. A passing run has not necessarily judged every check:
+        # the grace window lets it exit 0 with a required context still queued or not
+        # reported at all, so "every required check passed" is only true when the audit's
+        # own last line says it judged them all. `state` is the branch that selects the
+        # stronger sentence, `log` the file that state is read from, and `never` names what
+        # goes wrong when the stronger sentence escapes that branch.
+        "closer": {
+            "log": "main-health.log",
+            "state": '"$state" = \'complete\'',
+            "complete": "so every required check on the tip of main passed",
+            "partial": (
+                "no required check on the tip of main had concluded in a failure state"
+            ),
+            "never": (
+                "a run that passed with a required check still pending or missing inside "
+                "the grace window would claim every required check passed"
+            ),
         },
     },
 )
+# The workflow that repairs a stale audit, and the one place the flag that dispatches may
+# appear. `ci.yml` is required on every pull request and runs for any branch anyone pushes,
+# so it asks the watchdog's question and does not act on the answer: the write lives on a
+# hand dispatch instead.
+DISPATCH_WORKFLOW = "dispatch-stale-audits.yml"
+DISPATCH_SCRIPT = "Tools/check-audit-runs.py"
+DISPATCH_FLAG = "--dispatch-stale"
+# The hand dispatch's one input, and the flag it has to reach the script through. A press
+# that cannot lower the bound only ever judges what the watchdog already called fresh, so
+# the dedupe lookup and the dispatch POST — the two requests this workflow exists for — are
+# never exercised on GitHub; the default is the watchdog's own bound, which is why the
+# input has to be read from the dispatch rather than written into the command.
+DISPATCH_INPUT = "max_age_hours"
+DISPATCH_INPUT_USE = re.compile(r"\$\{\{\s*inputs\." + DISPATCH_INPUT + r"\s*\}\}")
+DISPATCH_BOUND_FLAG = "--max-age-hours"
+DISPATCH_BOUND_VAR = "MAX_AGE_HOURS"
+# The script's own default. A dispatch defaulting to anything else would judge a press that
+# passes no value by a different bound than the line that sent the reader here.
+DISPATCH_BOUND = "36"
 # The job's own token, which is what lifts the unauthenticated API quota.
 AUDIT_TOKEN = "${{ secrets.GITHUB_TOKEN }}"
 # Both issue steps find the issue by this title, so it lives in one job-level variable and
@@ -502,7 +682,8 @@ AUDIT_TOKEN = "${{ secrets.GITHUB_TOKEN }}"
 AUDIT_TITLE = "AUDIT_ISSUE"
 AUDIT_TITLE_USE = re.compile(r"\$\{?" + AUDIT_TITLE + r"\b")
 # The file a reporter hands `gh` with `--body-file`. The step has to write it first: a
-# name nothing writes makes the post fail, so the failure files no issue at all.
+# name nothing writes, or one written only after the post, makes the post fail, so the
+# failure files no issue at all.
 BODY_FILE_USE = re.compile(r"--body-file[=\s]+[\"']?([^\s\"']+)")
 # A `set` command, which is the only thing that can change either setting by hand.
 SET_COMMAND = re.compile(r"^\s*set\s")
@@ -514,6 +695,32 @@ PIPEFAIL_SET = re.compile(r"^\s*set\s+[^\n]*\bpipefail\b", re.MULTILINE)
 # The `errexit` a `set` or a shell string asks for: `-e`, `-eu`, `-euo pipefail`,
 # `-o errexit` and `--errexit` all stop the script at a failed command.
 ERREXIT = re.compile(r"(?:^|\s)(?:-[A-Za-z]*e[A-Za-z]*|-o\s+errexit|--errexit)\b")
+# The one lookup both issue steps make, pinned whole rather than parsed. `gh issue list`
+# answers with the 30 newest issues unless it is told otherwise, newest first, so the audit
+# issue — open since the first failure — is the first to fall off that page as a list fills:
+# a lookup that reads it misses the issue, and the step then files a second one, or closes
+# nothing, while exiting 0. The limit is the command's own and far past any list this
+# repository is likely to hold. The line is pinned instead of searched for, because a rule
+# that stripped comments and split commands read prose as code; here every line of a step
+# that names the command must be this line, so a comment cannot stand in for it and a second
+# lookup is never covered by the first one's arguments.
+ISSUE_LOOKUP = (
+    "number=$(gh issue list --state open --limit 1000 --json number,title "
+    '--jq ".[] | select(.title == \\"$AUDIT_ISSUE\\") | .number" | head -1)'
+)
+# The cap a reporter that writes its own body applies to what it quotes, pinned as the three
+# lines it is. `Tools/cap-issue-body.sh` keeps the first lines of the output, each cut to a
+# width, and says what it left out, because a body past 65,536 characters is refused with a
+# 422 and `gh issue create` then files nothing at all. The guard is part of the pin: a
+# failed checkout leaves no script, and the step that reports that failure must still file a
+# body. The ruleset audit's body is composed in `Tools/ruleset-audit-issue.sh`, which applies
+# the same cap, and `Tools/test_ruleset_audit_issue.py` holds it there.
+ISSUE_CAP = "Tools/cap-issue-body.sh"
+ISSUE_CAP_LINES = (
+    f"if [ -f {ISSUE_CAP} ]; then",
+    f"""detail=$(printf '%s\\n' "$detail" | sh {ISSUE_CAP})""",
+    "fi",
+)
 
 
 def branch_body(script, marker):
@@ -783,6 +990,63 @@ def required_contexts(label, data, shared):
         print(
             f"ok {label}: {len(REQUIRED_CONTEXTS)} check(s) required on main are reported "
             "for every pull request"
+        )
+
+
+def check_tip_schedule(label, data):
+    """`ci.yml` must carry a daily schedule, so a tip nothing else touches is judged.
+
+    `Tools/check-audit-runs.py` runs in the required `Validate` job and judges the tip of
+    `main`, but it leaves a tip younger than its grace window to a later run: GitHub writes
+    the audits' runs for a merge just after the push, and judging in that gap would be the
+    check racing them. The later runs it names are a pull request, a dispatch and a push,
+    and a repository nobody touches produces none of the three, so a merge whose message
+    carried the skip token leaves a tip unjudged with no run left to notice it. The
+    schedule is that later run: once a day `Validate` starts on `main` against a tip hours
+    old, with the audits' runs long written, and the grace does not apply. Every day rather
+    than less often, because the same step fails a watched audit whose last success is more
+    than a day and a half old, so a slower cron could not judge a quiet tip before the
+    staleness it reports. A scheduled run's failure also reaches a reader, which a red row
+    in the Actions tab does not: `main-health-audit.yml` judges the required checks on the
+    tip every fifteen minutes and files an issue for one that concluded red.
+    """
+    if data is None:
+        return fail(
+            f"{label} is missing, so a merge that lands on a quiet `main` is never judged "
+            "at the tip"
+        )
+
+    before = len(problems)
+    # PyYAML resolves the bare key `on` as the boolean True under YAML 1.1.
+    spec = data.get("on", data.get(True, MISSING))
+    mapping = event_map(spec) if spec is not MISSING else None
+    if not isinstance(mapping, dict):
+        return fail(
+            f"{label} has no on: mapping, so it cannot carry the daily run that judges a "
+            "quiet tip of main"
+        )
+    crons = [
+        str(entry["cron"])
+        for entry in mapping.get("schedule") or []
+        if isinstance(entry, dict) and entry.get("cron")
+    ]
+    if "schedule" not in mapping or not crons:
+        fail(
+            f"{label} has no schedule cron, so a merge that lands in a quiet repository "
+            "is never judged at the tip of main: the tip check leaves a merge younger "
+            "than its grace to a later run, and the later runs it names — a pull request, "
+            "a dispatch, a push — are the ones such a repository does not produce"
+        )
+    elif not any(is_daily(cron) for cron in crons):
+        fail(
+            f"{label}: schedule cron {crons[0]!r} does not run every day, so a tip of "
+            "main that nothing else touches can go that long unjudged, and the same step "
+            "fails an audit whose last success is more than a day and a half old"
+        )
+    if len(problems) == before:
+        print(
+            f"ok {label}: a daily schedule judges the tip of main on a repository that "
+            "sees no other activity"
         )
 
 
@@ -1666,6 +1930,96 @@ def is_daily(cron):
     return len(fields) == 5 and all(field == "*" for field in fields[2:])
 
 
+def branch_pattern(pattern):
+    """One GitHub branch-filter pattern, as a regular expression.
+
+    GitHub's glob is not `fnmatch`'s: `*` matches any run without a `/`, `**` any run at
+    all, `?` and `+` are quantifiers on the character before them — zero or one, and one
+    or more — and brackets hold a class, `[!x]` negated. A pattern outside that spelling
+    is matched literally.
+    """
+    out = ""
+    index = 0
+    while index < len(pattern):
+        char = pattern[index]
+        if char == "*" and pattern[index + 1 : index + 2] == "*":
+            out += ".*"
+            index += 2
+            continue
+        if char == "*":
+            out += "[^/]*"
+        elif char in "?+":
+            # A quantifier on the character before it, and a literal when it leads.
+            out += char if out else re.escape(char)
+        elif char == "[":
+            end = pattern.find("]", index + 1)
+            if end == -1:
+                out += r"\["
+            else:
+                body = pattern[index + 1 : end]
+                out += "[" + ("^" + body[1:] if body.startswith("!") else body) + "]"
+                index = end + 1
+                continue
+        else:
+            out += re.escape(char)
+        index += 1
+    return out
+
+
+def branch_filter_matches(patterns, name):
+    """Whether GitHub's branch filter would run for `name`, with its patterns in order.
+
+    A list is read left to right and the last pattern that matches decides, so a leading
+    `!` excludes what an earlier pattern included: `["*", "!main"]` runs everything but
+    `main`, and `["*", "!main", "main"]` runs for it again.
+    """
+    decision = False
+    for pattern in patterns:
+        pattern = str(pattern)
+        negated = pattern.startswith("!")
+        body = pattern[1:] if negated else pattern
+        if re.fullmatch(branch_pattern(body), name):
+            decision = not negated
+    return decision
+
+
+def push_trigger_problem(value):
+    """Why a `push:` trigger would not refresh an audit on a merge, or None.
+
+    A bare `push:`, and a mapping with no filter, run for every branch push and so reach
+    `main` — unless the mapping filters only tags, in which case GitHub runs no branch
+    push at all, or filters by `paths`/`paths-ignore`, in which case some merges run
+    nothing: `paths` needs every changed file to match it, and `paths-ignore` runs only
+    when a changed file falls outside it. A `branches:` list keeps the last pattern that
+    matches, so
+    `["*", "!main"]` does not reach `main` while `["*", "!main", "main"]` does, and a
+    `branches-ignore:` list keeps it out when one of its patterns matches. Anything that is
+    neither a mapping nor null is not a trigger GitHub can read, so it refreshes nothing.
+    """
+    if value is None:
+        return None
+    if not isinstance(value, dict):
+        return f"its push trigger is {value!r} rather than a mapping, which GitHub cannot read"
+    for key in ("paths", "paths-ignore"):
+        if key in value:
+            return f"its push trigger filters by {key}"
+    ignored = value.get("branches-ignore")
+    if isinstance(ignored, str):
+        ignored = [ignored]
+    if ignored and branch_filter_matches(ignored, "main"):
+        return "its push trigger does not reach `main`"
+    branches = value.get("branches")
+    if branches is None:
+        if value.get("tags") or value.get("tags-ignore"):
+            return "its push trigger does not reach `main`"
+        return None
+    if isinstance(branches, str):
+        branches = [branches]
+    if not branch_filter_matches(branches, "main"):
+        return "its push trigger does not reach `main`"
+    return None
+
+
 def audit_body_script(label, body, entry, drill, drift, sources):
     """An audit that composes its issue body in a Tools script, held through that script.
 
@@ -1673,7 +2027,6 @@ def audit_body_script(label, body, entry, drill, drift, sources):
     step has to start the script as its own command — `echo sh Tools/...` is a mention, not
     a run, and `Tools/...sh.bak` is another file — and hand it, on its own continued lines,
     the arguments it refuses to work without and every drill input beside its own flag. It
-    has to name the repository for `gh`, since a failed checkout leaves no `origin`, and it
     has to keep a body for the run where the script composed nothing at all: a failed
     checkout, an unreadable script, or one that exited nonzero — the failure this step is
     for. The script must still print the wording a real failure uses, and each drill's
@@ -1703,14 +2056,6 @@ def audit_body_script(label, body, entry, drill, drift, sources):
                 break
             kept.append(line)
         block = "\n".join(kept)
-    # A failed checkout leaves no `origin`, so `gh` has nothing to infer the repository
-    # from; without this the fallback body would be written and never filed.
-    if str(entry.get("env", {}).get("GH_REPO", "")).strip() != "${{ github.repository }}":
-        fail(
-            f"{label}: the step that reports a failure does not set GH_REPO from "
-            "github.repository, so a checkout that failed leaves gh with no repository to "
-            "file the issue in"
-        )
     if body["fallback"] not in reporter:
         fail(
             f"{label}: the step that reports a failure has no body of its own for a run "
@@ -1857,7 +2202,10 @@ def check_scheduled_audit(label, data, audit, sources=None):
     its issue.
 
     Nothing gates on a scheduled audit, so each of those can go while every run stays
-    green. Without the schedule or the dispatch it never runs at all; and the fault each
+    green. Without the schedule or the dispatch it never runs at all — and the cron is
+    required as the cadence the file promises rather than as evidence that a run arrives,
+    since GitHub has created none from any of the three here, the record being the probe
+    and the numbers in CONTRIBUTING — and the fault each
     exists to catch — a release tag re-pointed under a commit that already passed, a
     stored ruleset edited so a check no longer blocks, or a required check that concluded
     red on the tip of `main` — changes nothing in the tree, so no other check can see it. Without `GITHUB_TOKEN` the requests fall back to the
@@ -1871,11 +2219,31 @@ def check_scheduled_audit(label, data, audit, sources=None):
     away from the other's; and each must set `GH_TOKEN` to `${{ secrets.GITHUB_TOKEN }}`,
     because an unauthenticated `gh` refuses the write and the issue is never filed or never
     closed; and each must run under `set -o pipefail`, since both read the issue number out
-    of `gh issue list | head -1`, whose status is `head`'s alone: a failed `gh` would read
-    as "no issue" and the step would pass with the issue untouched.
+of `gh issue list | head -1`, whose status is `head`'s alone: a failed `gh` would read
+as "no issue" and the step would pass with the issue untouched; and each must read it
+through the one lookup pinned whole in `ISSUE_LOOKUP`, whose `--limit 1000` is past `gh`'s
+default of 30, since the listing is the 30 newest issues and an audit issue open since the
+first failure is the first to fall off that page, which reads the same way: a second issue
+filed, or nothing closed. The line is pinned rather than parsed, so a comment cannot stand
+in for it and a second lookup beside it is not covered by the first one's arguments; and a
+reporter that writes its own body must cap what it quotes through `ISSUE_CAP`, since a body
+past 65,536 characters is refused with a 422 that files nothing.
 
     `audit` is the entry in `SCHEDULED_AUDITS` for this workflow, which names the script
-    and the words its failures use; the rule's shape is identical for both.
+    and the words its failures use; the rule's shape is identical for all three.
+
+    An audit whose entry declares `nopush` must also keep the push trigger a merge to
+    `main` fires: GitHub has never created a scheduled run for any of the three here, so
+    that merge is the run which keeps the required `Tools/check-audit-runs.py` step green
+    instead of a hand dispatch. The trigger has to reach `main`, read through GitHub's own
+    filter syntax: a `branches:` list keeps the last pattern that matches, so
+    `["*", "!main"]` refreshes nothing while `["*", "!main", "main"]` does; a
+    `branches-ignore:` naming `main` does not; and a mapping that filters only tags runs no
+    branch push at all. A bare `push:` and one with no branch filter reach every branch and
+    pass. A `paths:` or `paths-ignore:` filter runs nothing for some merges and so
+    refreshes nothing either, and a `push:` that is neither a mapping nor null is a
+    trigger GitHub cannot read. The watchdog reads every `*-audit.yml`, so every entry in
+    `SCHEDULED_AUDITS` declares it, `main-health-audit.yml` included.
 
     Each audit also carries a drill, for the issue steps a passing run never reaches: a
     step that writes a canned `FAIL: ` line to the log the reporter reads and fails, which
@@ -1889,13 +2257,15 @@ def check_scheduled_audit(label, data, audit, sources=None):
     the rule, since otherwise a reworded sentence would leave nothing to compare and the
     check would pass by finding nothing rather than by finding the drill first.
 
-    The ruleset audit carries a second drill, `simulate_drift`, whose step writes a failure
-    shaped like a drift finding so the branch that prints the real-failure wording runs on
-    a real dispatch too. Its issue must still open with the sentence saying the failure was
-    asked for, and that sentence must be added to the claim rather than replace it: a guard
-    of its own ahead of the claim would leave the drill green while the wording it exists to
-    exercise stopped running, so the rule holds the drift guard to sitting after the claim
-    and the honest sentence to still being printed.
+    The ruleset and main-health audits carry a second drill, `simulate_drift`, whose step
+    writes a failure shaped like a finding so the branch that prints the real-failure wording
+    runs on a real dispatch too. Its issue must still open with the sentence saying the
+    failure was asked for, and that sentence must be added to the claim rather than replace
+    it: a guard of its own ahead of the claim would leave the drill green while the wording
+    it exists to exercise stopped running, so the rule holds the drift guard to sitting after
+    the claim — or after the entry's `anchor`, a phrase only the branch it reaches holds,
+    where the wording a real failure prints also opens the branches before it — and the
+    honest sentence to still being printed.
 
     Two more drills reach the branches no `FAIL: ` line reaches: one leaves the reporter no
     log at all, the other leaves a log whose output names no check. Each is held to the
@@ -1912,12 +2282,25 @@ def check_scheduled_audit(label, data, audit, sources=None):
     lets the self-tests hand in a mutated copy of the script, so each branch can be moved
     and dropped in a case of its own.
 
+    Every reporter also has to name the repository for `gh` in its own env, whatever
+    composes its body: a failed checkout leaves no `origin` for `gh` to infer, and the step
+    that reports that failure is the one such a run reaches, so without it that step writes
+    a body and files nothing.
+
+    Which form refreshes the issue is named by the audit's entry: `refresh` is `edit` for
+    the one that runs every fifteen minutes, whose comment per run would bury the state it
+    is trying to show, and `comment` by default for the two that run daily and keep the
+    earlier findings. Each audit must carry its own form and none of the other, so neither
+    drifts into the other's way of writing without a case saying so.
+
     Either way the body has to be written before it is posted, and the rule holds that
     on its own: every `--body-file` the reporter hands `gh` must name a file the same
-    step redirects to, since a name nothing writes makes the post fail — and the run it
-    is filed for is the one that already left no log, the fault this whole rule exists
-    to make readable. Kept apart from the sentences, because a branch keeps every word
-    it prints while the write it depends on moves to another name.
+    step redirects to *earlier in the script*, since a name nothing writes — or one
+    written only below the post that reads it — leaves `gh` reading a file that is not
+    there, and the run it is filed for is the one that already left no log, the fault
+    this whole rule exists to make readable. Kept apart from the sentences, because a
+    branch keeps every word it prints while the write it depends on moves to another
+    name, or to a line under the post.
     """
     if data is None:
         return fail(f"{label} is missing; {audit['missing']}")
@@ -1952,6 +2335,18 @@ def check_scheduled_audit(label, data, audit, sources=None):
                     f"{label} no longer triggers on workflow_dispatch, "
                     f"{audit['undispatched']}"
                 )
+            # The merge that keeps the run watchdog green where a cron's slot is dropped:
+            # a filter that leaves `main` out, or ignores it, refreshes nothing.
+            if audit.get("nopush"):
+                if "push" not in mapping:
+                    fail(
+                        f"{label} no longer triggers on a push to `main`, "
+                        f"{audit['nopush']}"
+                    )
+                else:
+                    problem = push_trigger_problem(mapping["push"])
+                    if problem:
+                        fail(f"{label}: {problem}, {audit['nopush']}")
 
     jobs = data.get("jobs")
     if not isinstance(jobs, dict) or not jobs:
@@ -2026,17 +2421,41 @@ def check_scheduled_audit(label, data, audit, sources=None):
         )
         return
     script = guarded[0]["script"]
+    # Which form refreshes the issue is the audit's own: a comment keeps what the earlier
+    # runs found, and a replaced body always reads as the current state — which is what a
+    # run every fifteen minutes needs, or the same finding buries itself under dozens of
+    # identical comments a day. Each audit is held to one form and barred from the other, so
+    # neither can drift into the other's way of writing without a test saying so.
+    refresh = audit.get("refresh", "comment")
+    if refresh not in ("comment", "edit"):
+        fail(
+            f"{label}: its SCHEDULED_AUDITS entry names refresh {refresh!r}, which is "
+            "neither comment nor edit, so the rule cannot say which form refreshes the issue"
+        )
+        return
+    other = "edit" if refresh == "comment" else "comment"
     if "issue create" not in script:
         fail(
             f"{label}: the failure report cannot open an issue, since `gh issue create` "
             "is gone; the first failure would be written nowhere"
         )
-    if "issue comment" not in script:
+    # One failure, not two: a reporter that swapped its form is already named by the form
+    # that is gone, and saying the other one is also there describes the same edit twice.
+    if f"issue {refresh}" not in script:
         fail(
             f"{label}: the failure report cannot refresh the issue, since `gh issue "
-            "comment` is gone; every later failure would stack another issue"
+            f"{refresh}` is gone; {audit['unrefreshed']}"
         )
-    if "issue create" not in script or "issue comment" not in script:
+    elif f"issue {other}" in script:
+        fail(
+            f"{label}: the failure report also runs `gh issue {other}`, "
+            f"{audit['restacked']}"
+        )
+    if (
+        "issue create" not in script
+        or f"issue {refresh}" not in script
+        or f"issue {other}" in script
+    ):
         return
 
     # An issue that outlives its fault is worse than no issue: it reads as a current
@@ -2150,6 +2569,72 @@ def check_scheduled_audit(label, data, audit, sources=None):
                         f"inputs.{drift_input}, so asking for the drift drill would skip "
                         "the audit instead of failing beside it"
                     )
+        # The closer drill is the only way the weaker sentence runs on real GitHub: it does
+        # not print `FAIL: `, and its step must succeed, because the closer only runs on a
+        # pass. It is held to writing the closer's log with a `state: partial` line and to
+        # sitting after the audit — before it, the tip's own judgment overwrites the staged
+        # state — and the audit step to staying ungated on its input.
+        partial = drill.get("partial")
+        if partial and drills:
+            partial_input = partial["input"]
+            partial_guard = re.compile(r"\binputs\." + re.escape(partial_input) + r"\b")
+            partial_steps = [
+                step for step in steps if partial["marker"] in str(step.get("run") or "")
+            ]
+            if not partial_steps:
+                fail(
+                    f"{label}: no step stages the canned {partial['marker']!r} state, so "
+                    f"{partial['never']}"
+                )
+            for step in partial_steps:
+                run = str(step.get("run") or "")
+                name = step.get("name")
+                where = "the closer drill step" + (f" {name!r}" if name else "")
+                if not partial_guard.search(str(step.get("if") or "")):
+                    fail(
+                        f"{label}: {where} is not gated on inputs.{partial_input}, so a "
+                        "scheduled or pushed run would stage a partial state and close the "
+                        "issue on a judgment nobody made"
+                    )
+                if "exit 1" in run:
+                    fail(
+                        f"{label}: {where} fails the job, so the closer — which runs only "
+                        "on a pass — never reaches the sentence this drill is for"
+                    )
+                if partial["log"] not in run:
+                    fail(
+                        f"{label}: {where} does not write {partial['log']}, the log the "
+                        "closer reads, so its state would be the audit's own"
+                    )
+                if "state: partial" not in run:
+                    fail(
+                        f"{label}: {where} writes no `state: partial` line, so the closer "
+                        "would read a complete judgment and print the stronger sentence"
+                    )
+            audit_step = next(
+                (
+                    index
+                    for index, step in enumerate(steps)
+                    if invocation.search(str(step.get("run") or ""))
+                ),
+                None,
+            )
+            staged = [steps.index(step) for step in partial_steps]
+            if audit_step is not None and staged and min(staged) < audit_step:
+                fail(
+                    f"{label}: the closer drill stages its state before the step running "
+                    f"{audit['script']}, which overwrites the log with the tip's real "
+                    "judgment, so the closer never reads the staged state"
+                )
+            for step in steps:
+                if invocation.search(str(step.get("run") or "")) and partial_guard.search(
+                    str(step.get("if") or "")
+                ):
+                    fail(
+                        f"{label}: the step running {audit['script']} is gated on "
+                        f"inputs.{partial_input}, so asking for the closer drill would skip "
+                        "the read instead of failing beside it"
+                    )
         # The last two drills reach the branches a fault-shaped failure cannot: one where the
         # run left no log, one where it left output naming no check. Neither is reachable
         # from a dispatch — the first is a failure ahead of the audit, the second an
@@ -2240,6 +2725,8 @@ def check_scheduled_audit(label, data, audit, sources=None):
                     "the branch that reports a real drift is never exercised",
                 )
             )
+        if partial and drills:
+            asked_for.append((partial["input"], "the closer drill", partial["never"]))
         if drills:
             for shape in (drill.get("shapes") or {}).values():
                 asked_for.append((shape["input"], f"the {shape['what']}", shape["never"]))
@@ -2310,13 +2797,24 @@ def check_scheduled_audit(label, data, audit, sources=None):
         # ran. A guard of its own ahead of the claim would pass every test and still leave
         # the real-failure wording unexercised, which is the one thing this drill is for.
         if drift and drills and claim in reporter:
+            # Where the wording a real failure prints sits. `claim` can also open the
+            # branches before it — main-health starts two of them with the same sentence —
+            # so an entry may name a longer `anchor` that only the branch this drill reaches
+            # holds, and the ordering is judged against that instead.
+            anchor = drift.get("anchor", claim)
             drift_asked = drift_guard.search(reporter)
             if not drift_asked:
                 fail(
                     f"{label}: the reporter never reads inputs.{drift_input}, so a drift "
                     f"drill's issue files under {claim!r} and reads as a drift nobody found"
                 )
-            elif reporter.index(claim) > drift_asked.start():
+            elif anchor not in reporter:
+                fail(
+                    f"{label}: the reporter no longer prints {anchor!r}, the wording the "
+                    "drift drill has to still reach; keep it and update anchor in "
+                    "SCHEDULED_AUDITS together with it"
+                )
+            elif reporter.index(anchor) > drift_asked.start():
                 fail(
                     f"{label}: the reporter reads inputs.{drift_input} before the claim "
                     f"it prints for a real failure ({claim!r}), so the drift drill takes a "
@@ -2357,18 +2855,52 @@ def check_scheduled_audit(label, data, audit, sources=None):
                         "SCHEDULED_AUDITS together with it"
                     )
 
-    # The issue is only as real as the body `gh` reads, and `gh` reads a file this step
-    # writes: a `--body-file` naming a file nothing writes makes the post fail, so the run
-    # that most needs an issue — the one that left no log at all — files none, and the
-    # failure is silent in the one place it was meant to be read. Held apart from the
-    # sentences above, because a branch can keep every word it prints and still hand `gh`
-    # a name nothing writes.
-    for name in sorted(set(BODY_FILE_USE.findall(script))):
-        if not re.search(r">>?\s*[\"']?" + re.escape(name) + r"(?![\w.-])", script):
+    # The issue is only as real as the body `gh` reads, and `gh` reads the file when the
+    # command runs: a `--body-file` naming a file nothing writes — or one written only
+    # below the post that reads it — makes the post fail, so the run that most needs an
+    # issue, the one that left no log at all, files none, and the failure is silent in the
+    # one place it was meant to be read. Held apart from the sentences above, because a
+    # branch can keep every word it prints and still hand `gh` a name nothing writes, or
+    # writes on a line that has not run yet.
+    seen = set()
+    for match in BODY_FILE_USE.finditer(script):
+        name = match.group(1)
+        if name in seen:
+            continue
+        seen.add(name)
+        write = re.compile(r">>?\s*[\"']?" + re.escape(name) + r"(?![\w.-])")
+        if write.search(script[: match.start()]):
+            continue
+        if write.search(script):
+            fail(
+                f"{label}: the reporter writes {name} only after `gh` reads it with "
+                "--body-file, so the post runs against a file that is not there yet and "
+                "fails, and the failure this step exists to report files no issue at all"
+            )
+        else:
             fail(
                 f"{label}: the reporter posts {name} with --body-file but never writes "
                 "it, so `gh` fails and the failure this step exists to report files no "
                 "issue at all"
+            )
+
+    # What a reporter that writes its own body quotes is the one input whose size nobody
+    # controls, and a body past 65,536 characters is refused with a 422 that files no issue
+    # at all — the silence these steps exist to break. The cap is pinned as the lines it is,
+    # guard and all, so a step cannot drop it and cannot read a script a failed checkout
+    # left behind. An audit whose body a Tools script composes is held to the same cap
+    # through that script by its own self-test.
+    if not body:
+        lines = [line.strip() for line in guarded[0]["script"].splitlines()]
+        size = len(ISSUE_CAP_LINES)
+        if not any(
+            tuple(lines[index : index + size]) == ISSUE_CAP_LINES
+            for index in range(len(lines))
+        ):
+            fail(
+                f"{label}: the step that reports a failure does not cap what it quotes "
+                f"through {ISSUE_CAP}, so one log line past 65,536 characters makes "
+                "`gh issue create` refuse the body and the failure files no issue at all"
             )
 
     # Both steps find the issue by title and nothing else names it, so the title lives in
@@ -2412,6 +2944,18 @@ def check_scheduled_audit(label, data, audit, sources=None):
                 "under whatever that value authorises, or none"
             )
 
+    # A failed checkout leaves no `origin`, so `gh` has nothing to infer the repository from
+    # and the step that reports that failure — the one such a run reaches — would write its
+    # body and file nothing. `github.repository` is the one context that resolves whether or
+    # not the checkout step ever ran, so the reporter names it in its own env.
+    reporter_env = pair[0][1].get("env", {})
+    if str(reporter_env.get("GH_REPO", "")).strip() != "${{ github.repository }}":
+        fail(
+            f"{label}: the step that reports a failure does not set GH_REPO from "
+            "github.repository, so a checkout that failed leaves gh with no repository to "
+            "file the issue in"
+        )
+
     # Both steps find the issue through `gh issue list | head -1`, and a pipeline's status
     # is its last command's: without pipefail, `gh` failing leaves the step green with the
     # issue untouched, which is exactly the silence these steps exist to break.
@@ -2422,10 +2966,353 @@ def check_scheduled_audit(label, data, audit, sources=None):
                 "`gh issue list` it reads through `head` can fail while the step exits "
                 "0 and leaves the issue as it was"
             )
+
+    # Both steps find the issue through one lookup, pinned whole in `ISSUE_LOOKUP`: the
+    # command's `--limit 1000` is what stops the 30-newest page from hiding the audit issue,
+    # and a comment or a second lookup beside it cannot stand in for the line itself. A
+    # lookup without that limit reads "no issue open" once the list fills, and the step then
+    # files a second issue, or closes nothing, while exiting 0.
+    for when, entry in pair:
+        lookups = [
+            line.strip()
+            for line in entry["script"].splitlines()
+            if "gh issue list" in line
+        ]
+        if lookups != [ISSUE_LOOKUP]:
+            fail(
+                f"{label}: the step that {when} must find the issue through exactly one "
+                "`gh issue list` line — the --limit 1000 lookup pinned as `ISSUE_LOOKUP` — "
+                f"and its script has {len(lookups)} line(s) naming it instead: `gh` "
+                "answers with the 30 newest issues by default, so a lookup that reads that "
+                "page misses the audit issue — open since the first failure — and the step "
+                "files a second issue, or closes nothing, while exiting 0"
+            )
     if len(problems) == before:
         print(
             f"ok {label}: {audit['summary']}, with its own token, reporting its "
             "failures as an issue and closing that issue on a pass"
+        )
+
+
+# How a reporter names the trigger of the run that filed its issue, pinned whole rather
+# than searched for. Every claim used to open "The scheduled …", which a push to `main`
+# and a hand dispatch printed too: the issue then described a run whose slot may never
+# have fired. The word is derived once from `github.event_name`, so a claim that
+# interpolates it cannot call all three triggers by one name.
+TRIGGER_CASE = re.compile(
+    r"(?m)^\s*trigger=\$\(case \"\$\{\{ github\.event_name \}\}\" in\s*"
+    r"schedule\)\s*printf 'scheduled' ;;\s*"
+    r"push\)\s*printf 'push-triggered' ;;\s*"
+    r"workflow_dispatch\)\s*printf 'dispatch-triggered' ;;\s*"
+    r"\*\)\s*printf '%s-triggered' \"\$\{\{ github\.event_name \}\}\" ;;\s*"
+    r"esac\)"
+)
+# The line that hands the word to a body script, which cannot read the workflow's own
+# mapping: without it the script has to choose a trigger of its own, and the one it used to
+# choose was "scheduled".
+TRIGGER_ARGUMENT = re.compile(r"--trigger\s+\"?\$trigger\b")
+
+
+def check_audit_wording(label, data, audit, sources=None):
+    """The issue must name the trigger the run had, and its closer only what it judged.
+
+    A scheduled failure is a red row nobody watches, which is why each audit files an
+    issue; but a push to `main` and a hand dispatch file that same issue, and every claim
+    opened "The scheduled … audit failed". A reader deciding whether to act was told a
+    scheduled run had found something when no scheduled run had happened, and the record
+    could not tell the cadence anyone worries about from the merge that just landed. The
+    trigger is derived once from `github.event_name` into a `trigger` word, each claim
+    prints it, and an audit that composes its body in a Tools script is handed it rather
+    than picking one of its own.
+
+    The closer is the other half: a passing run has not necessarily judged every check,
+    because the grace window lets a run exit 0 with a required context still queued or not
+    reported at all. An audit whose entry declares `closer` therefore branches on the state
+    the audit recorded: the stronger sentence — every required check passed — sits inside
+    the branch for a complete judgment, and the weaker one — nothing concluded red, some
+    were still pending or missing — is what a run that judged less prints. A closer that
+    cannot read the log makes the weaker claim, since it has no evidence for the stronger.
+    """
+    drill = audit.get("drill") or {}
+    claim = drill.get("claim")
+    if not isinstance(data, dict) or not claim:
+        return
+    steps = [
+        step
+        for job in (data.get("jobs") or {}).values()
+        if isinstance(job, dict)
+        for step in job.get("steps") or []
+        if isinstance(step, dict)
+    ]
+    reporters = [
+        step
+        for step in steps
+        if "gh issue" in str(step.get("run") or "")
+        and "failure" in str(step.get("if") or "")
+    ]
+    if not reporters:
+        # The scheduled-audit rule already says why a failed run files nothing.
+        return
+    reporter = str(reporters[0].get("run") or "")
+    body = drill.get("body") or {}
+    text = body_source(body["script"], sources) if body else None
+    composed = reporter + ("\n" + text if text else "")
+    scheduled = f"The scheduled {claim}"
+    triggered = f"The %s {claim} on run %s"
+    if scheduled in composed:
+        fail(
+            f"{label}: the issue still opens {scheduled!r} for every run, so a merge and a "
+            "hand dispatch are filed as a scheduled failure — a run that may never have "
+            "happened; name the trigger the run actually had instead"
+        )
+    if triggered not in composed:
+        fail(
+            f"{label}: the reporter no longer prints {triggered!r}, the claim that names "
+            "the trigger it had in `$trigger`; keep it and update claim in "
+            "SCHEDULED_AUDITS together with it"
+        )
+    elif not TRIGGER_CASE.search(reporter):
+        fail(
+            f"{label}: the reporter does not derive a `trigger` word from "
+            "github.event_name, so its claim names one trigger whatever started the run"
+        )
+    if body:
+        if text and triggered not in text:
+            fail(
+                f"{label}: {body['script']} no longer prints {triggered!r}, so every body "
+                "it composes would name a trigger the workflow chose for it"
+            )
+        if text and not TRIGGER_ARGUMENT.search(reporter):
+            fail(
+                f"{label}: the step does not pass the run's trigger to "
+                f"{body['script']} as --trigger, so the body would have to choose one"
+            )
+    closer = audit.get("closer")
+    if not closer:
+        return
+    closers = [
+        step
+        for step in steps
+        if "issue close" in str(step.get("run") or "")
+        and "success" in str(step.get("if") or "")
+    ]
+    if not closers:
+        # The scheduled-audit rule already requires a step that closes on a pass.
+        return
+    closing = str(closers[0].get("run") or "")
+    if closer["log"] not in closing:
+        fail(
+            f"{label}: the close step never reads {closer['log']}, the log the audit's "
+            "verdict goes to, so it cannot tell a run that judged every check from one "
+            "that passed inside the grace window"
+        )
+    judged = branch_body(closing, closer["state"])
+    if judged is None:
+        fail(
+            f"{label}: the close step no longer branches on {closer['state']!r}, the "
+            "state the audit records, so every pass makes the same claim whatever it "
+            "judged"
+        )
+    elif closer["complete"] not in judged:
+        fail(
+            f"{label}: the close step does not print {closer['complete']!r} only when "
+            f"the audit judged every check, so {closer['never']}"
+        )
+    elif closer["partial"] in judged:
+        fail(
+            f"{label}: the close step prints {closer['partial']!r} where every check "
+            "was judged, so a complete pass and a partial one read the same"
+        )
+    if closer["partial"] not in closing:
+        fail(
+            f"{label}: the close step no longer prints {closer['partial']!r}, so a run "
+            "that passed with a required check still pending or missing would have only "
+            "the stronger sentence to print"
+        )
+    # The weaker sentence is reached by a staged drill, because a settled `main` cannot be
+    # made to pass with a context still pending. A comment filed by one must say nothing was
+    # judged before it quotes the sentence, or a run that read no tip reads as one that did.
+    partial = (audit.get("drill") or {}).get("partial")
+    if partial:
+        drilled = branch_body(closing, "inputs." + partial["input"])
+        if drilled is None:
+            fail(
+                f"{label}: the close step never reads inputs.{partial['input']}, so the "
+                "staged drill would file the weaker sentence as a judgment that was made"
+            )
+        elif partial["honest"] not in drilled:
+            fail(
+                f"{label}: the close step does not print {partial['honest']!r} inside the "
+                f"branch inputs.{partial['input']} selects, so a drilled pass reads as a "
+                "real one"
+            )
+
+
+def check_dispatch_stale(label, data, loaded):
+    """The one place a stale audit may be started, and the checks it must keep.
+
+    `Tools/check-audit-runs.py` reports a stale audit from inside the required `Validate`
+    job, which holds `actions: read`: enough to ask, not enough to start a run, on purpose
+    — that job runs for every pull request, a fork's included, so a token that writes to
+    the Actions API is not something a required check may carry. This workflow is the
+    repair, and it is hand-only for the same reason a scope is: a `schedule` would make
+    the watchdog act on the audits it watches, and a `push` would dispatch on an ordinary
+    merge. A missing `actions: write` makes every dispatch refuse with a 403 that reads
+    like a disabled workflow, and a command without `--dispatch-stale` reports the
+    staleness again and repairs none of it. The write scope is held read-only in `ci.yml`
+    and the flag to this one file, so neither can drift into the required check.
+
+    The dispatch's `max_age_hours` input is the same argument from the other side: a step
+    that passes a literal, or no `--max-age-hours` at all, leaves a dispatch that can only
+    repeat what the watchdog said on a fresh tree, so the dedupe lookup and the POST this
+    workflow exists to prove never run.
+    """
+    if not isinstance(data, dict):
+        # A file that does not parse is already a failure of its own.
+        return
+    before = len(problems)
+    spec = data.get("on", data.get(True, MISSING))
+    events = event_map(spec) if spec is not MISSING else None
+    if not isinstance(events, dict):
+        fail(
+            f"{label} has no readable `on:` block, so nothing says whether it runs only "
+            "when someone asks for it"
+        )
+        return
+    if "workflow_dispatch" not in events:
+        fail(
+            f"{label} has no workflow_dispatch, so the stale audit it repairs cannot be "
+            "started by hand at all"
+        )
+        return
+    extra = sorted(str(name) for name in events if name != "workflow_dispatch")
+    if extra:
+        fail(
+            f"{label} also triggers on {', '.join(extra)}, so it dispatches the audits "
+            "without anyone asking: a schedule makes the watchdog act on the audits it "
+            "watches, and a push dispatches on an ordinary merge"
+        )
+    dispatch = events.get("workflow_dispatch")
+    inputs = dispatch.get("inputs") if isinstance(dispatch, dict) else None
+    bound = inputs.get(DISPATCH_INPUT) if isinstance(inputs, dict) else None
+    if not isinstance(bound, dict):
+        fail(
+            f"{label} declares no {DISPATCH_INPUT} input, so a hand dispatch always "
+            "judges the same bound the watchdog already reported on: while every audit "
+            "is fresh, the dedupe lookup and the dispatch itself are never reached"
+        )
+    elif str(bound.get("default", "")).strip() != DISPATCH_BOUND:
+        fail(
+            f"{label} defaults {DISPATCH_INPUT} to "
+            f"{str(bound.get('default', '')).strip() or 'nothing'}, so a press that "
+            f"passes no value judges against another bound than the {DISPATCH_BOUND}h "
+            "the watchdog fails on"
+        )
+    scopes = data.get("permissions")
+    if not isinstance(scopes, dict):
+        fail(
+            f"{label} declares no permissions, so the job's token carries whatever the "
+            "repository default grants instead of the one scope the dispatch needs"
+        )
+    else:
+        actions = str(scopes.get("actions") or "").strip()
+        if actions != "write":
+            fail(
+                f"{label} grants actions: {actions or 'none'}, so every dispatch is "
+                "refused with a 403 that reads like a disabled workflow"
+            )
+        for name, value in sorted(scopes.items()):
+            if name != "actions" and str(value).strip() == "write":
+                fail(
+                    f"{label} grants {name}: write beside the dispatch, so a workflow "
+                    "that starts runs also edits what it is starting them for"
+                )
+    runners = []
+    jobs = data.get("jobs")
+    for job_name, job in (jobs if isinstance(jobs, dict) else {}).items():
+        if not isinstance(job, dict):
+            continue
+        job_env = job.get("env") if isinstance(job.get("env"), dict) else {}
+        for step in job.get("steps") or []:
+            if not isinstance(step, dict):
+                continue
+            run = str(step.get("run") or "")
+            if audit_invocation(DISPATCH_SCRIPT).search(run):
+                step_env = step.get("env") if isinstance(step.get("env"), dict) else {}
+                runners.append((job_name, run, {**job_env, **step_env}))
+    if not runners:
+        fail(
+            f"{label}: no step hands {DISPATCH_SCRIPT} to an interpreter, so a hand "
+            "dispatch repairs nothing"
+        )
+    for job_name, run, env in runners:
+        where = f"the step in job {job_name!r}"
+        if DISPATCH_FLAG not in run:
+            fail(
+                f"{label}: {where} runs {DISPATCH_SCRIPT} without {DISPATCH_FLAG}, so it "
+                "reports the stale audits again and starts none of them"
+            )
+        if str(env.get("GITHUB_TOKEN") or "").strip() != AUDIT_TOKEN:
+            fail(
+                f"{label}: {where} sets no GITHUB_TOKEN of its own, so the dispatch runs "
+                "on the unauthenticated quota and is refused"
+            )
+        if DISPATCH_BOUND_FLAG not in run:
+            fail(
+                f"{label}: {where} runs {DISPATCH_SCRIPT} without {DISPATCH_BOUND_FLAG}, "
+                f"so the {DISPATCH_INPUT} input is read by nothing and a hand dispatch "
+                "cannot lower the bound to reach the dedupe lookup and the dispatch"
+            )
+        elif "$" + DISPATCH_BOUND_VAR not in run:
+            fail(
+                f"{label}: {where} passes {DISPATCH_BOUND_FLAG} without "
+                f"${DISPATCH_BOUND_VAR}, so the bound is a literal in the command and "
+                f"the {DISPATCH_INPUT} input changes nothing"
+            )
+        if not DISPATCH_INPUT_USE.search(str(env.get(DISPATCH_BOUND_VAR) or "")):
+            fail(
+                f"{label}: {where} sets {DISPATCH_BOUND_VAR} to "
+                f"{str(env.get(DISPATCH_BOUND_VAR) or 'nothing')!r} rather than "
+                f"${{{{ inputs.{DISPATCH_INPUT} }}}}, so the workflow's own default "
+                "stands in for the one the person dispatching chose"
+            )
+    # The required job keeps the read scope, and the flag stays in this file: a write here
+    # is a hand's decision, and either one moving is what would put it in front of every
+    # pull request instead.
+    ci = loaded.get(CI_WORKFLOW) if isinstance(loaded, dict) else None
+    if isinstance(ci, dict):
+        ci_scopes = ci.get("permissions")
+        granted = (
+            str((ci_scopes or {}).get("actions") or "").strip()
+            if isinstance(ci_scopes, dict)
+            else ""
+        )
+        if granted != "read":
+            fail(
+                f".github/workflows/{CI_WORKFLOW} grants the workflow-level token "
+                f"actions: {granted or 'none'}, so the required `Validate` check would "
+                "hold a token that starts workflow runs and be able to dispatch beside "
+                "every pull request; the repair belongs here, on a hand dispatch"
+            )
+    for name, other in (loaded or {}).items():
+        if name == DISPATCH_WORKFLOW or not isinstance(other, dict):
+            continue
+        other_jobs = other.get("jobs")
+        for job_name, job in (other_jobs if isinstance(other_jobs, dict) else {}).items():
+            if not isinstance(job, dict):
+                continue
+            for step in job.get("steps") or []:
+                if isinstance(step, dict) and DISPATCH_FLAG in str(step.get("run") or ""):
+                    fail(
+                        f".github/workflows/{name}: the step in job {job_name!r} runs "
+                        f"{DISPATCH_FLAG}, which belongs to {DISPATCH_WORKFLOW} alone: a "
+                        "workflow that runs for a pull request or a branch must not start "
+                        "other runs with its token"
+                    )
+    if len(problems) == before:
+        print(
+            f"ok {label}: a hand dispatch starts each audit the watchdog reports stale, "
+            "with `actions: write` and no other write scope"
         )
 
 
@@ -2972,6 +3859,11 @@ def main():
         run_block_count += check_continuations(label, data)
 
     present = {path.name for path in paths}
+    if CI_WORKFLOW not in present:
+        check_tip_schedule(f".github/workflows/{CI_WORKFLOW}", None)
+    elif CI_WORKFLOW in loaded:
+        check_tip_schedule(f".github/workflows/{CI_WORKFLOW}", loaded[CI_WORKFLOW])
+
     for name in PR_WORKFLOWS:
         if name not in present:
             fail(f".github/workflows/{name} is missing")
@@ -3024,11 +3916,21 @@ def main():
             check_scheduled_audit(label, None, audit)
         elif audit["workflow"] in loaded:
             check_scheduled_audit(label, loaded[audit["workflow"]], audit)
+            check_audit_wording(label, loaded[audit["workflow"]], audit)
 
     if REVIEW_WORKFLOW not in present:
         check_pin_review(f".github/workflows/{REVIEW_WORKFLOW}", None)
     elif REVIEW_WORKFLOW in loaded:
         check_pin_review(f".github/workflows/{REVIEW_WORKFLOW}", loaded[REVIEW_WORKFLOW])
+
+    if DISPATCH_WORKFLOW not in present:
+        fail(f".github/workflows/{DISPATCH_WORKFLOW} is missing")
+    else:
+        check_dispatch_stale(
+            f".github/workflows/{DISPATCH_WORKFLOW}",
+            loaded.get(DISPATCH_WORKFLOW),
+            loaded,
+        )
 
     check_suite_runner(loaded)
     check_skipped_are_run(loaded)
@@ -3042,8 +3944,8 @@ def main():
             "action the allow-list refuses, continuations, piped statuses, concurrency, "
             "Copilot setup steps, scheduled "
             "macOS checks, macOS calls in a gate, the shared checks workflow, the "
-            "scheduled audits, the suite runner, a skip no named workflow backs or a "
-            "tool nothing runs"
+            "scheduled audits, the daily run that judges a quiet tip of main, the suite "
+            "runner, a skip no named workflow backs or a tool nothing runs"
         )
 
     print(f"ok {len(PR_WORKFLOWS)} pull-request workflows: trigger not filtered by branch")

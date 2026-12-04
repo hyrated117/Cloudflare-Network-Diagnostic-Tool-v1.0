@@ -15,18 +15,24 @@ a `Validate` run saying so:
 - `success`, `neutral` and `skipped` are green: GitHub counts `skipped` as a success for a
   required check, and the Windows job is skipped beside the package job that is required;
 - a run still queued or in progress, and a required context with no run at all, are
-  printed and counted but do not fail: every push spends minutes there, and a tip with a
-  context that never ran is visible without being called red;
-- a non-required check run that concluded red in the same second it started is named with
-  its app and its run, because a build that fails before it reads the repository never
-  ran at all — the two `Workers Builds` runs do this on every commit and nothing else
-  looked at them; it is reported without failing the audit, since a check nobody requires
-  cannot gate a merge, and a non-required run that took time, passed, was still running
-  or carried no timestamps is not called instant;
+  printed and counted, and fail once the tip is older than the grace: a push judges the
+  tip before its own checks exist, so the first minutes are still early, while a context
+  nothing reports waits forever and must be named; the grace is measured from the commit
+  date, because a context with no run has no timestamp of its own, and ends exactly at
+  the bound (thirty minutes passes, thirty and a half does not) and can be set with
+  `--grace-minutes`;
+- a non-required check run that concluded red with a zero-second duration is named with
+  its app and its run: those timestamps say the run did not last a second, which is what
+  the two `Workers Builds` runs report on every commit, and nothing else looked at them;
+  it is reported without failing the audit, since a check nobody requires cannot gate a
+  merge, and a non-required run that took time, passed, was still running, carried no
+  timestamps or carried timestamps that put it before it started is not called
+  zero-second;
 - those notices are also appended to `$GITHUB_STEP_SUMMARY` when the variable is set, so
   a green run shows them on its own page rather than only in a log nobody reads; a run
-  without cosmetic reds writes nothing, and a summary that cannot be written warns
-  without failing the audit;
+  without cosmetic reds writes nothing, a summary that cannot be written warns without
+  failing the audit, and the report cases isolate the variable so a runner's own summary
+  file is never appended to;
 - the newest run of a name decides, including one reported by a second app, so a re-run
   that went green is not held against a failure it replaced — and a re-run that went red
   is not hidden by the success before it;
@@ -49,6 +55,7 @@ import pathlib
 import tempfile
 import unittest
 import urllib.error
+from datetime import datetime, timedelta, timezone
 from unittest import mock
 
 HERE = pathlib.Path(__file__).resolve().parent
@@ -70,6 +77,8 @@ LINT = "Lint workflows and shell"
 WORKERS = "Workers Builds: cloudflare-network-diagnostic-tool-v1-0"
 WORKERS_APP = "Cloudflare Workers and Pages"
 INSTANT = "2026-12-04T01:32:39Z"
+# The clock every report case runs at, so the tip's age is what the case says it is.
+FIXED = datetime(2026, 12, 4, 12, 0, tzinfo=timezone.utc)
 
 
 def check_run(
@@ -107,7 +116,7 @@ def workers(
     started=INSTANT,
     completed=INSTANT,
 ):
-    """The Cloudflare build this audit found red on every commit without running."""
+    """The Cloudflare build this audit finds red on every commit in zero seconds."""
     return check_run(
         WORKERS,
         conclusion,
@@ -248,7 +257,7 @@ class Judge(unittest.TestCase):
 
 
 class CosmeticFailures(unittest.TestCase):
-    """Non-required checks that conclude red in the same second they start."""
+    """Non-required checks that conclude red with a zero-second duration."""
 
     def test_a_non_required_check_that_fails_without_running_is_named_with_its_app(self):
         found = main_health.cosmetic_failures(green() + [workers()], REQUIRED)
@@ -281,6 +290,12 @@ class CosmeticFailures(unittest.TestCase):
         )
         self.assertEqual(
             [], main_health.cosmetic_failures(green() + [unmeasured], REQUIRED)
+        )
+
+    def test_a_run_whose_timestamps_disagree_is_not_called_zero_second(self):
+        backwards = workers(started="2026-12-04T01:47:00Z", completed=INSTANT)
+        self.assertEqual(
+            [], main_health.cosmetic_failures(green() + [backwards], REQUIRED)
         )
 
     def test_the_newest_run_of_a_name_decides(self):
@@ -322,18 +337,29 @@ class CosmeticFailures(unittest.TestCase):
 class Report(unittest.TestCase):
     """What a run says, and the status it exits with."""
 
-    def invoke(self, argv=None):
+    def invoke(self, argv=None, summary=None):
+        """`main()` with its output captured and `$GITHUB_STEP_SUMMARY` held still.
+
+        The variable is set to `summary`, an empty name when the case wants none, for
+        the length of the call: a runner that exports its own summary file would
+        otherwise be appended to by every report case, and which file a case wrote to
+        would depend on where the suite runs rather than on the case.
+        """
         out, err = io.StringIO(), io.StringIO()
-        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-            status = main_health.main(argv)
+        with mock.patch.dict(
+            main_health.os.environ, {main_health.STEP_SUMMARY: summary or ""}
+        ):
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                status = main_health.main(argv)
         return status, out.getvalue(), err.getvalue()
 
-    def audit_with(self, runs=None, tip="a" * 40, failure=None):
-        """`main()` over a faked read: the tip, then the check runs on it."""
+    def audit_with(self, runs=None, tip="a" * 40, failure=None, age_minutes=1):
+        """`main()` over a faked clock and read: the tip, then the check runs on it."""
         def read_tip(_repo, _token=None):
             if failure is not None:
                 raise main_health.ReadError(failure)
-            return tip
+            landed = FIXED - timedelta(minutes=age_minutes)
+            return main_health.Tip(tip, landed)
 
         def read_runs(_repo, _sha, _token=None):
             return green() if runs is None else runs
@@ -342,6 +368,7 @@ class Report(unittest.TestCase):
             main_health,
             tip_of=read_tip,
             check_runs_on=read_runs,
+            now=lambda: FIXED,
         )
 
     def test_a_green_tip_exits_zero_and_shows_every_check(self):
@@ -358,6 +385,8 @@ class Report(unittest.TestCase):
         )
         self.assertIn("none concluded in a failure state", out)
         self.assertIn("8 passed, 0 red", out)
+        # What the closer reads: every context was judged, so its stronger sentence is true.
+        self.assertIn("state: complete", out)
         self.assertEqual("", err)
 
     def test_a_red_tip_exits_one_and_names_the_check_and_its_run(self):
@@ -369,20 +398,72 @@ class Report(unittest.TestCase):
         self.assertIn("1 required check(s)", err)
         self.assertIn("1 red", err)
 
-    def test_a_pending_check_is_counted_without_failing(self):
-        with self.audit_with(with_lint("", status="in_progress")):
+    def test_a_pending_check_within_the_grace_does_not_fail(self):
+        with self.audit_with(with_lint("", status="in_progress"), age_minutes=29):
             status, out, err = self.invoke(["--repo", "o/r"])
         self.assertEqual(0, status, err)
         self.assertIn(f"pending {LINT}: in_progress", out)
         self.assertIn("1 pending", out)
+        # A run that passed inside the grace judged less than every check, and the closer
+        # has to say so rather than claim every required check passed.
+        self.assertIn("state: partial", out)
         self.assertEqual("", err)
 
-    def test_a_missing_check_is_counted_without_failing(self):
-        with self.audit_with([run for run in green() if run["name"] != LINT]):
+    def test_a_missing_check_within_the_grace_does_not_fail(self):
+        with self.audit_with(
+            [run for run in green() if run["name"] != LINT], age_minutes=2
+        ):
             status, out, err = self.invoke(["--repo", "o/r"])
         self.assertEqual(0, status, err)
         self.assertIn(f"missing {LINT}: no check run", out)
         self.assertIn("1 missing", out)
+        self.assertIn("state: partial", out)
+        self.assertEqual("", err)
+
+    def test_a_red_check_fails_before_the_grace_is_over(self):
+        with self.audit_with(with_lint("failure"), age_minutes=1):
+            status, _out, err = self.invoke(["--repo", "o/r"])
+        self.assertEqual(1, status)
+        self.assertIn(f"FAIL: {LINT} concluded failure", err)
+
+    def test_a_context_with_no_run_past_the_grace_fails(self):
+        with self.audit_with(
+            [run for run in green() if run["name"] != LINT], age_minutes=31
+        ):
+            status, out, err = self.invoke(["--repo", "o/r"])
+        self.assertEqual(1, status)
+        self.assertIn(f"FAIL: {LINT} has no check run on the tip of `main`", err)
+        self.assertIn("31 minutes after it landed", err)
+        self.assertIn("0 concluded in a failure state, 1 did not report", err)
+        self.assertIn("1 missing", err)
+        self.assertNotIn(f"missing {LINT}", out)
+
+    def test_a_check_still_queued_past_the_grace_fails(self):
+        with self.audit_with(with_lint("", status="queued"), age_minutes=45):
+            status, out, err = self.invoke(["--repo", "o/r"])
+        self.assertEqual(1, status)
+        self.assertIn(f"FAIL: {LINT} was still queued 45 minutes after", err)
+        self.assertIn("/runs/99", err)
+        self.assertIn("1 pending", err)
+        self.assertNotIn(f"pending {LINT}", out)
+
+    def test_the_grace_ends_at_the_bound(self):
+        for age, expected in ((30, 0), (30.5, 1)):
+            with self.subTest(age=age):
+                with self.audit_with(with_lint("", status="queued"), age_minutes=age):
+                    status, _out, _err = self.invoke(["--repo", "o/r"])
+                self.assertEqual(expected, status)
+
+    def test_the_grace_can_be_set_on_the_command_line(self):
+        with self.audit_with(with_lint("", status="queued"), age_minutes=10):
+            status, _out, err = self.invoke(["--repo", "o/r", "--grace-minutes", "5"])
+        self.assertEqual(1, status)
+        self.assertIn("was still queued 10 minutes after", err)
+
+        with self.audit_with(with_lint("", status="queued"), age_minutes=31):
+            status, out, _err = self.invoke(["--repo", "o/r", "--grace-minutes", "60"])
+        self.assertEqual(0, status)
+        self.assertIn("1 pending", out)
 
     def test_a_read_that_fails_exits_one_with_the_reason(self):
         with self.audit_with(failure="HTTP 503 reading https://api.github.com: no answer"):
@@ -395,56 +476,76 @@ class Report(unittest.TestCase):
         with self.audit_with(green() + [workers()]):
             status, out, err = self.invoke(["--repo", "o/r"])
         self.assertEqual(0, status, err)
-        self.assertIn(f"notice {WORKERS}: {WORKERS_APP} concluded failure", out)
-        self.assertIn("never ran", out)
+        self.assertIn(f"notice {WORKERS}: {WORKERS_APP} reported failure", out)
+        self.assertIn("zero-second duration", out)
         self.assertIn("cannot block a merge", out)
         self.assertIn("/runs/700", out)
-        self.assertIn("1 non-required red without running", out)
+        self.assertIn("1 non-required red in zero seconds", out)
         self.assertIn("none concluded in a failure state", out)
         self.assertEqual("", err)
 
     def test_a_green_run_puts_the_cosmetic_notices_in_the_step_summary(self):
         with tempfile.TemporaryDirectory() as folder:
             path = pathlib.Path(folder) / "summary.md"
-            with mock.patch.dict(
-                main_health.os.environ, {main_health.STEP_SUMMARY: str(path)}
-            ):
-                with self.audit_with(green() + [workers()]):
-                    status, out, err = self.invoke(["--repo", "o/r"])
+            with self.audit_with(green() + [workers()]):
+                status, out, err = self.invoke(["--repo", "o/r"], summary=str(path))
             body = path.read_text(encoding="utf-8")
         self.assertEqual(0, status, err)
-        self.assertIn("## Non-required checks that are red without running", body)
-        self.assertIn(WORKERS, body)
+        self.assertIn("## Non-required checks with a zero-second duration", body)
+        self.assertIn(f"<code>{WORKERS}</code>", body)
         self.assertIn(WORKERS_APP, body)
         self.assertIn("/runs/700", body)
-        self.assertIn("1 non-required red without running", out)
+        self.assertIn("1 non-required red in zero seconds", out)
 
     def test_a_green_run_without_cosmetic_reds_writes_no_summary(self):
         with tempfile.TemporaryDirectory() as folder:
             path = pathlib.Path(folder) / "summary.md"
-            with mock.patch.dict(
-                main_health.os.environ, {main_health.STEP_SUMMARY: str(path)}
-            ):
-                with self.audit_with():
-                    status, _out, _err = self.invoke(["--repo", "o/r"])
-            self.assertEqual(0, status)
-            self.assertFalse(path.exists())
+            with self.audit_with():
+                status, _out, _err = self.invoke(["--repo", "o/r"], summary=str(path))
+        self.assertEqual(0, status)
+        self.assertFalse(path.exists())
 
     def test_a_step_summary_that_cannot_be_written_does_not_fail_the_audit(self):
         with tempfile.TemporaryDirectory() as folder:
             missing = pathlib.Path(folder) / "no-such-dir" / "summary.md"
-            with mock.patch.dict(
-                main_health.os.environ, {main_health.STEP_SUMMARY: str(missing)}
-            ):
-                with self.audit_with(green() + [workers()]):
-                    status, out, err = self.invoke(["--repo", "o/r"])
+            with self.audit_with(green() + [workers()]):
+                status, out, err = self.invoke(["--repo", "o/r"], summary=str(missing))
         self.assertEqual(0, status, err)
         self.assertIn("warning: could not write the step summary", err)
         self.assertNotIn("FAIL", err)
         self.assertIn(WORKERS, out)
 
-    def test_a_summary_cell_escapes_a_pipe(self):
-        self.assertEqual(r"a\|b", main_health.cell("a|b"))
+    def test_a_summary_cell_escapes_the_markdown_a_cell_reads(self):
+        self.assertEqual("a &#124; b", main_health.cell("a | b"))
+        self.assertEqual("build &amp; test", main_health.cell("build & test"))
+        self.assertEqual("&lt;b&gt;x&lt;/b&gt;", main_health.cell("<b>x</b>"))
+        self.assertEqual("a b c d", main_health.cell("a\nb\r\nc\t d"))
+
+    def test_a_hostile_check_name_cannot_break_the_summary_table(self):
+        hostile = "Build | <b>x</b>\n| --- | --- |"
+        runs = green() + [
+            check_run(
+                hostile,
+                "failure",
+                number=704,
+                app={"name": "Hostile App"},
+                started=INSTANT,
+                completed=INSTANT,
+            )
+        ]
+        with tempfile.TemporaryDirectory() as folder:
+            path = pathlib.Path(folder) / "summary.md"
+            with self.audit_with(runs):
+                status, _out, err = self.invoke(["--repo", "o/r"], summary=str(path))
+            body = path.read_text(encoding="utf-8")
+        self.assertEqual(0, status, err)
+        # The row is one line and nothing the name supplies is live HTML or a new column.
+        self.assertIn(
+            "<code>Build &#124; &lt;b&gt;x&lt;/b&gt; &#124; --- &#124; --- &#124;</code>",
+            body,
+        )
+        self.assertNotIn("<b>", body)
+        self.assertEqual(1, len([line for line in body.splitlines() if hostile[0] in line and "&#124;" in line]))
 
     def test_a_required_red_still_fails_beside_a_cosmetic_one(self):
         runs = [run for run in green() if run["name"] != LINT]
@@ -454,7 +555,7 @@ class Report(unittest.TestCase):
         self.assertEqual(1, status)
         self.assertIn(f"FAIL: {LINT}", err)
         self.assertIn(WORKERS, out)
-        self.assertIn("1 non-required red without running", err)
+        self.assertIn("1 non-required red in zero seconds", err)
 
     def test_no_repository_fails_instead_of_judging_nothing(self):
         with mock.patch.dict(main_health.os.environ, {}, clear=True):
@@ -489,30 +590,76 @@ class Reads(unittest.TestCase):
         def api(repo, path, token=None):
             asked.append((repo, path))
             if path == "/commits/main":
-                return {"sha": "abc123"}
+                return {
+                    "sha": "abc123",
+                    "commit": {"committer": {"date": "2026-12-04T03:41:42Z"}},
+                }
             return {"check_runs": green()}
 
         with mock.patch.object(main_health, "api", api):
-            sha, outcomes, _cosmetic, problems = main_health.audit("o/r")
+            tip, outcomes, _cosmetic, problems = main_health.audit("o/r")
 
-        self.assertEqual("abc123", sha)
+        self.assertEqual("abc123", tip.sha)
+        self.assertEqual(
+            datetime(2026, 12, 4, 3, 41, 42, tzinfo=timezone.utc), tip.committed
+        )
         self.assertEqual([], problems)
         self.assertEqual(
             [
                 ("o/r", "/commits/main"),
-                ("o/r", "/commits/abc123/check-runs?filter=latest&per_page=100"),
+                ("o/r", "/commits/abc123/check-runs?filter=latest&per_page=100&page=1"),
             ],
             asked,
         )
         self.assertEqual(len(REQUIRED), len(outcomes))
 
+    def test_every_page_of_check_runs_is_read(self):
+        # A full first page of runs this audit ignores and the required contexts on the
+        # second: reading one page would judge every required context missing.
+        filler = [
+            check_run(f"Another app check {index}", number=1000 + index)
+            for index in range(main_health.PAGE_SIZE)
+        ]
+        pages = {1: filler, 2: green()}
+        asked = []
+
+        def api(_repo, path, _token=None):
+            asked.append(path)
+            return {"check_runs": pages[int(path.rsplit("page=", 1)[1])]}
+
+        with mock.patch.object(main_health, "api", api):
+            tip, outcomes, cosmetic, problems = main_health.audit(
+                "o/r",
+                read_tip=lambda _repo, _token=None: main_health.Tip("abc123", FIXED),
+            )
+
+        self.assertEqual([], problems)
+        self.assertEqual([], cosmetic)
+        self.assertEqual("abc123", tip.sha)
+        self.assertEqual(["passed"] * len(REQUIRED), [o.state for o in outcomes])
+        self.assertEqual(2, len(asked), asked)
+        self.assertIn("page=1", asked[0])
+        self.assertIn("page=2", asked[1])
+
     def test_a_tip_with_no_sha_is_not_judged(self):
         with mock.patch.object(main_health, "api", lambda *a, **k: {"message": "Not Found"}):
-            sha, outcomes, _cosmetic, problems = main_health.audit("o/r")
-        self.assertEqual("", sha)
+            tip, outcomes, _cosmetic, problems = main_health.audit("o/r")
+        self.assertEqual("", tip.sha)
         self.assertEqual([], outcomes)
         self.assertEqual(1, len(problems), problems)
         self.assertIn("no commit sha", problems[0])
+
+    def test_a_tip_with_no_commit_date_is_not_judged(self):
+        with mock.patch.object(
+            main_health,
+            "api",
+            lambda *a, **k: {"sha": "abc123", "commit": {"committer": {}}},
+        ):
+            tip, outcomes, _cosmetic, problems = main_health.audit("o/r")
+        self.assertEqual("", tip.sha)
+        self.assertEqual([], outcomes)
+        self.assertEqual(1, len(problems), problems)
+        self.assertIn("no commit date", problems[0])
 
     def test_a_refusal_names_the_permissions_the_read_needs(self):
         refused = urllib.error.HTTPError(
@@ -523,7 +670,7 @@ class Reads(unittest.TestCase):
             io.BytesIO(b'{"message": "Resource not accessible by integration"}'),
         )
         with mock.patch("urllib.request.urlopen", side_effect=[refused]):
-            _sha, _outcomes, _cosmetic, problems = main_health.audit("o/r")
+            _tip, _outcomes, _cosmetic, problems = main_health.audit("o/r")
         self.assertEqual(1, len(problems), problems)
         self.assertIn("HTTP 403", problems[0])
         self.assertIn("checks: read", problems[0])
@@ -538,7 +685,7 @@ class Reads(unittest.TestCase):
             io.BytesIO(b'{"message": "API rate limit exceeded"}'),
         )
         with mock.patch("urllib.request.urlopen", side_effect=[limited]):
-            _sha, _outcomes, _cosmetic, problems = main_health.audit("o/r")
+            _tip, _outcomes, _cosmetic, problems = main_health.audit("o/r")
         self.assertEqual(1, len(problems), problems)
         self.assertIn("rate-limited", problems[0])
         self.assertIn("quota resets", problems[0])
@@ -552,17 +699,19 @@ class Reads(unittest.TestCase):
             {},
             io.BytesIO(b"try later"),
         )
-        body = json.dumps({"sha": "abc123"}).encode("utf-8")
+        body = json.dumps(
+            {"sha": "abc123", "commit": {"committer": {"date": "2026-12-04T03:41:42Z"}}}
+        ).encode("utf-8")
         with mock.patch(
             "urllib.request.urlopen", side_effect=[shed, Answer(body)]
         ) as asked:
             with mock.patch("time.sleep"):
-                sha, _outcomes, _cosmetic, problems = main_health.audit(
+                tip, _outcomes, _cosmetic, problems = main_health.audit(
                     "o/r",
                     read_runs=lambda _repo, _sha, _token=None: green(),
                     required=REQUIRED,
                 )
-        self.assertEqual("abc123", sha)
+        self.assertEqual("abc123", tip.sha)
         self.assertEqual([], problems)
         self.assertEqual(2, asked.call_count)
 
@@ -570,15 +719,21 @@ class Reads(unittest.TestCase):
         with mock.patch(
             "urllib.request.urlopen", side_effect=[Answer(b"not json")]
         ) as asked:
-            _sha, _outcomes, _cosmetic, problems = main_health.audit("o/r")
+            _tip, _outcomes, _cosmetic, problems = main_health.audit("o/r")
         self.assertEqual(1, len(problems), problems)
         self.assertIn("could not parse", problems[0])
         self.assertEqual(1, asked.call_count)
 
-    def test_a_successful_read_parses_the_commit(self):
-        body = json.dumps({"sha": "abc123"}).encode("utf-8")
+    def test_a_successful_read_parses_the_commit_and_its_date(self):
+        body = json.dumps(
+            {"sha": "abc123", "commit": {"committer": {"date": "2026-12-04T03:41:42Z"}}}
+        ).encode("utf-8")
         with mock.patch("urllib.request.urlopen", side_effect=[Answer(body)]):
-            self.assertEqual("abc123", main_health.tip_of("o/r"))
+            tip = main_health.tip_of("o/r")
+        self.assertEqual("abc123", tip.sha)
+        self.assertEqual(
+            datetime(2026, 12, 4, 3, 41, 42, tzinfo=timezone.utc), tip.committed
+        )
 
 
 if __name__ == "__main__":

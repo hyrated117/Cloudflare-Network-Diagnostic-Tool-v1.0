@@ -22,6 +22,10 @@ What is pinned, per branch:
   leaves;
 - a log with output but no `FAIL: ` line lands in the no-check branch, and its detail is
   the last twenty lines — a traceback is read from its end;
+- a body stays inside what GitHub accepts: the quoted output keeps its first twenty
+  lines, each at most 500 characters, and says on a line of its own what it left out —
+  an issue body past 65,536 characters is refused with a 422 and `gh issue create` then
+  files nothing at all, which is the silence this reporter exists to break;
 - a `FAIL: ` line is counted, plural or singular, and printed as the detail;
 - a value that is not `true`, `false` or empty is refused rather than read as off, since
   reading it as off would file a drilled run's issue as a real fault; two drills in one run
@@ -54,11 +58,20 @@ class IssueBodyRule(unittest.TestCase):
         self.directory = pathlib.Path(directory.name)
         self.log = self.directory / "ruleset-audit.log"
 
-    def compose(self, drills=(), log="", missing=False):
+    def compose(self, drills=(), log="", missing=False, trigger="scheduled"):
         """Run the shipped script, with `log` written where it reads unless it is missing."""
         if not missing:
             self.log.write_text(log, encoding="utf-8")
-        arguments = ["sh", str(SCRIPT), "--log", str(self.log), "--run-url", URL]
+        arguments = [
+            "sh",
+            str(SCRIPT),
+            "--log",
+            str(self.log),
+            "--run-url",
+            URL,
+            "--trigger",
+            trigger,
+        ]
         for drill in drills:
             arguments += [f"--simulate_{drill}", "true"]
         return subprocess.run(arguments, capture_output=True, text=True, timeout=60)
@@ -106,6 +119,18 @@ class IssueBodyRule(unittest.TestCase):
         run = self.compose(log="FAIL: only one\n")
         self.assert_filed(run)
         self.assertIn(f"{URL}: 1 ruleset check(s) failed.", self.opening(run))
+
+    def test_the_opening_names_the_trigger_the_run_had(self):
+        # A merge and a hand dispatch file this issue too, and the word used to be
+        # "scheduled" whatever started the run.
+        for trigger in ("scheduled", "push-triggered", "dispatch-triggered"):
+            run = self.compose(log="FAIL: one\n", trigger=trigger)
+            self.assert_filed(run)
+            self.assertEqual(
+                self.opening(run),
+                f"The {trigger} ruleset audit failed on run "
+                f"{URL}: 1 ruleset check(s) failed.",
+            )
 
     def test_a_run_with_no_log_files_the_no_output_body(self):
         run = self.compose(missing=True)
@@ -159,6 +184,66 @@ class IssueBodyRule(unittest.TestCase):
         self.assert_filed(run)
         for line in self.detail(run).split("\n"):
             self.assertTrue(line.startswith(INDENT), line)
+
+    # ---------------------------------------------------------------- the size cap
+
+    def test_one_enormous_line_is_cut_to_fit_the_body(self):
+        # A single line can hold a whole HTTP response. GitHub refuses a body past 65,536
+        # characters, and `gh issue create` then files nothing at all, so the line is cut
+        # here instead of at the API.
+        line = "FAIL: " + "x" * 200000
+        run = self.compose(log=line + "\n")
+        self.assert_filed(run)
+        self.assertLess(len(run.stdout), 65536, "a body GitHub would refuse")
+        shown = self.detail(run).split("\n")
+        self.assertEqual(shown[0], INDENT + line[:500])
+        self.assertEqual(
+            shown[-1],
+            INDENT + f"… the output above is cut: cut at 500 characters a line. "
+            "The run log has the rest.",
+        )
+        # The count is still the whole finding, not the part that fits.
+        self.assertIn(f"{URL}: 1 ruleset check(s) failed.", self.opening(run))
+
+    def test_more_failing_lines_than_the_body_carries_are_counted_and_named(self):
+        lines = [f"FAIL: finding {number}" for number in range(1, 46)]
+        run = self.compose(log="\n".join(lines) + "\n")
+        self.assert_filed(run)
+        self.assertIn(f"{URL}: 45 ruleset check(s) failed.", self.opening(run))
+        shown = self.detail(run).split("\n")
+        self.assertEqual(len(shown), 21, shown)
+        self.assertEqual(shown[0], INDENT + "FAIL: finding 1")
+        self.assertEqual(shown[19], INDENT + "FAIL: finding 20")
+        self.assertEqual(
+            shown[-1],
+            INDENT + "… the output above is cut: 25 more line(s). "
+            "The run log has the rest.",
+        )
+
+    def test_a_huge_line_with_no_fail_line_is_cut_in_the_tail_branch_too(self):
+        # The other branch quotes the tail of the output rather than its `FAIL: ` lines, and
+        # that is the branch a traceback takes: it has to be capped as well.
+        run = self.compose(log="Traceback (most recent call last):\n" + "z" * 200000 + "\n")
+        self.assert_filed(run)
+        self.assertLess(len(run.stdout), 65536, "a body GitHub would refuse")
+        shown = self.detail(run).split("\n")
+        self.assertEqual(shown[0], INDENT + "Traceback (most recent call last):")
+        self.assertEqual(shown[1], INDENT + "z" * 500)
+        self.assertIn("cut at 500 characters a line", shown[-1])
+
+    def test_the_whole_body_stays_under_the_limit_when_everything_is_long(self):
+        # Both cuts bite at once — forty-five findings, each five thousand characters — and
+        # the body is still one `gh issue create` can file, with one line naming both.
+        lines = ["FAIL: " + "y" * 5000 for _ in range(45)]
+        run = self.compose(log="\n".join(lines) + "\n")
+        self.assert_filed(run)
+        self.assertLess(len(run.stdout), 65536, "a body GitHub would refuse")
+        self.assertIn(f"{URL}: 45 ruleset check(s) failed.", self.opening(run))
+        self.assertIn(
+            INDENT + "… the output above is cut: 25 more line(s), and cut at 500 "
+            "characters a line. The run log has the rest.",
+            run.stdout,
+        )
 
     # ---------------------------------------------------------------- the drills
 
@@ -244,6 +329,8 @@ class IssueBodyRule(unittest.TestCase):
                 str(self.log),
                 "--run-url",
                 URL,
+                "--trigger",
+                "scheduled",
                 "--simulate_drift",
                 value,
             ]
@@ -264,6 +351,8 @@ class IssueBodyRule(unittest.TestCase):
                 str(self.log),
                 "--run-url",
                 URL,
+                "--trigger",
+                "scheduled",
                 "--simulate_silence",
                 "yes",
             ],
@@ -286,7 +375,18 @@ class IssueBodyRule(unittest.TestCase):
 
     def test_an_unknown_argument_is_refused(self):
         run = subprocess.run(
-            ["sh", str(SCRIPT), "--log", str(self.log), "--run-url", URL, "--drill", "x"],
+            [
+                "sh",
+                str(SCRIPT),
+                "--log",
+                str(self.log),
+                "--run-url",
+                URL,
+                "--trigger",
+                "scheduled",
+                "--drill",
+                "x",
+            ],
             capture_output=True,
             text=True,
             timeout=60,
@@ -305,9 +405,26 @@ class IssueBodyRule(unittest.TestCase):
 
     def test_a_run_without_a_log_path_is_refused(self):
         run = subprocess.run(
-            ["sh", str(SCRIPT), "--run-url", URL], capture_output=True, text=True, timeout=60
+            ["sh", str(SCRIPT), "--run-url", URL, "--trigger", "scheduled"],
+            capture_output=True,
+            text=True,
+            timeout=60,
         )
         self.assertEqual(run.returncode, 2)
+        self.assertIn("usage:", run.stderr)
+
+    def test_a_run_without_a_trigger_is_refused(self):
+        # Without it the body would have to choose a trigger of its own, and the one it
+        # chose before was a scheduled run the workflow never had.
+        self.log.write_text("FAIL: one\n", encoding="utf-8")
+        run = subprocess.run(
+            ["sh", str(SCRIPT), "--log", str(self.log), "--run-url", URL],
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+        self.assertEqual(run.returncode, 2)
+        self.assertEqual(run.stdout, "")
         self.assertIn("usage:", run.stderr)
 
 

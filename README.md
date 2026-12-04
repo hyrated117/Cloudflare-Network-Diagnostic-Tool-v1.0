@@ -158,7 +158,14 @@ it again. A schedule that stops firing reports nothing at all, so
 `Tools/check-audit-runs.py` asks the Actions API for each audit's last success from
 `ci.yml` and fails once it is more than a day and a half old: GitHub disables a `schedule`
 in a public repository after sixty days without activity, and the tab keeps the last green
-row either way. A pull request that changes a workflow runs the same audit through
+row either way. `--dispatch-stale`, run by
+`.github/workflows/dispatch-stale-audits.yml` on a hand dispatch, starts a run for an audit
+that is stale or that has never succeeded and skips one that already has a run queued or
+working; starting a run is `actions: write`, which is why it is a workflow of its own and
+the required `Validate` job keeps `actions: read`. The dispatch takes a `max_age_hours`
+input, defaulting to the same 36 hours, so a press with `0` judges every audit stale and
+exercises the lookup and the dispatch even when all three are current. The failure line names that workflow,
+so a red check hands the reader the repair instead of an instruction to dispatch by hand. A pull request that changes a workflow runs the same audit through
 `.github/workflows/pin-review.yml` with its own read-only token, so a pin is judged at
 review instead of at the next scheduled run — and the same job also runs on a push to
 `main` that changes a workflow, so a workflow pushed straight past review is judged

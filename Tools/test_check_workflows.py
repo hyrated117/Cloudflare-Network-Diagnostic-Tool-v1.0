@@ -19,11 +19,23 @@ of, and a bash `run:` block that pipes `gh` — or another command whose failure
 exists to report — into a second command without pipefail, where the pipeline reports that
 command's status and a failed lookup reads as an empty result, while the
 same pipeline under `set -o pipefail` or `shell: bash` passes, and each scheduled
-audit — the daily pin audit and the daily ruleset audit — which must keep a daily cron,
+audit — the pin audit, the ruleset audit and the main-health audit — which must keep a daily
+cron, a
+push trigger that reaches `main` (a dropped one, one filtered to another branch and one
+filtered away from `main` each fail, as does a glob whose later `!main` excludes it or a
+filter on tags alone, a `paths:` or `paths-ignore:` filter that can skip a merge, and a
+`push:` that is neither a mapping nor null, while a bare `push:`, a glob covering it, a `+`
+quantifier
+naming it and a re-inclusion after an exclusion pass),
 `workflow_dispatch`, a timeout, its token, a step that invokes its script, and one issue
 whose title lives in the job-level `AUDIT_ISSUE`: a dropped reporter or closer, a reporter
 without `if: failure()`, a closer without `if: success()`, a missing `GH_TOKEN` or
-`set -o pipefail` each fail, because a failure there is only a red scheduled row,
+`set -o pipefail`, and a reporter that names no `GH_REPO` or one from another context each
+fail, because a failure there is only a red scheduled row, and so do
+ the lookups that are not exactly the one pinned line — a dropped or at-the-default
+`--limit`, a second lookup, a command wrapped over two lines, or a comment naming `gh issue
+list` — and a reporter that does not cap what it quotes through `Tools/cap-issue-body.sh`,
+since GitHub refuses a body past 65,536 characters with a 422 that files nothing,
 and each audit's drill — the dispatch-only step that exercises its issue steps from
 canned output — which must be gated on a `boolean` input defaulting to false, write a
 `FAIL` line to the log its reporter reads, and never be the gate on the audit step
@@ -47,7 +59,14 @@ inside the job — a step output the audit is gated on, in a job named for the r
 check — passes, and the checks `main` requires from `ci.yml`: a `paths`,
 `paths-ignore` or `types` filter on its trigger, a matrix leg renamed, dropped or added, a
 required job renamed or removed, a job that gained an `if:` and a renamed job in
-`core-checks.yml` each fail, while the five jobs and their two legs pass.
+`core-checks.yml` each fail, while the five jobs and their two legs pass, and the daily
+schedule on `ci.yml` that judges a tip nothing else touches: a dropped cron and a cron that
+does not fire every day each fail, while the shipped one passes.
+and the hand-only repair that starts a stale audit: a `schedule` or `push` trigger fails
+because it would dispatch without being asked, a missing `actions: write` or a command
+without its flag fails because a hand dispatch would then repair nothing, and the write
+scope or the flag moving into `ci.yml` fails because a required check that runs for every
+pull request must not hold a token that starts runs, while the shipped workflow passes.
 Both halves are asserted for every rule — a break that must fail
 and a sound workflow that must stay quiet — so a change that stops a rule firing, or
 makes it fire on a workflow GitHub would run fine, fails this test.
@@ -77,6 +96,16 @@ HAVE_YAML = importlib.util.find_spec("yaml") is not None
 SPEC = importlib.util.spec_from_file_location("check_workflows", TOOL)
 check_workflows = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(check_workflows)
+
+# The lookup line every issue step carries, and the cap a reporter that writes its own body
+# applies to what it quotes: both are pinned whole in `Tools/check-workflows.py`, so the
+# fixtures carry them word for word.
+LOOKUP = check_workflows.ISSUE_LOOKUP
+CAP = (
+    "if [ -f " + check_workflows.ISSUE_CAP + " ]; then\n"
+    "  detail=$(printf '%s\\n' \"$detail\" | sh " + check_workflows.ISSUE_CAP + ")\n"
+    "fi\n"
+)
 
 SHA = "a" * 40
 DIGEST = "b" * 64
@@ -1554,7 +1583,8 @@ class ScheduledAuditRule:
             "if": "success()",
             "run": run
             or ("set -o pipefail\n" if pipefail else "")
-            + "gh issue list --state open --json number,title | head -1\n"
+            + LOOKUP
+            + "\n"
             'gh issue close 7 --comment "$AUDIT_ISSUE"',
         }
         if token is not False:
@@ -1573,6 +1603,7 @@ class ScheduledAuditRule:
         drift=None,
         shapes=None,
         dispatch=None,
+        push=True,
     ):
         step = {
             "name": "Run the audit",
@@ -1605,15 +1636,15 @@ class ScheduledAuditRule:
             title = self.ISSUE
         if title is not False:
             job["env"] = {"AUDIT_ISSUE": title}
-        return {
-            "on": {
-                "schedule": [{"cron": "43 6 * * *"}],
-                "workflow_dispatch": (
-                    self.dispatch(**dispatch) if isinstance(dispatch, dict) else self.dispatch()
-                ),
-            },
-            "jobs": {"audit": job},
+        trigger = {
+            "schedule": [{"cron": "43 6 * * *"}],
+            "workflow_dispatch": (
+                self.dispatch(**dispatch) if isinstance(dispatch, dict) else self.dispatch()
+            ),
         }
+        if push is not False:
+            trigger["push"] = {"branches": ["main"]} if push is True else push
+        return {"on": trigger, "jobs": {"audit": job}}
 
     def token(self):
         return {"GITHUB_TOKEN": "${{ secrets.GITHUB_TOKEN }}"}
@@ -1622,6 +1653,15 @@ class ScheduledAuditRule:
         problems = self.failures(data)
         self.assertEqual(len(problems), 1, problems)
         self.assertIn(expected, problems[0])
+
+    def assert_reports(self, data, expected):
+        """The rule fails, and one of its messages names `expected`.
+
+        For a break two rules see at once: a step with no pinned lookup also reads no
+        `$AUDIT_ISSUE`, and each rule says its own part rather than one hiding the other.
+        """
+        problems = self.failures(data)
+        self.assertTrue(any(expected in problem for problem in problems), problems)
 
     def test_the_shipped_shape_passes(self):
         self.assertEqual(self.failures(self.workflow(env=self.token())), [])
@@ -1658,6 +1698,103 @@ class ScheduledAuditRule:
         data = self.workflow(env=self.token())
         del data["on"]["workflow_dispatch"]
         self.assert_fails(data, "no longer triggers on workflow_dispatch")
+
+    def test_missing_push_trigger_fails(self):
+        data = self.workflow(env=self.token(), push=False)
+        self.assert_fails(data, "no longer triggers on a push to `main`")
+
+    def test_a_push_that_skips_main_fails(self):
+        data = self.workflow(env=self.token(), push={"branches": ["release"]})
+        self.assert_fails(data, "push trigger does not reach `main`")
+
+    def test_a_push_ignoring_main_fails(self):
+        data = self.workflow(env=self.token(), push={"branches-ignore": ["main"]})
+        self.assert_fails(data, "push trigger does not reach `main`")
+
+    def test_a_bare_push_reaches_every_branch_and_passes(self):
+        self.assertEqual(
+            self.failures(self.workflow(env=self.token(), push=None)), []
+        )
+
+    def test_a_quantifier_pattern_is_read_as_github_reads_it(self):
+        # `+` repeats the character before it, which GitHub's syntax allows and fnmatch
+        # would read as a literal plus.
+        self.assertEqual(
+            self.failures(
+                self.workflow(env=self.token(), push={"branches": ["ma+in"]})
+            ),
+            [],
+        )
+        self.assert_fails(
+            self.workflow(env=self.token(), push={"branches-ignore": ["ma+in"]}),
+            "push trigger does not reach `main`",
+        )
+
+    def test_an_exclusion_after_the_glob_that_matched_fails(self):
+        self.assert_fails(
+            self.workflow(env=self.token(), push={"branches": ["*", "!main"]}),
+            "push trigger does not reach `main`",
+        )
+
+    def test_a_re_inclusion_after_the_exclusion_passes(self):
+        self.assertEqual(
+            self.failures(
+                self.workflow(
+                    env=self.token(), push={"branches": ["*", "!main", "main"]}
+                )
+            ),
+            [],
+        )
+
+    def test_a_push_filtered_to_tags_alone_fails(self):
+        self.assert_fails(
+            self.workflow(env=self.token(), push={"tags": ["v*"]}),
+            "push trigger does not reach `main`",
+        )
+
+    def test_a_push_filtered_by_paths_fails(self):
+        # GitHub needs both filters to match, so a merge that changes other files runs
+        # nothing: the audit would keep its old success while the watchdog counts hours.
+        self.assert_fails(
+            self.workflow(
+                env=self.token(), push={"branches": ["main"], "paths": ["Tools/**"]}
+            ),
+            "push trigger filters by paths",
+        )
+
+    def test_a_push_ignoring_paths_fails(self):
+        self.assert_fails(
+            self.workflow(
+                env=self.token(),
+                push={"branches": ["main"], "paths-ignore": ["docs/**"]},
+            ),
+            "push trigger filters by paths-ignore",
+        )
+
+    def test_a_push_that_is_not_a_mapping_fails(self):
+        # `push: []` is not a trigger GitHub can read, so it refreshes nothing either.
+        self.assert_fails(
+            self.workflow(env=self.token(), push=[]),
+            "rather than a mapping, which GitHub cannot read",
+        )
+
+    def test_tags_beside_a_branch_filter_pass(self):
+        self.assertEqual(
+            self.failures(
+                self.workflow(
+                    env=self.token(), push={"branches": ["main"], "tags": ["v*"]}
+                )
+            ),
+            [],
+        )
+
+    def test_a_push_glob_covering_main_passes(self):
+        self.assertEqual(
+            self.failures(
+                self.workflow(env=self.token(), push={"branches": ["*"]})
+            ),
+            [],
+        )
 
     def test_missing_token_fails(self):
         self.assert_fails(
@@ -1728,7 +1865,7 @@ class ScheduledAuditRule:
         self.assert_fails(
             self.workflow(
                 env=self.token(),
-                reporter=self.reporter(run="gh issue list\ngh issue comment 7 --body x"),
+                reporter=self.reporter(run=LOOKUP + "\n" + CAP + "gh issue comment 7 --body x"),
             ),
             "cannot open an issue",
         )
@@ -1737,9 +1874,40 @@ class ScheduledAuditRule:
         self.assert_fails(
             self.workflow(
                 env=self.token(),
-                reporter=self.reporter(run="gh issue create --title audit --body x"),
+                reporter=self.reporter(
+                    run=LOOKUP + "\n" + CAP + "gh issue create --title audit --body x"
+                ),
             ),
             "cannot refresh the issue",
+        )
+
+    def reporter_as(self, run):
+        """The reporter fixture with exactly this script, whatever its audit's shape is.
+
+        The pin audit's fixture wraps a given script in its branch chain, which a case that
+        has already built the whole script must not get twice; the ruleset audit's has no
+        chain in the step and takes the script as it is.
+        """
+        try:
+            return self.reporter(run=run, drill=False)
+        except TypeError:
+            return self.reporter(run=run)
+
+    def test_a_report_that_refreshes_with_the_other_form_fails(self):
+        # Each audit names how a later failure reaches the issue the first one filed: a
+        # comment for the two that run daily, a replaced body for the one that runs every
+        # fifteen minutes. The other form is a failure, so neither can drift into it.
+        run = self.reporter()["run"].replace("gh issue comment", "gh issue edit")
+        self.assert_fails(
+            self.workflow(env=self.token(), reporter=self.reporter_as(run)),
+            "cannot refresh the issue",
+        )
+
+    def test_a_report_that_refreshes_both_ways_fails(self):
+        run = self.reporter()["run"] + "\ngh issue edit 7 --body x"
+        self.assert_fails(
+            self.workflow(env=self.token(), reporter=self.reporter_as(run)),
+            "also runs `gh issue edit`",
         )
 
     def test_a_dropped_close_step_fails(self):
@@ -1770,7 +1938,10 @@ class ScheduledAuditRule:
         )
 
     def test_a_report_that_keeps_its_own_title_fails(self):
-        self.assert_fails(
+        # A step that files the issue under a title of its own drifts from the closer's copy
+        # by a character, and the closer then finds nothing. It has no pinned lookup either,
+        # so the lookup rule fails beside this one rather than instead of it.
+        self.assert_reports(
             self.workflow(
                 env=self.token(),
                 reporter=self.reporter(
@@ -1784,12 +1955,34 @@ class ScheduledAuditRule:
         )
 
     def test_a_closer_that_keeps_its_own_title_fails(self):
-        self.assert_fails(
+        # A closer searching a title of its own closes nothing the reporter opened, and one
+        # with no pinned lookup is reported by the lookup rule too.
+        self.assert_reports(
             self.workflow(
                 env=self.token(),
-                closer=self.closer(run="set -o pipefail\ngh issue close 7 --comment 'fixed'"),
+                closer=self.closer(
+                    run="set -o pipefail\ngh issue close 7 --comment 'fixed'"
+                ),
             ),
             "the step that closes the issue on a pass never reads $AUDIT_ISSUE",
+        )
+
+    def test_a_report_without_gh_repo_fails(self):
+        # A failed checkout leaves no `origin`, and the step that reports that failure is the
+        # one such a run reaches: without the repository named, `gh` files nothing.
+        step = self.reporter()
+        del step["env"]["GH_REPO"]
+        self.assert_fails(
+            self.workflow(env=self.token(), reporter=step),
+            "does not set GH_REPO from github.repository",
+        )
+
+    def test_a_report_gh_repo_from_somewhere_else_fails(self):
+        step = self.reporter()
+        step["env"]["GH_REPO"] = "${{ env.MY_REPO }}"
+        self.assert_fails(
+            self.workflow(env=self.token(), reporter=step),
+            "does not set GH_REPO from github.repository",
         )
 
     def test_a_report_without_gh_token_fails(self):
@@ -1828,17 +2021,75 @@ class ScheduledAuditRule:
             "the step that closes the issue on a pass does not set `set -o pipefail`",
         )
 
-    def test_a_closer_that_only_mentions_pipefail_fails(self):
+    def test_a_report_without_an_issue_limit_fails(self):
+        # The lookup is pinned whole, so dropping its limit is a different line. `gh issue
+        # list` answers with the 30 newest issues unless told otherwise, and the audit issue
+        # — open from the first failure — is the first to fall off that page: the step would
+        # read it as "no issue open" and file a second one.
+        run = self.reporter()["run"].replace(" --limit 1000", "", 1)
         self.assert_fails(
-            self.workflow(
-                env=self.token(),
-                closer=self.closer(
-                    run="# set -o pipefail\n"
-                    "gh issue list --state open --json number,title | head -1\n"
-                    'gh issue close 7 --comment "$AUDIT_ISSUE"'
-                ),
-            ),
-            "the step that closes the issue on a pass does not set `set -o pipefail`",
+            self.workflow(env=self.token(), reporter=self.reporter(run=run)),
+            "must find the issue through exactly one `gh issue list` line",
+        )
+
+    def test_a_closer_without_an_issue_limit_fails(self):
+        # The same truncation leaves the closer green over an issue it never closed.
+        run = self.closer()["run"].replace(" --limit 1000", "", 1)
+        self.assert_fails(
+            self.workflow(env=self.token(), closer=self.closer(run=run)),
+            "the step that closes the issue on a pass must find the issue through",
+        )
+
+    def test_a_lookup_at_ghs_default_limit_fails(self):
+        # A limit at the default reads the same page, so the audit issue is still the first
+        # to drop; the pinned line carries 1000.
+        run = self.reporter()["run"].replace("--limit 1000", "--limit 30", 1)
+        self.assert_fails(
+            self.workflow(env=self.token(), reporter=self.reporter(run=run)),
+            "must find the issue through exactly one `gh issue list` line",
+        )
+
+    def test_a_second_lookup_beside_the_pinned_one_fails(self):
+        # A lookup added beside the pinned one is not covered by its arguments, and the rule
+        # stops at the pin rather than guessing what the second line meant.
+        run = self.reporter()["run"].replace(
+            LOOKUP, "gh issue list --state open | head -1\n" + LOOKUP, 1
+        )
+        self.assert_fails(
+            self.workflow(env=self.token(), reporter=self.reporter(run=run)),
+            "has 2 line(s) naming it",
+        )
+
+    def test_a_lookup_split_over_two_lines_fails(self):
+        # The pin is one line, so a command wrapped over two is a different line even when it
+        # means the same thing: the step has to carry the form that was judged.
+        run = self.reporter()["run"].replace(
+            "gh issue list --state open --limit 1000",
+            "gh issue list --state open \\\n  --limit 1000",
+            1,
+        )
+        self.assert_fails(
+            self.workflow(env=self.token(), reporter=self.reporter(run=run)),
+            "must find the issue through exactly one `gh issue list` line",
+        )
+
+    def test_a_comment_naming_the_lookup_fails(self):
+        # Nothing but the pinned line may name the command: a comment that names it was read
+        # as code by the old rule, and one kept here would hide a second lookup from anyone
+        # reading this rule.
+        run = self.reporter()["run"].replace(
+            LOOKUP, LOOKUP + "\n# the lookup used to be gh issue list | head -1"
+        )
+        self.assert_fails(
+            self.workflow(env=self.token(), reporter=self.reporter(run=run)),
+            "has 2 line(s) naming it",
+        )
+
+    def test_a_closer_with_no_lookup_at_all_fails(self):
+        run = "set -o pipefail\ngh issue close 7 --comment \"$AUDIT_ISSUE\""
+        self.assert_fails(
+            self.workflow(env=self.token(), closer=self.closer(run=run)),
+            "the step that closes the issue on a pass must find the issue through",
         )
 
     def test_the_combined_set_spelling_passes(self):
@@ -1848,12 +2099,27 @@ class ScheduledAuditRule:
                     env=self.token(),
                     closer=self.closer(
                         run="set -euo pipefail\n"
-                        "number=$(gh issue list --state open --json number,title | head -1)\n"
+                        + LOOKUP
+                        + "\n"
                         'gh issue close "$number" --comment "$AUDIT_ISSUE"'
                     ),
                 )
             ),
             [],
+        )
+
+    def test_a_closer_that_only_mentions_pipefail_fails(self):
+        self.assert_fails(
+            self.workflow(
+                env=self.token(),
+                closer=self.closer(
+                    run="# set -o pipefail\n"
+                    + LOOKUP
+                    + "\n"
+                    'gh issue close 7 --comment "$AUDIT_ISSUE"'
+                ),
+            ),
+            "the step that closes the issue on a pass does not set `set -o pipefail`",
         )
 
     def test_the_reporter_and_the_closer_together_pass(self):
@@ -2032,7 +2298,9 @@ class PinAuditRule(ScheduledAuditRule, unittest.TestCase):
         if run is None:
             run = (
                 ("set -o pipefail\n" if pipefail else "")
-                + "gh issue list --state open --json number,title | head -1\n"
+                + LOOKUP
+                + "\n"
+                + CAP
                 + "{ printf '%s\\n' \"$opening\"; } > body.md\n"
                 'gh issue create --title "$AUDIT_ISSUE" --body-file body.md\n'
                 "gh issue comment 7 --body-file body.md"
@@ -2064,7 +2332,9 @@ class PinAuditRule(ScheduledAuditRule, unittest.TestCase):
             + self.report_chain(ask_first=False)
             + "\n"
             + 'if [ "${{ inputs.' + input_name + " }}\" = 'true'; then echo drilled; fi\n"
-            "gh issue list --state open --json number,title | head -1\n"
+            + LOOKUP
+            + "\n"
+            + CAP
             + "{ printf '%s\\n' \"$opening\"; } > body.md\n"
             'gh issue create --title "$AUDIT_ISSUE" --body-file body.md\n'
             "gh issue comment 7 --body-file body.md"
@@ -2094,14 +2364,63 @@ class PinAuditRule(ScheduledAuditRule, unittest.TestCase):
         run = (
             "set -o pipefail\n"
             + self.report_chain()
-            + "\ngh issue list --state open --json number,title | head -1\n"
-            'printf "body" > elsewhere.md\n'
+            + "\n"
+            + LOOKUP
+            + "\n"
+            + CAP
+            + 'printf "body" > elsewhere.md\n'
             'gh issue create --title "$AUDIT_ISSUE" --body-file body.md\n'
             "gh issue comment 7 --body-file body.md"
         )
         self.assert_fails(
             self.workflow(env=self.token(), reporter=self.reporter(run=run, drill=False)),
             "posts body.md with --body-file but never writes it",
+        )
+
+    def test_a_reporter_that_writes_the_body_after_the_post_fails(self):
+        # `gh` reads the file when the command runs, so a redirection below the post hands
+        # it a name that is not there yet: the write is in the step and the issue is still
+        # never filed, which is the same silence one line further down.
+        run = (
+            "set -o pipefail\n"
+            + self.report_chain()
+            + "\n"
+            + LOOKUP
+            + "\n"
+            + CAP
+            + 'gh issue create --title "$AUDIT_ISSUE" --body-file body.md\n'
+            "gh issue comment 7 --body-file body.md\n"
+            "{ printf '%s\\n' \"$opening\"; } > body.md"
+        )
+        self.assert_fails(
+            self.workflow(env=self.token(), reporter=self.reporter(run=run, drill=False)),
+            "only after `gh` reads it with --body-file",
+        )
+
+    def test_a_report_without_the_issue_cap_fails(self):
+        # GitHub refuses a body past 65,536 characters with a 422 and files nothing, and the
+        # log quoted here is the one input whose size nobody controls: a single line can
+        # hold a whole HTTP response. The cap is pinned as the three lines it is.
+        run = "\n".join(
+            line
+            for line in self.reporter()["run"].splitlines()
+            if check_workflows.ISSUE_CAP not in line
+        )
+        self.assert_fails(
+            self.workflow(env=self.token(), reporter=self.reporter(run=run)),
+            f"does not cap what it quotes through {check_workflows.ISSUE_CAP}",
+        )
+
+    def test_a_cap_that_drops_its_tree_check_fails(self):
+        # A failed checkout leaves no cap script, and the step that reports that failure
+        # must still file a body, so reading it only when the tree has it is part of the
+        # form the rule pins.
+        run = self.reporter()["run"].replace(
+            "if [ -f " + check_workflows.ISSUE_CAP + " ]; then\n", "", 1
+        )
+        self.assert_fails(
+            self.workflow(env=self.token(), reporter=self.reporter(run=run)),
+            f"does not cap what it quotes through {check_workflows.ISSUE_CAP}",
         )
 
 
@@ -2167,7 +2486,8 @@ class RulesetReporter(ScheduledAuditRule):
                 + 'run_url="https://github.com/example/repo/actions/runs/7"\n'
                 + self.body_call()
                 + "\n"
-                "gh issue list --state open --json number,title | head -1\n"
+                + LOOKUP
+                + "\n"
                 'gh issue create --title "$AUDIT_ISSUE" --body-file ruleset-audit-issue.md\n'
                 "gh issue comment 7 --body-file ruleset-audit-issue.md"
             )
@@ -2301,12 +2621,6 @@ class RulesetAuditRule(RulesetReporter, unittest.TestCase):
             self.workflow(env=self.token(), reporter=self.reporter(run=run)),
             "has no body of its own for a run where",
         )
-
-    def test_a_step_without_gh_repo_fails(self):
-        # A failed checkout leaves no `origin`, so `gh` needs the repository named for it.
-        step = self.reporter()
-        del step["env"]["GH_REPO"]
-        self.assert_fails(self.workflow(env=self.token(), reporter=step), "does not set GH_REPO")
 
     def test_a_suffixed_script_path_is_not_the_script_fails(self):
         run = self.reporter()["run"].replace(self.BODY, self.BODY + ".bak")
@@ -2559,11 +2873,10 @@ class DriftDrillRule(RulesetReporter, unittest.TestCase):
             for line in self.body().splitlines(keepends=True)
             if self.AUDIT["drill"]["drift"]["honest"] in line
         )
-        body = self.body().replace(
-            "\nfi\n\nprintf '%s\\n\\n' \"$opening\"",
-            "\n" + line + "fi\n\nprintf '%s\\n\\n' \"$opening\"",
-            1,
-        )
+        # The drift guard is the last one in the chain, so `    fi` closing it and `fi`
+        # closing the reporter's `if` are the one place a line sits in that branch and
+        # outside every drill's guard.
+        body = self.body().replace("    fi\nfi\n", "    fi\n" + line + "fi\n", 1)
         self.assert_body_fails(
             self.workflow(env=self.token()),
             body,
@@ -2794,6 +3107,588 @@ class ShapeDrillRule(RulesetReporter, unittest.TestCase):
 
     def test_the_shape_drills_and_their_sentences_together_pass(self):
         self.assertEqual(self.failures(self.workflow(env=self.token())), [])
+
+
+class MainHealthAuditRule(unittest.TestCase):
+    """The main-health audit's push trigger, which its watchdog needs like the other two.
+
+    Its cron has never produced a run here either — every run it has is a push or a hand
+    dispatch — so the merge to `main` is what keeps `Tools/check-audit-runs.py` fresh for
+    it, exactly as for the pin and ruleset audits. These cases mutate the shipped workflow rather than
+    a fixture, so the file GitHub reads is the one proved to pass; the rest of its shape is
+    the rule the other two audits are already held to.
+    """
+
+    AUDIT = check_workflows.SCHEDULED_AUDITS[2]
+    LABEL = ".github/workflows/main-health-audit.yml"
+
+    def setUp(self):
+        check_workflows.problems.clear()
+
+    def failures(self, data):
+        quiet(check_workflows.check_scheduled_audit, self.LABEL, data, self.AUDIT)
+        return check_workflows.problems
+
+    def shipped(self):
+        """The workflow as GitHub reads it, with the `on:` key spelled the way YAML 1.1 does."""
+        import yaml
+
+        path = pathlib.Path(__file__).resolve().parent.parent / self.LABEL
+        data = yaml.safe_load(path.read_text(encoding="utf-8"))
+        if True in data:  # PyYAML resolves the bare key `on` as the boolean True.
+            data["on"] = data.pop(True)
+        return data
+
+    def test_every_watched_audit_is_held_to_the_push_trigger(self):
+        # The watchdog reads every `*-audit.yml`, and `Tools/test_check_audit_runs.py` holds
+        # that list equal to these entries, so an entry without the rule would be watched
+        # for freshness while nothing kept its trigger in place.
+        self.assertEqual(
+            [audit["workflow"] for audit in check_workflows.SCHEDULED_AUDITS if not audit.get("nopush")],
+            [],
+        )
+
+    @unittest.skipUnless(HAVE_YAML, "check-workflows.py imports PyYAML inside main()")
+    def test_the_shipped_workflow_passes(self):
+        self.assertEqual(self.failures(self.shipped()), [])
+
+    def reporter_step(self, data):
+        """The step that writes the issue on a failure, in the workflow GitHub reads."""
+        return next(
+            step
+            for job in data["jobs"].values()
+            for step in job.get("steps") or []
+            if "gh issue" in str(step.get("run") or "")
+            and "failure" in str(step.get("if") or "")
+        )
+
+    @unittest.skipUnless(HAVE_YAML, "check-workflows.py imports PyYAML inside main()")
+    def test_a_reporter_that_comments_instead_of_rewriting_fails(self):
+        # This audit runs every fifteen minutes, so a comment per failing run would bury the
+        # state the issue exists to show. The body is replaced instead, and a comment is a
+        # failure rather than a harmless extra.
+        data = self.shipped()
+        step = self.reporter_step(data)
+        step["run"] = step["run"].replace("gh issue edit", "gh issue comment")
+        problems = self.failures(data)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("cannot refresh the issue", problems[0])
+        self.assertIn("keep the first failure's wording", problems[0])
+
+    @unittest.skipUnless(HAVE_YAML, "check-workflows.py imports PyYAML inside main()")
+    def test_a_reporter_that_also_comments_fails(self):
+        data = self.shipped()
+        step = self.reporter_step(data)
+        step["run"] = step["run"] + '\ngh issue comment "$number" --body x'
+        problems = self.failures(data)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("also runs `gh issue comment`", problems[0])
+        self.assertIn("stacks one comment per run", problems[0])
+
+    @unittest.skipUnless(HAVE_YAML, "check-workflows.py imports PyYAML inside main()")
+    def test_a_dropped_push_trigger_fails(self):
+        data = self.shipped()
+        del data["on"]["push"]
+        problems = self.failures(data)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("no longer triggers on a push to `main`", problems[0])
+
+    @unittest.skipUnless(HAVE_YAML, "check-workflows.py imports PyYAML inside main()")
+    def test_a_push_that_skips_main_fails(self):
+        data = self.shipped()
+        data["on"]["push"] = {"branches": ["release"]}
+        problems = self.failures(data)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("push trigger does not reach `main`", problems[0])
+
+    @unittest.skipUnless(HAVE_YAML, "check-workflows.py imports PyYAML inside main()")
+    def test_a_push_that_excludes_main_after_matching_it_fails(self):
+        data = self.shipped()
+        data["on"]["push"] = {"branches": ["*", "!main"]}
+        problems = self.failures(data)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("push trigger does not reach `main`", problems[0])
+
+    @unittest.skipUnless(HAVE_YAML, "check-workflows.py imports PyYAML inside main()")
+    def test_a_bare_push_reaches_main_and_passes(self):
+        data = self.shipped()
+        data["on"]["push"] = None
+        self.assertEqual(self.failures(data), [])
+
+    def drift_step(self, data):
+        """The dispatch-only step that fails a run with a check-shaped finding."""
+        return next(
+            step
+            for job in data["jobs"].values()
+            for step in job.get("steps") or []
+            if "canned main-health drift" in str(step.get("run") or "")
+        )
+
+    @unittest.skipUnless(HAVE_YAML, "check-workflows.py imports PyYAML inside main()")
+    def test_a_dropped_drift_drill_fails(self):
+        # Without it the branch that prints the wording for a check red on the tip — and the
+        # closing text it carries — is only ever reached by a real fault.
+        data = self.shipped()
+        for job in data["jobs"].values():
+            job["steps"] = [
+                step
+                for step in job.get("steps") or []
+                if "canned main-health drift" not in str(step.get("run") or "")
+            ]
+        problems = self.failures(data)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("canned main-health drift", problems[0])
+
+    @unittest.skipUnless(HAVE_YAML, "check-workflows.py imports PyYAML inside main()")
+    def test_a_drift_drill_a_schedule_reaches_fails(self):
+        data = self.shipped()
+        self.drift_step(data)["if"] = "${{ true }}"
+        problems = self.failures(data)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("not gated on inputs.simulate_drift", problems[0])
+
+    @unittest.skipUnless(HAVE_YAML, "check-workflows.py imports PyYAML inside main()")
+    def test_drift_wording_ahead_of_the_claim_fails(self):
+        # A guard of its own ahead of the claim would pass a dispatch and never print the
+        # wording the drill exists to exercise.
+        data = self.shipped()
+        step = self.reporter_step(data)
+        claim = (
+            "opening=$(printf 'The %s main health audit failed on run %s: "
+            "%s problem(s) with the tip of main.'"
+        )
+        self.assertIn(claim, step["run"])
+        step["run"] = step["run"].replace(
+            claim,
+            'if [ "${{ inputs.simulate_drift }}" = \'true\' ]; then echo x; fi\n' + claim,
+            1,
+        )
+        problems = self.failures(data)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("before the claim", problems[0])
+
+    @unittest.skipUnless(HAVE_YAML, "check-workflows.py imports PyYAML inside main()")
+    def test_a_dropped_drift_sentence_fails(self):
+        data = self.shipped()
+        step = self.reporter_step(data)
+        step["run"] = step["run"].replace(
+            "was drilled with a check-shaped failure", "was drilled", 1
+        )
+        problems = self.failures(data)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("no longer prints", problems[0])
+
+    @unittest.skipUnless(HAVE_YAML, "check-workflows.py imports PyYAML inside main()")
+    def test_a_dropped_drift_anchor_fails(self):
+        # The anchor is the phrase only the branch this drill reaches holds; without it the
+        # ordering falls back to a claim the earlier branches open with too, and a guard
+        # ahead of the branch would read as one after it.
+        data = self.shipped()
+        step = self.reporter_step(data)
+        step["run"] = step["run"].replace(
+            "problem(s) with the tip of main", "problems on the tip", 1
+        )
+        problems = self.failures(data)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("no longer prints", problems[0])
+        self.assertIn("problem(s) with the tip of main", problems[0])
+
+    @unittest.skipUnless(HAVE_YAML, "check-workflows.py imports PyYAML inside main()")
+    def test_a_drift_input_defaulting_to_true_fails(self):
+        data = self.shipped()
+        data["on"]["workflow_dispatch"]["inputs"]["simulate_drift"]["default"] = True
+        problems = self.failures(data)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("'simulate_drift' input defaults to True", problems[0])
+
+    @unittest.skipUnless(HAVE_YAML, "check-workflows.py imports PyYAML inside main()")
+    def test_a_push_filtered_by_paths_fails(self):
+        data = self.shipped()
+        data["on"]["push"] = {"branches": ["main"], "paths": ["Tools/**"]}
+        problems = self.failures(data)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("push trigger filters by paths", problems[0])
+
+    @unittest.skipUnless(HAVE_YAML, "check-workflows.py imports PyYAML inside main()")
+    def test_a_push_ignoring_paths_fails(self):
+        data = self.shipped()
+        data["on"]["push"] = {"branches": ["main"], "paths-ignore": ["docs/**"]}
+        problems = self.failures(data)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("push trigger filters by paths-ignore", problems[0])
+
+
+class AuditTriggerRule(unittest.TestCase):
+    """Each audit's issue names the trigger the run had, not the one it usually has.
+
+    A push to `main` and a hand dispatch file the same issue as the cron does, and every
+    claim used to open "The scheduled … audit failed": the issue said a scheduled run had
+    found something when the run that found it was a merge. These cases mutate the shipped
+    reporters, so the sentence GitHub actually prints is the one proved to take its word
+    from `github.event_name`.
+    """
+
+    def setUp(self):
+        check_workflows.problems.clear()
+
+    def shipped(self, name):
+        """The workflow as GitHub reads it, with the `on:` key spelled the way YAML 1.1 does."""
+        import yaml
+
+        path = pathlib.Path(__file__).resolve().parent.parent / ".github" / "workflows" / name
+        data = yaml.safe_load(path.read_text(encoding="utf-8"))
+        if True in data:  # PyYAML resolves the bare key `on` as the boolean True.
+            data["on"] = data.pop(True)
+        return data
+
+    def failures(self, index, data, sources=None):
+        audit = check_workflows.SCHEDULED_AUDITS[index]
+        quiet(
+            check_workflows.check_audit_wording,
+            f".github/workflows/{audit['workflow']}",
+            data,
+            audit,
+            sources=sources,
+        )
+        return check_workflows.problems
+
+    def reporter(self, data):
+        """The step that writes the issue on a failure."""
+        return next(
+            step
+            for job in data["jobs"].values()
+            for step in job.get("steps") or []
+            if "gh issue" in str(step.get("run") or "")
+            and "failure" in str(step.get("if") or "")
+        )
+
+    def body(self):
+        return (
+            pathlib.Path(__file__).resolve().parent / "ruleset-audit-issue.sh"
+        ).read_text(encoding="utf-8")
+
+    @unittest.skipUnless(HAVE_YAML, "check-workflows.py imports PyYAML inside main()")
+    def test_every_shipped_audit_names_its_trigger(self):
+        for index, audit in enumerate(check_workflows.SCHEDULED_AUDITS):
+            check_workflows.problems.clear()
+            self.assertEqual(self.failures(index, self.shipped(audit["workflow"])), [])
+
+    @unittest.skipUnless(HAVE_YAML, "check-workflows.py imports PyYAML inside main()")
+    def test_a_claim_that_calls_a_push_scheduled_fails(self):
+        data = self.shipped("pin-audit.yml")
+        step = self.reporter(data)
+        step["run"] = step["run"].replace(
+            "The %s pin audit failed", "The scheduled pin audit failed", 1
+        )
+        problems = self.failures(0, data)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("still opens", problems[0])
+        self.assertIn("The scheduled pin audit failed", problems[0])
+
+    @unittest.skipUnless(HAVE_YAML, "check-workflows.py imports PyYAML inside main()")
+    def test_a_reporter_without_the_trigger_mapping_fails(self):
+        data = self.shipped("main-health-audit.yml")
+        step = self.reporter(data)
+        lines = step["run"].splitlines()
+        start = next(
+            index for index, line in enumerate(lines) if line.strip().startswith("trigger=$(case")
+        )
+        end = next(index for index in range(start, len(lines)) if lines[index].strip() == "esac)")
+        step["run"] = "\n".join(lines[:start] + lines[end + 1 :])
+        problems = self.failures(2, data)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("does not derive a `trigger` word", problems[0])
+
+    @unittest.skipUnless(HAVE_YAML, "check-workflows.py imports PyYAML inside main()")
+    def test_a_mapping_that_calls_a_push_scheduled_fails(self):
+        data = self.shipped("ruleset-audit.yml")
+        step = self.reporter(data)
+        step["run"] = step["run"].replace(
+            "push) printf 'push-triggered' ;;", "push) printf 'scheduled' ;;"
+        )
+        problems = self.failures(1, data)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("does not derive a `trigger` word", problems[0])
+
+    @unittest.skipUnless(HAVE_YAML, "check-workflows.py imports PyYAML inside main()")
+    def test_a_body_that_lost_the_trigger_claim_fails(self):
+        # The workflow's own fallback still prints the claim for the run where the script
+        # composed nothing, so the body is checked on its own rather than through it.
+        sources = {
+            "Tools/ruleset-audit-issue.sh": self.body().replace(
+                "The %s ruleset audit failed", "The ruleset audit failed"
+            )
+        }
+        problems = self.failures(1, self.shipped("ruleset-audit.yml"), sources=sources)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("no longer prints", problems[0])
+        self.assertIn("ruleset audit failed on run", problems[0])
+
+    @unittest.skipUnless(HAVE_YAML, "check-workflows.py imports PyYAML inside main()")
+    def test_a_fallback_that_calls_every_run_scheduled_fails(self):
+        data = self.shipped("ruleset-audit.yml")
+        step = self.reporter(data)
+        step["run"] = step["run"].replace(
+            "The %s ruleset audit failed", "The scheduled ruleset audit failed", 1
+        )
+        problems = self.failures(1, data)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("still opens", problems[0])
+
+    @unittest.skipUnless(HAVE_YAML, "check-workflows.py imports PyYAML inside main()")
+    def test_a_step_that_does_not_hand_the_trigger_over_fails(self):
+        data = self.shipped("ruleset-audit.yml")
+        step = self.reporter(data)
+        step["run"] = "\n".join(
+            line for line in step["run"].splitlines() if "--trigger" not in line
+        )
+        problems = self.failures(1, data)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("as --trigger", problems[0])
+
+
+class CloserClaimRule(unittest.TestCase):
+    """The main-health closer says every check passed only when it judged every check.
+
+    A passing run can leave a required context queued or missing inside the grace window,
+    and the closer used to say "every required check on the tip of main passed" for those
+    runs too. The audit's last line now says which judgment it reached, and these cases
+    hold the stronger sentence inside the branch for a complete one.
+    """
+
+    AUDIT = check_workflows.SCHEDULED_AUDITS[2]
+    LABEL = ".github/workflows/main-health-audit.yml"
+    COMPLETE = '"$state" = \'complete\''
+    PARTIAL = "no required check on the tip of main had concluded in a failure state"
+
+    def setUp(self):
+        check_workflows.problems.clear()
+
+    def shipped(self):
+        import yaml
+
+        path = pathlib.Path(__file__).resolve().parent.parent / self.LABEL
+        data = yaml.safe_load(path.read_text(encoding="utf-8"))
+        if True in data:
+            data["on"] = data.pop(True)
+        return data
+
+    def failures(self, data):
+        quiet(check_workflows.check_audit_wording, self.LABEL, data, self.AUDIT)
+        return check_workflows.problems
+
+    def closer(self, data):
+        return next(
+            step
+            for job in data["jobs"].values()
+            for step in job.get("steps") or []
+            if "issue close" in str(step.get("run") or "")
+            and "success" in str(step.get("if") or "")
+        )
+
+    @unittest.skipUnless(HAVE_YAML, "check-workflows.py imports PyYAML inside main()")
+    def test_the_shipped_closer_splits_on_the_state(self):
+        self.assertEqual(self.failures(self.shipped()), [])
+
+    @unittest.skipUnless(HAVE_YAML, "check-workflows.py imports PyYAML inside main()")
+    def test_a_closer_that_never_reads_the_log_fails(self):
+        data = self.shipped()
+        step = self.closer(data)
+        step["run"] = "\n".join(
+            line for line in step["run"].splitlines() if "main-health.log" not in line
+        )
+        problems = self.failures(data)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("never reads main-health.log", problems[0])
+
+    @unittest.skipUnless(HAVE_YAML, "check-workflows.py imports PyYAML inside main()")
+    def test_a_closer_that_claims_every_check_passed_unconditionally_fails(self):
+        data = self.shipped()
+        step = self.closer(data)
+        self.assertIn(self.COMPLETE, step["run"])
+        step["run"] = step["run"].replace(
+            f"if [ {self.COMPLETE} ]; then", "if true; then", 1
+        )
+        problems = self.failures(data)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("no longer branches", problems[0])
+        self.assertIn('"$state"', problems[0])
+
+    @unittest.skipUnless(HAVE_YAML, "check-workflows.py imports PyYAML inside main()")
+    def test_a_closer_that_drops_the_weaker_sentence_fails(self):
+        data = self.shipped()
+        step = self.closer(data)
+        self.assertIn(self.PARTIAL, step["run"])
+        step["run"] = step["run"].replace(
+            self.PARTIAL, "nothing on the tip of main is red", 1
+        )
+        problems = self.failures(data)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("no longer prints", problems[0])
+        self.assertIn("still pending or missing", problems[0])
+
+
+class PartialCloserRule(unittest.TestCase):
+    """The staged drill that reaches the main-health closer's weaker sentence.
+
+    A settled `main` cannot pass with a required context still queued inside the grace
+    window, so the drill stages the state: one step, gated on its own dispatch input, that
+    runs after the audit and replaces the log the closer reads with a canned partial
+    judgment. These cases drop it, move it, break it, and strip the closer's honest prefix.
+    """
+
+    AUDIT = check_workflows.SCHEDULED_AUDITS[2]
+    LABEL = ".github/workflows/main-health-audit.yml"
+    SPEC = AUDIT["drill"]["partial"]
+
+    def setUp(self):
+        check_workflows.problems.clear()
+
+    def shipped(self):
+        import yaml
+
+        path = pathlib.Path(__file__).resolve().parent.parent / self.LABEL
+        data = yaml.safe_load(path.read_text(encoding="utf-8"))
+        if True in data:
+            data["on"] = data.pop(True)
+        return data
+
+    def steps(self, data):
+        return next(iter(data["jobs"].values()))["steps"]
+
+    def staging(self, data):
+        return next(
+            step
+            for step in self.steps(data)
+            if self.SPEC["marker"] in str(step.get("run") or "")
+        )
+
+    def closer(self, data):
+        return next(
+            step
+            for step in self.steps(data)
+            if "issue close" in str(step.get("run") or "")
+            and "success" in str(step.get("if") or "")
+        )
+
+    def audit_failures(self, data):
+        quiet(check_workflows.check_scheduled_audit, self.LABEL, data, self.AUDIT)
+        return check_workflows.problems
+
+    def wording_failures(self, data):
+        quiet(check_workflows.check_audit_wording, self.LABEL, data, self.AUDIT)
+        return check_workflows.problems
+
+    @unittest.skipUnless(HAVE_YAML, "check-workflows.py imports PyYAML inside main()")
+    def test_the_shipped_drill_passes(self):
+        data = self.shipped()
+        self.assertEqual(self.audit_failures(data), [])
+        check_workflows.problems.clear()
+        self.assertEqual(self.wording_failures(data), [])
+
+    @unittest.skipUnless(HAVE_YAML, "check-workflows.py imports PyYAML inside main()")
+    def test_a_dropped_staging_step_fails(self):
+        data = self.shipped()
+        self.steps(data).remove(self.staging(data))
+        problems = self.audit_failures(data)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("is never exercised", problems[0])
+
+    @unittest.skipUnless(HAVE_YAML, "check-workflows.py imports PyYAML inside main()")
+    def test_a_staging_step_a_schedule_reaches_fails(self):
+        data = self.shipped()
+        del self.staging(data)["if"]
+        problems = self.audit_failures(data)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("not gated on inputs.simulate_partial", problems[0])
+
+    @unittest.skipUnless(HAVE_YAML, "check-workflows.py imports PyYAML inside main()")
+    def test_a_staging_step_that_fails_the_job_fails(self):
+        data = self.shipped()
+        self.staging(data)["run"] += "\nexit 1"
+        problems = self.audit_failures(data)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("fails the job", problems[0])
+
+    @unittest.skipUnless(HAVE_YAML, "check-workflows.py imports PyYAML inside main()")
+    def test_a_staging_step_writing_another_log_fails(self):
+        data = self.shipped()
+        self.staging(data)["run"] = self.staging(data)["run"].replace(
+            "> main-health.log", "> staged.log"
+        )
+        problems = self.audit_failures(data)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("does not write main-health.log", problems[0])
+
+    @unittest.skipUnless(HAVE_YAML, "check-workflows.py imports PyYAML inside main()")
+    def test_a_staging_step_writing_a_complete_state_fails(self):
+        data = self.shipped()
+        self.staging(data)["run"] = self.staging(data)["run"].replace(
+            "state: partial", "state: complete"
+        )
+        problems = self.audit_failures(data)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("writes no `state: partial` line", problems[0])
+
+    @unittest.skipUnless(HAVE_YAML, "check-workflows.py imports PyYAML inside main()")
+    def test_a_staging_step_before_the_audit_fails(self):
+        # Before the audit, the log the closer reads is the tip's own judgment again, and the
+        # drill silently stops reaching the sentence it exists for.
+        data = self.shipped()
+        staging = self.staging(data)
+        self.steps(data).remove(staging)
+        self.steps(data).insert(0, staging)
+        problems = self.audit_failures(data)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("before the step running", problems[0])
+
+    @unittest.skipUnless(HAVE_YAML, "check-workflows.py imports PyYAML inside main()")
+    def test_the_audit_gated_on_the_partial_input_fails(self):
+        data = self.shipped()
+        for step in self.steps(data):
+            if self.AUDIT["script"] in str(step.get("run") or ""):
+                step["if"] = "${{ inputs.simulate_partial }}"
+        problems = self.audit_failures(data)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("is gated on inputs.simulate_partial", problems[0])
+
+    @unittest.skipUnless(HAVE_YAML, "check-workflows.py imports PyYAML inside main()")
+    def test_an_undeclared_partial_input_fails(self):
+        data = self.shipped()
+        del data["on"]["workflow_dispatch"]["inputs"]["simulate_partial"]
+        problems = self.audit_failures(data)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("declares no 'simulate_partial' input", problems[0])
+
+    @unittest.skipUnless(HAVE_YAML, "check-workflows.py imports PyYAML inside main()")
+    def test_a_partial_input_defaulting_to_true_fails(self):
+        data = self.shipped()
+        data["on"]["workflow_dispatch"]["inputs"]["simulate_partial"]["default"] = True
+        problems = self.audit_failures(data)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("input defaults to True instead of false", problems[0])
+
+    @unittest.skipUnless(HAVE_YAML, "check-workflows.py imports PyYAML inside main()")
+    def test_a_closer_without_the_drill_branch_fails(self):
+        data = self.shipped()
+        step = self.closer(data)
+        step["run"] = "\n".join(
+            line for line in step["run"].splitlines() if "simulate_partial" not in line
+        )
+        problems = self.wording_failures(data)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("never reads inputs.simulate_partial", problems[0])
+
+    @unittest.skipUnless(HAVE_YAML, "check-workflows.py imports PyYAML inside main()")
+    def test_a_closer_that_drops_the_honest_sentence_fails(self):
+        data = self.shipped()
+        step = self.closer(data)
+        step["run"] = step["run"].replace(
+            self.SPEC["honest"], "was drilled", 1
+        )
+        problems = self.wording_failures(data)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("inside the branch inputs.simulate_partial selects", problems[0])
 
 
 class SharedChecksRule(unittest.TestCase):
@@ -3554,6 +4449,291 @@ class RequiredContexts(unittest.TestCase):
         check_workflows.problems.clear()
         quiet(check_workflows.check_triggers, "probe.yml", data)
         self.assertEqual(check_workflows.problems, [])
+
+
+class DispatchStaleRule(unittest.TestCase):
+    """The hand-only repair: what may start a stale audit, and what must not.
+
+    `Tools/check-audit-runs.py` reports a stale audit from inside the required `Validate`
+    job, which holds `actions: read` on purpose: a pull request's own branch, a fork's
+    included, runs that job. So the write that starts a run lives in one workflow that
+    nothing triggers on its own, and each way that can go quiet is a case here — a trigger
+    that dispatches unasked, a scope that makes every dispatch refuse, a command without
+    the flag that repairs nothing, and the write scope or the flag moving into `ci.yml`,
+    where a required check would carry it. The `max_age_hours` input is held the same way:
+    dropped, defaulting to another bound, or read by no flag, it leaves a hand dispatch
+    that can only judge what the watchdog already called fresh.
+    """
+
+    LABEL = ".github/workflows/" + check_workflows.DISPATCH_WORKFLOW
+    TOKEN = check_workflows.AUDIT_TOKEN
+
+    def setUp(self):
+        check_workflows.problems.clear()
+
+    def workflow(self):
+        return {
+            "on": {
+                "workflow_dispatch": {
+                    "inputs": {
+                        check_workflows.DISPATCH_INPUT: {
+                            "description": "Hours a last success may be old",
+                            "required": False,
+                            "default": check_workflows.DISPATCH_BOUND,
+                        }
+                    }
+                }
+            },
+            "permissions": {"contents": "read", "actions": "write"},
+            "jobs": {
+                "dispatch": {
+                    "name": "Dispatch the audits that are stale",
+                    "runs-on": "ubuntu-latest",
+                    "timeout-minutes": 10,
+                    "steps": [
+                        {
+                            "name": "Dispatch each stale audit",
+                            "env": {
+                                "GITHUB_TOKEN": self.TOKEN,
+                                check_workflows.DISPATCH_BOUND_VAR: (
+                                    "${{ inputs." + check_workflows.DISPATCH_INPUT + " }}"
+                                ),
+                            },
+                            "run": (
+                                "python " + check_workflows.DISPATCH_SCRIPT + " "
+                                + check_workflows.DISPATCH_FLAG + " "
+                                + check_workflows.DISPATCH_BOUND_FLAG + ' "$'
+                                + check_workflows.DISPATCH_BOUND_VAR + '"'
+                            ),
+                        }
+                    ],
+                }
+            },
+        }
+
+    def failures(self, data, ci=None):
+        loaded = {
+            check_workflows.DISPATCH_WORKFLOW: data,
+            "ci.yml": ci
+            if ci is not None
+            else {"permissions": {"contents": "read", "actions": "read"}},
+        }
+        quiet(check_workflows.check_dispatch_stale, self.LABEL, data, loaded)
+        return check_workflows.problems
+
+    def assert_fails(self, data, needle, ci=None):
+        problems = self.failures(data, ci)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn(needle, problems[0])
+
+    def test_the_repair_as_written_passes(self):
+        self.assertEqual(self.failures(self.workflow()), [])
+
+    def test_a_schedule_trigger_fails(self):
+        data = self.workflow()
+        data["on"]["schedule"] = [{"cron": "43 6 * * *"}]
+        self.assert_fails(data, "also triggers on schedule")
+        self.assertIn("watchdog act on the audits it watches", self.failures(data)[0])
+
+    def test_a_push_trigger_fails(self):
+        data = self.workflow()
+        data["on"]["push"] = {"branches": ["main"]}
+        self.assert_fails(data, "also triggers on push")
+
+    def test_a_missing_dispatch_trigger_fails(self):
+        data = self.workflow()
+        del data["on"]["workflow_dispatch"]
+        self.assert_fails(data, "has no workflow_dispatch")
+
+    def test_an_unreadable_trigger_block_fails(self):
+        data = self.workflow()
+        data["on"] = 7
+        self.assert_fails(data, "has no readable `on:` block")
+
+    def test_actions_read_fails(self):
+        data = self.workflow()
+        data["permissions"]["actions"] = "read"
+        self.assert_fails(data, "grants actions: read, so every dispatch is refused")
+
+    def test_no_permissions_block_fails(self):
+        data = self.workflow()
+        del data["permissions"]
+        self.assert_fails(data, "declares no permissions")
+
+    def test_another_write_scope_fails(self):
+        data = self.workflow()
+        data["permissions"]["contents"] = "write"
+        self.assert_fails(data, "grants contents: write beside the dispatch")
+
+    def test_a_missing_bound_input_fails(self):
+        data = self.workflow()
+        del data["on"]["workflow_dispatch"]["inputs"][check_workflows.DISPATCH_INPUT]
+        self.assert_fails(data, "declares no max_age_hours input")
+        self.assertIn("dedupe lookup and the dispatch itself are never reached", self.failures(data)[0])
+
+    def test_another_bound_default_fails(self):
+        data = self.workflow()
+        data["on"]["workflow_dispatch"]["inputs"][check_workflows.DISPATCH_INPUT][
+            "default"
+        ] = "24"
+        self.assert_fails(data, "defaults max_age_hours to 24")
+
+    def test_a_command_without_the_bound_fails(self):
+        data = self.workflow()
+        step = data["jobs"]["dispatch"]["steps"][0]
+        step["run"] = (
+            "python " + check_workflows.DISPATCH_SCRIPT + " "
+            + check_workflows.DISPATCH_FLAG
+        )
+        self.assert_fails(data, "without --max-age-hours")
+
+    def test_a_literal_bound_fails(self):
+        data = self.workflow()
+        step = data["jobs"]["dispatch"]["steps"][0]
+        step["run"] = (
+            "python " + check_workflows.DISPATCH_SCRIPT + " "
+            + check_workflows.DISPATCH_FLAG + " --max-age-hours 0"
+        )
+        self.assert_fails(data, "passes --max-age-hours without $MAX_AGE_HOURS")
+
+    def test_a_bound_not_read_from_the_input_fails(self):
+        data = self.workflow()
+        step = data["jobs"]["dispatch"]["steps"][0]
+        step["env"][check_workflows.DISPATCH_BOUND_VAR] = "36"
+        self.assert_fails(data, "rather than ${{ inputs.max_age_hours }}")
+
+    def test_a_command_without_the_flag_fails(self):
+        data = self.workflow()
+        data["jobs"]["dispatch"]["steps"][0]["run"] = (
+            "python " + check_workflows.DISPATCH_SCRIPT + " "
+            + check_workflows.DISPATCH_BOUND_FLAG + ' "$'
+            + check_workflows.DISPATCH_BOUND_VAR + '"'
+        )
+        self.assert_fails(data, "without --dispatch-stale")
+
+    def test_a_workflow_that_runs_no_script_fails(self):
+        data = self.workflow()
+        data["jobs"]["dispatch"]["steps"][0]["run"] = "echo nothing to do"
+        self.assert_fails(data, "no step hands Tools/check-audit-runs.py")
+
+    def test_a_step_with_another_token_fails(self):
+        data = self.workflow()
+        data["jobs"]["dispatch"]["steps"][0]["env"]["GITHUB_TOKEN"] = "${{ github.token }}"
+        self.assert_fails(data, "sets no GITHUB_TOKEN of its own")
+
+    def test_the_job_env_can_carry_the_token(self):
+        data = self.workflow()
+        step = data["jobs"]["dispatch"]["steps"][0]
+        env = step["env"]
+        data["jobs"]["dispatch"]["env"] = {"GITHUB_TOKEN": env.pop("GITHUB_TOKEN")}
+        self.assertEqual(self.failures(data), [])
+
+    def test_ci_granting_actions_write_fails(self):
+        self.assert_fails(
+            self.workflow(),
+            "ci.yml grants the workflow-level token actions: write",
+            ci={"permissions": {"contents": "read", "actions": "write"}},
+        )
+
+    def test_ci_without_the_read_scope_fails(self):
+        self.assert_fails(
+            self.workflow(),
+            "grants the workflow-level token actions: none",
+            ci={"permissions": {"contents": "read"}},
+        )
+
+    def test_the_flag_in_another_workflow_fails(self):
+        flag = check_workflows.DISPATCH_FLAG
+        ci = {
+            "permissions": {"contents": "read", "actions": "read"},
+            "jobs": {
+                "validate": {
+                    "runs-on": "ubuntu-latest",
+                    "timeout-minutes": 15,
+                    "steps": [
+                        {
+                            "name": "Dispatch",
+                            "run": "python Tools/check-audit-runs.py " + flag,
+                        }
+                    ],
+                }
+            },
+        }
+        problems = self.failures(self.workflow(), ci)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("ci.yml: the step in job 'validate' runs --dispatch-stale", problems[0])
+        self.assertIn("belongs to dispatch-stale-audits.yml alone", problems[0])
+
+    @unittest.skipUnless(HAVE_YAML, "check-workflows.py imports PyYAML inside main()")
+    def test_the_shipped_workflow_passes(self):
+        import yaml
+
+        path = pathlib.Path(__file__).resolve().parent.parent / self.LABEL
+        data = yaml.safe_load(path.read_text(encoding="utf-8"))
+        if True in data:  # PyYAML resolves the bare key `on` as the boolean True.
+            data["on"] = data.pop(True)
+        self.assertEqual(list(data["on"]), ["workflow_dispatch"])
+        self.assertEqual(
+            data["on"]["workflow_dispatch"]["inputs"][check_workflows.DISPATCH_INPUT][
+                "default"
+            ],
+            check_workflows.DISPATCH_BOUND,
+        )
+        self.assertEqual(self.failures(data), [])
+
+
+class TipSchedule(unittest.TestCase):
+    """`.github/workflows/ci.yml` must keep the daily run that judges a quiet tip."""
+
+    def setUp(self):
+        check_workflows.problems.clear()
+
+    def workflow(self):
+        return {
+            "on": {
+                "push": {"branches": ["main"]},
+                "pull_request": None,
+                "workflow_dispatch": None,
+                "workflow_call": None,
+                "schedule": [{"cron": "23 5 * * *"}],
+            },
+            "jobs": {},
+        }
+
+    def failures(self, data):
+        quiet(check_workflows.check_tip_schedule, ".github/workflows/ci.yml", data)
+        return list(check_workflows.problems)
+
+    def assert_fails(self, data, expected):
+        problems = self.failures(data)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn(expected, problems[0])
+
+    def test_a_missing_file_fails(self):
+        self.assert_fails(None, "is never judged at the tip")
+
+    def test_a_workflow_with_no_schedule_fails(self):
+        data = self.workflow()
+        del data["on"]["schedule"]
+        self.assert_fails(data, "no schedule cron")
+
+    def test_a_cron_that_does_not_fire_every_day_fails(self):
+        data = self.workflow()
+        data["on"]["schedule"] = [{"cron": "23 5 * * 1"}]
+        self.assert_fails(data, "does not run every day")
+
+    @unittest.skipUnless(HAVE_YAML, "check-workflows.py imports PyYAML inside main()")
+    def test_the_shipped_workflow_passes(self):
+        import yaml
+
+        path = (
+            pathlib.Path(__file__).resolve().parent.parent
+            / ".github"
+            / "workflows"
+            / check_workflows.CI_WORKFLOW
+        )
+        data = yaml.safe_load(path.read_text(encoding="utf-8"))
+        self.assertEqual(self.failures(data), [])
 
 
 class Wiring(unittest.TestCase):

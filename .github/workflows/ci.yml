@@ -14,6 +14,28 @@ on:
   # The macOS checks live in macos.yml on a schedule, outside this gate, so a macOS
   # runner GitHub cannot place never holds a release open.
   workflow_call:
+  # The one run that judges a tip nothing else touches. `Tools/check-audit-runs.py` leaves
+  # a tip of `main` younger than its grace window to a later run, because GitHub writes the
+  # audits' runs for a merge just after the push; on a repository that then sees no
+  # activity the later runs it names — a pull request, a dispatch, a push — never come, so
+  # a merge whose message carried the skip token would leave a tip no run ever judges. The
+  # scheduled `Validate` is that later run: it starts on `main` against a tip hours old,
+  # with the audit runs long written. Daily rather than less often because the same step
+  # fails a watched audit whose last success is more than a day and a half old, and a
+  # scheduled failure is not a red row nobody reads: `main-health-audit.yml` judges the
+  # required checks on the tip every fifteen minutes and files an issue for a red one.
+  # The price is the whole suite, measured on the CI run for `1c3e6be`: seven jobs, 133
+  # job-seconds (about 2.2 job-minutes) and 42 seconds wall, the watchdog step itself 1
+  # second on each of the two `Validate` legs — the same tip is judged twice in one
+  # scheduled run — the Windows live trace 3 seconds and the release archive build under
+  # a second. Actions minutes are free for a public repository, so that is runner time
+  # rather than money, and it buys a single copy of the command in the tree and a nightly
+  # failure a reader is told about. Skipping the rest would take either a job-level `if:`
+  # on a required job — which `Tools/check-workflows.py` refuses, since a required check
+  # that reports `skipped` passes — or a separate workflow, a second copy of the command,
+  # whose failure only a red row in the Actions tab records.
+  schedule:
+    - cron: '23 5 * * *'
 
 permissions:
   # `actions: read` is what the last step of `validate` needs to read the scheduled
@@ -121,12 +143,23 @@ jobs:
       # drops scheduled runs when their minute is busy, and either way the tab keeps the
       # last green row, which looks exactly like an audit that ran this morning. So each
       # audit's own last success is checked here, in a required check, and a run older than
-      # a day and a half fails it. It is a step of this job rather than a job of its own
+      # a day and a half fails it. So is the run a merge creates: the same script reads the
+      # tip of `main` and fails when one of the three has no run there, which is what a
+      # merge whose message carries GitHub's skip token leaves behind — GitHub creates no
+      # run at all for that commit, so nothing at that tip can report it. The push that
+      # landed the tip is not judged, because it is still creating the runs the step looks
+      # for, and neither is a tag build: a called workflow is given its caller's event and
+      # ref, so `release.yml`'s tag push arrives here as a push, and only the ref says the
+      # commit being released is not main's tip. A failure is confirmed against a second
+      # read of main, so a tip that advanced mid-check cannot fail it, and a second read
+      # that cannot be answered makes the audits unknown rather than red. A merge younger than
+      # five minutes is left to a later run, and the daily schedule above is that run: on a
+      # repository nothing else touches, it is the one run that judges the tip. It is a step of this job rather than a job of its own
       # because a new job would report a check nothing requires on `main`. A request that
       # cannot be answered is printed as `unknown` and passes: this job is required, and an
       # outage in the API that reports on the audits must not block a merge with nothing
       # wrong in the change.
-      - name: Check the scheduled audits still run
+      - name: Check the scheduled audits still run, and ran for the merge
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: python Tools/check-audit-runs.py
@@ -275,7 +308,7 @@ jobs:
       # The tarball carries no shellcheck, so it is installed separately and actionlint
       # picks it up from `PATH` to check the shell in every `run:` block. The runner
       # image's shellcheck moves with the image, so it is pinned here.
-      # The six scripts are clean at the default severity, so a finding the pinned
+      # The seven scripts are clean at the default severity, so a finding the pinned
       # version reports is new.
       - name: Install shellcheck
         env:

@@ -182,10 +182,21 @@ say here still runs, and a check added tomorrow needs no entry here to run.
   job-level `AUDIT_ISSUE`, since the title is the only thing either uses to find the issue
   and a copy in one step would be a second place to drift from, and both must set
   `GH_TOKEN` to `${{ secrets.GITHUB_TOKEN }}` in their own env, since an unauthenticated
-  `gh` refuses the write and the issue would be neither filed nor closed, and both must run
+  `gh` refuses the write and the issue would be neither filed nor closed, and the reporter
+  names `GH_REPO` from the context as well, since a failed checkout leaves `gh` no `origin`
+  to infer and the reporter is the step that failure reaches, and both must run
   under `set -o pipefail`, since each reads the issue number through `gh issue list |
   head -1` and a pipeline reports its last command's status: a failed listing would read as
-  "no issue open" and leave the step green with the issue untouched, and
+  "no issue open" and leave the step green with the issue untouched, and both read it
+  through the one lookup pinned whole in `Tools/check-workflows.py`, whose `--limit 1000`
+  is past the 30 newest issues `gh` answers with and keeps the audit issue — open since the
+  first failure, and so the first off that page — on it, while a comment or a second lookup
+  beside the pinned line fails rather than standing in for it, and the reporter refreshes
+  it by commenting, since a daily failure's comment is the record it keeps, and a reporter
+  that replaced the body instead fails that rule; `main-health-audit.yml` is the one that
+  replaces the body, because at a run every fifteen minutes a comment per run would bury
+  the current state, and `Tools/check-workflows.py` names each audit's form in its
+  `SCHEDULED_AUDITS` entry and fails the other one, and
   `.github/workflows/ruleset-audit.yml` keeps the same steps for the same reason, since
   nothing gates on it either: a daily cron, `workflow_dispatch` and a timeout; a step that
   hands `Tools/check-ruleset.py` to an interpreter with
@@ -199,12 +210,20 @@ say here still runs, and a check added tomorrow needs no entry here to run.
   ask that input before the wording they print for a real failure, so a drilled issue says
   on its first line that nothing was checked, and that wording must stay: a reworded
   sentence fails the rule instead of leaving the ordering with nothing to compare. The
-  ruleset audit also carries a drift drill, `simulate_drift`, another boolean defaulting to
-  false: it writes a canned `FAIL: ` line shaped like a finding, so the branch that prints
-  the wording for a real drift runs on a real dispatch, and the honest sentence is added
-  alongside that wording rather than taken as a branch of its own — the rule holds the
-  drift guard to sitting after the claim, since ahead of it the drill would pass while the
-  branch it exists to reach went untested, and holds the sentence to still being printed. Its
+  ruleset and main-health audits also carry a drift drill, `simulate_drift`, another
+  boolean defaulting to false: it writes a canned `FAIL: ` line shaped like a finding, so
+  the branch that prints the wording for a real drift — or for a check red on the tip of
+  `main` — runs on a real dispatch, and the honest sentence is added alongside that wording
+  rather than taken as a branch of its own — the rule holds the drift guard to sitting
+  after the claim, or after the entry's `anchor` where that wording also opens the earlier
+  branches, since ahead of it the drill would pass while the branch it exists to reach
+  went untested, and holds the sentence to still being printed. The main-health audit also
+  carries a closer drill, `simulate_partial`, because the weaker sentence needs a passing
+  run that judged the tip while a required context was still queued or missing inside the
+  grace window, and a settled `main` has no such context: its step runs after the audit,
+  replaces the closer's log with a canned `state: partial` and succeeds, since the closer
+  runs only on a pass, and the closer prefixes the sentence saying nothing was judged
+  before it quotes the weaker one. Its
   last two drills, `simulate_silence` and `simulate_traceback`, reach the branches a
   `FAIL: ` line cannot: the first leaves the log unwritten and the second writes a traceback
   naming no check, and the rule holds each drill to the shape that reaches its own branch
@@ -215,8 +234,21 @@ say here still runs, and a check added tomorrow needs no entry here to run.
   per shape, so `Tools/run-tests.py` exercises all four on every run, and the step is held
   to running the script, passing `--log`, `--run-url` and each drill input on the command's
   own lines, and writing the body itself whenever the script composed none — the failure the
-  step exists for — into the same file the issue commands read. It
-  also holds
+  step exists for — into the same file the issue commands read; and the body it writes is
+  capped at what GitHub accepts, since an issue past 65,536 characters is refused with a 422
+  and nothing is filed: `Tools/cap-issue-body.sh` keeps at most twenty lines of at most 500
+  characters and names what was cut, and the pin and main-health reporters run that same
+  script, so the three audits cut the same way; the rule holds each reporter that writes its
+  own body to the guarded call and the composer to the same script. Each claim also names
+  the trigger the run had — `scheduled`, `push-triggered` or `dispatch-triggered`, derived
+  once from `github.event_name` and handed to the body script as `--trigger` — rather than
+  opening every issue with "The scheduled … audit failed", which was wrong for a merge and
+  a hand dispatch; the rule holds the mapping to the three events, the claim to the
+  `trigger` word, and the step to passing it on. Main-health's closer is held to what the
+  run judged as well: the audit ends a green run with `state: complete` or `state: partial`,
+  the stronger sentence — every required check passed — sits in the branch for the first,
+  and the second says nothing concluded red while some were still pending or missing inside
+  the grace window. It also holds
   `.github/workflows/pin-review.yml` to a `pull_request` trigger filtered to the workflow
   directory, never `pull_request_target`, an interpreter invocation of the audit, its own
   `GITHUB_TOKEN` and `contents: read` only; its `push` trigger to `main` is not checked,

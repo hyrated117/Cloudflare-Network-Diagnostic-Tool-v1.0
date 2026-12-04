@@ -27,6 +27,13 @@ name: Ruleset audit
 # `issues: write` alongside a read-only checkout, and `Tools/check-workflows.py` holds
 # these steps in place beside the pin audit's for the same reasons.
 #
+# The issue names how the run that filed it was started — a merge, the schedule, or a
+# hand dispatch — rather than calling all three scheduled: a push to `main` and a dispatch
+# file the same issue the cron does, and a reader told "scheduled" acts on a run whose slot
+# may never have fired. The word is derived once here from `github.event_name` and handed
+# to the body script, whose branches print it; `Tools/check-workflows.py` holds the mapping,
+# the argument and the claim to it.
+#
 # Those two steps are the half of this workflow a passing run never reaches, and a real
 # drift is the wrong way to try them: un-requiring a check reopens merges to `main`. So a
 # dispatch can ask for a canned failure instead — `simulate_failure`, a boolean that
@@ -175,10 +182,24 @@ jobs:
         run: |
           set -o errexit
           # The issue lookup below pipes `gh` into `head`, and a pipeline reports the status
-          # of its last command: without pipefail a failed `gh issue list` reads as "no
-          # issue", so this step would file a second issue instead of commenting on one.
+          # of its last command: without pipefail a failed lookup reads as "no issue", so
+          # this step would file a second issue instead of commenting on one.
           set -o pipefail
+          # The listing answers with the 30 newest issues unless it is told otherwise, so
+          # the audit issue — open since the first failure — is the first to fall off that
+          # page as the list fills: the lookup would read it as missing and file a second
+          # one. The limit is far past any list this repository is likely to hold.
           run_url="${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+          # The issue names the trigger this run actually had, so a merge and a hand dispatch
+          # are not reported as a scheduled failure: the three triggers are read from
+          # `github.event_name`, and any other event says its own name rather than borrowing
+          # one of theirs. The body script prints it, so it is passed on as it is.
+          trigger=$(case "${{ github.event_name }}" in
+            schedule) printf 'scheduled' ;;
+            push) printf 'push-triggered' ;;
+            workflow_dispatch) printf 'dispatch-triggered' ;;
+            *) printf '%s-triggered' "${{ github.event_name }}" ;;
+          esac)
           # The body is composed in `Tools/ruleset-audit-issue.sh`: its four branches are
           # run against fake logs by `Tools/test_ruleset_audit_issue.py` on every run, which
           # a dispatch alone could never do. Each flag below is the input of the same name,
@@ -195,6 +216,7 @@ jobs:
             sh Tools/ruleset-audit-issue.sh \
               --log ruleset-audit.log \
               --run-url "$run_url" \
+              --trigger "$trigger" \
               --simulate_failure "${{ inputs.simulate_failure }}" \
               --simulate_drift "${{ inputs.simulate_drift }}" \
               --simulate_silence "${{ inputs.simulate_silence }}" \
@@ -203,12 +225,12 @@ jobs:
           fi
           if [ ! -s ruleset-audit-issue.md ]; then
             {
-              printf 'The scheduled ruleset audit failed on run %s and no issue body was composed for it, so what the ruleset checks found is not shown here.\n\n' "$run_url"
+              printf 'The %s ruleset audit failed on run %s and no issue body was composed for it, so what the ruleset checks found is not shown here.\n\n' "$trigger" "$run_url"
               printf '%s\n\n' '    no audit body: the tree could not be read, or the body script stopped before writing one'
               printf 'A drill this run asked for is not named here either. The failure is in a step ahead of the audit, so the run log names it: the checkout, or the workflow itself.\n'
             } > ruleset-audit-issue.md
           fi
-          number=$(gh issue list --state open --json number,title --jq ".[] | select(.title == \"$AUDIT_ISSUE\") | .number" | head -1)
+          number=$(gh issue list --state open --limit 1000 --json number,title --jq ".[] | select(.title == \"$AUDIT_ISSUE\") | .number" | head -1)
           if [ -n "$number" ]; then
             gh issue comment "$number" --body-file ruleset-audit-issue.md
           else
@@ -225,11 +247,14 @@ jobs:
         run: |
           set -o errexit
           # `head` is the last command of the pipeline, so on its own it decides the
-          # pipeline's status: a refused or failed `gh issue list` would look like "no
-          # issue open", the step would exit 0, and the issue would stay open over a
-          # fault already fixed. pipefail makes that failure the step's own.
+          # pipeline's status: a refused or failed lookup would look like "no issue open",
+          # the step would exit 0, and the issue would stay open over a fault already
+          # fixed. pipefail makes that failure the step's own.
           set -o pipefail
-          number=$(gh issue list --state open --json number,title --jq ".[] | select(.title == \"$AUDIT_ISSUE\") | .number" | head -1)
+          # The lookup reads the same page: without a limit of its own, `gh` answers with
+          # the 30 newest issues, the audit issue falls off that page, and this step closes
+          # nothing while staying green.
+          number=$(gh issue list --state open --limit 1000 --json number,title --jq ".[] | select(.title == \"$AUDIT_ISSUE\") | .number" | head -1)
           if [ -n "$number" ]; then
             gh issue close "$number" --comment "The ruleset audit passes again as of run ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}, so the stored ruleset still requires exactly the checks main pins. The next failure opens this again."
           fi

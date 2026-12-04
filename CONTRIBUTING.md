@@ -96,7 +96,7 @@ must be in a family, named in `NOT_HERE` with the workflow that runs it, or name
 belongs to the release procedure, `version_sites.py` is a module the version tools
 import, and `validate-json.py` is a skip because `ci.yml` runs it with a path.
 
-`Tools/check-workflows.py` uses the same pinned PyYAML and asserts twenty things thatfail silently on GitHub. A `branches:` filter on `pull_request` only matches a pull
+`Tools/check-workflows.py` uses the same pinned PyYAML and asserts 21 things that fail silently on GitHub. A `branches:` filter on `pull_request` only matches a pull
 request whose base is listed, so with `main` as the one long-lived branch it still
 skips a pull request opened from a fork against its own branch; in `ci.yml`,
 `codeql.yml`, `dependency-review.yml` or `security-scan.yml` that filter drops the
@@ -828,6 +828,22 @@ cut with, and the job holds `actions: write` because `gh workflow run` is refuse
 without it. `Tools/check-workflows.py` fails a `release.yml` that drops the step,
 the tag, the default-branch ref, the order after the publish or the permission, and
 `Tools/test_check_workflows.py` pins each half.
+
+A verification that concludes red is reported too, because a tag's runs are on no check
+the repository reads: `main-health-audit.yml` judges the tip of `main`, and `release.yml`'s
+dispatch stopped at `gh workflow run`. `verify-release.yml`'s `report` job waits on both
+verification jobs with `if: always()`, and files one issue from the step guarded by
+`if: failure()`: the tag, both assets with their sizes, the digest the served archive
+hashes to against the one `SHA256SUMS` records — so a truncated, replaced or wrongly
+versioned upload reads where the bytes diverged without opening the log — and which of the
+two jobs was red. The body quotes the download's error through
+`Tools/cap-issue-body.sh`, since a `gh` error is the one input nobody here bounds. A later
+verification of the same tag closes the issue from the step guarded by `if: success()`,
+so the report is not left open over a release that is fine again.
+`Tools/check-workflows.py` fails a `verify-release.yml` that drops the reporter, the
+`always()` job or its two guards, either verification from `needs`, `issues: write`, the
+title, the tag, a token or repository, pipefail, either asset, the digest comparison, the
+pinned lookup, the cap or the closer, and `Tools/test_check_workflows.py` pins each half.
 
 `Tools/dry-run-verify-release.sh` replays the steps after the download against a
 locally built archive: it stages the committed tree the way a tag checkout would,

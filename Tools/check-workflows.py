@@ -3,7 +3,7 @@
 unpinned code, drop half of a command without saying so, discard a command's failure, or
 cancel a run that is waiting for a runner.
 
-All twenty checks are about failures GitHub reports as nothing at all.
+All 21 checks are about failures GitHub reports as nothing at all.
 Triggers: a `branches:` filter on `pull_request` only matches a pull request whose base
 branch is listed. `main` is the only long-lived branch, so the filter looks harmless,
 but a pull request from a fork targets the fork's own branch, and the filter skips
@@ -350,6 +350,14 @@ VERIFY_WORKFLOW = "verify-release.yml"
 DISPATCH_COMMAND = "gh workflow run " + VERIFY_WORKFLOW
 PUBLISH_COMMAND = "gh release create"
 DEFAULT_BRANCH = "github.event.repository.default_branch"
+# The report `verify-release.yml` files when a verification fails. The two assets are the
+# ones the verifier downloads, so an issue naming anything else describes a release nobody
+# verified; `sha256sum` is what lets it name where the served bytes diverge rather than
+# pointing at a log; and the repository is the one `gh` is told, since a failed checkout
+# leaves it no `origin` to infer — the failure that most needs filing.
+REPORT_ASSETS = ("mcp-installer-pack.tar.gz", "SHA256SUMS")
+REPORT_HASH = "sha256sum"
+REPO_CONTEXT = "${{ github.repository }}"
 # The audit that reads back what that dispatch started. `gh workflow run` only asks for a
 # run: it cannot report whether one was created, and a refused dispatch, a verifier that
 # concluded red, or a release published by hand with no dispatch at all leaves a live
@@ -1702,6 +1710,195 @@ def check_release_dispatch(label, data):
             "left unverified"
         )
     print(f"ok {label}: publishes the release, then dispatches {VERIFY_WORKFLOW}")
+
+
+def check_verify_report(label, data):
+    """`verify-release.yml` must report a failed verification in an issue.
+
+    A verification that concludes red is a row in the Actions tab on a tag nobody opens
+    again. Nothing on `main` reads it — `main-health-audit.yml` judges the tip of `main`, a
+    tag's runs are not on that tip, and `release.yml`'s dispatch stopped at `gh workflow
+    run`, which asks for a run and learns nothing — and `verify-release-audit.yml` only
+    reports afterwards that the release has no green run. This is the failure itself,
+    filed while the assets are still in front of the reader, naming the tag, both assets
+    and the digest the served archive actually hashes to against the one `SHA256SUMS`
+    records: where the bytes diverged. Every way of losing that is silent — no reporter at
+    all; one a job with `needs` never reaches, since it runs only when the verifications
+    pass; one that starts before they finish; a job without `issues: write`, whose 403
+    lands in a log nobody reads; a step without `GH_TOKEN` or `GH_REPO`, the second being
+    what files the failure of a checkout, the very case that has no `origin`; a body
+    naming the tag but neither asset; one that hashes nothing, so it cannot say where the
+    digest diverged; a lookup through `gh issue list | head -1` without pipefail, which
+    files a second issue; an uncapped body GitHub refuses with a 422; and no closer, which
+    leaves the issue open over a release that verifies again.
+    """
+    if not isinstance(data, dict):
+        return fail(f"{label} is missing")
+    jobs = data.get("jobs")
+    if not isinstance(jobs, dict) or not jobs:
+        return fail(f"{label} has no jobs mapping")
+
+    filers, closers = [], []
+    for name, job in jobs.items():
+        if not isinstance(job, dict):
+            continue
+        for step in job.get("steps") or ():
+            if not isinstance(step, dict):
+                continue
+            script = step.get("run")
+            if not isinstance(script, str):
+                continue
+            if "gh issue create" in script:
+                filers.append((name, job, step))
+            if "gh issue close" in script:
+                closers.append((name, job, step))
+    if not filers:
+        return fail(
+            f"{label} files no issue when a verification fails: a red run on a tag is a "
+            "row in the Actions tab nobody opens again, and nothing else reports it while "
+            "the bad release is live"
+        )
+    if len(filers) > 1:
+        return fail(
+            f"{label}: {len(filers)} steps run `gh issue create`; one report is what a "
+            "failed verification leaves"
+        )
+
+    name, job, step = filers[0]
+    script = step["run"]
+    if "failure()" not in str(step.get("if") or ""):
+        return fail(
+            f"{label}: the step that files the issue is not guarded by `if: failure()`, "
+            "so it runs on a verification that passed"
+        )
+    if "always()" not in str(job.get("if") or ""):
+        return fail(
+            f"{label}: job '{name}' runs only when the verifications pass, so the failure "
+            "report is never reached; guard the job with `if: always()` and the two steps "
+            "with `failure()` and `success()`"
+        )
+    needs = job.get("needs")
+    if isinstance(needs, str):
+        waited = [needs]
+    elif isinstance(needs, (list, tuple)):
+        waited = list(needs)
+    else:
+        waited = []
+    missing = [other for other in jobs if other != name and other not in waited]
+    if missing:
+        return fail(
+            f"{label}: job '{name}' does not wait on {', '.join(missing)}: a report that "
+            "starts before a verification finishes files a body about a job still "
+            "running, so `needs` must name every job it reports on"
+        )
+    permissions = job.get("permissions")
+    if not isinstance(permissions, dict) or permissions.get("issues") != "write":
+        return fail(
+            f"{label}: job '{name}' does not grant `issues: write`, so `gh issue create` "
+            "is refused with a 403 that lands in a log nobody reads and the failure is "
+            "reported nowhere"
+        )
+    env = job.get("env")
+    if not isinstance(env, dict) or AUDIT_TITLE not in env:
+        return fail(
+            f"{label}: job '{name}' keeps no `{AUDIT_TITLE}` title, so the two steps "
+            "search for different issues and the closer finds nothing to close"
+        )
+    tag = str(env.get("RELEASE_TAG") or "")
+    if "event.release.tag_name" not in tag or "inputs.tag" not in tag:
+        return fail(
+            f"{label}: job '{name}' does not carry the tag in `RELEASE_TAG` from both "
+            "`github.event.release.tag_name` and `inputs.tag`, so one of the two ways a "
+            "verification starts reports no tag"
+        )
+    if not AUDIT_TITLE_USE.search(script):
+        return fail(
+            f"{label}: the step that files the issue names its own copy of the title "
+            f"instead of reading `${AUDIT_TITLE}`, so a title edited in one place leaves "
+            "the closer looking for an issue nobody filed"
+        )
+    if (step.get("env") or {}).get("GH_TOKEN") != AUDIT_TOKEN:
+        return fail(
+            f"{label}: the step that files the issue does not set `GH_TOKEN: "
+            f"{AUDIT_TOKEN}`, so `gh` refuses the write and the failure it exists to "
+            "report reaches nobody"
+        )
+    if (step.get("env") or {}).get("GH_REPO") != REPO_CONTEXT:
+        return fail(
+            f"{label}: the step that files the issue does not name `GH_REPO: "
+            f"{REPO_CONTEXT}`, so a failed checkout — which leaves `gh` no `origin` to "
+            "infer — would write a body and file nothing"
+        )
+    if not PIPEFAIL_SET.search(script):
+        return fail(
+            f"{label}: the step that files the issue does not run under `set -o "
+            "pipefail`, so a failed `gh issue list` piped into `head` reads as \"no issue "
+            "open\" and the step files a second one"
+        )
+    for asset in REPORT_ASSETS:
+        if asset not in script:
+            return fail(
+                f"{label}: the report does not name {asset}, so the issue cannot say what "
+                "the release serves — and a missing asset is itself the finding"
+            )
+    if REPORT_HASH not in script:
+        return fail(
+            f"{label}: the report does not hash the served archive with `{REPORT_HASH}`, "
+            "so it cannot say where the digest diverged and the reader has to open the "
+            "run log"
+        )
+    if ISSUE_LOOKUP not in script:
+        return fail(
+            f"{label}: the step that files the issue does not read the issue through the "
+            f"one lookup pinned as `ISSUE_LOOKUP` (--limit 1000), so a full issue list "
+            "hides the report and a second issue is filed"
+        )
+    if not all(line in script for line in ISSUE_CAP_LINES):
+        return fail(
+            f"{label}: the step that files the issue quotes its body without capping it "
+            f"through `{ISSUE_CAP}`, so a long `gh` error can push the body past 65,536 "
+            "characters and GitHub refuses it with a 422 that files nothing"
+        )
+
+    if not closers:
+        return fail(
+            f"{label} never closes the report issue: a passing verification leaves an "
+            "issue open over a release that is fine again, where it reads as current"
+        )
+    closed_step = closers[0][2]
+    closed = closed_step["run"]
+    if "success()" not in str(closed_step.get("if") or ""):
+        return fail(
+            f"{label}: the step that closes the issue is not guarded by `if: success()`, "
+            "so it closes the report of a verification that just failed"
+        )
+    if not AUDIT_TITLE_USE.search(closed):
+        return fail(
+            f"{label}: the step that closes the issue names its own copy of the title "
+            f"instead of reading `${AUDIT_TITLE}`"
+        )
+    if (closed_step.get("env") or {}).get("GH_TOKEN") != AUDIT_TOKEN:
+        return fail(
+            f"{label}: the step that closes the issue does not set `GH_TOKEN: "
+            f"{AUDIT_TOKEN}`, so `gh issue close` is refused and the issue outlives the "
+            "fault"
+        )
+    if not PIPEFAIL_SET.search(closed):
+        return fail(
+            f"{label}: the step that closes the issue does not run under `set -o "
+            "pipefail`, so a failed lookup reads as \"no issue open\" and the issue stays "
+            "open while the step exits 0"
+        )
+    if ISSUE_LOOKUP not in closed:
+        return fail(
+            f"{label}: the step that closes the issue does not read the issue through the "
+            "one lookup pinned as `ISSUE_LOOKUP` (--limit 1000), so a full issue list "
+            "leaves the report open"
+        )
+    print(
+        f"ok {label}: reports a failed verification in one issue naming the tag, both "
+        "assets and the digest the served archive diverges at"
+    )
 
 
 def check_concurrency(label, data):
@@ -4175,6 +4372,13 @@ def main():
             f".github/workflows/{RELEASE_WORKFLOW}", loaded[RELEASE_WORKFLOW]
         )
 
+    if VERIFY_WORKFLOW not in present:
+        check_verify_report(f".github/workflows/{VERIFY_WORKFLOW}", None)
+    elif VERIFY_WORKFLOW in loaded:
+        check_verify_report(
+            f".github/workflows/{VERIFY_WORKFLOW}", loaded[VERIFY_WORKFLOW]
+        )
+
     if CHECKS_WORKFLOW not in present:
         fail(f".github/workflows/{CHECKS_WORKFLOW} is missing")
     elif CHECKS_WORKFLOW in loaded:
@@ -4216,7 +4420,8 @@ def main():
             "action the allow-list refuses, continuations, piped statuses, concurrency, "
             "Copilot setup steps, scheduled "
             "macOS checks, macOS calls in a gate, the release's dispatch of the "
-            "verifier, the shared checks workflow, the scheduled audits, the daily run "
+            "verifier, the report a failed verification files, the shared checks "
+            "workflow, the scheduled audits, the daily run "
             "that judges a quiet tip of main, the suite "
             "runner, a skip no named workflow backs or a tool nothing runs"
         )

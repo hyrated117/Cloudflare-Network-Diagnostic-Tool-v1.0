@@ -340,6 +340,12 @@ say here still runs, and a check added tomorrow needs no entry here to run.
   that goes red is easy to miss in the Actions tab. It is the only check that can see a
   release tag move under a commit that already passed: everything else reads the tree,
   which such a move does not change.
+- `.github/workflows/verify-release.yml` — applies the release contract to the bytes a
+  release actually serves, on Linux and again on Windows. A verification that concludes
+  red is filed as one issue from the `report` job, which waits on both with `if:
+  always()`: the tag, both assets with their sizes, the digest the served archive hashes
+  to against the one `SHA256SUMS` records, and which job was red, so the finding is in the
+  issue rather than in a log. A later verification of the same tag closes it.
 - `.github/workflows/verify-release-audit.yml` — runs `Tools/check-verify-release.py`
   daily and on demand with the job's own `GITHUB_TOKEN`, asking for every published
   release's `verify-release.yml` runs and failing a release with none created after its

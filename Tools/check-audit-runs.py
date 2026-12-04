@@ -55,7 +55,7 @@ any other.
 Which workflows to watch is read from the tree, by the name this repository writes them
 with. `Tools/check-workflows.py` holds those same files to their triggers, their token
 and their issue, and `Tools/test_check_audit_runs.py` holds this list to that one, so a
-third scheduled audit cannot land unwatched.
+new scheduled audit cannot land unwatched.
 
 What a cron has produced is a reading here rather than a sentence repeated in the docs. The
 header of `main-health-audit.yml` states it once, dated, and every other place that explains
@@ -544,7 +544,7 @@ def coverage(name, tip, shas):
     return False, (
         f"{name} has no run at the tip of {MAIN}, {tip['sha'][:7]} ({stamp}), so the "
         "merge that landed there was never audited by it: GitHub creates no run at all "
-        "for a commit whose message carries the skip token. Dispatch the three audits by "
+        "for a commit whose message carries the skip token. Dispatch the audits by "
         "hand, or merge that change again with a message that does not carry the token"
     )
 

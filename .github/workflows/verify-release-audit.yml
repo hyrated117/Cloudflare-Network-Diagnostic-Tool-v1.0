@@ -1,0 +1,214 @@
+name: Verify release audit
+
+# Tools/check-verify-release.py asks GitHub for every published release and for the
+# `verify-release.yml` runs created after each one was published, so it needs the API and a
+# token and cannot run in `Validate`: the workflow shapes are checked offline there, and the
+# question this asks — whether the bytes a release serves were ever verified — is answered
+# here.
+#
+# Scheduled rather than a job in ci.yml for the same two reasons the pin audit gives. The
+# token: `Validate` runs with the workflow's `GITHUB_TOKEN`, whose unauthenticated quota is
+# 60 requests an hour per runner address, and this audit makes a request per release and a
+# request per release's runs. On a shared runner that quota runs out and every release
+# reports `HTTP 403` — a failure that reads like an unverified release. This job passes its
+# own token instead, which raises the limit to 1,000 requests an hour for the repository and
+# makes the audit answer about the releases rather than about the quota.
+#
+# The dispatch in `release.yml` is what this watches, and it can succeed while the run it
+# started fails: `gh workflow run` only asks for the run, and nothing on `main` reads a tag's
+# verification afterwards. A release whose assets were truncated or replaced, or one
+# published by hand and never verified at all, therefore leaves no trace except a red row in
+# a list nobody is watching. This audit is that reader, and a failure is written where it
+# will be seen as well.
+#
+# A scheduled run that fails is a red row in that same list, so a failure is also written
+# where it will be read: one issue, kept open and refreshed with each new failure rather than
+# a fresh issue per run, carrying the `FAIL` lines the audit printed. That is why this
+# workflow asks for `issues: write` alongside a read-only checkout. A later failure comments
+# instead of replacing the body, because this audit runs a few times a day at most — a
+# merge, the cron, a hand dispatch — so the record of earlier releases is worth keeping,
+# unlike the main-health audit, whose body is replaced because merges run it dozens of times
+# a day over a tip that has already moved.
+#
+# The issue names how the run that filed it was started — a merge, the schedule, or a hand
+# dispatch — rather than calling all three scheduled: a push to `main` and a dispatch file
+# the same issue the cron does, and a reader told "scheduled" acts on a run whose slot may
+# never have fired. The sentence takes its word from `github.event_name` through one
+# `trigger` value, and `Tools/check-workflows.py` holds both the mapping and the claim to it.
+#
+# The issue steps are the half of this workflow a passing run never reaches, and a real
+# unverified release is the wrong way to try them: publishing one to exercise the reporter
+# would ship bytes nobody checked, which is the fault this audit exists to find. A dispatch
+# can therefore ask for a canned failure instead — `simulate_failure`, a boolean that
+# defaults to false and that nothing but a dispatch can set — which writes one `FAIL` line
+# to the log the reporter reads and fails the job. The reporter asks that input before it
+# claims anything, so a drilled issue says on its first line that no release was read, and
+# the next clean run closes it.
+on:
+  # A merge to `main` refreshes the audit as well as the daily cron does. A scheduled run
+  # can be dropped when its minute is busy, and the run that reads this audit's last
+  # success (`Tools/check-audit-runs.py`, in the required `Validate` job) goes red when that
+  # success is more than a day and a half old, so a slot GitHub dropped must not be the only
+  # thing that keeps it fresh. A merge is also when a release fix lands, and the audit is
+  # what tells a reader the fix reached the releases already published. The same trigger is
+  # on the pin, ruleset and main-health audits.
+  push:
+    branches: [ main ]
+  # 07:26 UTC daily, off the hour and clear of the 06:43 pin audit: GitHub starts scheduled
+  # runs late under load, and two audits asking at the same minute queue behind each other.
+  schedule:
+    - cron: '26 7 * * *'
+  workflow_dispatch:
+    inputs:
+      simulate_failure:
+        description: 'Drill the issue steps: fail with canned output instead of auditing the releases'
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  issues: write
+  # Listing a workflow's runs is a read of the Actions API, refused without this scope: the
+  # audit would fail every run with `HTTP 403` and file an issue saying no release could be
+  # read, which is the one failure that hides the releases it exists to judge.
+  actions: read
+
+jobs:
+  audit:
+    name: Audit published releases for a green verification
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      # One title for both issue steps. Each finds the issue by it, so a second copy in a
+      # step could drift by a character and leave the closer with nothing to find.
+      AUDIT_ISSUE: 'Verify release audit: a published release has no green verification'
+    # No concurrency group: a dispatch and a scheduled run are not two attempts at one
+    # commit, and neither cancels the other.
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+
+      # The drill goes first so that it fails the job on its own terms: the audit step
+      # below is skipped on that run, no release is read, and the reporter runs because this
+      # step failed. It writes the same file the audit step writes, with the one line the
+      # reporter counts, and says in that line that the failure was asked for.
+      - name: Simulate a failed audit
+        if: ${{ inputs.simulate_failure }}
+        run: |
+          printf 'FAIL: canned verify-release-audit drill: this failure was asked for with workflow_dispatch (simulate_failure), not found by the audit; no release was read and no verification run was looked for\n' > verify-release-audit.log
+          exit 1
+
+      # Tools/check-verify-release.py is stdlib only, so there is nothing to install first.
+      # The output is kept for the next step, which only runs when this one fails.
+      - name: Audit every published release for a green verification
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -o pipefail
+          python Tools/check-verify-release.py 2>&1 | tee verify-release-audit.log
+
+      - name: Open or refresh the audit issue
+        if: failure()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # A failed checkout leaves no `origin`, so `gh` has no repository to infer: name it
+          # from the context, which resolves whether or not the checkout step ever ran, or a
+          # failure ahead of the audit would write a body and file nothing.
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -o errexit
+          # The issue lookup below pipes `gh` into `head`, and a pipeline reports the status
+          # of its last command: without pipefail a failed lookup reads as "no issue", so
+          # this step would file a second issue instead of commenting on one.
+          set -o pipefail
+          # The listing answers with the 30 newest issues unless it is told otherwise, so
+          # the audit issue — open since the first failure — is the first to fall off that
+          # page as the list fills: the lookup would read it as missing and file a second
+          # one. The limit is far past any list this repository is likely to hold.
+          run_url="${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+          # The audit may never have run: a failed checkout or setup-python fails this job
+          # with no log at all, and reading a missing file would kill this step under
+          # errexit, filing nothing for the failure that most needs reporting.
+          output=$(cat verify-release-audit.log 2>/dev/null || true)
+          failures=$(printf '%s\n' "$output" | grep '^FAIL' || true)
+          count=$(printf '%s\n' "$failures" | grep -c '^FAIL' || true)
+          # The issue names the trigger this run actually had, so a merge and a hand dispatch
+          # are not reported as a scheduled failure: the three triggers are read from
+          # `github.event_name`, and any other event says its own name rather than borrowing
+          # one of theirs.
+          trigger=$(case "${{ github.event_name }}" in
+            schedule) printf 'scheduled' ;;
+            push) printf 'push-triggered' ;;
+            workflow_dispatch) printf 'dispatch-triggered' ;;
+            *) printf '%s-triggered' "${{ github.event_name }}" ;;
+          esac)
+          # A drilled run is not a fault, so it must not read like one: this branch comes
+          # first, before any branch that claims the audit found something, and says that
+          # nothing was read. The input is empty on a scheduled run, so neither claim below
+          # is ever reached by one.
+          if [ "${{ inputs.simulate_failure }}" = 'true' ]; then
+            opening=$(printf 'The verify release audit was drilled on run %s by workflow_dispatch (simulate_failure). No release was read, so no release is known to be unverified: this issue exists to exercise these steps, and the next run without the input closes it.' "$run_url")
+            detail=$failures
+            closing='This run asked for the drill by setting simulate_failure, so there is nothing to fix. The next run without it closes this issue.'
+          elif [ -z "$output" ]; then
+            opening=$(printf 'The %s verify release audit failed on run %s before it printed anything, so it stopped in a step ahead of the audit and no release was read.' "$trigger" "$run_url")
+            detail='no audit output: the job failed before the audit step ran'
+            closing='The failure is in a step ahead of the audit, so the run log names it: checkout, setup-python or the workflow itself.'
+          elif [ "$count" = '0' ]; then
+            opening=$(printf 'The %s verify release audit failed on run %s before it could read every published release; the tail of its output is below.' "$trigger" "$run_url")
+            detail=$(printf '%s\n' "$output" | tail -20)
+            closing='The audit stopped without naming a release, so the run log and the output above are where the cause is. A refused API request reads this way, and the token the job passes is what makes it unlikely.'
+          else
+            opening=$(printf 'The %s verify release audit failed on run %s: %s published release(s) have no green verification.' "$trigger" "$run_url" "$count")
+            detail=$failures
+            closing='Each line names the release, when it was published and what the verifier runs created after that publish concluded. A release lands here when the dispatch in release.yml never reached a successful verify-release.yml run — it was refused, the run failed, or the release was published by hand and never verified at all. Read the verification run the line names, fix what it reports, then re-run the verifier with workflow_dispatch for that tag: it is checked out from the default branch, so a fixed verifier applies to a release already published.'
+          fi
+          # GitHub refuses a body past 65,536 characters with a 422 and files nothing, and
+          # the log quoted above is the one input whose size nobody controls: a single line
+          # can hold a whole HTTP response. The cap keeps the first lines, each cut to a
+          # width, and says what it left out. It is read from the tree, which a failed
+          # checkout may not have — and with no checkout there is no log either, so the body
+          # is already fixed wording and needs no cap.
+          if [ -f Tools/cap-issue-body.sh ]; then
+            detail=$(printf '%s\n' "$detail" | sh Tools/cap-issue-body.sh)
+          fi
+          {
+            printf '%s\n\n' "$opening"
+            printf '%s\n' "$detail" | sed 's/^/    /'
+            printf '\n%s\n' "$closing"
+          } > verify-release-audit-issue.md
+          number=$(gh issue list --state open --limit 1000 --json number,title --jq ".[] | select(.title == \"$AUDIT_ISSUE\") | .number" | head -1)
+          if [ -n "$number" ]; then
+            gh issue comment "$number" --body-file verify-release-audit-issue.md
+          else
+            gh issue create --title "$AUDIT_ISSUE" --body-file verify-release-audit-issue.md
+          fi
+
+      # An issue that outlives its fault is noise nobody re-reads, so a passing run closes
+      # it. The title is the one the failure step searches for, so the next failure opens
+      # the issue again instead of commenting on a closed one.
+      - name: Close the audit issue when the audit passes
+        if: success()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -o errexit
+          # `head` is the last command of the pipeline, so on its own it decides the
+          # pipeline's status: a refused or failed lookup would look like "no issue open",
+          # the step would exit 0, and the issue would stay open over a fault already
+          # fixed. pipefail makes that failure the step's own.
+          set -o pipefail
+          # The lookup reads the same page: without a limit of its own, `gh` answers with
+          # the 30 newest issues, the audit issue falls off that page, and this step closes
+          # nothing while staying green.
+          number=$(gh issue list --state open --limit 1000 --json number,title --jq ".[] | select(.title == \"$AUDIT_ISSUE\") | .number" | head -1)
+          if [ -n "$number" ]; then
+            gh issue close "$number" --comment "The verify release audit passes again as of run ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}, so every published release has a green verification behind it. The next failure opens this again."
+          fi

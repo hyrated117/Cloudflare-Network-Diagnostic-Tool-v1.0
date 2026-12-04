@@ -2555,6 +2555,19 @@ class PinAuditRule(ScheduledAuditRule, unittest.TestCase):
         )
 
 
+class VerifyReleaseAuditRule(PinAuditRule):
+    """The verify-release audit, whose reporter keeps the pin audit's branch chain.
+
+    Its subject is the one thing the publishing job cannot report for itself: `gh workflow
+    run` asks for a verifier run and never learns whether one was created, so the issue
+    this audit files is the only place a release whose served bytes were never checked
+    shows up.
+    """
+
+    AUDIT = check_workflows.SCHEDULED_AUDITS[3]
+    ISSUE = "Verify release audit: a published release has no green verification"
+
+
 class RulesetReporter(ScheduledAuditRule):
     """Fixtures for the ruleset audit's issue body, which is composed in a Tools script.
 

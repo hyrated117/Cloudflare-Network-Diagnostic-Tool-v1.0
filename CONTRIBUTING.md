@@ -312,12 +312,13 @@ row; that is why the workflow asks for `issues: write`, and `Tools/check-workflo
 holds its issue steps in place beside the pin audit's. Those steps are also the half a
 passing run never reaches, and the fault they report is not something to stage —
 un-requiring a check reopens merges to `main`, and a pin is only reported when a tag moved
-or a lookup was refused — so all three audits declare `simulate_failure` on
+or a lookup was refused — so all four audits declare `simulate_failure` on
 `workflow_dispatch`, a boolean that defaults to false: a dispatch that sets it writes one
 canned `FAIL: ` line to the log the reporter reads and fails the job, and the reporter
 asks that input before it claims anything, so the drilled issue says on its first line
 that nothing was checked instead of accusing a check, and the next clean run closes it.
-Neither the stored ruleset, a pin nor the tip of `main` is read or changed by the drill,
+Neither the stored ruleset, a pin, the tip of `main` nor a published release is read or
+changed by the drill,
 and a scheduled run
 carries no inputs, so it cannot take that path; `Tools/check-workflows.py` holds each
 drill to that input, to that log, to a `FAIL: ` line, to never gating the audit step, to
@@ -370,7 +371,7 @@ each cut to 500 characters, and says what it left out rather than letting a shor
 as the whole finding. The cap is `Tools/cap-issue-body.sh`, which the pin and main-health
 reporters run too, and the rule holds each of those to the guarded call — the script is
 read only when the tree has it, since a failed checkout leaves neither it nor a log — so
-the three audits cut the same way and a later edit cannot drop one.
+every audit cuts the same way and a later edit cannot drop one.
 
 Each claim the issue opens with names how the run that filed it was started — `scheduled`,
 `push-triggered` or `dispatch-triggered`, from `github.event_name` — instead of calling
@@ -402,7 +403,23 @@ drilled issue within seconds. The merge's run is normally what closes a drill; t
 header records what the cron has produced, and `Tools/check-audit-runs.py` prints the
 current count.
 
-Neither audit can report that it stopped happening: GitHub disables a `schedule` in a
+`.github/workflows/verify-release-audit.yml` is the fourth, and the one that reads a
+release back. `release.yml` dispatches the verifier and learns nothing from it, since
+`gh workflow run` only asks GitHub for a run: a refused dispatch, a verifier that concluded
+red, or a release published by hand leaves a live release whose bytes nobody checked, and
+nothing else here reads a tag's runs, so the trace was a red row in the Actions tab on a
+tag nobody opens again. `Tools/check-verify-release.py` lists the newest published
+releases, skips drafts and judges prereleases — their assets are served to users too — and
+fails a release with no `verify-release.yml` run created at or after its publish that
+concluded `success`, naming for each how many runs came after the publish and what they
+concluded, so a red verifier reads differently from a missing one. It never compares the
+run's ref with the tag: the verifier is dispatched on the default branch so a fixed one
+applies to a release already published. A release published before this audit existed is
+named as a failure too, because an exemption list is a hole nobody re-reads, and
+`--max-releases` bounds the read to the ten newest, so a repository with a long tail does
+not turn one run into dozens of requests.
+
+No audit can report that it stopped happening: GitHub disables a `schedule` in a
 public repository after sixty days without activity and drops scheduled runs when their
 minute is busy, and the Actions tab keeps the last green row either way. So
 `Tools/check-audit-runs.py` asks the Actions API for each audit's newest *successful* run
@@ -422,7 +439,7 @@ refused, unreachable or unreadable answer prints `unknown` and passes, since a m
 not be blocked by an outage in the API that reports on the audits when nothing in the
 change is wrong. `Tools/test_check_audit_runs.py` pins both sides of the bound, the
 never-succeeded and unknown paths, and the watched list, which it holds equal to the
-`SCHEDULED_AUDITS` entries above, so a third scheduled audit cannot land unwatched. The
+`SCHEDULED_AUDITS` entries above, so a new scheduled audit cannot land unwatched. The
 stale line names the audit, its age and the event behind it, and then
 `.github/workflows/dispatch-stale-audits.yml` — not "the workflow": the check that prints
 it holds `actions: read` and cannot start a run, so the one thing the reader needs from a

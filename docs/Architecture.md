@@ -314,7 +314,7 @@ say here still runs, and a check added tomorrow needs no entry here to run.
   self-test, the Dependabot check and its self-test, the workflow checks and their
   self-test, the version self-tests, the
   archive self-test, documentation links, installer configs, and the audit watchdog that
-  fails when either scheduled audit's last success is more than a day and a half old) on a
+  fails when any scheduled audit's last success is more than a day and a half old) on a
   matrix that runs the
   release environment (Node 20, Python 3.12) and the floor the README promises
   (Node 18, Python 3.8), a `core-checks` job (the six shared checks, called once per leg
@@ -340,6 +340,13 @@ say here still runs, and a check added tomorrow needs no entry here to run.
   that goes red is easy to miss in the Actions tab. It is the only check that can see a
   release tag move under a commit that already passed: everything else reads the tree,
   which such a move does not change.
+- `.github/workflows/verify-release-audit.yml` — runs `Tools/check-verify-release.py`
+  daily and on demand with the job's own `GITHUB_TOKEN`, asking for every published
+  release's `verify-release.yml` runs and failing a release with none created after its
+  publish that concluded `success`. It is the half `release.yml` cannot report: `gh
+  workflow run` asks GitHub for a run and never learns whether one was created, so a
+  refused dispatch, a red verifier or a release published by hand would otherwise leave
+  the bytes users download unchecked and unmentioned.
 - `.github/workflows/pin-review.yml` — runs `Tools/check-pins.py` on a pull request that
   changes a workflow, filtered to `.github/workflows/**`, with its own `GITHUB_TOKEN` and
   only `contents: read`, so a pin is judged at review instead of at the next daily run.

@@ -176,7 +176,7 @@ def healthy(**overrides):
         "actions/runs?event=schedule": (answer(3), None),
         "runs?event=schedule": (counted(0), None),
     }
-    for name in ("pin-audit.yml", "ruleset-audit.yml", "main-health-audit.yml"):
+    for name in check_audit_runs.audits():
         answers[name] = (answer(), None)
     answers.update(overrides)
 
@@ -259,7 +259,12 @@ class Watched(unittest.TestCase):
     def test_every_audit_in_the_tree_is_watched(self):
         self.assertEqual(
             check_audit_runs.audits(),
-            ["main-health-audit.yml", "pin-audit.yml", "ruleset-audit.yml"],
+            [
+                "main-health-audit.yml",
+                "pin-audit.yml",
+                "ruleset-audit.yml",
+                "verify-release-audit.yml",
+            ],
         )
 
     def test_the_list_is_the_one_the_rules_call_scheduled_audits(self):
@@ -399,13 +404,13 @@ class Running(unittest.TestCase):
         self.assertIn("ok pin-audit.yml last succeeded 2.0h ago", out)
         self.assertIn("ok ruleset-audit.yml last succeeded 3.0h ago", out)
         self.assertIn("ok main-health-audit.yml last succeeded 1.0h ago", out)
-        self.assertIn("3 of 3 audit(s) fresh, 0 stale, 0 unknown", out)
+        self.assertIn("4 of 4 audit(s) fresh, 0 stale, 0 unknown", out)
         self.assertEqual(err, "")
 
     def test_the_scheduled_count_is_printed_for_every_audit(self):
         status, out, err = run_main(request=replies(healthy()))
         self.assertEqual(status, 0)
-        for name in ("pin-audit.yml", "ruleset-audit.yml", "main-health-audit.yml"):
+        for name in check_audit_runs.audits():
             self.assertIn(f"record {name}: no run created by `schedule` so far", out)
         self.assertEqual(err, "")
 
@@ -447,14 +452,14 @@ class Running(unittest.TestCase):
         status, _, _ = run_main(request=request, environ={"GITHUB_TOKEN": "a-token"})
         self.assertEqual(status, 0)
         # The nightly's own lookup and the repository-wide one carry that event too; these
-        # three are the audits' counts, one each.
+        # are the audits' counts, one each.
         counted_urls = [
             (url, token)
             for url, token in seen
             if "event=schedule" in url and "/workflows/" in url and "ci.yml" not in url
         ]
-        self.assertEqual(len(counted_urls), 3)
-        for name in ("pin-audit.yml", "ruleset-audit.yml", "main-health-audit.yml"):
+        self.assertEqual(len(counted_urls), len(check_audit_runs.audits()))
+        for name in check_audit_runs.audits():
             self.assertIn(
                 (
                     "https://api.github.com/repos/owner/name/actions/workflows/"
@@ -522,8 +527,8 @@ class Running(unittest.TestCase):
         urls = [url for url, _ in seen]
         self.assertEqual(
             len(urls),
-            11,
-            "three successes, three counts, the tip of main, three run lookups, the "
+            14,
+            "four successes, four counts, the tip of main, four run lookups, the "
             "nightly",
         )
         self.assertIn(
@@ -563,7 +568,7 @@ class Running(unittest.TestCase):
         self.assertIn("ok pin-audit.yml", out)
         self.assertIn("ok main-health-audit.yml", out)
         self.assertIn("FAIL: ruleset-audit.yml last succeeded 50.0h ago", err)
-        self.assertIn("2 of 3 audit(s) fresh, 1 stale, 0 unknown", out)
+        self.assertIn("3 of 4 audit(s) fresh, 1 stale, 0 unknown", out)
 
     def test_an_audit_that_never_succeeded_fails_the_run(self):
         status, _, err = run_main(
@@ -580,7 +585,7 @@ class Running(unittest.TestCase):
         )
         self.assertEqual(status, 0)
         self.assertIn("unknown ruleset-audit.yml: api.github.com answered HTTP 403", out)
-        self.assertIn("2 of 3 audit(s) fresh, 0 stale, 1 unknown", out)
+        self.assertIn("3 of 4 audit(s) fresh, 0 stale, 1 unknown", out)
         self.assertEqual(err, "")
 
     def test_the_flag_decides_the_age_not_the_constant(self):
@@ -882,10 +887,11 @@ class Dispatching(unittest.TestCase):
         run GitHub has not written yet can be pinned. The listings read and the waits taken
         are left on the test as `listings` and `pauses`.
         """
-        ages = self.AGES if ages is None else ages
+        ages = dict(self.AGES if ages is None else ages)
+        for name in check_audit_runs.audits():
+            ages.setdefault(name, 1.0)
         sent, listings, pauses = [], [], []
         early = list(started_reads)
-
         def request(url, token=None):
             if "event=workflow_dispatch" in url:
                 listings.append(url)
@@ -932,7 +938,7 @@ class Dispatching(unittest.TestCase):
             out,
         )
         self.assertIn(
-            "2 of 3 audit(s) fresh, 0 stale, 1 dispatched, 0 already running, 0 unknown", out
+            "3 of 4 audit(s) fresh, 0 stale, 1 dispatched, 0 already running, 0 unknown", out
         )
 
     def test_a_fresh_audit_is_never_dispatched(self):
@@ -941,7 +947,7 @@ class Dispatching(unittest.TestCase):
         )
         self.assertEqual(status, 0)
         self.assertEqual(sent, [])
-        self.assertIn("3 of 3 audit(s) fresh, 0 stale, 0 dispatched", out)
+        self.assertIn("4 of 4 audit(s) fresh, 0 stale, 0 dispatched", out)
 
     def test_a_never_successful_audit_is_dispatched_too(self):
         status, out, _, sent = self.repair(ages={**self.AGES, "pin-audit.yml": None})
@@ -984,7 +990,7 @@ class Dispatching(unittest.TestCase):
         self.assertIn("FAIL: pin-audit.yml last succeeded 40.0h ago", err)
         self.assertIn("dispatching it on main failed as well", err)
         self.assertIn("api.github.com answered HTTP 403", err)
-        self.assertIn("2 of 3 audit(s) fresh, 1 stale, 0 dispatched", out)
+        self.assertIn("3 of 4 audit(s) fresh, 1 stale, 0 dispatched", out)
 
     def test_an_unanswerable_lookup_stops_the_dispatch_without_failing(self):
         # Nothing is known about whether a run is already on its way, and dispatching on a
@@ -1118,7 +1124,7 @@ class Dispatching(unittest.TestCase):
         self.assertEqual(status, 1)
         self.assertEqual(sent, [])
         self.assertIn("FAIL: pin-audit.yml", err)
-        self.assertIn("2 of 3 audit(s) fresh, 1 stale, 0 unknown", out)
+        self.assertIn("3 of 4 audit(s) fresh, 1 stale, 0 unknown", out)
 
     def test_a_run_is_open_until_it_concludes(self):
         self.assertIsNone(check_audit_runs.open_run({"workflow_runs": [{"status": "completed"}]}))
@@ -1145,7 +1151,7 @@ class Merges(unittest.TestCase):
             f"FAIL: pin-audit.yml has no run at the tip of main, {TIP[:7]}", err
         )
         self.assertIn("skip token", err)
-        self.assertIn("Dispatch the three audits by hand", err)
+        self.assertIn("Dispatch the audits by hand", err)
         self.assertIn("1 audit(s) with no run at the tip of main", out)
 
     def test_every_audit_at_the_tip_passes_and_the_summary_says_so(self):
@@ -1280,7 +1286,7 @@ class Merges(unittest.TestCase):
         self.assertIn("s old, under the 5 min grace", out)
         self.assertIn("under the 5 min grace", out)
         self.assertIn("may still be being created", out)
-        self.assertIn("3 of 3 audit(s) fresh, 0 stale, 0 unknown", out)
+        self.assertIn("4 of 4 audit(s) fresh, 0 stale, 0 unknown", out)
         self.assertNotIn("unknown pin-audit.yml", out)
 
     def test_the_same_tip_is_judged_once_the_grace_has_passed(self):
@@ -1369,7 +1375,7 @@ class Merges(unittest.TestCase):
             "(api.github.com answered HTTP 500)",
             out,
         )
-        self.assertIn("3 audit(s) not judged at the tip of main", out)
+        self.assertIn("4 audit(s) not judged at the tip of main", out)
 
     def test_an_unreadable_tip_is_unknown_and_does_not_fail(self):
         status, out, err = run_main(
@@ -1377,9 +1383,9 @@ class Merges(unittest.TestCase):
         )
         self.assertEqual(status, 0)
         self.assertEqual(err, "")
-        for name in ("pin-audit.yml", "ruleset-audit.yml", "main-health-audit.yml"):
+        for name in check_audit_runs.audits():
             self.assertIn(f"unknown {name}: the tip of main could not be read", out)
-        self.assertIn("3 audit(s) not judged at the tip of main", out)
+        self.assertIn("4 audit(s) not judged at the tip of main", out)
 
     def test_an_unreadable_run_list_is_unknown_and_does_not_fail(self):
         status, out, err = run_main(

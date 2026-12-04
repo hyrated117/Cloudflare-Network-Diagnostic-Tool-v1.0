@@ -465,7 +465,8 @@ group disappears, keys on `github.run_id` or cancels the press in flight, and wh
 `ci.yml`'s top-level `actions` scope is anything but `read` or another workflow runs the
 flag at all. The script dispatches each audit the
 watchdog would have failed — a stale one and one that has never succeeded — on `main`
-(`--ref`) and prints what it started, but it first asks whether the audit already has a run
+(`--ref`) and prints what it started, naming the address of each run it created, but it
+first asks whether the audit already has a run
 queued or working and leaves that one alone: no audit carries a `concurrency:` group, so a
 second run would conclude as well and both would comment on the one issue that records how
 long a fault lasted. A dispatch GitHub refuses fails the mode, since that leaves the audit

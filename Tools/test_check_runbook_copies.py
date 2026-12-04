@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
 """Self-test for the rules in Tools/check-runbook-copies.py.
 
-Each rule is pinned both ways. Copies that agree stay quiet, and every way they can part —
-a word changed, a line dropped, a line added, a record with no seal lines, a seal that does not decode, one that carries a field too many, one with an empty field, two blocks
-sharing an id or a hash — fails with a message naming the file and the line. The pin is pinned too,
-on a temporary tree: a record whose digest moved is refused, a state that pins no key, a
-revision that is not a number and a record that is not a digest each fail, and a sound tree
-passes end to end.
+Each rule is pinned both ways. Copies that agree stay quiet, and every way they can differ
+— a word changed, a line dropped, a line added, a record with no seal lines, a seal that
+is not base64, one that is not JSON, one that carries a field too many, one that repeats a
+member name, one with an empty field, two blocks sharing an id or a hash — fails with a
+message naming the file and the line. The pin is pinned too, on a temporary tree: a record
+whose digest moved is refused, a state that pins no key, a revision that is not a number
+and a record that is not a digest each fail, and a sound tree passes end to end.
 
     python3 Tools/test_check_runbook_copies.py
 
@@ -40,6 +41,12 @@ def seal(block, digest, pad=False, **extra):
     encoded = base64.b64encode(json.dumps(payload).encode("utf-8")).decode("ascii")
     if not pad:
         encoded = encoded.rstrip("=")
+    return f'[//]: # "fb-suggestion: {encoded}"'
+
+
+def raw_seal(payload):
+    """One seal line holding exactly this JSON text, as the app leaves it: unpadded."""
+    encoded = base64.b64encode(payload.encode("utf-8")).decode("ascii").rstrip("=")
     return f'[//]: # "fb-suggestion: {encoded}"'
 
 
@@ -88,13 +95,27 @@ class Copies(unittest.TestCase):
     def test_a_record_without_seals_is_refused(self):
         self.assert_refused("carries no app seal lines", recorded=DOC_TEXT)
 
-    def test_a_seal_that_does_not_decode_is_refused(self):
+    def test_a_seal_that_is_not_json_is_refused(self):
         self.assert_refused(
-            "does not decode",
+            "not one JSON object",
+            recorded=record(DOC_TEXT, seal("b-1", "aaa"), raw_seal("not json")),
+        )
+
+    def test_a_seal_that_is_not_base64_is_refused(self):
+        self.assert_refused(
+            "not base64 text",
+            recorded=record(
+                DOC_TEXT, seal("b-1", "aaa"), '[//]: # "fb-suggestion: a=b="'
+            ),
+        )
+
+    def test_a_seal_that_repeats_a_member_is_refused(self):
+        self.assert_refused(
+            "not one JSON object",
             recorded=record(
                 DOC_TEXT,
                 seal("b-1", "aaa"),
-                '[//]: # "fb-suggestion: bm90IGpzb24="',
+                raw_seal('{"id":"b-1","kind":"id","id":"b-2","hash":"aaa"}'),
             ),
         )
 
@@ -116,13 +137,13 @@ class Copies(unittest.TestCase):
 
     def test_a_block_sealed_twice_is_refused(self):
         self.assert_refused(
-            "block b-1 is sealed twice",
+            "block 'b-1' is sealed twice",
             recorded=record(DOC_TEXT, seal("b-1", "aaa"), seal("b-1", "bbb")),
         )
 
     def test_a_hash_sealed_twice_is_refused(self):
         self.assert_refused(
-            "hash aaa is sealed twice",
+            "hash 'aaa' is sealed twice",
             recorded=record(DOC_TEXT, seal("b-1", "aaa"), seal("b-2", "aaa")),
         )
 
@@ -138,14 +159,14 @@ class Pin(unittest.TestCase):
     def write(self, name, text):
         path = self.root / name
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(text, encoding="utf-8")
+        path.write_bytes(text.encode("utf-8"))
 
     def assert_refused(self, expected):
         output = io.StringIO()
         with contextlib.redirect_stdout(output), contextlib.redirect_stderr(output):
             result = check.main(self.root)
         self.assertIsInstance(result, str, result)
-        self.assertIn(expected, output.getvalue())
+        self.assertIn(expected, output.getvalue() + result)
 
     def test_a_pinned_tree_passes(self):
         self.write(check.STATE, state(SOUND))
@@ -171,6 +192,11 @@ class Pin(unittest.TestCase):
     def test_a_state_line_that_is_not_a_pair_is_refused(self):
         self.write(check.STATE, state(SOUND) + "loose words here\n")
         self.assert_refused("is not `<key> <value>`")
+
+    def test_a_doc_that_is_not_text_is_refused(self):
+        (self.root / check.DOC).write_bytes(b"\xff")
+        self.write(check.STATE, state(SOUND))
+        self.assert_refused("is not UTF-8 text")
 
 
 class Repository(unittest.TestCase):

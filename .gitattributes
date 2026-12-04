@@ -1,0 +1,2 @@
+# The artifact record is pinned by its own bytes, so a checkout must not rewrite them.
+docs/Workers-Builds.artifact.md -text

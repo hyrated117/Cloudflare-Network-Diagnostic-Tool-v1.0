@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Fail when the Workers Builds runbook's two copies part.
+"""Fail when the Workers Builds runbook's two copies differ.
 
 The runbook is one text in two places: the Freebuff doc it is written in, and
 `docs/Workers-Builds.md`, the copy a reader finds in the tree. Nothing in this repository
@@ -9,18 +9,19 @@ can read the doc, so the text it was recorded from is kept beside that copy, in
 the artifact, the revision the record was read at and the record's digest.
 
 The comparison is line for line once the seal lines are set aside, and it names the first
-line where the two part with both lines: a word changed in the middle of a 200-line
+line where the two differ with both lines: a word changed in the middle of a 200-line
 runbook is otherwise a number to go looking for. A trailing blank line is not text, so
 the blank line the app leaves between the page and its seals is not a difference. The
 seal lines are read before they are set aside — each has to decode to one block id, one
 kind and one hash, used once, with the padding the app leaves off added back before the
 payload is decoded — because a record without them is the doc copied beside itself,
-which proves nothing, and a record edited by hand leaves a seal describing text that is
-no longer there.
+which proves nothing. What the seals are not is a check on the text they name: they are
+read for their shape, and the pin below is what catches an edit.
 
 The pin is what makes the record a claim rather than a second copy: the digest in
 `docs/Workers-Builds.state` is the record's own bytes, so a record that moved after it was
-pinned is refused instead of agreeing with a doc edited beside it. Recording a new
+pinned is refused instead of agreeing with a doc edited beside it. A doc, a record and a
+state edited together still pass: this catches one copy moving alone. Recording a new
 revision means writing the record and the state together, after reading the artifact.
 
     python3 Tools/check-runbook-copies.py
@@ -48,6 +49,18 @@ ARTIFACT = re.compile(
 STATE_KEYS = ("artifact", "revision", "record")
 
 
+def unique_members(pairs):
+    """One JSON object, refused when a member name is repeated.
+
+    `json.loads` keeps the last of two members with one name, so a seal carrying two ids
+    or two hashes would pass the one-field check with the other value silently gone.
+    """
+    names = [name for name, _ in pairs]
+    if len(names) != len(set(names)):
+        raise ValueError("a member name is repeated")
+    return dict(pairs)
+
+
 def seals(lines):
     """The trailing seal lines set aside, and what is wrong with them.
 
@@ -70,11 +83,19 @@ def seals(lines):
     ids, hashes = set(), set()
     for number, line in enumerate(tail, cut + 1):
         encoded = SEAL.match(line).group(1)
+        padded = encoded + "=" * (-len(encoded) % 4)
         try:
-            padded = encoded + "=" * (-len(encoded) % 4)
-            seal = json.loads(base64.b64decode(padded, validate=True))
-        except (binascii.Error, ValueError, json.JSONDecodeError):
-            problems.append(f"{RECORD}:{number}: the seal does not decode to JSON")
+            payload = base64.b64decode(padded, validate=True)
+        except (binascii.Error, ValueError):
+            problems.append(f"{RECORD}:{number}: the seal is not base64 text")
+            continue
+        try:
+            seal = json.loads(payload, object_pairs_hook=unique_members)
+        except ValueError:
+            problems.append(
+                f"{RECORD}:{number}: the seal is not one JSON object "
+                "holding an id, a kind and a hash"
+            )
             continue
         if not isinstance(seal, dict) or set(seal) != {"id", "kind", "hash"}:
             problems.append(
@@ -85,9 +106,9 @@ def seals(lines):
             problems.append(f"{RECORD}:{number}: the seal has an empty field")
             continue
         if seal["id"] in ids:
-            problems.append(f"{RECORD}:{number}: block {seal['id']} is sealed twice")
+            problems.append(f"{RECORD}:{number}: block {seal['id']!r} is sealed twice")
         if seal["hash"] in hashes:
-            problems.append(f"{RECORD}:{number}: hash {seal['hash']} is sealed twice")
+            problems.append(f"{RECORD}:{number}: hash {seal['hash']!r} is sealed twice")
         ids.add(seal["id"])
         hashes.add(seal["hash"])
     return body, problems
@@ -102,7 +123,7 @@ def trimmed(lines):
 
 
 def compare(doc, record):
-    """The record's own faults, and the first line where the doc and the record part."""
+    """The record's own faults, and the first line where the doc and the record differ."""
     body, problems = seals(record.splitlines())
     lines = trimmed(doc.splitlines())
     body = trimmed(body)
@@ -156,18 +177,21 @@ def read_state(text):
 def main(root=ROOT):
     """Compare the doc with the record and the record with its pin; 0 or a message."""
     try:
-        doc = (root / DOC).read_text(encoding="utf-8")
+        doc_bytes = (root / DOC).read_bytes()
         recorded = (root / RECORD).read_bytes()
-        state = (root / STATE).read_text(encoding="utf-8")
+        state_bytes = (root / STATE).read_bytes()
     except OSError as error:
         return (
             f"cannot read the runbook's copies: {error.filename or error}"
             f" ({error.strerror or error})"
         )
-    try:
-        record = recorded.decode("utf-8")
-    except UnicodeDecodeError as error:
-        return f"{RECORD} is not UTF-8 text: {error}"
+    texts = {}
+    for name, data in ((DOC, doc_bytes), (RECORD, recorded), (STATE, state_bytes)):
+        try:
+            texts[name] = data.decode("utf-8")
+        except UnicodeDecodeError as error:
+            return f"{name} is not UTF-8 text: {error}"
+    doc, record, state = texts[DOC], texts[RECORD], texts[STATE]
 
     problems = compare(doc, record)
     pinned, faults = read_state(state)

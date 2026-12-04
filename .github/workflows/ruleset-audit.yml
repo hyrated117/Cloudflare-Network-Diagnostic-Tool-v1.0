@@ -183,8 +183,8 @@ jobs:
           # A checkout that fails leaves no tree, so it leaves no script, and that is the
           # failure these steps exist for. The script is tried once the tree is there, and
           # the body is written here whenever it composed nothing — no script, one that
-          # could not be read, or one that exited nonzero — so the issue still says no
-          # check was judged instead of not being filed. The rule holds that fallback in
+          # could not be read, or one that exited nonzero — so the failure is still filed,
+          # saying only that the body is missing rather than judging the ruleset for it. The rule holds that fallback in
           # place beside the invocation and the file it writes.
           if [ -f Tools/ruleset-audit-issue.sh ]; then
             sh Tools/ruleset-audit-issue.sh \
@@ -198,9 +198,9 @@ jobs:
           fi
           if [ ! -s ruleset-audit-issue.md ]; then
             {
-              printf 'The scheduled ruleset audit failed on run %s and no issue body was composed for it, so no ruleset check was judged.\n\n' "$run_url"
+              printf 'The scheduled ruleset audit failed on run %s and no issue body was composed for it, so what the ruleset checks found is not shown here.\n\n' "$run_url"
               printf '%s\n\n' '    no audit body: the tree could not be read, or the body script stopped before writing one'
-              printf 'The failure is in a step ahead of the audit, so the run log names it: the checkout, or the workflow itself.\n'
+              printf 'A drill this run asked for is not named here either. The failure is in a step ahead of the audit, so the run log names it: the checkout, or the workflow itself.\n'
             } > ruleset-audit-issue.md
           fi
           number=$(gh issue list --state open --json number,title --jq ".[] | select(.title == \"$AUDIT_ISSUE\") | .number" | head -1)

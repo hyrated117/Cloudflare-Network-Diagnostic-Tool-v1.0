@@ -2167,7 +2167,7 @@ class RulesetAuditRule(RulesetReporter, unittest.TestCase):
         # own lines rather than the whole step.
         run = self.reporter()["run"].replace(
             "--log " + self.AUDIT["drill"]["log"], "--dry-run"
-        ) + "\n# --log " + self.AUDIT["drill"]["log"] + "\n"
+        ) + "\necho --log " + self.AUDIT["drill"]["log"] + "\n"
         self.assert_fails(
             self.workflow(env=self.token(), reporter=self.reporter(run=run)),
             "never passes --log a value",
@@ -2180,6 +2180,15 @@ class RulesetAuditRule(RulesetReporter, unittest.TestCase):
         self.assert_fails(
             self.workflow(env=self.token(), reporter=self.reporter(run=run)),
             "but not into ruleset-audit-issue.md",
+        )
+
+    def test_a_step_that_keeps_a_partial_body_after_a_failure_fails(self):
+        run = self.reporter()["run"].replace(
+            " || rm -f ruleset-audit-issue.md", "", 1
+        )
+        self.assert_fails(
+            self.workflow(env=self.token(), reporter=self.reporter(run=run)),
+            "does not drop ruleset-audit-issue.md when it fails",
         )
 
     def test_a_step_without_the_empty_body_test_fails(self):

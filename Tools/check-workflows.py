@@ -1569,7 +1569,12 @@ def audit_body_script(label, body, entry, drill, drift, sources):
         )
     elif call:
         path = target.group(1)
-        if not re.search(r"!\s*-s\s+" + re.escape(path), reporter):
+        if not re.search(r"\|\|\s*rm\s+-f\s+" + re.escape(path), block):
+            fail(
+                f"{label}: the composer's command does not drop {path} when it fails, so a "
+                "half-written body would be filed as if the audit had read the ruleset"
+            )
+        elif not re.search(r"!\s*-s\s+" + re.escape(path), reporter):
             fail(
                 f"{label}: the step does not test that {path} exists before writing its own "
                 "body, so a script that exits nonzero would leave no issue at all"
@@ -1665,7 +1670,7 @@ def audit_body_script(label, body, entry, drill, drift, sources):
                 f"anything with if [ \"${spec['input']}\" = true ], so {spec['input']} "
                 "alone decides nothing"
             )
-        elif honest in inside and inside.count(honest) != guarded.count(honest):
+        elif honest in inside and text.count(honest) != guarded.count(honest):
             fail(
                 f"{label}: {script} prints {honest!r} outside the guard for "
                 f"${spec['input']} in the branch {branch!r} selects, so a real failure "

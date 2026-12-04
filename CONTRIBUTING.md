@@ -506,7 +506,12 @@ in `Tools/test_check_workflows.py` against the file GitHub reads. The dispatch t
 `max_age_hours` input, defaulting to the script's 36 hours, so a press that is not stale
 today can still be judged: passing `0` makes every audit stale, and the run then reaches
 the dedupe lookup and the dispatch POST that a fresh tree never gets to, which is how both
-were first seen working on GitHub. Two presses take turns instead of overlapping: one
+were first seen working on GitHub. The `0` is not free: it starts all three, and each
+success is a fresh success to the watchdog, so a fault that appears inside the next 36
+hours — the bound a default press and the required check share — is reported only once
+the drill's own successes pass it. It is a drill to read in the log rather than a repair
+to run over a tree whose audits may already be red. Two presses take turns instead of
+overlapping: one
 concurrency group is shared by every press, so a second one waits for the first and its
 lookup then skips the runs the first started that are still queued or working; one that
 concluded while it waited is dispatched again, as main-health was after finishing in nine

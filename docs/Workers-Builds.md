@@ -1,0 +1,200 @@
+# Disconnecting Workers Builds: runbook for two Cloudflare accounts
+
+Two check runs appear on most commits to this repository — of the last twenty on `main` at the time of writing, eighteen carried both and two carried only one — and every run sampled failed within the same second it started. Nothing in this repository deploys a Worker, so the failures come from Cloudflare's Git integration, not from repo code. This runbook turns those two connections off and then proves two things: the checks stop firing, and the live Worker deployments are untouched.
+
+It was written on 2026-12-04 from GitHub API data on this repository. No Cloudflare dashboard access was available, so every dashboard detail the documentation does not state is marked **[unconfirmed]**.
+
+**Markers.** A detail followed by **[unconfirmed]** is dashboard chrome that Cloudflare's documentation does not state: where a button, the account switcher or a section sits, whether a dialog appears, whether there is a save step, and what a card looks like after a click. The documented parts are the menu names, the **Workers & Pages** page, **Settings**, **Builds**, the **Git Repository** card, **Manage**, **Disconnect**, and **Connect**. If an **[unconfirmed]** detail differs on your screen, follow the documented label and ignore the described position, dialog or save step.
+
+## State of the two Workers, 2026-12-04
+
+Worker A is serving a live API. Worker B does not answer under that account's `workers.dev` subdomain.
+
+- `https://cloudflarediagnostictool-v1.hyrated117.workers.dev/` returns `200` with `content-type: application/json` and an endpoint index: `GET /api/health`, `POST /api/dns`, `POST /api/ssl`, `POST /api/http`, `POST /api/ai`, `GET /api/r2`, `GET /api/history`, `GET /api/kv/:key`, `POST /api/kv`, `POST /api/full`.
+- `https://cloudflare-network-diagnostic-tool-v1-0.hyrated117.workers.dev/` returns `404` with `error code: 1042`, the same response a name that does not exist gets, so that Worker is not published on this account's `workers.dev` subdomain. It still exists in its own account, because the build links name it, but its public hostname is unknown from here.
+- Neither Worker name appears anywhere in this repository, so nothing in this tree calls them. Whoever uses them is outside the repository.
+- A live endpoint is not proof of use. Nothing here can read Cloudflare request analytics, routes or DNS. Before deleting either Worker, read its request analytics and its route and custom-domain list in the dashboard. The disconnect below does not depend on that answer.
+
+## What you are turning off
+
+Both check runs are posted by the GitHub App **Cloudflare Workers and Pages** (app slug `cloudflare-workers-and-pages`, app id `85455`) on `push` and `pull_request`. Each run belongs to a Worker in a different Cloudflare account:
+
+| Check run name | Cloudflare account id | Worker |
+| --- | --- | --- |
+| `Workers Builds: cloudflarediagnostictool-v1` | `28812e930e353da2e817e82da88582f1` | `cloudflarediagnostictool-v1` |
+| `Workers Builds: cloudflare-network-diagnostic-tool-v1-0` | `3ba49383db688b0be60074c7c47f473b` | `cloudflare-network-diagnostic-tool-v1-0` |
+
+Every sampled run has `started_at` equal to `completed_at` to the second, and its check output is empty. That points to the failure happening before the build checks anything out: the app cannot reach a usable build configuration for that repository. **[unconfirmed: the actual build error — the check output is empty and only the dashboard build log holds it]** Whether removing the Git connection stops the app posting these checks is what Part C tests. **Enable Preview Builds** is a separate switch and is not part of this runbook: the checks on pull request heads link to `/production/builds/…`, so preview builds are not what posts them.
+
+Two things worth knowing before you start:
+
+- **These checks are not required.** Ruleset `27486599` on `main` requires exactly eight checks and none of them are `Workers Builds`. PR #53 merged while both were red. Nothing here blocks a merge.
+- **You are disconnecting builds, not deleting Workers.** `Disconnect` removes the link between the repository and the Worker; Cloudflare states that previous deployments continue to be hosted, and no documented step deletes the Worker or its versions. Never use the Worker's own **Delete** action while following this runbook.
+
+## Step 0: record the baseline first
+
+Do this before changing anything, in each account, so the "untouched" check at the end is a comparison rather than a memory.
+
+1. Open the Worker in that account (steps 1 to 4 of Part A below get you there).
+2. Select the **Deployments** tab.
+3. In the **Active deployment** card, note the version ID and the created timestamp. Write both down verbatim. **[unconfirmed: that it is a card, and where on the tab it sits]**
+4. Note how many entries are in **Version History** below it. **[unconfirmed: that Version History sits below the active deployment]**
+5. Note whether the Worker has any routes or custom domains: open **Settings**, then **Domains & Routes**. Record the hostnames.
+6. If the Worker serves a URL you can reach, save one response for comparison: `curl -sS -o /dev/null -w '%{http_code}\n' https://<hostname>/` and note the code.
+
+Repeat for the second account. You now have five facts per Worker: active version ID, active deployment timestamp, version count, route list, HTTP status.
+
+## Part A: account 28812e930e353da2e817e82da88582f1, Worker `cloudflarediagnostictool-v1`
+
+1. Open <https://dash.cloudflare.com> and sign in.
+2. Open the **account switcher** and select the account whose id ends in `852f1`. **[unconfirmed: that the switcher is at the top of the left sidebar, and that the account is listed there by name]** The dependable check is the URL: after selecting, it must contain `/accounts/28812e930e353da2e817e82da88582f1/`.
+3. In the left sidebar, select **Workers & Pages**.
+4. In the **Workers** tab, find `cloudflarediagnostictool-v1` and select the name to open it. Confirm the page heading is that same name; if it is not, you are in the wrong account, so go back to step 2.
+5. Select **Settings**.
+6. In Settings, select **Builds**. **[unconfirmed: whether Builds is a tab or a list item]** Some dashboards label it **Build**; it is the same page. **[unconfirmed: which of the two labels your account shows]**
+7. Find the **Git Repository** card. It should name `hyrated117/Cloudflare-Network-Diagnostic-Tool-v1.0` and a production branch. That card is the cause of the failing check.
+8. Select **Disconnect**. **[unconfirmed: that the button is inside the Git Repository card, beside Manage, rather than elsewhere on the page]** If a confirmation dialog appears, accept it. **[unconfirmed: that any dialog appears]**
+9. Wait for the page to re-render. It should now show **Connect** and no repository name. **[unconfirmed: the card's exact appearance after disconnecting]** There is no separate save step. **[unconfirmed: that no Save button appears]**
+10. Do not select anything else on that page. In particular, do not select **Delete** for the Worker.
+
+If the page already shows **Connect** with no repository, this account has already been disconnected: skip steps 7 to 10.
+
+## Part B: account 3ba49383db688b0be60074c7c47f473b, Worker `cloudflare-network-diagnostic-tool-v1-0`
+
+1. Go back to <https://dash.cloudflare.com> and open the **account switcher** again. **[unconfirmed: location, as in Part A step 2]**
+2. Select the other account: the one whose id ends in `f473b`. As in Part A, confirm `/accounts/3ba49383db688b0be60074c7c47f473b/` in the URL before continuing.
+3. Select **Workers & Pages** in the left sidebar.
+4. In the **Workers** tab, open `cloudflare-network-diagnostic-tool-v1-0`. Confirm the page heading matches before touching anything.
+5. Select **Settings**, then **Builds**. **[unconfirmed: tab or list item, as in Part A step 6]**
+6. Find the **Git Repository** card and confirm it names the same repository, `hyrated117/Cloudflare-Network-Diagnostic-Tool-v1.0`.
+7. Select **Disconnect**. **[unconfirmed: exact position on the page]** If prompted, confirm. **[unconfirmed: that any prompt appears]**
+8. The page should now show **Connect** with no repository. **[unconfirmed: card state after disconnecting]**
+
+Both connections should now be gone. The checks already posted are not retracted: a check run is attached to the commit it ran for, so `165dbff` keeps its two red entries and older commits keep whatever they already had. Only commits pushed after this point should be clean — Part C is what confirms it.
+
+## Part C: prove the checks stop firing
+
+These checks come from the GitHub App, not from a workflow file, so the next commit is enough evidence: no throwaway empty commit is needed. They do not always arrive at once: `d7390f8` was pushed at 03:51:34Z and its two checks appeared at 03:53:23Z and 03:53:48Z, and `e559760` waited twenty-four minutes (pushed 21:47:07Z, checks at 22:11:35Z), so give a fresh commit several minutes before judging it.
+
+**In the GitHub UI**
+
+1. Push a normal commit to `main`, or push to any branch with an open pull request.
+2. Open that commit's page in the repository and select the status summary above the file list (it reads something like "17 checks passed" or "2 failing checks").
+3. Confirm that no row starts with `Workers Builds:`. Zero such rows is the pass condition; two was the problem. Every remaining row should come from GitHub Actions or Supabase.
+4. Repeat on the pull request's checks panel, and expect one or both rather than always both. All twelve recent PR heads carried at least one: ten carried both, and #70 and #69 carried only `cloudflarediagnostictool-v1`. The last twenty `main` commits split eighteen with both and two with one — `5fd35a8` without the network Worker, `8f6924c` without the diagnostics Worker — and in every single-check case GitHub holds exactly one Cloudflare check suite, so the second build was never posted at all. Every details link points at `/production/builds/…`, on `main` as well as on the branches, so the production build settings are what run, not preview builds. **[unconfirmed: why one Worker occasionally posts nothing — nothing in the GitHub data says, and the missing Worker varies]**
+
+**With one command** (verified against this repository; needs `curl` and `python3`)
+
+```bash
+REPO=hyrated117/Cloudflare-Network-Diagnostic-Tool-v1.0
+SHA=$(curl -fsS -H 'Accept: application/vnd.github+json' \
+  "https://api.github.com/repos/$REPO/commits/main" \
+  | python3 -c 'import sys,json;print(json.load(sys.stdin)["sha"])')
+curl -fsS -H 'Accept: application/vnd.github+json' \
+  "https://api.github.com/repos/$REPO/commits/$SHA/check-runs?per_page=100" \
+  | python3 -c '
+import sys, json
+d = json.load(sys.stdin)
+runs = d.get("check_runs", [])
+hits = [c for c in runs if c["name"].startswith("Workers Builds")]
+print("commit:", runs[0]["head_sha"] if runs else "none")
+print("total checks:", len(runs))
+print("workers build checks:", len(hits))
+for c in hits:
+    print(" -", c["name"], c["conclusion"])
+'
+```
+
+On 2026-12-04 this printed `workers build checks: 2` for the newest `main` commits, `165dbff` and `5e856cc`, before anything was disconnected. After both parts it must print `workers build checks: 0`. If it prints `1`, push again before concluding anything: two of the last twenty `main` commits carried only one check before any change, and it was a different Worker each time. A `1` that repeats for the same Worker is the signal that its account still has a connection.
+
+**The removal is not done until a new commit is clean.** After the app was removed on 2026-12-04, both checks still posted: `2d2eab0`, the push to `freebuff/actionlint-retry-window`, received both at 04:37:51Z, and `main`'s newest commit `04f0d7d` received both at 04:27:25Z and 04:27:27Z. Both still linked to `/production/builds/…` in the two accounts, so the app was still building from this repository at that point. Continue with Part D, and do not count the removal as complete until a commit pushed after it reads `workers build checks: 0`.
+
+Two caveats so you do not misread the result:
+
+- **Old commits keep their red checks.** `165dbff` keeps both failures, and no step here retracts them. Judge only the newest commit.
+- **The disconnect does not need to be simultaneous with a push.** Run the command against whatever the newest commit is, as long as it was pushed after Part B.
+
+## Part D: if the checks keep firing
+
+Disconnecting the Git connection is normally sufficient, and it should leave the app with no build configuration for this repository. **[unconfirmed: that a disconnected Worker really has none, since the docs never describe the state it is left in]** If a check still appears, the broader fallback is to withdraw the repository from the app's installation:
+
+1. In GitHub, select your avatar, then **Settings**.
+2. In the left sidebar, select **Applications**, then **Cloudflare Workers and Pages**, then **Configure**.
+3. Under **Repository access**, choose **Only select repositories**, remove `Cloudflare-Network-Diagnostic-Tool-v1.0`, then select **Save**.
+4. Re-run the Part C command on the next commit.
+
+Read this before doing it: the app is shared by Workers and Pages, and in practice by every Cloudflare account signed in through this GitHub account. **[unconfirmed: that the installation is shared across all of them]** Withdrawing the repository here affects all of them, which is why it is the fallback rather than the first move. Uninstalling the app is broader still and breaks every Cloudflare project that builds from GitHub.
+
+## Alternative to disconnecting: build watch paths
+
+Instead of removing the connection, you can leave it and make pushes skip the build. Workers Builds compares the files in each push against an include list and an exclude list, and if nothing matches, no build runs. Cloudflare defines that filter in terms of push events and never mentions preview builds, so read the pull request caveat below before relying on it.
+
+1. **Workers & Pages**, select the Worker, then **Settings > Build > Build watch paths**. Cloudflare documents this path as `Settings > Build`, the same page the rest of this runbook calls **Builds**.
+2. Set **Include paths** to a pattern that can never match this repository, for example `DOES-NOT-EXIST/*`, and leave **Exclude paths** empty. The default include is everything (`*`).
+3. Save, then repeat in the second account, because watch paths are set per Worker. **[unconfirmed: that the dashboard accepts a pattern matching nothing, and that the button is called Save]**
+
+**Does it stop the checks?** Mostly, and the mechanism is documented rather than inferred: Cloudflare states that when using build watch paths, only projects that trigger a build generate a check run. A skipped build posts no `Workers Builds:` check at all, so a push that matches nothing leaves the commit clean.
+
+**It is not a guarantee, for three documented reasons.** Workers Builds bypasses path matching and builds anyway when a push carries 0 file changes, when it carries 3000 or more file changes, or when it carries 20 or more commits. Each of those builds the project anyway, so the failing check can appear again, and because this repository has no Worker configuration it should fail in the same sub-second way as today. A pattern edited later, or a path added under the include list, re-enables builds just as quietly.
+
+**On pull requests it probably does apply.** The docs never say watch paths gate preview builds, but every check we sampled on a PR head links to `/production/builds/…`, which suggests the production build settings — the ones that carry the path filter — are what run there. **[unconfirmed: whether a filtered push to a PR branch really skips the check — untested]**
+
+**Why disconnecting is still the better fix.** A never-matching pattern is a filter in front of a configuration that cannot build, not a removal of it. It holds only while the patterns stay wrong, the bypass rules do not fire, and both accounts are edited identically. Disconnecting removes the link, so there is nothing left to mis-trigger.
+
+## Part E: prove the deployments are untouched
+
+For each Worker, in its own account:
+
+1. Go to **Workers & Pages**, open the Worker, select **Deployments**.
+2. The **Active deployment** card must show the exact version ID and created timestamp you recorded in Step 0. **[unconfirmed: that the active deployment is presented as a card on this tab; the docs name "Active Deployment" but never say where it sits]** A moved timestamp would suggest a build deployed something.
+3. **Version History** must have the same number of entries as Step 0. **[unconfirmed: that Version History is on this tab, and where]** Disconnecting should create no version. **[unconfirmed: that the disconnect action creates no version — the docs do not say either way]**
+4. Scan the list for any deployment created after your disconnect that cites a commit SHA. There should be none.
+5. Open **Settings**, then **Domains & Routes**, and confirm the same hostnames as Step 0.
+6. If the Worker serves a URL, repeat the Step 0 `curl`. The status code should match.
+7. Optionally, select **View build history** at the bottom of the Deployments tab. The old builds and their logs are still listed; Cloudflare keeps builds and logs for 90 days after they finish.
+
+What the disconnect leaves alone: versions, deployments, the active deployment, routes, custom domains, environment variables, secrets, bindings (KV, D1, R2, Durable Objects), cron triggers and queue consumers. **[unconfirmed: that this list is complete and untouched — the docs only state that previous deployments stay hosted]** Cloudflare states directly that removing GitHub access disables new builds while previous deployments continue to be hosted, and nothing in the disconnect flow deletes a Worker. The docs do not say whether the stored build settings survive a disconnect, so do not assume they are cleared: check the Builds page before reconnecting.
+
+## Part F: reconnecting later
+
+If a Worker ever needs Git builds again: **Settings** then **Builds** then **Connect**, choose the GitHub account and repository, pick the production branch, supply a build command and deploy command, and save. The next push builds; earlier commits are not built retroactively. Because this repository has no Wrangler configuration and no Worker source to build, reconnecting as things stand should reproduce the same failing check. A real Worker project would have to exist first.
+
+## Short version
+
+In account `28812e93…852f1`, open `cloudflarediagnostictool-v1`, then **Settings**, then **Builds**, then **Disconnect**. In account `3ba49383…f473b`, do the same on `cloudflare-network-diagnostic-tool-v1-0`. Then run the Part C command against the next commit: `workers build checks: 0`. Finally confirm each Worker's Deployments tab still shows the version ID and timestamp you recorded before you started.
+
+## Appendix: clear the [unconfirmed] tags in one pass
+
+Every tag in this runbook, grouped by the page that answers it, so one signed-in session settles all of them. Tick a box when the dashboard matches the text; where it does not, follow the documented label and leave the tick off.
+
+**The account switcher, in both accounts**
+
+- [ ] It sits at the top of the left sidebar and lists accounts by name. *Part A step 2, Part B step 1*
+
+**Worker, then Settings, then Builds or Build**
+
+- [ ] Whether **Builds** is a tab or a list item, and whether your account labels it **Builds** or **Build**. *Part A step 6, Part B step 5*
+- [ ] That **Disconnect** sits inside the **Git Repository** card, near **Manage**. *Part A step 8, Part B step 7*
+- [ ] Whether a confirmation dialog appears when you select it. *Part A step 8, Part B step 7*
+- [ ] That the card then shows **Connect** with no repository, and no Save button appears. *Part A step 9, Part B step 8*
+
+**Worker, then Deployments**
+
+- [ ] That **Active deployment** is a card on this tab, and where it sits. *Step 0 item 3, Part E step 2*
+- [ ] That **Version History** is on this tab, below it. *Step 0 item 4, Part E step 3*
+- [ ] Whether disconnecting creates a version. *Part E step 3*
+- [ ] Whether the leave-alone list is complete and untouched: versions, deployments, routes, custom domains, environment variables, secrets, bindings, cron triggers, queue consumers. *Part E paragraph*
+
+**Worker, then Settings, then Build, then Build watch paths** (only if you take that route)
+
+- [ ] That a pattern matching nothing is accepted, and that the button is **Save**. *Watch-paths step 3*
+- [ ] Whether a filtered push to a PR branch really skips the check. *Watch-paths pull request caveat*
+
+**GitHub, then Settings, then Applications, then Cloudflare Workers and Pages**
+
+- [ ] Whether the installation is shared by every Cloudflare account signed in through this GitHub account. *Part D*
+
+**Not answerable from the dashboard pages above**
+
+- [ ] The actual build error behind the sub-second failure: it is only in the build log, reached through **View build history** or the check's details link. *What you are turning off*
+- [ ] Whether reconnecting later reproduces the same failure. *Part F*

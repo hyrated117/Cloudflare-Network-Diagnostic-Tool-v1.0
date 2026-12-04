@@ -35,6 +35,8 @@ Two things worth knowing before you start:
 
 Do this before changing anything, in each account, so the "untouched" check at the end is a comparison rather than a memory.
 
+One number, once, for the repository rather than per account: open the newest commit on `main` and count the rows that are **not** `Workers Builds:`. On 2026-12-04 that commit had twenty check runs, two of them Workers Builds, so eighteen. Part C takes the eighteen as a floor, because an empty or short check list means GitHub has not finished posting the checks — not that they stopped.
+
 1. Open the Worker in that account (steps 1 to 4 of Part A below get you there).
 2. Select the **Deployments** tab.
 3. In the **Active deployment** card, note the version ID and the created timestamp. Write both down verbatim. **[unconfirmed: that it is a card, and where on the tab it sits]**
@@ -80,36 +82,56 @@ These checks come from the GitHub App, not from a workflow file, so the next com
 
 1. Push a normal commit to `main`, or push to any branch with an open pull request.
 2. Open that commit's page in the repository and select the status summary above the file list (it reads something like "17 checks passed" or "2 failing checks").
-3. Confirm that no row starts with `Workers Builds:`. Zero such rows is the pass condition; two was the problem. Every remaining row should come from GitHub Actions or Supabase.
+3. Confirm that no row starts with `Workers Builds:`, and that the list still holds the checks you counted in Step 0. Zero such rows is the pass condition; two was the problem. Every remaining row should come from GitHub Actions or Supabase. An empty list is not a pass: it means GitHub has not posted the checks yet, so look again later.
 4. Repeat on the pull request's checks panel, where the pass condition is the same: no `Workers Builds:` rows. The pre-disconnect baseline was different, so compare against it rather than expecting a repeat: all twelve recent PR heads carried at least one, ten carried both, and #70 and #69 carried only `cloudflarediagnostictool-v1`. The last twenty `main` commits split eighteen with both and two with one — `5fd35a8` without the network Worker, `8f6924c` without the diagnostics Worker — and in every single-check case GitHub holds exactly one Cloudflare check suite, so the second build was never posted at all. Every details link points at `/production/builds/…`, on `main` as well as on the branches, so the production build settings are what run, not preview builds. **[unconfirmed: why one Worker occasionally posts nothing — nothing in the GitHub data says, and the missing Worker varies]**
 
-**With one command** (verified against this repository; needs `curl` and `python3`). Pass the commit to judge: a SHA, or a branch whose newest commit was pushed after the disconnect
+**With one command** (verified against this repository; needs `curl` and `python3`). Pass the commit to judge — a SHA, or a branch whose newest commit was pushed after the disconnect — and that floor, the number of checks that are not Workers Builds:
 
 ```bash
 REPO=hyrated117/Cloudflare-Network-Diagnostic-Tool-v1.0
 REF=${1:?pass a commit SHA or branch pushed after you disconnected}
+MIN=${2:?pass the number of checks that are not Workers Builds, from Step 0}
 curl -fsS -H 'Accept: application/vnd.github+json' \
   "https://api.github.com/repos/$REPO/commits/$REF/check-runs?per_page=100" \
-  | python3 -c '
-import sys, json
+  | MIN="$MIN" python3 -c '
+import os, sys, json
 raw = sys.stdin.read()
 try:
     d = json.loads(raw)
 except json.JSONDecodeError:
     sys.exit("no check runs for that ref: GitHub returned an error, so the SHA or branch is wrong or deleted")
-runs = d.get("check_runs", [])
+if "check_runs" not in d:
+    sys.exit("no check runs for that ref: GitHub answered with %r instead of a check list" % d.get("message", "no check_runs key"))
+try:
+    minimum = int(os.environ["MIN"])
+except ValueError:
+    sys.exit("the Step 0 floor must be a whole number, not %r" % os.environ["MIN"])
+if minimum < 1:
+    sys.exit("the Step 0 floor must be at least 1: a floor of 0 cannot tell an empty check list from a clean one")
+runs = d["check_runs"]
+total = d.get("total_count", len(runs))
 hits = [c for c in runs if c["name"].startswith("Workers Builds")]
+others = total - len(hits)
 print("commit:", runs[0]["head_sha"] if runs else "none")
-print("total checks:", len(runs))
+print("total checks:", total, "| not Workers Builds:", others, "| floor from Step 0:", minimum)
 print("workers build checks:", len(hits))
 for c in hits:
-    print(" -", c["name"], c["conclusion"])
+    print(" -", c["name"], c.get("conclusion"))
+if hits:
+    sys.exit("still firing: %d Workers Builds check run(s) are listed above; this is not done until they are gone" % len(hits))
+if total > len(runs):
+    sys.exit("inconclusive, not a pass: GitHub reports %d check runs and this read only the first %d, so a Workers Builds row could be on a later page." % (total, len(runs)))
+if others < minimum:
+    sys.exit("inconclusive, not a pass: only %d checks are listed that are not Workers Builds, below the %d recorded in Step 0, so the list is not complete. Read this commit again later." % (others, minimum))
+print("pass: no Workers Builds check runs, and %d other checks are listed" % others)
 '
 ```
 
-GitHub resolves `REF` itself: the check-runs endpoint accepts a SHA, branch or tag, and a branch resolves to its current commit, so `bash part-c.sh 8824140` and `bash part-c.sh freebuff/workers-builds-docs` both work while that branch has not moved. On 2026-12-04 this printed `workers build checks: 2` for the newest `main` commits, `165dbff` and `5e856cc`, before anything was disconnected. After both parts it must print `workers build checks: 0` when read at least thirty minutes after that commit was pushed, and the next commit pushed after the disconnect must read the same. If it prints `1`, wait for a later commit before concluding anything: two of the last twenty `main` commits carried only one check before any change, and it was a different Worker each time. A `1` that repeats for the same Worker is the signal that its account still has a connection. The check name in the row tells you which account to revisit: `cloudflarediagnostictool-v1` is Part A, `cloudflare-network-diagnostic-tool-v1-0` is Part B. A ref that is wrong or deleted prints `no check runs for that ref` and exits 1.
+GitHub resolves `REF` itself: the check-runs endpoint accepts a SHA, branch or tag, and a branch resolves to its current commit, so `bash part-c.sh 8824140 18` and `bash part-c.sh freebuff/workers-builds-docs 18` both work while that branch has not moved. On 2026-12-04 this printed `workers build checks: 2` for the newest `main` commits, `165dbff` and `5e856cc`, before anything was disconnected.
 
-**The removal is not done until a new commit is clean.** After the app was removed on 2026-12-04, both checks still posted: `2d2eab0`, the push to `freebuff/actionlint-retry-window`, received both at 04:37:51Z, and `main`'s newest commit `04f0d7d` received both at 04:27:25Z and 04:27:27Z. Both still linked to `/production/builds/…` in the two accounts, so the app was still building from this repository at that point. Continue with Part D, and do not count the removal as complete until a commit pushed after it, read at least thirty minutes after its push, reads `workers build checks: 0`.
+Only the last line decides: `pass: no Workers Builds check runs, and N other checks are listed` is the one pass, and every other ending exits 1 and says why. The floor is what stops an empty list reading as a pass, because a commit with no check runs at all also has zero `Workers Builds:` rows, so the count alone cannot tell a check that stopped from a list GitHub has not posted yet. `inconclusive, not a pass: only … checks are listed that are not Workers Builds, below the … recorded in Step 0` means the list is short or empty: read the same commit again later instead of treating it as clean. That message also appears when you pass a floor larger than the ref ever carries, so pass the floor for the ref you are judging. `inconclusive, not a pass: GitHub reports … and this read only the first …` means more than 100 check runs, so a Workers Builds row could be on a later page. `still firing: …` means at least one Workers Builds check is listed above, and the floor is not consulted. If `workers build checks` reads `1`, wait for a later commit before concluding anything: two of the last twenty `main` commits carried only one check before any change, and it was a different Worker each time. A `1` that repeats for the same Worker is the signal that its account still has a connection. The check name in the row tells you which account to revisit: `cloudflarediagnostictool-v1` is Part A, `cloudflare-network-diagnostic-tool-v1-0` is Part B. A ref that is wrong or deleted, or a floor that is not a whole number of at least 1, prints a one-line message and exits 1.
+
+**The removal is not done until a new commit is clean.** After the app was removed on 2026-12-04, both checks still posted: `2d2eab0`, the push to `freebuff/actionlint-retry-window`, received both at 04:37:51Z, and `main`'s newest commit `04f0d7d` received both at 04:27:25Z and 04:27:27Z. Both still linked to `/production/builds/…` in the two accounts, so the app was still building from this repository at that point. Continue with Part D, and do not count the removal as complete until a commit pushed after it, read at least thirty minutes after its push, prints `pass: no Workers Builds check runs, and N other checks are listed`.
 
 Two caveats so you do not misread the result:
 
@@ -164,7 +186,7 @@ If a Worker ever needs Git builds again: **Settings** then **Builds** then **Con
 
 ## Short version
 
-In account `28812e93…852f1`, open `cloudflarediagnostictool-v1`, then **Settings**, then **Builds**, then **Disconnect**. In account `3ba49383…f473b`, do the same on `cloudflare-network-diagnostic-tool-v1-0`. Then run the Part C command against the next commit: `workers build checks: 0`. Finally confirm each Worker's Deployments tab still shows the version ID and timestamp you recorded before you started.
+In account `28812e93…852f1`, open `cloudflarediagnostictool-v1`, then **Settings**, then **Builds**, then **Disconnect**. In account `3ba49383…f473b`, do the same on `cloudflare-network-diagnostic-tool-v1-0`. Then run the Part C command against the next commit with the Step 0 floor: `pass: no Workers Builds check runs, and N other checks are listed`. Finally confirm each Worker's Deployments tab still shows the version ID and timestamp you recorded before you started.
 
 ## Appendix: clear the [unconfirmed] tags in one pass
 

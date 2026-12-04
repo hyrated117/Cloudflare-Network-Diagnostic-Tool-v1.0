@@ -78,7 +78,12 @@ address, read from the listing after the answer and told apart from the runs alr
 by its id being newer than any the lookup before the dispatch showed; a run GitHub has not
 written yet is read for again, one the answer gives no address for is addressed by its id,
 and a listing that cannot be read leaves the press passing without an address rather than
-failing a dispatch that succeeded.
+failing a dispatch that succeeded. A bound below the script's own is the drill, and it is
+refused before anything is started when an audit is already past the default bound, since
+the success such a press would start would stand in for that finding for the next day and
+a half; the press on a tree the watchdog calls fresh still starts every audit, an
+unreadable lookup does not turn that refusal into a failure, and a success exactly as old
+as the bound does not trigger it.
 
     python3 Tools/test_check_audit_runs.py
 
@@ -876,6 +881,7 @@ class Dispatching(unittest.TestCase):
         open_body=None,
         open_trouble=None,
         send_trouble=None,
+        success_trouble=None,
         started=({"workflow_runs": [STARTED]}, None),
         started_reads=(),
         argv=(),
@@ -884,13 +890,14 @@ class Dispatching(unittest.TestCase):
 
         `started` answers the listing read for the run a dispatch created; it is asked for
         only after a dispatch, and `started_reads` holds the answers to use before it, so a
-        run GitHub has not written yet can be pinned. The listings read and the waits taken
-        are left on the test as `listings` and `pauses`.
+        run GitHub has not written yet can be pinned. `success_trouble` fails every audit's
+        last-success read, and `looked` is those reads in the order they were asked. The
+        listings read and the waits taken are left on the test as `listings` and `pauses`.
         """
         ages = dict(self.AGES if ages is None else ages)
         for name in check_audit_runs.audits():
             ages.setdefault(name, 1.0)
-        sent, listings, pauses = [], [], []
+        sent, listings, pauses, looked = [], [], [], []
         early = list(started_reads)
         def request(url, token=None):
             if "event=workflow_dispatch" in url:
@@ -904,6 +911,9 @@ class Dispatching(unittest.TestCase):
                 return {"workflow_runs": []}, None
             for name, hours in ages.items():
                 if name in url:
+                    looked.append(name)
+                    if success_trouble:
+                        return None, success_trouble
                     if hours is None:
                         return {"total_count": 0, "workflow_runs": []}, None
                     return answer(hours), None
@@ -922,6 +932,7 @@ class Dispatching(unittest.TestCase):
         )
         self.listings = listings
         self.pauses = pauses
+        self.looked = looked
         return status, out, err, sent
 
     def test_a_stale_audit_is_dispatched_on_main_with_the_job_token(self):
@@ -954,6 +965,93 @@ class Dispatching(unittest.TestCase):
         self.assertEqual(status, 0)
         self.assertEqual(len(sent), 1)
         self.assertIn("dispatched pin-audit.yml on main: it has no successful run at all", out)
+
+    def test_a_lowered_bound_refuses_while_an_audit_is_already_stale(self):
+        # The drill starts audits the watchdog calls fresh, so its runs become the last
+        # successes; an audit already past the bound would have its finding spent that way.
+        status, out, err, sent = self.repair(argv=("--max-age-hours", "0"))
+        self.assertEqual(status, 1)
+        self.assertEqual(sent, [])
+        self.assertEqual(self.listings, [])
+        self.assertIn(
+            "FAIL: pin-audit.yml last succeeded 40.0h ago, past the 36h bound, so this 0h "
+            "press would start it",
+            err,
+        )
+        self.assertIn("nothing was dispatched", err)
+        self.assertIn("press again at the default 36h bound, which repairs it", err)
+        self.assertIn(
+            "refused: 1 audit(s) already past the 36h bound, so the 0h press started "
+            "nothing",
+            out,
+        )
+
+    def test_the_refusal_reads_every_audit_before_anything_is_started(self):
+        # main-health-audit.yml sorts before pin-audit.yml, so a guard applied as the loop
+        # reached each audit would have dispatched the fresh ones before it saw this one.
+        ages = {
+            "main-health-audit.yml": 1.0,
+            "pin-audit.yml": 40.0,
+            "ruleset-audit.yml": 1.0,
+        }
+        status, _, _, sent = self.repair(ages=ages, argv=("--max-age-hours", "0"))
+        self.assertEqual(status, 1)
+        self.assertEqual(sent, [])
+        self.assertEqual(
+            self.looked,
+            list(check_audit_runs.audits()),
+            "every audit was read once, before the press decided",
+        )
+
+    def test_a_lowered_bound_starts_everything_when_the_tree_is_fresh(self):
+        status, out, err, sent = self.repair(
+            ages={name: 2.0 for name in check_audit_runs.audits()},
+            argv=("--max-age-hours", "0"),
+        )
+        self.assertEqual(status, 0)
+        self.assertEqual(err, "")
+        self.assertEqual(len(sent), len(check_audit_runs.audits()))
+        self.assertNotIn("refused", out)
+        self.assertIn("4 dispatched", out)
+
+    def test_a_lowered_bound_refuses_an_audit_that_never_succeeded(self):
+        status, _, err, sent = self.repair(
+            ages={**self.AGES, "pin-audit.yml": None}, argv=("--max-age-hours", "0")
+        )
+        self.assertEqual(status, 1)
+        self.assertEqual(sent, [])
+        self.assertIn(
+            "FAIL: pin-audit.yml has no successful run at all, so this 0h press would "
+            "start it",
+            err,
+        )
+
+    def test_a_success_exactly_at_the_bound_does_not_refuse_the_drill(self):
+        # The bound is exclusive, so an audit exactly as old as it is still fresh to the
+        # watchdog and the drill may start it.
+        status, _, _, sent = self.repair(
+            ages={**self.AGES, "pin-audit.yml": 36.0}, argv=("--max-age-hours", "0")
+        )
+        self.assertEqual(status, 0)
+        self.assertEqual(len(sent), len(check_audit_runs.audits()))
+
+    def test_any_bound_below_the_watchdogs_is_a_drill(self):
+        status, _, _, sent = self.repair(argv=("--max-age-hours", "35.9"))
+        self.assertEqual(status, 1)
+        self.assertEqual(sent, [])
+
+    def test_an_unreadable_audit_does_not_turn_the_drill_into_a_failure(self):
+        # Nothing is dispatched for an audit whose lookup failed, so nothing can be masked;
+        # the press passes as it does with every other unanswerable request.
+        status, out, err, sent = self.repair(
+            argv=("--max-age-hours", "0"),
+            success_trouble="api.github.com answered HTTP 500",
+        )
+        self.assertEqual(status, 0)
+        self.assertEqual(err, "")
+        self.assertEqual(sent, [])
+        self.assertNotIn("refused", out)
+        self.assertIn("4 unknown", out)
 
     def test_an_audit_with_a_run_already_queued_is_not_dispatched(self):
         status, out, err, sent = self.repair(

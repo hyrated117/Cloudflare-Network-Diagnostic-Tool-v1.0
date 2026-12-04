@@ -166,8 +166,10 @@ the required `Validate` job keeps `actions: read`. The dispatch takes a `max_age
 input, defaulting to the script's own 36 hours, so a press with `0` judges every audit
 stale and exercises the lookup and the dispatch even when all three are current — and
 all three successes it starts are fresh to the watchdog, so a real fault appearing in the
-next 36 hours is reported only once they age past the bound; `0` is a drill to read in the
-log, not a repair. Every
+next 36 hours is reported only once they age past the bound. A press below the default
+bound is refused while any audit is already past it, since starting that one would spend a
+finding already on the record for the next day and a half; `0` is a drill on a fresh tree,
+not a repair. Every
 press shares one concurrency group, so a second press waits for the first and then skips
 the runs it started that are still queued or working; one that finished while it waited is
 started again. The failure line names that workflow,

@@ -13,6 +13,22 @@ entries have been removed. The first version in this repository is `1.0.0`.
 ## [Unreleased]
 
 ### Added
+- `Tools/check-audit-runs.py` refuses a `--dispatch-stale` press whose bound is below its
+  own 36 hours while any audit is already past that bound. The `0` drill exists to reach
+  the dedupe lookup and the dispatch POST on a tree whose audits are all fresh, and every
+  run it starts becomes that audit's last success: an audit already past the bound would
+  have its finding — a cron that has stopped, the one thing this watchdog exists to report
+  — replaced by a fresh success for the next day and a half. The refusal is in the press
+  because the rows cannot be told apart afterwards: a drill's audit run and a repair's are
+  the same `workflow_dispatch` of the same workflow on the same ref by the same bot, and
+  the inputs a dispatch carries are not on the run it creates, so leaving the drill's runs
+  out of the last-success lookup would need a `run-name` in each of the three audits
+  naming an input the dispatcher passes. A press at the default bound is unchanged and is
+  what repairs a tree that is not fresh; the drill now runs only on one the watchdog calls
+  fresh. `Tools/test_check_audit_runs.py` pins the refusal before any dispatch, every
+  audit read once before it, a fresh tree still starting all three, a never-succeeded
+  audit refused, a success exactly at the bound not refused, and an unreadable lookup
+  leaving the drill passing.
 - `Tools/check-runbook-copies.py --live <file> --revision <n>` holds the pinned revision and
   the recorded text to a read of the Freebuff doc itself. The tree can only compare the
   record and the pin with each other, so a doc edited after it was recorded left every check
@@ -28,11 +44,11 @@ entries have been removed. The first version in this repository is `1.0.0`.
 - The `max_age_hours` note in
   `.github/workflows/dispatch-stale-audits.yml`, `CONTRIBUTING.md`, `README.md` and
   `Tools/check-workflows.py` now records what a `0` press spends as well as
-  what it proves. It starts all three audits, and each success it starts is a fresh success
-  to the watchdog, so a genuine fault appearing in the following 36 hours — the bound a
-  default press and the required `Validate` check use — is not reported until the drill's
-  own successes age past it. The drill is a log to read, not a repair to run over a tree
-  whose audits may already be red.
+  what it proves. When nothing is stale it starts all three audits, and each success it
+  starts is a fresh success to the watchdog, so a genuine fault appearing in the following
+  36 hours — the bound a default press and the required `Validate` check use — is not
+  reported until the drill's own successes age past it. The drill is a log to read, not a
+  repair to run over a tree whose audits may already be red.
 - `.github/workflows/verify-release.yml` reports a verification that fails in an issue
   instead of leaving it a red row on a tag nobody opens again. The `report` job waits on
   both verification jobs with `if: always()` — a job that `needs` them runs only when they

@@ -3560,9 +3560,12 @@ def check_dispatch_stale(label, data, loaded):
 
     The `0` that proves those requests also pays for them: all three audits are started,
     and each success is a fresh success to the watchdog, so a real fault in the following
-    36 hours waits for the drill's successes to age past the bound. Nothing here enforces
-    that; it is written where the input is read, so someone who lowers the bound knows
-    what the press spends.
+    36 hours waits for the drill's successes to age past the bound.
+    `Tools/check-audit-runs.py` therefore refuses a press below its own bound while an
+    audit is already past it — a finding is never spent to prove a dispatch, and those
+    runs cannot be told apart from a repair's afterwards. Nothing in this rule enforces
+    either half; the note stays where the input is read, so someone who lowers the bound
+    knows both what the press buys and what it spends.
 
     The concurrency group is the other half of the same problem: the lookup is a read and
     the dispatch is a write, so two presses that overlap both see no run queued and both

@@ -64,8 +64,8 @@ name: Ruleset audit
 # happens to be drilled. The inputs pass through as they are — `true` on the run that asked
 # for that drill, empty on a schedule — so no branch is decided in this file.
 on:
+  # 06:27 UTC daily, off the hour and clear of the 06:43 pin audit.
   schedule:
-    # 06:27 UTC daily, off the hour and clear of the 06:43 pin audit.
     - cron: '27 6 * * *'
   workflow_dispatch:
     inputs:

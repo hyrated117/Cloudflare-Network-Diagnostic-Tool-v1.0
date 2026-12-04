@@ -4460,7 +4460,9 @@ class DispatchStaleRule(unittest.TestCase):
     nothing triggers on its own, and each way that can go quiet is a case here — a trigger
     that dispatches unasked, a scope that makes every dispatch refuse, a command without
     the flag that repairs nothing, and the write scope or the flag moving into `ci.yml`,
-    where a required check would carry it.
+    where a required check would carry it. The `max_age_hours` input is held the same way:
+    dropped, defaulting to another bound, or read by no flag, it leaves a hand dispatch
+    that can only judge what the watchdog already called fresh.
     """
 
     LABEL = ".github/workflows/" + check_workflows.DISPATCH_WORKFLOW
@@ -4471,7 +4473,17 @@ class DispatchStaleRule(unittest.TestCase):
 
     def workflow(self):
         return {
-            "on": {"workflow_dispatch": None},
+            "on": {
+                "workflow_dispatch": {
+                    "inputs": {
+                        check_workflows.DISPATCH_INPUT: {
+                            "description": "Hours a last success may be old",
+                            "required": False,
+                            "default": check_workflows.DISPATCH_BOUND,
+                        }
+                    }
+                }
+            },
             "permissions": {"contents": "read", "actions": "write"},
             "jobs": {
                 "dispatch": {
@@ -4481,10 +4493,17 @@ class DispatchStaleRule(unittest.TestCase):
                     "steps": [
                         {
                             "name": "Dispatch each stale audit",
-                            "env": {"GITHUB_TOKEN": self.TOKEN},
+                            "env": {
+                                "GITHUB_TOKEN": self.TOKEN,
+                                check_workflows.DISPATCH_BOUND_VAR: (
+                                    "${{ inputs." + check_workflows.DISPATCH_INPUT + " }}"
+                                ),
+                            },
                             "run": (
                                 "python " + check_workflows.DISPATCH_SCRIPT + " "
-                                + check_workflows.DISPATCH_FLAG
+                                + check_workflows.DISPATCH_FLAG + " "
+                                + check_workflows.DISPATCH_BOUND_FLAG + ' "$'
+                                + check_workflows.DISPATCH_BOUND_VAR + '"'
                             ),
                         }
                     ],
@@ -4546,10 +4565,49 @@ class DispatchStaleRule(unittest.TestCase):
         data["permissions"]["contents"] = "write"
         self.assert_fails(data, "grants contents: write beside the dispatch")
 
+    def test_a_missing_bound_input_fails(self):
+        data = self.workflow()
+        del data["on"]["workflow_dispatch"]["inputs"][check_workflows.DISPATCH_INPUT]
+        self.assert_fails(data, "declares no max_age_hours input")
+        self.assertIn("dedupe lookup and the dispatch itself are never reached", self.failures(data)[0])
+
+    def test_another_bound_default_fails(self):
+        data = self.workflow()
+        data["on"]["workflow_dispatch"]["inputs"][check_workflows.DISPATCH_INPUT][
+            "default"
+        ] = "24"
+        self.assert_fails(data, "defaults max_age_hours to 24")
+
+    def test_a_command_without_the_bound_fails(self):
+        data = self.workflow()
+        step = data["jobs"]["dispatch"]["steps"][0]
+        step["run"] = (
+            "python " + check_workflows.DISPATCH_SCRIPT + " "
+            + check_workflows.DISPATCH_FLAG
+        )
+        self.assert_fails(data, "without --max-age-hours")
+
+    def test_a_literal_bound_fails(self):
+        data = self.workflow()
+        step = data["jobs"]["dispatch"]["steps"][0]
+        step["run"] = (
+            "python " + check_workflows.DISPATCH_SCRIPT + " "
+            + check_workflows.DISPATCH_FLAG + " --max-age-hours 0"
+        )
+        self.assert_fails(data, "passes --max-age-hours without $MAX_AGE_HOURS")
+
+    def test_a_bound_not_read_from_the_input_fails(self):
+        data = self.workflow()
+        step = data["jobs"]["dispatch"]["steps"][0]
+        step["env"][check_workflows.DISPATCH_BOUND_VAR] = "36"
+        self.assert_fails(data, "rather than ${{ inputs.max_age_hours }}")
+
     def test_a_command_without_the_flag_fails(self):
         data = self.workflow()
         data["jobs"]["dispatch"]["steps"][0]["run"] = (
-            "python " + check_workflows.DISPATCH_SCRIPT
+            "python " + check_workflows.DISPATCH_SCRIPT + " "
+            + check_workflows.DISPATCH_BOUND_FLAG + ' "$'
+            + check_workflows.DISPATCH_BOUND_VAR + '"'
         )
         self.assert_fails(data, "without --dispatch-stale")
 
@@ -4566,7 +4624,8 @@ class DispatchStaleRule(unittest.TestCase):
     def test_the_job_env_can_carry_the_token(self):
         data = self.workflow()
         step = data["jobs"]["dispatch"]["steps"][0]
-        data["jobs"]["dispatch"]["env"] = {"GITHUB_TOKEN": step.pop("env")["GITHUB_TOKEN"]}
+        env = step["env"]
+        data["jobs"]["dispatch"]["env"] = {"GITHUB_TOKEN": env.pop("GITHUB_TOKEN")}
         self.assertEqual(self.failures(data), [])
 
     def test_ci_granting_actions_write_fails(self):
@@ -4613,7 +4672,13 @@ class DispatchStaleRule(unittest.TestCase):
         data = yaml.safe_load(path.read_text(encoding="utf-8"))
         if True in data:  # PyYAML resolves the bare key `on` as the boolean True.
             data["on"] = data.pop(True)
-        self.assertEqual(data["on"], {"workflow_dispatch": None})
+        self.assertEqual(list(data["on"]), ["workflow_dispatch"])
+        self.assertEqual(
+            data["on"]["workflow_dispatch"]["inputs"][check_workflows.DISPATCH_INPUT][
+                "default"
+            ],
+            check_workflows.DISPATCH_BOUND,
+        )
         self.assertEqual(self.failures(data), [])
 
 

@@ -456,8 +456,9 @@ request — a fork's included — and for any branch anyone pushes, so it keeps 
 and the write stays on this dispatch; `Tools/check-workflows.py` holds it there, failing
 when that workflow gains a trigger of its own, when it loses `actions: write` or adds
 another write scope beside it, when its step stops passing `--dispatch-stale` or reading
-the job's own `GITHUB_TOKEN`, and when `ci.yml`'s top-level `actions` scope is anything but
-`read` or another workflow runs the flag at all. The script dispatches each audit the
+the job's own `GITHUB_TOKEN`, when its `max_age_hours` input loses its 36-hour default or
+stops reaching the script as `--max-age-hours`, and when `ci.yml`'s top-level `actions`
+scope is anything but `read` or another workflow runs the flag at all. The script dispatches each audit the
 watchdog would have failed — a stale one and one that has never succeeded — on `main`
 (`--ref`) and prints what it started, but it first asks whether the audit already has a run
 queued or working and leaves that one alone: no audit carries a `concurrency:` group, so a
@@ -466,7 +467,11 @@ long a fault lasted. A dispatch GitHub refuses fails the mode, since that leaves
 stale; a lookup it cannot answer is printed as `unknown` and passes with nothing
 dispatched, because an API outage is not a stale audit and a guess could double a run.
 `Tools/test_check_audit_runs.py` pins each of those, and the workflow's own shape is a case
-in `Tools/test_check_workflows.py` against the file GitHub reads.
+in `Tools/test_check_workflows.py` against the file GitHub reads. The dispatch takes a
+`max_age_hours` input, defaulting to the script's 36 hours, so a press that is not stale
+today can still be judged: passing `0` makes every audit stale, and the run then reaches
+the dedupe lookup and the dispatch POST that a fresh tree never gets to, which is how both
+were first seen working on GitHub.
 
 All three audits also run on a push to `main`. A schedule GitHub does not create at its
 minute is what turned that watchdog into a red required check for a fault only a hand

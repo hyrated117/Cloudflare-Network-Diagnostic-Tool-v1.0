@@ -38,7 +38,10 @@ entries have been removed. The first version in this repository is `1.0.0`.
   it, and a failure is confirmed from a second read of `main`, so a tip that advances
   mid-check cannot fail it. The per-audit lookup filters by the tip's sha rather than
   listing runs, so a page of newer runs cannot hide it.
-  `Tools/test_check_audit_runs.py` pins each way. `--dispatch-stale` does not judge the
+  A merge younger than `--grace-minutes` (5) is not judged yet — GitHub writes the three
+  audit runs just after the push, so a `Validate` reading the new tip in that gap would be
+  racing them; the commit does not move and the next run judges it. `Tools/test_check_audit_runs.py`
+  pins each way, the young tip included. `--dispatch-stale` does not judge the
   tip: a missing run there is not a stale audit that mode can dispatch.
 - `Tools/check-audit-runs.py` can repair what it reports: `--dispatch-stale` starts a run
   for each audit it would have failed — one that is stale and one that has never succeeded —

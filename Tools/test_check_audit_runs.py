@@ -30,6 +30,12 @@ unreadable tip or run-list answer is `unknown` and does not fail the run, for th
 reason the success lookup's failures do not, and `--dispatch-stale` does not judge the
 tip at all, since a missing run there is not a stale audit it can dispatch.
 
+The window is pinned too. A tip whose merge landed seconds ago is passed over as
+`waiting`, because GitHub writes the three audit runs just after the push and another
+`Validate` can read the new tip before they exist; the same tip is judged once it is older
+than the grace, and `--grace-minutes` moves that bound, so the young tip is not a gap that
+slips through for good.
+
 The one thing that is deliberately not a failure is pinned too: a refusal, an unreachable
 host or a body that will not parse prints `unknown` and exits zero, since this runs inside
 the required `Validate` job and an outage in the API that reports on the audits must not
@@ -686,6 +692,48 @@ class Merges(unittest.TestCase):
         self.assertEqual(reads["commits"], 2, "the tip is read again before failing")
         self.assertIn(f"ran for the tip of main ({newer[:7]})", out)
         self.assertIn("every audit ran for the tip of main", out)
+
+    def test_a_merge_seconds_old_is_left_to_the_next_run(self):
+        def request(url, token=None):
+            if "commits" in url:
+                return commits((TIP, 0.001)), None
+            if "branch=main" in url:
+                raise AssertionError(f"a merge this young must not be judged: {url}")
+            return answer(), None
+
+        status, out, err = run_main(request=request)
+        self.assertEqual(status, 0)
+        self.assertEqual(err, "")
+        self.assertIn("waiting pin-audit.yml: not judged yet", out)
+        self.assertIn(f"main is at {TIP[:7]} and that merge is", out)
+        self.assertIn("s old, under the 5 min grace", out)
+        self.assertIn("under the 5 min grace", out)
+        self.assertIn("may still be being created", out)
+        self.assertIn("3 of 3 audit(s) fresh, 0 stale, 0 unknown", out)
+        self.assertNotIn("unknown pin-audit.yml", out)
+
+    def test_the_same_tip_is_judged_once_the_grace_has_passed(self):
+        status, out, err = run_main(
+            request=replies(healthy(**{
+                "commits?sha=main": (commits((TIP, 0.2)), None),
+                "pin-audit.yml/runs?branch=main": (runs(SKIPPED), None),
+            }))
+        )
+        self.assertEqual(status, 1)
+        self.assertIn(f"FAIL: pin-audit.yml has no run at the tip of main, {TIP[:7]}", err)
+        self.assertIn("1 audit(s) with no run at the tip of main", out)
+
+    def test_the_grace_is_an_option(self):
+        def request(url, token=None):
+            if "commits" in url:
+                return commits((TIP, 0.001)), None
+            if "branch=main" in url:
+                return runs(SKIPPED), None
+            return answer(), None
+
+        strict, _, err = run_main(["--grace-minutes", "0"], request=request)
+        self.assertEqual(strict, 1)
+        self.assertIn(f"has no run at the tip of main, {TIP[:7]}", err)
 
     def test_an_unreadable_second_tip_read_is_unknown_rather_than_red(self):
         reads = {"commits": 0}

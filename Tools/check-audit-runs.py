@@ -60,6 +60,16 @@ only on the path that was about to report a merge; if that second read cannot be
 answered, the audits are `unknown` rather than red, for the same reason every other
 unanswerable request is.
 
+A merge that landed a moment ago is the other way this can be wrong about itself. GitHub
+writes the three audit runs a moment after the push that triggers them, and another
+`Validate` can read the new tip in the gap before those rows exist: the commit is real but
+its runs are not written yet, and failing there would be this check racing GitHub. So the
+tip's own committer date is read, and a merge younger than `--grace-minutes` (5 by
+default) is not judged: the commit does not move, so the next run judges the same tip with
+the runs then present, and a merge that really was skipped is caught then rather than
+never. Its age is taken from the commit rather than the branch's `pushed_at`, because it
+is the merge's own age that says whether its runs have had time to appear.
+
 The request itself is not a verdict. A refused, unreachable or unreadable answer is printed
 as `unknown` and does not fail the run, which is the opposite of the other checks on
 purpose: this runs inside `Validate`, which is required on `main`, and a merge must not be
@@ -87,7 +97,7 @@ repair rather than an instruction to dispatch something by hand and work out whi
 that means.
 
 Usage:
-    python Tools/check-audit-runs.py [--repo owner/name] [--max-age-hours 36]
+    python Tools/check-audit-runs.py [--repo owner/name] [--max-age-hours 36] [--grace-minutes 5]
     python Tools/check-audit-runs.py --dispatch-stale [--ref main]
 """
 
@@ -97,7 +107,7 @@ import os
 import sys
 import urllib.error
 import urllib.request
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -110,6 +120,11 @@ AUDIT = "*-audit.y*ml"
 MAIN = "main"
 # One daily run may be late or dropped; two in a row may not, so a day and a half.
 MAX_AGE_HOURS = 36.0
+# How old a tip of `main` has to be before a run missing at it is meant. GitHub creates
+# the audit runs just after the push that triggers them, and another `Validate` can read
+# the new tip in the gap before those rows exist; five minutes is far longer than that
+# takes and short enough that the next run still judges the same commit.
+GRACE_MINUTES = 5.0
 # The shape GitHub writes both timestamps in.
 STAMP = "%Y-%m-%dT%H:%M:%SZ"
 
@@ -190,6 +205,12 @@ def verdict(name, run, now, bound):
             "then confirm this audit's schedule is still enabled"
         )
     return True, f"{name} last succeeded {age:.1f}h ago ({stamp}{by})"
+
+
+def age_note(span):
+    """A span a reader can weigh against the grace: seconds under a minute, then minutes."""
+    seconds = int(span.total_seconds())
+    return f"{seconds}s" if seconds < 60 else f"{seconds / 60.0:.1f} min"
 
 
 def commits_url(repo, branch=MAIN):
@@ -380,6 +401,15 @@ def main(argv=None, request=None, send=None, now=None):
         help=f"hours a last success may be old (default: {MAX_AGE_HOURS:g})",
     )
     parser.add_argument(
+        "--grace-minutes",
+        type=float,
+        default=GRACE_MINUTES,
+        help=(
+            "minutes a tip of main must be old before a run missing at it is judged, so "
+            f"the audit runs a merge creates can be written first (default: {GRACE_MINUTES:g})"
+        ),
+    )
+    parser.add_argument(
         "--dispatch-stale",
         action="store_true",
         help=(
@@ -509,9 +539,20 @@ def main(argv=None, request=None, send=None, now=None):
                 f"ok {MAIN} is at {tip['sha'][:7]} and this run is that push: the audit "
                 "runs it is creating are not judged yet"
             )
+        # A merge that landed a moment ago is the case this must not call skipped: GitHub
+        # writes the three audit runs shortly after the push, and this very step can read
+        # the new tip in the gap before they exist. The commit does not move, so the next
+        # run judges it with the runs then present; a tip that really was skipped is still
+        # caught then, and a dispatch now would do nothing a later one would not.
+        young = None
+        grace = timedelta(minutes=args.grace_minutes)
+        if tip is not None and not (off_branch or running_as_tip):
+            age = moment_now - tip["moment"]
+            if age < grace:
+                young = age
         judgements = {}
         for attempt in (1, 2):
-            if off_branch or running_as_tip:
+            if off_branch or running_as_tip or young is not None:
                 break
             judgements = {}
             for name in names:
@@ -563,11 +604,25 @@ def main(argv=None, request=None, send=None, now=None):
             if again["sha"] == tip["sha"]:
                 break
             tip = again
+        if young is not None:
+            judgements = {
+                name: (
+                    None,
+                    f"{name}: not judged yet, because {MAIN} is at {tip['sha'][:7]} and "
+                    f"that merge is {age_note(young)} old, under the "
+                    f"{args.grace_minutes:g} min grace, so the audit runs it is creating may "
+                    "not exist yet",
+                )
+                for name in names
+            }
         for name in names:
             if name not in judgements:
                 break
             state, message = judgements[name]
             if state is None:
+                if young is not None:
+                    print(f"waiting {message}")
+                    continue
                 unknown += 1
                 unjudged += 1
                 print(f"unknown {message}")
@@ -579,6 +634,11 @@ def main(argv=None, request=None, send=None, now=None):
 
         if uncovered:
             pushes = f"{uncovered} audit(s) with no run at the tip of {MAIN}"
+        elif young is not None:
+            pushes = (
+                f"the tip of {MAIN} was not judged, because its merge is {age_note(young)} "
+                "old and the audit runs for it may still be being created"
+            )
         elif unjudged:
             pushes = f"{unjudged} audit(s) not judged at the tip of {MAIN}"
         elif off_branch:

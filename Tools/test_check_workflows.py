@@ -19,7 +19,11 @@ of, and a bash `run:` block that pipes `gh` — or another command whose failure
 exists to report — into a second command without pipefail, where the pipeline reports that
 command's status and a failed lookup reads as an empty result, while the
 same pipeline under `set -o pipefail` or `shell: bash` passes, and each scheduled
-audit — the daily pin audit and the daily ruleset audit — which must keep a daily cron,
+audit — the daily pin audit and the daily ruleset audit — which must keep a daily cron, a
+push trigger that reaches `main` (a dropped one, one filtered to another branch and one
+filtered away from `main` each fail, as does a glob whose later `!main` excludes it or a
+filter on tags alone, while a bare `push:`, a glob covering it, a `+` quantifier naming it
+and a re-inclusion after an exclusion pass),
 `workflow_dispatch`, a timeout, its token, a step that invokes its script, and one issue
 whose title lives in the job-level `AUDIT_ISSUE`: a dropped reporter or closer, a reporter
 without `if: failure()`, a closer without `if: success()`, a missing `GH_TOKEN` or
@@ -1573,6 +1577,7 @@ class ScheduledAuditRule:
         drift=None,
         shapes=None,
         dispatch=None,
+        push=True,
     ):
         step = {
             "name": "Run the audit",
@@ -1605,15 +1610,15 @@ class ScheduledAuditRule:
             title = self.ISSUE
         if title is not False:
             job["env"] = {"AUDIT_ISSUE": title}
-        return {
-            "on": {
-                "schedule": [{"cron": "43 6 * * *"}],
-                "workflow_dispatch": (
-                    self.dispatch(**dispatch) if isinstance(dispatch, dict) else self.dispatch()
-                ),
-            },
-            "jobs": {"audit": job},
+        trigger = {
+            "schedule": [{"cron": "43 6 * * *"}],
+            "workflow_dispatch": (
+                self.dispatch(**dispatch) if isinstance(dispatch, dict) else self.dispatch()
+            ),
         }
+        if push is not False:
+            trigger["push"] = {"branches": ["main"]} if push is True else push
+        return {"on": trigger, "jobs": {"audit": job}}
 
     def token(self):
         return {"GITHUB_TOKEN": "${{ secrets.GITHUB_TOKEN }}"}
@@ -1658,6 +1663,77 @@ class ScheduledAuditRule:
         data = self.workflow(env=self.token())
         del data["on"]["workflow_dispatch"]
         self.assert_fails(data, "no longer triggers on workflow_dispatch")
+
+    def test_missing_push_trigger_fails(self):
+        data = self.workflow(env=self.token(), push=False)
+        self.assert_fails(data, "no longer triggers on a push to `main`")
+
+    def test_a_push_that_skips_main_fails(self):
+        data = self.workflow(env=self.token(), push={"branches": ["release"]})
+        self.assert_fails(data, "push trigger does not reach `main`")
+
+    def test_a_push_ignoring_main_fails(self):
+        data = self.workflow(env=self.token(), push={"branches-ignore": ["main"]})
+        self.assert_fails(data, "push trigger does not reach `main`")
+
+    def test_a_bare_push_reaches_every_branch_and_passes(self):
+        self.assertEqual(
+            self.failures(self.workflow(env=self.token(), push=None)), []
+        )
+
+    def test_a_quantifier_pattern_is_read_as_github_reads_it(self):
+        # `+` repeats the character before it, which GitHub's syntax allows and fnmatch
+        # would read as a literal plus.
+        self.assertEqual(
+            self.failures(
+                self.workflow(env=self.token(), push={"branches": ["ma+in"]})
+            ),
+            [],
+        )
+        self.assert_fails(
+            self.workflow(env=self.token(), push={"branches-ignore": ["ma+in"]}),
+            "push trigger does not reach `main`",
+        )
+
+    def test_an_exclusion_after_the_glob_that_matched_fails(self):
+        self.assert_fails(
+            self.workflow(env=self.token(), push={"branches": ["*", "!main"]}),
+            "push trigger does not reach `main`",
+        )
+
+    def test_a_re_inclusion_after_the_exclusion_passes(self):
+        self.assertEqual(
+            self.failures(
+                self.workflow(
+                    env=self.token(), push={"branches": ["*", "!main", "main"]}
+                )
+            ),
+            [],
+        )
+
+    def test_a_push_filtered_to_tags_alone_fails(self):
+        self.assert_fails(
+            self.workflow(env=self.token(), push={"tags": ["v*"]}),
+            "push trigger does not reach `main`",
+        )
+
+    def test_tags_beside_a_branch_filter_pass(self):
+        self.assertEqual(
+            self.failures(
+                self.workflow(
+                    env=self.token(), push={"branches": ["main"], "tags": ["v*"]}
+                )
+            ),
+            [],
+        )
+
+    def test_a_push_glob_covering_main_passes(self):
+        self.assertEqual(
+            self.failures(
+                self.workflow(env=self.token(), push={"branches": ["*"]})
+            ),
+            [],
+        )
 
     def test_missing_token_fails(self):
         self.assert_fails(

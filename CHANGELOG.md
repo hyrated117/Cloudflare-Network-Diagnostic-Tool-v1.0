@@ -13,6 +13,17 @@ entries have been removed. The first version in this repository is `1.0.0`.
 ## [Unreleased]
 
 ### Added
+- The scheduled-audit rule in `Tools/check-workflows.py` now also fails when
+  `pin-audit.yml` or `ruleset-audit.yml` loses its push-to-`main` trigger, or keeps one
+  that does not reach `main`: a `branches:` list naming only other branches, a
+  `branches-ignore:` naming `main`, a filter on tags alone, or no `push:` at all. The
+  merge is the run that keeps `Tools/check-audit-runs.py` green where GitHub does not
+  create the cron's run, so the trigger is what the required `Validate` step depends on
+  and what a later edit would remove without a word. The filter is read with GitHub's own
+  pattern syntax and order — `*` and `**`, the `?` and `+` quantifiers, `[!x]` classes,
+  and a leading `!` that a later pattern can undo — so `["*", "!main"]` fails while
+  `["*", "!main", "main"]`, `ma+in` and a bare `push:` pass. `Tools/test_check_workflows.py`
+  pins each way, and the daily cron the rule already required stays required beside it.
 - `pin-audit.yml` and `ruleset-audit.yml` now run on a push to `main` as well as on their
   daily cron. `Tools/check-audit-runs.py` fails the required `Validate` job when a watched
   audit has not succeeded for a day and a half, and every run either audit had was a hand

@@ -26,9 +26,11 @@ name: Main health
 # fails, a run cancelled after its merge — waits for the next push to `main` or the next
 # scheduled run, with no interval to bound it. The cron stays declared because a scheduled
 # run judges the same tip for the same two API calls and closes that gap. This is the one
-# place that records what it has produced: `CONTRIBUTING.md` and the tool docstrings say
-# only what a merge does, and `Tools/check-audit-runs.py` prints the current count on every
-# judged run, so this paragraph is a dated reading rather than a promise.
+# place that records what it has produced: the tool docstrings say what a merge does and
+# leave the cron's own reading here, `CONTRIBUTING.md`'s dispatcher trial is a measurement
+# of the same dated kind — this workflow's first run recorded as a time, not as a count it
+# keeps current — and `Tools/check-audit-runs.py` prints the current count on every judged
+# run, so this paragraph is a dated reading rather than a promise.
 # While `main` stays red, each run
 # replaces the body of the same issue rather than adding a comment: a comment per run would
 # stack over a body that already says the same thing, and what a reader needs is the current

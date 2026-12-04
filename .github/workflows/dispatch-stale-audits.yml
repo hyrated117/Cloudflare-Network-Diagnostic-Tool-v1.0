@@ -15,6 +15,11 @@ on:
     # stale line asked for. Lowering it is how a hand dispatch can reach the rest of the
     # repair while every audit is fresh — at `0` each one is stale, so the dedupe lookup
     # and the dispatch POST run instead of the fresh line they never reach otherwise.
+    # What it spends is the freshness it proves: at `0` all three are started, and each
+    # success starts its 36 hours again, so a fault appearing in that window is not
+    # reported until the drill's own successes pass the bound a default press and
+    # `Validate` use. A `0` press is a drill read in this log, not a repair for a tree
+    # whose audits may already be red.
     inputs:
       max_age_hours:
         description: 'Hours a last success may be old; 0 makes every audit stale'

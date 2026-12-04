@@ -164,7 +164,10 @@ that is stale or that has never succeeded and skips one that already has a run q
 working; starting a run is `actions: write`, which is why it is a workflow of its own and
 the required `Validate` job keeps `actions: read`. The dispatch takes a `max_age_hours`
 input, defaulting to the script's own 36 hours, so a press with `0` judges every audit
-stale and exercises the lookup and the dispatch even when all three are current. Every
+stale and exercises the lookup and the dispatch even when all three are current — and
+all three successes it starts are fresh to the watchdog, so a real fault appearing in the
+next 36 hours is reported only once they age past the bound; `0` is a drill to read in the
+log, not a repair. Every
 press shares one concurrency group, so a second press waits for the first and then skips
 the runs it started that are still queued or working; one that finished while it waited is
 started again. The failure line names that workflow,

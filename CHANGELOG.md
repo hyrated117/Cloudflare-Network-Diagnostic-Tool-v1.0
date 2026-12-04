@@ -759,6 +759,32 @@ entries have been removed. The first version in this repository is `1.0.0`.
   `Validate` and the entries that described them are gone
 
 ### Changed
+- `Tools/check-audit-runs.py`'s nightly watch no longer waits forever for a `ci.yml`
+  `schedule` that has never produced a run. The absence is decided against a recorded
+  start: `NIGHTLY_SINCE` holds the moment the cron reached `main` (2026-12-04T10:02:30Z,
+  the merge of #109), the hour is read from the cron in the workflow itself rather than
+  copied beside the date, and the first slot after that moment is the first time GitHub
+  could have created the run. The audits' bound is measured from there, so the line
+  printed while waiting now ends with the date it turns red — 2026-12-06T17:23Z for this
+  schedule — and past it the nightly fails in a state of its own, naming the recorded
+  start, the first slot, the bound and `NIGHTLY_SINCE` to update if the schedule was
+  removed and re-added, instead of passing as `waiting` on every `Validate` run forever. A
+  cron or a start point the tool cannot read leaves the wait `waiting` and says which half
+  was missing, because a start it could not compute is not evidence that GitHub dropped
+  anything and `Tools/check-workflows.py` is where a missing daily cron fails.
+  `Tools/test_check_audit_runs.py` (69 → 76 tests) pins the start point read from the
+  shipped workflow, the first slot on both sides of its landing, both sides of the new
+  bound, the red line's wording, the flag moving that date, and the unreadable cron.
+- `ci.yml`'s schedule produces no run because it has not been due yet, not because GitHub
+  is dropping it, and `CONTRIBUTING.md` now records the measurement that says so: the cron
+  reached `main` at 2026-12-04T10:02:30Z, after that day's 05:23 slot had passed, so its
+  first slot is 2026-12-05T05:23Z. The crons that do have runs were already a day old, and
+  every cron added to this repository has had its first slot skipped and its first run
+  arrive ten to forty hours after its file landed — the probe ten hours, main-health
+  thirteen, the pin audit twenty-eight, the macOS cron thirty-nine — with the ruleset
+  audit's first slot still empty, which is the `schedule` event GitHub documents as best
+  effort with no upper bound on its delay and no row left by a dropped occurrence. The
+  audits' crons, their push trigger and the watchdog's bound all stay as they are.
 - `Tools/check-workflows.py`'s `check_tip_schedule` docstring no longer says main-health
   judges the tip every fifteen minutes either: it names the run a merge starts, and records
   that no scheduled run has ever existed. The same file's module docstring was corrected

@@ -1971,19 +1971,34 @@ class RulesetReporter(ScheduledAuditRule):
         found.extend((spec.get("shapes") or {}).values())
         return found
 
-    def flag_line(self, drill):
-        """The step line that hands one drill input to the script, with its newline."""
-        return "  --" + drill + ' "${{ inputs.' + drill + ' }}" \\\n'
+    def flag_text(self, drill, source=None):
+        """The step text that hands one drill input to the script, without its indentation."""
+        return "--" + drill + ' "${{ inputs.' + (source or drill) + ' }}"'
 
     def body_call(self):
-        """The step's lines that compose the body, passing every drill input through."""
+        """The step's lines that compose the body, passing every drill input through.
+
+        Built from the spec so a drill added there is handed over here too, and from the
+        fallback so the body a failed checkout writes is the one the rule looks for.
+        """
+        spec = self.AUDIT["drill"]
         lines = [
-            "sh " + self.BODY + " \\",
-            "  --log " + self.AUDIT["drill"]["log"] + " \\",
-            '  --run-url "$run_url" \\',
+            "          if [ -f " + self.BODY + " ]; then",
+            "            sh " + self.BODY + " \\",
+            "              --log " + spec["log"] + " \\",
+            '              --run-url "$run_url" \\',
         ]
-        lines.extend(self.flag_line(spec["input"]).rstrip("\n") for spec in self.drills())
-        lines.append("  > ruleset-audit-issue.md")
+        for drill in self.drills():
+            lines.append("              " + self.flag_text(drill["input"]) + " \\")
+        lines.extend(
+            [
+                "              > ruleset-audit-issue.md",
+                "          else",
+                "            printf 'The repository could not be read, so the run log names "
+                "it: " + spec["body"]["fallback"] + ".\\n' > ruleset-audit-issue.md",
+                "          fi",
+            ]
+        )
         return "\n".join(lines)
 
     def reporter(self, run=None, guard="failure()", token=None, pipefail=True):
@@ -2022,6 +2037,22 @@ class RulesetReporter(ScheduledAuditRule):
         kept = [line for line in lines if needle not in line]
         self.assertEqual(len(kept), len(lines) - 1, needle)
         return "".join(kept)
+
+    def without_line(self, needle, run=None):
+        """The step's text with every line naming `needle` taken out."""
+        text = self.reporter()["run"] if run is None else run
+        return "\n".join(line for line in text.splitlines() if needle not in line)
+
+    def out_of_its_guard(self, drill):
+        """The body with a drill's sentence left in its branch but outside its guard."""
+        lines = self.body().splitlines(keepends=True)
+        guard = 'if [ "$' + drill + '" = true ]; then'
+        start = next(i for i, line in enumerate(lines) if line.strip() == guard)
+        end = next(i for i in range(start + 1, len(lines)) if lines[i].strip() == "fi")
+        sentence = lines[start + 1]
+        return "".join(
+            lines[: start + 1] + lines[start + 2 : end + 1] + [sentence] + lines[end + 1 :]
+        )
 
     def into_the_claim_branch(self, needle):
         """The body with the line naming `needle` moved into the real-failure branch."""
@@ -2069,22 +2100,49 @@ class RulesetAuditRule(RulesetReporter, unittest.TestCase):
     def test_the_shipped_body_composes_every_branch(self):
         self.assertEqual(self.failures(self.workflow(env=self.token())), [])
 
-    def test_a_step_that_does_not_run_the_body_script_fails(self):
+    def test_a_step_that_only_echoes_the_body_script_fails(self):
+        # `echo sh Tools/...` names the script without running it, so the issue body would
+        # never be composed while the step still looked like it did.
+        run = self.reporter()["run"].replace("sh " + self.BODY, "echo sh " + self.BODY, 1)
         self.assert_fails(
-            self.workflow(
-                env=self.token(),
-                reporter=self.reporter(
-                    run="set -o pipefail\n"
-                    "gh issue list --state open --json number,title | head -1\n"
-                    'gh issue create --title "$AUDIT_ISSUE" --body-file body.md\n'
-                    "gh issue comment 7 --body-file body.md"
-                ),
-            ),
-            f"does not run {self.BODY} through sh",
+            self.workflow(env=self.token(), reporter=self.reporter(run=run)),
+            f"does not run {self.BODY} through sh as a command of its own",
+        )
+
+    def test_a_step_without_the_body_script_fails(self):
+        run = self.without_line(self.BODY)
+        self.assert_fails(
+            self.workflow(env=self.token(), reporter=self.reporter(run=run)),
+            f"does not run {self.BODY} through sh as a command of its own",
+        )
+
+    def test_a_step_without_the_log_argument_fails(self):
+        run = self.without_line("--log")
+        self.assert_fails(
+            self.workflow(env=self.token(), reporter=self.reporter(run=run)),
+            "never passes --log a value",
+        )
+
+    def test_a_step_without_the_run_url_fails(self):
+        run = self.without_line("--run-url")
+        self.assert_fails(
+            self.workflow(env=self.token(), reporter=self.reporter(run=run)),
+            "never passes --run-url a value",
+        )
+
+    def test_a_step_without_the_failed_checkout_body_fails(self):
+        # The script cannot run when the checkout that would write it failed, and that is
+        # the failure the step exists for: without a body of its own it files nothing.
+        run = self.reporter()["run"].replace(
+            self.AUDIT["drill"]["body"]["fallback"], "the workflow"
+        )
+        self.assert_fails(
+            self.workflow(env=self.token(), reporter=self.reporter(run=run)),
+            "has no body of its own for a checkout that failed",
         )
 
     def test_a_step_that_drops_a_drill_flag_fails(self):
-        run = self.reporter()["run"].replace(self.flag_line("simulate_silence"), "")
+        run = self.without_line(self.flag_text("simulate_silence"))
         self.assert_fails(
             self.workflow(env=self.token(), reporter=self.reporter(run=run)),
             "does not pass inputs.simulate_silence",
@@ -2092,8 +2150,8 @@ class RulesetAuditRule(RulesetReporter, unittest.TestCase):
 
     def test_a_step_that_hands_the_script_another_input_fails(self):
         run = self.reporter()["run"].replace(
-            self.flag_line("simulate_traceback"),
-            "  --simulate_traceback " + '"${{ inputs.publish }}" \\\n',
+            self.flag_text("simulate_traceback"),
+            self.flag_text("simulate_traceback", "publish"),
         )
         self.assert_fails(
             self.workflow(env=self.token(), reporter=self.reporter(run=run)),
@@ -2101,8 +2159,11 @@ class RulesetAuditRule(RulesetReporter, unittest.TestCase):
         )
 
     def test_a_commented_out_drill_flag_is_not_a_call(self):
-        line = self.flag_line("simulate_silence")
-        run = self.reporter()["run"].replace(line, "# " + line)
+        needle = self.flag_text("simulate_silence")
+        run = "\n".join(
+            "# " + line if needle in line else line
+            for line in self.reporter()["run"].splitlines()
+        )
         self.assert_fails(
             self.workflow(env=self.token(), reporter=self.reporter(run=run)),
             "does not pass inputs.simulate_silence",
@@ -2156,7 +2217,7 @@ class RulesetAuditRule(RulesetReporter, unittest.TestCase):
         self.assert_body_fails(
             self.workflow(env=self.token()),
             self.into_the_claim_branch("was drilled with no audit log at all"),
-            "does not print 'was drilled with no audit log at all' inside the branch",
+            "does not print 'was drilled with no audit log at all' inside the guard",
         )
 
     def test_a_silence_branch_that_reads_no_flag_fails(self):
@@ -2170,7 +2231,7 @@ class RulesetAuditRule(RulesetReporter, unittest.TestCase):
         self.assert_body_fails(
             self.workflow(env=self.token()),
             self.with_body("was drilled on run", "was asked for"),
-            "does not print 'was drilled on run' inside the branch",
+            "does not print 'was drilled on run' inside the guard",
         )
 
 
@@ -2254,7 +2315,7 @@ class DriftDrillRule(RulesetReporter, unittest.TestCase):
         )
 
     def test_a_step_that_drops_the_drift_flag_fails(self):
-        run = self.reporter()["run"].replace(self.flag_line("simulate_drift"), "")
+        run = self.without_line(self.flag_text("simulate_drift"))
         self.assert_fails(
             self.workflow(env=self.token(), reporter=self.reporter(run=run)),
             "does not pass inputs.simulate_drift",
@@ -2268,7 +2329,16 @@ class DriftDrillRule(RulesetReporter, unittest.TestCase):
         self.assert_body_fails(
             self.workflow(env=self.token()),
             self.without(drift["honest"]),
-            f"does not print {drift['honest']!r} inside the branch",
+            f"does not print {drift['honest']!r} inside the guard",
+        )
+
+    def test_a_drift_sentence_outside_its_guard_fails(self):
+        # Still in the branch, so a branch-only check would pass, but a real failure would
+        # print it: the sentence has to be inside the guard the drill sets.
+        self.assert_body_fails(
+            self.workflow(env=self.token()),
+            self.out_of_its_guard("simulate_drift"),
+            "outside the guard for $simulate_drift",
         )
 
     def test_a_drift_guard_outside_the_claim_branch_fails(self):
@@ -2452,7 +2522,7 @@ class ShapeDrillRule(RulesetReporter, unittest.TestCase):
         self.assert_body_fails(
             self.workflow(env=self.token()),
             self.without(shape["honest"]),
-            f"does not print {shape['honest']!r} inside the branch",
+            f"does not print {shape['honest']!r} inside the guard",
         )
 
     def test_a_traceback_sentence_outside_its_branch_fails(self):
@@ -2460,7 +2530,14 @@ class ShapeDrillRule(RulesetReporter, unittest.TestCase):
         self.assert_body_fails(
             self.workflow(env=self.token()),
             self.without(shape["honest"]),
-            f"does not print {shape['honest']!r} inside the branch",
+            f"does not print {shape['honest']!r} inside the guard",
+        )
+
+    def test_a_silence_sentence_outside_its_guard_fails(self):
+        self.assert_body_fails(
+            self.workflow(env=self.token()),
+            self.out_of_its_guard("simulate_silence"),
+            "outside the guard for $simulate_silence",
         )
 
     def test_a_silence_branch_printed_for_every_run_fails(self):

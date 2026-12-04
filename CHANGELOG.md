@@ -18,10 +18,15 @@ entries have been removed. The first version in this repository is `1.0.0`.
   output named no check, and one that found something — are run against fake logs by
   `Tools/test_ruleset_audit_issue.py` on every `Tools/run-tests.py` run instead of only by
   a dispatch. The step hands the script the log, the run URL and the four drill inputs
-  unchanged, and `Tools/check-workflows.py` holds it to running the script and passing each
-  input, then holds the script to a branch per drill with that drill's sentence inside it,
-  the claim still printed, and the self-test still naming the script; the drill steps,
-  their inputs and the dispatch-only shapes are unchanged.
+  unchanged, and writes the issue body itself when a failed checkout left no script to run —
+  the failure the step exists for — so that run still files an issue instead of dying before
+  `gh`. `Tools/check-workflows.py` holds the step to starting the script as its own command
+  (an `echo` beside it is a mention, not a run), to passing `--log`, `--run-url` and every
+  drill input, and to keeping that failed-checkout body, then holds the script to a branch
+  per drill with that drill's sentence inside the guard that drill sets rather than merely
+  inside the branch, the claim still printed, and the self-test still launching the script;
+  the drill steps, their inputs and the dispatch-only shapes are unchanged, and a dispatch
+  that ticks two drills files the first branch that matches instead of being refused.
 - Two more drills in `.github/workflows/ruleset-audit.yml`, the last the reporter has:
   `simulate_silence` fails the job without writing the log the reporter reads, so its
   branch for a run that printed nothing runs on real GitHub, and `simulate_traceback`

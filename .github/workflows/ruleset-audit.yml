@@ -57,9 +57,9 @@ name: Ruleset audit
 #
 # Those four branches are not written here: the body they build lives in
 # `Tools/ruleset-audit-issue.sh`, and this workflow hands it the log and the four inputs.
-# The drills are still the only way the branches run on real GitHub, but a dispatch is not
-# the only way they run at all — `Tools/test_ruleset_audit_issue.py` feeds the script a
-# fake log for each shape, so `Tools/run-tests.py` exercises all four on every run, and a
+# The drills are still the only way those branches are asked for on purpose, but a dispatch
+# is not the only way they run at all — `Tools/test_ruleset_audit_issue.py` feeds the script
+# a fake log for each shape, so `Tools/run-tests.py` exercises all four on every run, and a
 # change to the wording is reported by `Validate` instead of by the next dispatch that
 # happens to be drilled. The inputs pass through as they are — `true` on the run that asked
 # for that drill, empty on a schedule — so no branch is decided in this file.
@@ -176,14 +176,27 @@ jobs:
           # a dispatch alone could never do. Each flag below is the input of the same name,
           # passed through rather than decided here — `true` only on the run that asked for
           # that drill, empty on a schedule — so this file cannot pick a branch of its own.
-          sh Tools/ruleset-audit-issue.sh \
-            --log ruleset-audit.log \
-            --run-url "$run_url" \
-            --simulate_failure "${{ inputs.simulate_failure }}" \
-            --simulate_drift "${{ inputs.simulate_drift }}" \
-            --simulate_silence "${{ inputs.simulate_silence }}" \
-            --simulate_traceback "${{ inputs.simulate_traceback }}" \
-            > ruleset-audit-issue.md
+          #
+          # A checkout that fails leaves no tree, so it leaves no script, and that is the
+          # failure these steps exist for: the body is written here when the script is not
+          # there, so the issue still says no check was judged instead of not being filed.
+          # The rule holds that fallback in place beside the invocation.
+          if [ -f Tools/ruleset-audit-issue.sh ]; then
+            sh Tools/ruleset-audit-issue.sh \
+              --log ruleset-audit.log \
+              --run-url "$run_url" \
+              --simulate_failure "${{ inputs.simulate_failure }}" \
+              --simulate_drift "${{ inputs.simulate_drift }}" \
+              --simulate_silence "${{ inputs.simulate_silence }}" \
+              --simulate_traceback "${{ inputs.simulate_traceback }}" \
+              > ruleset-audit-issue.md
+          else
+            {
+              printf 'The scheduled ruleset audit failed on run %s before the audit could run, so no ruleset check was judged: the repository could not be loaded.\n\n' "$run_url"
+              printf '%s\n\n' '    no audit output: the workflow could not read the tree, so the body script was not there to run'
+              printf 'The failure is in a step ahead of the audit, so the run log names it: the checkout, or the workflow itself.\n'
+            } > ruleset-audit-issue.md
+          fi
           number=$(gh issue list --state open --json number,title --jq ".[] | select(.title == \"$AUDIT_ISSUE\") | .number" | head -1)
           if [ -n "$number" ]; then
             gh issue comment "$number" --body-file ruleset-audit-issue.md

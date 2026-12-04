@@ -4,8 +4,8 @@
 #
 # The body has four shapes, one per way the run can end, and only the last happens on its
 # own: a drilled run, a run that left no log at all, a run whose output named no check, and
-# a run that found something. The three drills reach the first three, so those branches used
-# to run only when someone dispatched one. They live here instead of in the workflow's
+# a run that found something. The three drills ask for the first three on purpose, so those
+# branches used to be exercised only when someone dispatched one. They live here instead of in the workflow's
 # `run:` block so `Tools/test_ruleset_audit_issue.py` can feed this script a fake log and
 # check the body for all four shapes, which means `Tools/run-tests.py` exercises every
 # branch on every run; `Tools/check-workflows.py` then holds each drill to the branch that
@@ -71,8 +71,9 @@ done
 
 # A drill's value is the input a dispatch renders, so anything else is a mistake in the
 # workflow rather than a false: reading `trueish` as off would file a drilled run's issue as
-# a real fault, which is the one thing the drills exist to prevent.
-drills=0
+# a real fault, which is the one thing the drills exist to prevent. Two drills in one
+# dispatch are not refused: the chain below takes the first branch that matches, the way it
+# always has, and refusing would leave a failing run with no issue at all.
 for value in "$simulate_failure" "$simulate_drift" "$simulate_silence" "$simulate_traceback"; do
     case $value in
         true | false | '') ;;
@@ -81,17 +82,7 @@ for value in "$simulate_failure" "$simulate_drift" "$simulate_silence" "$simulat
             exit 2
             ;;
     esac
-    if [ "$value" = true ]; then
-        drills=$((drills + 1))
-    fi
 done
-# Two drills cannot both have run, so one issue would have to say the wrong thing about the
-# other; that is a dispatch asking for two at once, and the workflow would otherwise report
-# the failure as the one whose branch came first.
-if [ "$drills" -gt 1 ]; then
-    printf '%s: at most one drill per run, or the issue would say the failure was asked for by a drill that did not run\n' "${0##*/}" >&2
-    exit 2
-fi
 
 # The audit may never have run: a failed checkout fails the job with no log at all, and a
 # missing file is the same shape as an empty one here — no output, so no check was named.

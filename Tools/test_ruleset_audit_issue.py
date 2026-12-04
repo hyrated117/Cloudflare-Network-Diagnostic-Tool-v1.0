@@ -24,8 +24,9 @@ What is pinned, per branch:
   the last twenty lines — a traceback is read from its end;
 - a `FAIL: ` line is counted, plural or singular, and printed as the detail;
 - a value that is not `true`, `false` or empty is refused rather than read as off, since
-  reading it as off would file a drilled run's issue as a real fault, and two drills in one
-  run are refused too, because an issue can only report one.
+  reading it as off would file a drilled run's issue as a real fault; two drills in one run
+  take the first branch that matches, because an issue can only report one and a refusal
+  would leave the failing run with none.
 
     python3 Tools/test_ruleset_audit_issue.py
 
@@ -271,27 +272,14 @@ class IssueBodyRule(unittest.TestCase):
         self.assertEqual(run.stdout, "")
         self.assertIn("true, false or an empty value", run.stderr)
 
-    def test_two_drills_in_one_run_are_refused(self):
-        run = subprocess.run(
-            [
-                "sh",
-                str(SCRIPT),
-                "--log",
-                str(self.log),
-                "--run-url",
-                URL,
-                "--simulate_silence",
-                "true",
-                "--simulate_traceback",
-                "true",
-            ],
-            capture_output=True,
-            text=True,
-            timeout=60,
-        )
-        self.assertEqual(run.returncode, 2)
-        self.assertEqual(run.stdout, "")
-        self.assertIn("at most one drill", run.stderr)
+    def test_two_drills_in_one_run_file_the_first_branch_that_matches(self):
+        # A dispatch that ticked two boxes still has to produce an issue, so the chain takes
+        # the first branch that matches the way it always has; refusing here would leave the
+        # run that is already failing with nothing filed at all.
+        run = self.compose(drills=("silence", "traceback"), missing=True)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertIn("was drilled with no audit log at all", self.opening(run))
+        self.assertNotIn("traceback output", run.stdout)
 
     def test_an_unknown_argument_is_refused(self):
         run = subprocess.run(

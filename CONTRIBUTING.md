@@ -326,8 +326,11 @@ a log per shape and reads the body it would file, so `Tools/run-tests.py` exerci
 four on every run. The step hands the inputs through unchanged — `true` only on the run
 that asked for that drill, empty on a schedule — so no branch is decided in the workflow,
 and `Tools/check-workflows.py` holds the step to running the script and passing each
-input, then holds the script to a branch per drill with that drill's sentence inside it,
-the claim wording still printed, and the self-test still naming the script.
+input, then holds the script to a branch per drill with that drill's sentence inside the
+guard that drill sets, the claim wording still printed, and the self-test still launching
+the script. The step also writes the body itself when a checkout failed before the script
+existed: that is the failure it is there to report, and without a body of its own it would
+die before `gh` and file nothing.
 
 Neither audit can report that it stopped happening: GitHub disables a `schedule` in a
 public repository after sixty days without activity and drops scheduled runs when their

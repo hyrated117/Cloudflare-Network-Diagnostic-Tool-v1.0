@@ -440,15 +440,28 @@ afternoon is shorter than the delay GitHub documents under load. Two things foll
 three audits' crons are not misconfigured: a valid `cron` on the default branch, in a
 repository that is neither a fork nor sixty days idle, is all a schedule needs, and there is
 nothing in those files to repair. And putting the file on `main` — GitHub's own remedy for a
-schedule it has stopped reading — did not revive the trigger, so the fault is not in this
-tree. The requirement stays as it is, each audit keeping a `schedule` whose cron fires every
+schedule it has stopped reading — did not revive the trigger within the afternoon it was
+measured over. What the rest of the probe's day showed is that the dispatcher here is slow
+rather than absent: the probe's first `schedule` run was created at 13:51:30Z, ten hours
+after its file landed, and `main-health-audit.yml`'s quarter-hourly cron, which had produced
+nothing since its file landed at 00:14:41Z, produced its first run at 13:28:05Z that same
+afternoon. Every cron added to this repository has behaved the same way — its first slot
+skipped, and its first run ten to forty hours after the file landed (the probe 10 hours,
+main-health 13, the pin audit 28, the macOS cron 39), while the ruleset audit's first slot
+at 06:27Z is still empty — which is what GitHub documents: a `schedule` is best effort, the
+delay has no upper bound, and a dropped occurrence leaves no run behind to say it happened.
+So the requirement stays as it is, each audit keeping a `schedule` whose cron fires every
 day: a cron is free to declare and is the only route back to a daily run if the dispatcher
 recovers, while deleting it would make the gap permanent and invisible — the rule exists to
 stop that deletion, not to certify that GitHub creates the runs. What carries the audits
 meanwhile is the push trigger below, and what notices if even that stops is
-`Tools/check-audit-runs.py`; if the probe is still empty after its day, the thing to revisit
-is the watchdog's bound rather than the cron, since a bound that assumes a daily run has to
-move with any decision to stop expecting one.
+`Tools/check-audit-runs.py`. That watchdog's wait for a cron that has never fired now has an
+end, which is what makes zero runs a judgment rather than a blank: the script records the
+moment the schedule reached `main` (2026-12-04T10:02:30Z for `ci.yml`, after that day's
+05:23 slot had already passed), reads the hour from the cron in the workflow, and fails once
+the first slot and the bound have both gone by with no run at all — 2026-12-06T17:23Z for
+that schedule. Its zero runs today are the cron not having come round, not a run GitHub
+dropped: its first slot is 2026-12-05T05:23Z.
 
 That watchdog can only report, so the repair is a second mode of the same script and a
 workflow of its own: `.github/workflows/dispatch-stale-audits.yml` runs

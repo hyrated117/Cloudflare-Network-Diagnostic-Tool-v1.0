@@ -185,8 +185,11 @@ looks like "no issue open" and the step exits 0 with the issue untouched, leavin
 closer green over an issue it never closed. Both also pass `gh issue list` a `--limit`: it
 answers with the 30 newest issues unless it is told otherwise, and the audit issue, open
 since the first failure, is the first to fall off that page, which reads the same way — a
-second issue filed, or nothing closed — so the rule requires a limit above `gh`'s default
-on every lookup in both steps of every scheduled audit. That report step must survive a failure ahead of the
+second issue filed, or nothing closed. The rule pins that lookup whole, in `ISSUE_LOOKUP`
+in `Tools/check-workflows.py`: every line of either step that names `gh issue list` must be
+that exact `--limit 1000` command, so a comment cannot stand in for it, a command wrapped
+over two lines is not it, and a second lookup beside it fails rather than borrowing its
+arguments. That report step must survive a failure ahead of the
 audit too: a checkout or setup-python failure leaves no `pin-audit.log`, and reading a
 missing file under `set -o errexit` would kill the step before it filed anything. Nothing gates on that workflow, so every one of them can go
 while the runs stay green, and without the token the lookups fall back to the
@@ -356,7 +359,10 @@ is there to report, and without a body of its own it would die before `gh` and f
 nothing. The script also caps what it quotes: an issue body past 65,536 characters is
 refused with a 422 that leaves nothing filed, so it keeps the first twenty lines of output,
 each cut to 500 characters, and says what it left out rather than letting a short list read
-as the whole finding.
+as the whole finding. The cap is `Tools/cap-issue-body.sh`, which the pin and main-health
+reporters run too, and the rule holds each of those to the guarded call — the script is
+read only when the tree has it, since a failed checkout leaves neither it nor a log — so
+the three audits cut the same way and a later edit cannot drop one.
 
 Neither audit can report that it stopped happening: GitHub disables a `schedule` in a
 public repository after sixty days without activity and drops scheduled runs when their
@@ -616,7 +622,7 @@ so the shell inside every `run:` block is checked, including the release steps �
 `shellcheck` 0.11.0 at its default severity over `installers/*.sh` and `Tools/*.sh`.
 The job installs both from their pinned, checksum-verified release tarballs rather than
 from the runner image or a container, so the findings only change when someone bumps a
-`*_VERSION` and its `*_SHA256` together. The six scripts are
+`*_VERSION` and its `*_SHA256` together. The seven scripts are
 clean today, so a finding there is something you just introduced; suppress it with a
 `# shellcheck disable=SCXXXX` comment and a reason only when the warning is genuinely
 wrong.

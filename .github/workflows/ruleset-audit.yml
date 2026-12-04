@@ -175,8 +175,8 @@ jobs:
         run: |
           set -o errexit
           # The issue lookup below pipes `gh` into `head`, and a pipeline reports the status
-          # of its last command: without pipefail a failed `gh issue list` reads as "no
-          # issue", so this step would file a second issue instead of commenting on one.
+          # of its last command: without pipefail a failed lookup reads as "no issue", so
+          # this step would file a second issue instead of commenting on one.
           set -o pipefail
           # The listing answers with the 30 newest issues unless it is told otherwise, so
           # the audit issue — open since the first failure — is the first to fall off that
@@ -229,9 +229,9 @@ jobs:
         run: |
           set -o errexit
           # `head` is the last command of the pipeline, so on its own it decides the
-          # pipeline's status: a refused or failed `gh issue list` would look like "no
-          # issue open", the step would exit 0, and the issue would stay open over a
-          # fault already fixed. pipefail makes that failure the step's own.
+          # pipeline's status: a refused or failed lookup would look like "no issue open",
+          # the step would exit 0, and the issue would stay open over a fault already
+          # fixed. pipefail makes that failure the step's own.
           set -o pipefail
           # The lookup reads the same page: without a limit of its own, `gh` answers with
           # the 30 newest issues, the audit issue falls off that page, and this step closes

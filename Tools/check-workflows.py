@@ -172,7 +172,11 @@ Both steps must also set `GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}` in their own en
 and both must run under `set -o pipefail`, because each reads the issue number through
 `gh issue list | head -1` and a pipeline reports only its last command's status: a `gh`
 that failed would otherwise look like "no issue open" and the step would pass with the
-issue left exactly as it was. The issue steps are also the half of each workflow a
+issue left exactly as it was. And each reads that number through the one lookup pinned
+whole in `ISSUE_LOOKUP`, whose `--limit 1000` is what keeps the audit issue on the page as
+a list fills, while a reporter that writes its own body caps what it quotes through
+`ISSUE_CAP` before `gh` reads it, since a body past 65,536 characters is refused with a 422
+that files nothing. The issue steps are also the half of each workflow a
 passing run never reaches, and the only other way to reach them is the fault they report,
 so each carries a drill: a step that writes a canned `FAIL` line to the log the reporter
 reads and fails, which a dispatch asks for with `simulate_failure`. It is held here
@@ -203,7 +207,9 @@ step, so those branches are not reachable only by dispatch: the rule holds the s
 running the script and passing each drill input, and the script to a branch per drill with
 its sentence inside it and the claim still printed, while
 `Tools/test_ruleset_audit_issue.py` feeds the script a log per shape on every
-`Tools/run-tests.py` run.
+`Tools/run-tests.py` run. The cap it applies to what the body quotes is
+`Tools/cap-issue-body.sh`, the same script the pin and main-health reporters run, so the
+three cannot cut differently.
 
 Pin review: `.github/workflows/pin-review.yml` runs the same audit on pull requests that
 change a workflow, because the daily run answers at 06:43 and a pin merged before it would
@@ -529,85 +535,32 @@ PIPEFAIL_SET = re.compile(r"^\s*set\s+[^\n]*\bpipefail\b", re.MULTILINE)
 # The `errexit` a `set` or a shell string asks for: `-e`, `-eu`, `-euo pipefail`,
 # `-o errexit` and `--errexit` all stop the script at a failed command.
 ERREXIT = re.compile(r"(?:^|\s)(?:-[A-Za-z]*e[A-Za-z]*|-o\s+errexit|--errexit)\b")
-# `gh issue list` answers with this many issues unless it is told otherwise, newest first,
-# so an issue open since the first failure is the first to fall off the page as a list
-# fills. Both issue steps look the audit issue up by title and read the number through
-# `head -1`, so a lookup that cannot see it files a second issue or closes nothing, and
-# either way the step exits 0.
-ISSUE_LIST_DEFAULT = 30
-ISSUE_LOOKUP = re.compile(r"\bgh\s+issue\s+list\b")
-ISSUE_LIMIT = re.compile(r"--limit[=\s]+['\"]?(\d+)")
-
-
-def without_comment(line):
-    """`line` up to an unquoted `#`, so a limit written in a comment is not a limit.
-
-    A `#` inside single or double quotes is part of an argument — `--title '#7'` — and is
-    kept, so masking one does not truncate the command before its own arguments.
-    """
-    quoted = None
-    for index, char in enumerate(line):
-        if quoted is not None:
-            if char == quoted:
-                quoted = None
-        elif char in "'\"":
-            quoted = char
-        elif char == "#":
-            return line[:index]
-    return line
-
-
-def command_segments(command):
-    """The commands `command` runs, split where an unquoted `;`, `|`, `||` or `&&` is.
-
-    A lookup carries the limit that is its own argument, so two lookups on one line —
-    `gh issue list; gh issue list --limit 1000` — cannot lend each other one. A `|` inside
-    a quoted jq expression is part of an argument and splits nothing.
-    """
-    segments = []
-    current = ""
-    quoted = None
-    index = 0
-    while index < len(command):
-        char = command[index]
-        if quoted is not None:
-            if char == quoted:
-                quoted = None
-        elif char in "'\"":
-            quoted = char
-        elif char in ";|" or command[index : index + 2] == "&&":
-            segments.append(current)
-            current = ""
-            if command[index : index + 2] in ("||", "|&", "&&"):
-                index += 1
-            index += 1
-            continue
-        current += char
-        index += 1
-    segments.append(current)
-    return segments
-
-
-def issue_lookups(script):
-    """Each `gh issue list` lookup in `script`, as one command.
-
-    A command split over continued lines is joined before it is judged, so a `--limit` on
-    its second line counts and no false failure is raised; it is then split at the
-    separators, so a lookup is only ever answered by its own arguments.
-    """
-    commands = []
-    for raw in script.splitlines():
-        line = without_comment(raw).rstrip()
-        if commands and commands[-1].endswith("\\"):
-            commands[-1] = commands[-1][:-1].rstrip() + " " + line
-        else:
-            commands.append(line)
-    return [
-        segment
-        for command in commands
-        for segment in command_segments(command)
-        if ISSUE_LOOKUP.search(segment)
-    ]
+# The one lookup both issue steps make, pinned whole rather than parsed. `gh issue list`
+# answers with the 30 newest issues unless it is told otherwise, newest first, so the audit
+# issue — open since the first failure — is the first to fall off that page as a list fills:
+# a lookup that reads it misses the issue, and the step then files a second one, or closes
+# nothing, while exiting 0. The limit is the command's own and far past any list this
+# repository is likely to hold. The line is pinned instead of searched for, because a rule
+# that stripped comments and split commands read prose as code; here every line of a step
+# that names the command must be this line, so a comment cannot stand in for it and a second
+# lookup is never covered by the first one's arguments.
+ISSUE_LOOKUP = (
+    "number=$(gh issue list --state open --limit 1000 --json number,title "
+    '--jq ".[] | select(.title == \\"$AUDIT_ISSUE\\") | .number" | head -1)'
+)
+# The cap a reporter that writes its own body applies to what it quotes, pinned as the three
+# lines it is. `Tools/cap-issue-body.sh` keeps the first lines of the output, each cut to a
+# width, and says what it left out, because a body past 65,536 characters is refused with a
+# 422 and `gh issue create` then files nothing at all. The guard is part of the pin: a
+# failed checkout leaves no script, and the step that reports that failure must still file a
+# body. The ruleset audit's body is composed in `Tools/ruleset-audit-issue.sh`, which applies
+# the same cap, and `Tools/test_ruleset_audit_issue.py` holds it there.
+ISSUE_CAP = "Tools/cap-issue-body.sh"
+ISSUE_CAP_LINES = (
+    f"if [ -f {ISSUE_CAP} ]; then",
+    f"""detail=$(printf '%s\\n' "$detail" | sh {ISSUE_CAP})""",
+    "fi",
+)
 
 
 def branch_body(script, marker):
@@ -2042,11 +1995,15 @@ def check_scheduled_audit(label, data, audit, sources=None):
     away from the other's; and each must set `GH_TOKEN` to `${{ secrets.GITHUB_TOKEN }}`,
     because an unauthenticated `gh` refuses the write and the issue is never filed or never
     closed; and each must run under `set -o pipefail`, since both read the issue number out
-    of `gh issue list | head -1`, whose status is `head`'s alone: a failed `gh` would read
-    as "no issue" and the step would pass with the issue untouched; and each lookup must
-    tell `gh issue list` a `--limit` above its default of 30, since the listing is the 30
-    newest issues and an audit issue open since the first failure is the first to fall off
-    that page, which reads the same way: a second issue filed, or nothing closed.
+of `gh issue list | head -1`, whose status is `head`'s alone: a failed `gh` would read
+as "no issue" and the step would pass with the issue untouched; and each must read it
+through the one lookup pinned whole in `ISSUE_LOOKUP`, whose `--limit 1000` is past `gh`'s
+default of 30, since the listing is the 30 newest issues and an audit issue open since the
+first failure is the first to fall off that page, which reads the same way: a second issue
+filed, or nothing closed. The line is pinned rather than parsed, so a comment cannot stand
+in for it and a second lookup beside it is not covered by the first one's arguments; and a
+reporter that writes its own body must cap what it quotes through `ISSUE_CAP`, since a body
+past 65,536 characters is refused with a 422 that files nothing.
 
     `audit` is the entry in `SCHEDULED_AUDITS` for this workflow, which names the script
     and the words its failures use; the rule's shape is identical for both.
@@ -2568,6 +2525,25 @@ def check_scheduled_audit(label, data, audit, sources=None):
                 "issue at all"
             )
 
+    # What a reporter that writes its own body quotes is the one input whose size nobody
+    # controls, and a body past 65,536 characters is refused with a 422 that files no issue
+    # at all — the silence these steps exist to break. The cap is pinned as the lines it is,
+    # guard and all, so a step cannot drop it and cannot read a script a failed checkout
+    # left behind. An audit whose body a Tools script composes is held to the same cap
+    # through that script by its own self-test.
+    if not body:
+        lines = [line.strip() for line in guarded[0]["script"].splitlines()]
+        size = len(ISSUE_CAP_LINES)
+        if not any(
+            tuple(lines[index : index + size]) == ISSUE_CAP_LINES
+            for index in range(len(lines))
+        ):
+            fail(
+                f"{label}: the step that reports a failure does not cap what it quotes "
+                f"through {ISSUE_CAP}, so one log line past 65,536 characters makes "
+                "`gh issue create` refuse the body and the failure files no issue at all"
+            )
+
     # Both steps find the issue by title and nothing else names it, so the title lives in
     # one job-level variable and each step must read it rather than keep a copy that a
     # later edit could drift by a character.
@@ -2620,30 +2596,26 @@ def check_scheduled_audit(label, data, audit, sources=None):
                 "0 and leaves the issue as it was"
             )
 
-    # Both steps find the issue through `gh issue list`, which answers with the 30 newest
-    # issues unless it is told otherwise. The audit issue is open from the first failure, so
-    # it is the oldest open one and the first to fall off that page as the list fills; a
-    # lookup that cannot see it reads as "no issue open", and the step files a second issue
-    # or closes nothing while exiting 0. A comment that names the command is not a lookup.
+    # Both steps find the issue through one lookup, pinned whole in `ISSUE_LOOKUP`: the
+    # command's `--limit 1000` is what stops the 30-newest page from hiding the audit issue,
+    # and a comment or a second lookup beside it cannot stand in for the line itself. A
+    # lookup without that limit reads "no issue open" once the list fills, and the step then
+    # files a second issue, or closes nothing, while exiting 0.
     for when, entry in pair:
-        for command in issue_lookups(entry["script"]):
-            limit = ISSUE_LIMIT.search(command)
-            if not limit:
-                fail(
-                    f"{label}: the step that {when} looks the issue up with `gh issue "
-                    "list` and no --limit, which answers with the 30 newest issues: the "
-                    "audit issue falls off that page as the list fills, and this step then "
-                    "reads it as missing — filing a second issue, or closing nothing, "
-                    "while exiting 0"
-                )
-            elif int(limit.group(1)) <= ISSUE_LIST_DEFAULT:
-                fail(
-                    f"{label}: the step that {when} gives `gh issue list` --limit "
-                    f"{limit.group(1)}, which is no more than the default of "
-                    f"{ISSUE_LIST_DEFAULT}: a full page still hides the audit issue, and "
-                    "this step reads it as missing — filing a second issue, or closing "
-                    "nothing, while exiting 0"
-                )
+        lookups = [
+            line.strip()
+            for line in entry["script"].splitlines()
+            if "gh issue list" in line
+        ]
+        if lookups != [ISSUE_LOOKUP]:
+            fail(
+                f"{label}: the step that {when} must find the issue through exactly one "
+                "`gh issue list` line — the --limit 1000 lookup pinned as `ISSUE_LOOKUP` — "
+                f"and its script has {len(lookups)} line(s) naming it instead: `gh` "
+                "answers with the 30 newest issues by default, so a lookup that reads that "
+                "page misses the audit issue — open since the first failure — and the step "
+                "files a second issue, or closes nothing, while exiting 0"
+            )
     if len(problems) == before:
         print(
             f"ok {label}: {audit['summary']}, with its own token, reporting its "

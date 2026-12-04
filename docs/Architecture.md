@@ -185,9 +185,11 @@ say here still runs, and a check added tomorrow needs no entry here to run.
   `gh` refuses the write and the issue would be neither filed nor closed, and both must run
   under `set -o pipefail`, since each reads the issue number through `gh issue list |
   head -1` and a pipeline reports its last command's status: a failed listing would read as
-  "no issue open" and leave the step green with the issue untouched, and both tell
-  `gh issue list` `--limit`, since it answers with the 30 newest issues and an audit issue
-  open since the first failure is the first off that page, and
+  "no issue open" and leave the step green with the issue untouched, and both read it
+  through the one lookup pinned whole in `Tools/check-workflows.py`, whose `--limit 1000`
+  is past the 30 newest issues `gh` answers with and keeps the audit issue — open since the
+  first failure, and so the first off that page — on it, while a comment or a second lookup
+  beside the pinned line fails rather than standing in for it, and
   `.github/workflows/ruleset-audit.yml` keeps the same steps for the same reason, since
   nothing gates on it either: a daily cron, `workflow_dispatch` and a timeout; a step that
   hands `Tools/check-ruleset.py` to an interpreter with
@@ -219,8 +221,10 @@ say here still runs, and a check added tomorrow needs no entry here to run.
   own lines, and writing the body itself whenever the script composed none — the failure the
   step exists for — into the same file the issue commands read; and the body it writes is
   capped at what GitHub accepts, since an issue past 65,536 characters is refused with a 422
-  and nothing is filed, so at most twenty lines of at most 500 characters are quoted and a
-  line names what was cut. It also holds
+  and nothing is filed: `Tools/cap-issue-body.sh` keeps at most twenty lines of at most 500
+  characters and names what was cut, and the pin and main-health reporters run that same
+  script, so the three audits cut the same way; the rule holds each reporter that writes its
+  own body to the guarded call and the composer to the same script. It also holds
   `.github/workflows/pin-review.yml` to a `pull_request` trigger filtered to the workflow
   directory, never `pull_request_target`, an interpreter invocation of the audit, its own
   `GITHUB_TOKEN` and `contents: read` only; its `push` trigger to `main` is not checked,

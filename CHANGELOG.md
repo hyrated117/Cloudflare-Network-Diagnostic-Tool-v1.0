@@ -579,6 +579,14 @@ entries have been removed. The first version in this repository is `1.0.0`.
   `Validate` and the entries that described them are gone
 
 ### Changed
+- The issue-lookup rule in `Tools/check-workflows.py` now pins the exact lookup line every
+  audit's reporter and closer carry, instead of stripping comments and splitting commands
+  to find one: a comment naming `gh issue list` is no longer read as a lookup, a command
+  wrapped over two lines is not the pinned line, and the rule stops at the pinned
+  `--limit 1000` command rather than guessing what a second lookup meant. The in-step
+  comments that named the command in each of the three audits say "a failed lookup"
+  instead, and `Tools/test_check_workflows.py` pins each mismatch — a dropped limit, one at
+  `gh`'s default, a second lookup, a continued command and a comment naming it.
 - `ci.yml`'s `lint` job no longer runs `docker://rhysd/actionlint@sha256:…`: this
   repository's Actions policy allows an action only from a repository its owner holds, one
   GitHub publishes, or one verified in the Marketplace, so every run — on `main` and on a
@@ -859,6 +867,15 @@ entries have been removed. The first version in this repository is `1.0.0`.
   opening sentence still counts every `FAIL: ` line the run printed.
   `Tools/test_ruleset_audit_issue.py` files a 200,000-character line, a forty-five-line log
   and both at once, and holds each body under the limit GitHub refuses.
+- The pin and main-health audits' issue bodies are capped the way the ruleset audit's is.
+  `Tools/cap-issue-body.sh` keeps the first twenty lines of output, each cut to 500
+  characters, and says on a line of its own what it left out, so a log holding one huge
+  line cannot make `gh issue create` refuse the body and file nothing. The ruleset composer
+  runs that same script instead of keeping its own copy of the cap, a checkout that leaves
+  the script out composes nothing and the step writes its fallback body, and
+  `Tools/test_cap_issue_body.py` pins both cuts, the UTF-8 boundary, the exit status and
+  the 65,536-character bound. `Tools/check-workflows.py` holds each reporter that writes
+  its own body to the guarded call, so a later edit cannot drop the cap.
 - The issue steps of every scheduled audit now tell `gh issue list` how much of the list to
   read. `gh` answers with the 30 newest issues unless it is given `--limit`, so as a
   repository's issue list fills, the audit issue — open since the first failure — is the

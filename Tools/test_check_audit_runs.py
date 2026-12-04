@@ -137,11 +137,22 @@ def healthy(**overrides):
     return {needle: answers[needle] for needle in sorted(answers, key=rank)}
 
 
+ACTIONS_CONTEXT = ("GITHUB_EVENT_NAME", "GITHUB_REF", "GITHUB_SHA")
+
+
 def run_main(argv=(), request=None, now=NOW, environ=None):
-    """`main` with its streams captured: (exit status, stdout, stderr)."""
+    """`main` with its streams captured: (exit status, stdout, stderr).
+
+    The Actions context is dropped from the environment this runs in, because a `Validate`
+    job runs this suite with a pull request's event, ref and sha set: left in, they would
+    decide which runs are judged and a test would pass or fail by where it is run.
+    """
     out, err = io.StringIO(), io.StringIO()
+    ambient = {
+        key: value for key, value in os.environ.items() if key not in ACTIONS_CONTEXT
+    }
     with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-        with mock.patch.dict(os.environ, environ or {}, clear=False):
+        with mock.patch.dict(os.environ, {**ambient, **(environ or {})}, clear=True):
             status = check_audit_runs.main(
                 ["--repo", "owner/name", *argv], request=request, now=now
             )
@@ -415,7 +426,12 @@ class Merges(unittest.TestCase):
             return answer(), None
 
         status, out, err = run_main(
-            request=request, environ={"GITHUB_EVENT_NAME": "push", "GITHUB_SHA": TIP}
+            request=request,
+            environ={
+                "GITHUB_EVENT_NAME": "push",
+                "GITHUB_REF": "refs/heads/main",
+                "GITHUB_SHA": TIP,
+            },
         )
         self.assertEqual(status, 0)
         self.assertEqual(err, "")
@@ -429,7 +445,11 @@ class Merges(unittest.TestCase):
             request=replies(healthy(**{
                 "pin-audit.yml/runs?branch=main": (runs(SKIPPED), None),
             })),
-            environ={"GITHUB_EVENT_NAME": "push", "GITHUB_SHA": SKIPPED},
+            environ={
+                "GITHUB_EVENT_NAME": "push",
+                "GITHUB_REF": "refs/heads/main",
+                "GITHUB_SHA": SKIPPED,
+            },
         )
         self.assertEqual(status, 1)
         self.assertIn(f"has no run at the tip of main, {TIP[:7]}", err)

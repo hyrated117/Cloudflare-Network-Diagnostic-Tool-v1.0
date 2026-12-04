@@ -43,11 +43,17 @@ judges a tip of `main` nothing else touches. Pinned here: a nightly that fired t
 morning passes while one past the bound fails and names the schedule and how to re-enable
 it, an older run is failed by a `--max-age-hours` it did not set, and a *red* nightly still
 passes, since the question is whether the cron fired rather than whether the tree is
-sound. A `schedule` that has never produced a run is `waiting` and not red, and the line
+sound. A `schedule` that has never produced a run is `waiting` rather than red, and the line
 reports which silence it is from the repository's other scheduled runs: a cron firing for
 another workflow means GitHub's scheduler is alive here, nothing firing anywhere leaves the
 question one level out, and a read that cannot be answered says so without changing the
-verdict. An unreadable date or an unanswerable request is `unknown` rather than red, the
+verdict. The wait has an end: `NIGHTLY_SINCE` records when the cron reached `main`, the first
+slot after it is read forward with the cron in the shipped workflow, and the same bound past
+that slot fails — pinned here on both sides of it, so `waiting` cannot quietly become the
+state this check is in forever, and the line names the date it turns red. The first slot is
+pinned as the next one strictly after the landing, a bound the flag sets moves that date,
+and a cron or start point this cannot read leaves the wait unjudged and says which half was
+missing instead of passing silently. An unreadable date or an unanswerable request is `unknown` rather than red, the
 repair mode does not read it at all, and the watched name is held equal to the workflow
 `Tools/check-workflows.py` names its required checks in, so the two cannot part.
 
@@ -186,6 +192,35 @@ def healthy(**overrides):
         return 4
 
     return {needle: answers[needle] for needle in sorted(answers, key=rank)}
+
+
+def before(now, hours):
+    """A stamp `hours` before an arbitrary clock, for a test whose `now` is not `NOW`."""
+    return (now - timedelta(hours=hours)).strftime(STAMP)
+
+
+def healthy_at(now, nightly=None):
+    """`healthy` for a clock other than `NOW`, so only the nightly decides the verdict.
+
+    Every audit and the tip are dated from `now`: left on `NOW` they would already be stale
+    when a clock a day later is judged, and the run would exit non-zero for that rather than
+    for the nightly the test is about.
+    """
+    audit = {
+        "total_count": 1,
+        "workflow_runs": [{"event": "schedule", "updated_at": before(now, 2)}],
+    }
+    elsewhere = {
+        "total_count": 1,
+        "workflow_runs": [{"event": "schedule", "updated_at": before(now, 3)}],
+    }
+    return {
+        "runs?branch=main": (runs(TIP), None),
+        "commits?sha=main": (commits((TIP, 1.0)), None),
+        **{name: (audit, None) for name in check_audit_runs.audits()},
+        "ci.yml/runs?event=schedule": (nightly, None),
+        "actions/runs?event=schedule": (elsewhere, None),
+    }
 
 
 def run_main(argv=(), request=None, send=None, now=NOW, environ=None):
@@ -685,6 +720,98 @@ class Nightly(unittest.TestCase):
         self.assertEqual(status, 0)
         self.assertEqual(err, "")
         self.assertNotIn("nightly", out)
+
+    # The start point: `waiting` with no end is a check that certifies nothing, so the
+    # nightly is aged from when its cron reached `main` and the first slot after it.
+    LANDED = datetime(2026, 12, 4, 10, 2, 30, tzinfo=timezone.utc)
+    FIRST = datetime(2026, 12, 5, 5, 23, 0, tzinfo=timezone.utc)
+
+    def test_the_start_point_is_the_cron_in_the_shipped_workflow(self):
+        since, due = check_audit_runs.nightly_start()
+        self.assertEqual(
+            check_audit_runs.stamp_of(check_audit_runs.NIGHTLY_SINCE), self.LANDED
+        )
+        self.assertEqual(check_audit_runs.nightly_cron(), (23, 5))
+        self.assertEqual((since, due), (self.LANDED, self.FIRST))
+
+    def test_the_first_slot_is_the_next_one_after_the_schedule_landed(self):
+        first = check_audit_runs.first_slot
+        # The schedule landed after its own slot had passed: the next day's slot is first.
+        self.assertEqual(first(self.LANDED, 23, 5), self.FIRST)
+        # A cron whose hour is still ahead that day fires the same day.
+        self.assertEqual(
+            first(datetime(2026, 12, 5, 4, 0, tzinfo=timezone.utc), 23, 5),
+            self.FIRST,
+        )
+        # Landed inside its own minute: strictly after, so the next day's slot.
+        self.assertEqual(
+            first(self.FIRST, 23, 5), datetime(2026, 12, 6, 5, 23, tzinfo=timezone.utc)
+        )
+
+    def test_a_cron_that_cannot_be_read_is_unreadable_rather_than_guessed(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            directory = pathlib.Path(temporary)
+            (directory / check_audit_runs.NIGHTLY_WORKFLOW).write_text(
+                "on: {}\n", encoding="utf-8"
+            )
+            self.assertIsNone(check_audit_runs.nightly_cron(directory))
+            self.assertIsNone(check_audit_runs.nightly_cron(directory / "absent"))
+
+    def test_a_schedule_still_waiting_for_its_first_slot_stays_waiting_and_says_when_it_ends(
+        self,
+    ):
+        status, out, err = run_main(
+            now=datetime(2026, 12, 4, 14, 22, tzinfo=timezone.utc),
+            request=replies(
+                healthy_at(datetime(2026, 12, 4, 14, 22, tzinfo=timezone.utc), self.EMPTY)
+            ),
+        )
+        self.assertEqual(status, 0)
+        self.assertEqual(err, "")
+        self.assertIn("waiting ci.yml: no run has ever been created", out)
+        self.assertIn("The cron reached `main` at 2026-12-04T10:02:30Z", out)
+        self.assertIn("its first slot is 2026-12-05T05:23:00Z", out)
+        self.assertIn("`waiting` ends at 2026-12-06T17:23:00Z", out)
+
+    def test_a_schedule_that_missed_its_first_slot_and_the_bound_fails(self):
+        status, out, err = run_main(
+            now=datetime(2026, 12, 6, 18, 0, tzinfo=timezone.utc),
+            request=replies(
+                healthy_at(datetime(2026, 12, 6, 18, 0, tzinfo=timezone.utc), self.EMPTY)
+            ),
+        )
+        self.assertEqual(status, 1)
+        self.assertIn("FAIL: ci.yml: no run has ever been created", err)
+        self.assertIn("since it reached `main` at 2026-12-04T10:02:30Z", err)
+        self.assertIn("its first was 2026-12-05T05:23:00Z", err)
+        self.assertIn("ran out at 2026-12-06T17:23:00Z", err)
+        self.assertIn("record the moment it landed in `NIGHTLY_SINCE`", err)
+        self.assertIn("has produced no run since its schedule reached main", out)
+
+    def test_the_bound_is_the_flag_for_the_end_of_the_wait_too(self):
+        clock = self.FIRST + timedelta(hours=1)
+        status, _, err = run_main(
+            ["--max-age-hours", "0.5"],
+            now=clock,
+            request=replies(healthy_at(clock, self.EMPTY)),
+        )
+        self.assertEqual(status, 1)
+        self.assertIn("the 0.5h bound from it ran out", err)
+
+    def test_a_cron_that_cannot_be_read_leaves_the_wait_unjudged(self):
+        # `Tools/check-workflows.py` is where a missing daily cron fails; a start this could
+        # not compute is not evidence that GitHub dropped a run, so it stays `waiting` and
+        # says which half was missing rather than passing silently.
+        clock = datetime(2027, 1, 1, tzinfo=timezone.utc)
+        with mock.patch.object(check_audit_runs, "nightly_cron", lambda *a, **k: None):
+            status, out, err = run_main(
+                now=clock, request=replies(healthy_at(clock, self.EMPTY))
+            )
+        self.assertEqual(status, 0)
+        self.assertEqual(err, "")
+        self.assertIn("when it was first due cannot be worked out", out)
+        self.assertIn("no daily `cron:` could be read", out)
+        self.assertIn("`Tools/check-workflows.py` holds the daily cron in place", out)
 
     def test_the_verdicts_name_the_four_states(self):
         fired, fired_line = check_audit_runs.schedule_verdict(

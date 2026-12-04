@@ -557,6 +557,18 @@ superseded pull request run each run in full rather than taking another's place.
 `Tools/check-workflows.py` fails any of the three if its group stops naming
 `github.run_id`.
 
+`release.yml`'s publish step decides what to do with a tag from the releases list rather
+than from `gh release view`: the by-tag lookup behind that command returns published
+releases only, so a draft left by a run that stopped between the create and its upload
+read as absent, and the create that followed was refused because the tag already had a
+release. The list holds drafts for a token that can write, a lookup that fails now fails
+the step instead of reading as "nothing there", and a published release is left published
+rather than being asked to publish again. `Tools/test_release_publish.py` runs the step's
+own `run:` block, extracted from the workflow rather than copied, against a fake `gh` on
+`PATH`: no release creates one, a published release is edited and re-uploaded, a draft is
+edited, uploaded and published last, and each break fails — a lookup error reaching the
+create, a failed upload reaching the publish, and the step asking `gh release view` again.
+
 `verify-release.yml` covers what the publishing job cannot: it runs on
 `release: published` (or when dispatched for an existing tag), downloads
 `mcp-installer-pack.tar.gz` and `SHA256SUMS` from the release, and runs

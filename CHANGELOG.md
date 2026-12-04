@@ -884,6 +884,14 @@ entries have been removed. The first version in this repository is `1.0.0`.
 - A `traceroute`/`tracepath` that exists but cannot execute (wrong format, permissions)
   no longer kills the Python server: it returns a failed trace, the way Node does, instead
   of raising out of the request loop
+- The suite's own self-tests no longer annotate a green run. `Tools/test_run_tests.py` ran
+  the discovery runner over a temporary tree holding a failing `test_bad.py` and let its
+  stdout through, so the runner's `::error file=test_bad.py::test_bad.py exited with
+  status 3` reached the step log and became two annotations on every run of both
+  `Validate` legs, passing or not, naming a file that only ever existed in a temporary
+  directory. Those cases now read the runner's output through one helper that redirects
+  stdout, so the `::error` lines that annotate a real failure are still written by a real
+  run and by nothing else
 
 ### Changed
 - `initialize` negotiates the protocol version instead of answering `2024-11-05`

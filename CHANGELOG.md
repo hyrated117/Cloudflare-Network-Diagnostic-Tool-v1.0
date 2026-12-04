@@ -13,6 +13,15 @@ entries have been removed. The first version in this repository is `1.0.0`.
 ## [Unreleased]
 
 ### Added
+- `pin-audit.yml` and `ruleset-audit.yml` now run on a push to `main` as well as on their
+  daily cron. `Tools/check-audit-runs.py` fails the required `Validate` job when a watched
+  audit has not succeeded for a day and a half, and every run either audit had was a hand
+  dispatch: in this repository's record the `schedule` event has produced runs only for the
+  two workflows whose `- cron:` entry sits directly under `schedule:`, and moving the
+  comment that sat between the key and the entry in the four that never fired produced no
+  scheduled run either. A merge refreshes the two audits the watchdog reads, the way
+  `main-health-audit.yml` already refreshes itself, so a schedule that GitHub does not
+  create at its minute is not what makes the watchdog go red.
 - `Tools/test_run_tests.py` now fails when a green run of the suite prints an `::error`
   annotation: a passing child adds only its `::group::` pair, so a line starting with
   `::error` says a run that did not fail is annotating anyway. The suite printed two of

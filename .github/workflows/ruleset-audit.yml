@@ -64,6 +64,11 @@ name: Ruleset audit
 # happens to be drilled. The inputs pass through as they are — `true` on the run that asked
 # for that drill, empty on a schedule — so no branch is decided in this file.
 on:
+  # A merge to `main` refreshes the audit as well as the daily cron does, for the reason
+  # `pin-audit.yml` gives beside the same trigger: a dropped scheduled run must not be the
+  # reason the watchdog in `Validate` goes red.
+  push:
+    branches: [ main ]
   # 06:27 UTC daily, off the hour and clear of the 06:43 pin audit.
   schedule:
     - cron: '27 6 * * *'

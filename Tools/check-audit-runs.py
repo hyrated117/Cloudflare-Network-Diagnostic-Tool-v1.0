@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """Fail when a scheduled audit has not succeeded for more than a day and a half.
 
-`pin-audit.yml` and `ruleset-audit.yml` are the two checks that ask GitHub what it stores
-instead of reading the tree — a release tag re-pointed under a commit that already passed,
-a stored ruleset edited so a check no longer blocks. Nothing gates on either: their runs
+`pin-audit.yml`, `ruleset-audit.yml` and `main-health-audit.yml` ask GitHub what it stores
+or reports instead of reading the tree — a release tag re-pointed under a commit that
+already passed, a stored ruleset edited so a check no longer blocks, a required check that
+concluded red on the tip of `main`. Nothing gates on any of them: their runs
 are rows in the Actions tab, and a failure reaches a reader through the issue they open,
 not through a merge button. That makes their own schedule the one thing that can fail and
 report nothing at all. GitHub disables a `schedule` trigger in a public repository after
@@ -23,7 +24,7 @@ renamed out of that spelling would otherwise stop being watched and pass by watc
 nothing.
 
 Which workflows to watch is read from the tree, by the name this repository writes them
-with. `Tools/check-workflows.py` holds those same two files to their triggers, their token
+with. `Tools/check-workflows.py` holds those same files to their triggers, their token
 and their issue, and `Tools/test_check_audit_runs.py` holds this list to that one, so a
 third scheduled audit cannot land unwatched.
 

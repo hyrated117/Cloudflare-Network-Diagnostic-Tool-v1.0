@@ -1,0 +1,169 @@
+name: Main health
+
+# `main` is where every merge lands, and its required checks are the gate that lets them.
+# A pull request with a red required check cannot merge, but nothing watched the branch
+# itself: on 2026-12-03 `main` carried both `Validate` legs red at `68811c5` and `Lint`
+# red at `b01f932`, and the only thing that noticed either was a reader of the Actions
+# tab. `.github/workflows/ruleset-audit.yml` asks whether the stored ruleset still requires
+# the checks `main` pins; this asks whether the tip of `main` currently passes them.
+#
+# `Tools/check-main-health.py` reads the tip's check runs and judges them against the same
+# list the ruleset audit compares the ruleset with — `REQUIRED_CONTEXTS` plus the pin
+# review — so a required context that is red on `main` fails this run. The list and the
+# read's retry are imported from `Tools/check-ruleset.py` rather than copied, so there is
+# one place to fix either.
+#
+# Every fifteen minutes rather than daily, because the fault is a tip and a tip moves:
+# both of those reds cleared within the hour — one by the next merge, one by a re-run — so
+# a daily run would have judged a green `main` and reported nothing. A red that lasts
+# fifteen minutes is seen, and a run is a checkout and two API calls, so the schedule is
+# cheap. While `main` stays red, each run comments on the same issue: the comments are the
+# record of how long it stayed red, not a new issue each time.
+#
+# A push to `main` runs it as well, and that run judges the tip before its checks have
+# concluded, so it reports them pending rather than red. It is there for the merge that
+# adds this workflow: `Tools/check-audit-runs.py` fails a watched audit that has never
+# succeeded, and a schedule alone could have no green run by the time that merge's required
+# checks ask it. It also keeps the tip judged from the moment it lands, which is what the
+# schedule then repeats.
+#
+# The job needs `checks: read` to see the check runs and `contents: read` for its
+# checkout; `issues: write` is for the report below, because a scheduled failure is a red
+# row in a list nobody watches, so a failure is also written where it will be read: one
+# issue, opened by the first failure, refreshed by each later one and closed when the
+# audit passes again. `Tools/check-workflows.py` holds this workflow to that shape, the
+# way it holds the pin and ruleset audits to theirs.
+#
+# Those issue steps are the half a passing run never reaches, and a red `main` is not
+# something to stage, so a dispatch can ask for a canned failure instead: `simulate_failure`
+# is a boolean that defaults to false and that nothing but a dispatch can set. It writes
+# one `FAIL: ` line to the log the reporter reads and fails the job, which exercises the
+# reporter and the closer on real GitHub without a red `main`, and the reporter asks that
+# input before it claims anything, so the drilled issue says on its first line that no
+# check was judged. The audit step is never gated on the input, so a dispatch cannot skip
+# the read, and a scheduled or pushed run carries no inputs, so it cannot take that path.
+on:
+  # A merge is when the tip changes, and it is also the one run a brand-new audit can have
+  # before that merge's required checks ask `Tools/check-audit-runs.py` whether it has ever
+  # succeeded.
+  push:
+    branches: [ main ]
+  schedule:
+    # Every fifteen minutes, off the hour: GitHub starts scheduled runs late under load.
+    - cron: '7,22,37,52 * * * *'
+  workflow_dispatch:
+    inputs:
+      simulate_failure:
+        description: 'Drill the issue steps: fail with canned output instead of reading main'
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  checks: read
+  issues: write
+
+jobs:
+  main-health:
+    name: Required checks on the tip of main are not red
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      # One title for both issue steps. Each finds the issue by it, so a second copy in a
+      # step could drift by a character and leave the closer with nothing to find.
+      AUDIT_ISSUE: 'Main health: a required check on main concluded in a failure state'
+    # No concurrency group: a dispatch, a scheduled run and a push are not three attempts
+    # at one commit, and none of them should replace another while it waits.
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # The drill goes first so it fails the job on its own terms: the audit step below is
+      # skipped on that run, nothing is read, and the reporter runs because this step
+      # failed. It writes the same file the audit step writes, with the one line the
+      # reporter counts, and says in that line that the failure was asked for.
+      - name: Simulate a failed audit
+        if: ${{ inputs.simulate_failure }}
+        run: |
+          printf 'FAIL: canned main-health drill: this failure was asked for with workflow_dispatch (simulate_failure), not found on main; no check was judged and nothing was read\n' > main-health.log
+          exit 1
+
+      # Stdlib only, so there is nothing to install: the script asks two URLs. The output
+      # is kept for the next step, which only runs when this one fails.
+      - name: Judge every required check on the tip of main
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -o pipefail
+          python3 Tools/check-main-health.py 2>&1 | tee main-health.log
+
+      - name: Open or refresh the audit issue
+        if: failure()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -o errexit
+          # The issue lookup below pipes `gh` into `head`, and a pipeline reports the status
+          # of its last command: without pipefail a failed `gh issue list` reads as "no
+          # issue", so this step would file a second issue instead of commenting on one.
+          set -o pipefail
+          run_url="${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+          # The audit may never have run: a failed checkout fails this job with no log at
+          # all, and reading a missing file would kill this step under errexit, filing
+          # nothing for the failure that most needs reporting.
+          output=$(cat main-health.log 2>/dev/null || true)
+          failures=$(printf '%s\n' "$output" | grep '^FAIL' || true)
+          count=$(printf '%s\n' "$failures" | grep -c '^FAIL' || true)
+          # A drilled run is not a fault, so it must not read like one: this branch comes
+          # first, before any branch that claims the audit found something, and says that
+          # nothing was judged. The input is empty on a scheduled or pushed run, so neither
+          # claim below is ever reached by one.
+          if [ "${{ inputs.simulate_failure }}" = 'true' ]; then
+            opening=$(printf 'The main health audit was drilled on run %s by workflow_dispatch (simulate_failure). No check was judged, so nothing is known to be red on main: this issue exists to exercise these steps, and the next run without the input closes it.' "$run_url")
+            detail=$failures
+            closing='This run asked for the drill by setting simulate_failure, so there is nothing to fix. The next run without it closes this issue.'
+          elif [ -z "$output" ]; then
+            opening=$(printf 'The scheduled main health audit failed on run %s before it printed anything, so it stopped in a step ahead of the audit and no check on main was judged.' "$run_url")
+            detail='no audit output: the job failed before the audit step ran'
+            closing='The failure is in a step ahead of the audit, so the run log names it: checkout or the workflow itself.'
+          elif [ "$count" = '0' ]; then
+            opening=$(printf 'The scheduled main health audit failed on run %s before it could judge the tip of main; the tail of its output is below.' "$run_url")
+            detail=$(printf '%s\n' "$output" | tail -20)
+            closing='The audit stopped without naming a check, so the run log and the output above are where the cause is.'
+          else
+            opening=$(printf 'The scheduled main health audit failed on run %s: %s problem(s) with the tip of main.' "$run_url" "$count")
+            detail=$failures
+            closing='A line that names a check gives the conclusion it reached and the run that reported it, so a red check on main is repaired by pushing the fix or by re-running it if the failure was the runner. A line that says the API could not be read means main was not judged at all, and the run log has the cause.'
+          fi
+          {
+            printf '%s\n\n' "$opening"
+            printf '%s\n' "$detail" | sed 's/^/    /'
+            printf '\n%s\n' "$closing"
+          } > main-health-issue.md
+          number=$(gh issue list --state open --json number,title --jq ".[] | select(.title == \"$AUDIT_ISSUE\") | .number" | head -1)
+          if [ -n "$number" ]; then
+            gh issue comment "$number" --body-file main-health-issue.md
+          else
+            gh issue create --title "$AUDIT_ISSUE" --body-file main-health-issue.md
+          fi
+
+      # An issue that outlives its fault is noise nobody re-reads, so a passing run closes
+      # it. The title is the one the failure step searches for, so the next failure opens
+      # the issue again instead of commenting on a closed one.
+      - name: Close the audit issue when the audit passes
+        if: success()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -o errexit
+          # `head` is the last command of the pipeline, so on its own it decides the
+          # pipeline's status: a refused or failed `gh issue list` would look like "no
+          # issue open", the step would exit 0, and the issue would stay open over a
+          # fault already fixed. pipefail makes that failure the step's own.
+          set -o pipefail
+          number=$(gh issue list --state open --json number,title --jq ".[] | select(.title == \"$AUDIT_ISSUE\") | .number" | head -1)
+          if [ -n "$number" ]; then
+            gh issue close "$number" --comment "The main health audit passes again as of run ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}, so every required check on the tip of main passed. The next failure opens this again."
+          fi

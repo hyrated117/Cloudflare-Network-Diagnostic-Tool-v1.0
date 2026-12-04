@@ -192,7 +192,7 @@ say here still runs, and a check added tomorrow needs no entry here to run.
   `GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}`; one issue whose title is the job-level
   `AUDIT_ISSUE`; a reporter guarded by `if: failure()` that both opens and refreshes it,
   and a closer guarded by `if: success()`, both with `GH_TOKEN` and `set -o pipefail`, and
-  each of the two carries a drill gated on its `boolean` `simulate_failure` input, which
+  each carries a drill gated on its `boolean` `simulate_failure` input, which
   defaults to false: it writes a canned `FAIL: ` line to the log its reporter reads and
   fails, so the issue steps are exercised against real GitHub without needing a real fault,
   and it never gates the audit step, so a dispatch cannot skip the read, and both reporters

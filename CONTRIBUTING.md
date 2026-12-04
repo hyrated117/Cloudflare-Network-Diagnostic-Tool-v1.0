@@ -290,12 +290,13 @@ row; that is why the workflow asks for `issues: write`, and `Tools/check-workflo
 holds its issue steps in place beside the pin audit's. Those steps are also the half a
 passing run never reaches, and the fault they report is not something to stage —
 un-requiring a check reopens merges to `main`, and a pin is only reported when a tag moved
-or a lookup was refused — so both audits declare `simulate_failure` on
+or a lookup was refused — so all three audits declare `simulate_failure` on
 `workflow_dispatch`, a boolean that defaults to false: a dispatch that sets it writes one
 canned `FAIL: ` line to the log the reporter reads and fails the job, and the reporter
 asks that input before it claims anything, so the drilled issue says on its first line
 that nothing was checked instead of accusing a check, and the next clean run closes it.
-Neither the stored ruleset nor a pin is read or changed by the drill, and a scheduled run
+Neither the stored ruleset, a pin nor the tip of `main` is read or changed by the drill,
+and a scheduled run
 carries no inputs, so it cannot take that path; `Tools/check-workflows.py` holds each
 drill to that input, to that log, to a `FAIL: ` line, to never gating the audit step, to
 the reporter asking first and to the wording it orders that against still being printed.
@@ -340,6 +341,27 @@ not be blocked by an outage in the API that reports on the audits when nothing i
 change is wrong. `Tools/test_check_audit_runs.py` pins both sides of the bound, the
 never-succeeded and unknown paths, and the watched list, which it holds equal to the
 `SCHEDULED_AUDITS` entries above, so a third scheduled audit cannot land unwatched.
+
+`.github/workflows/main-health-audit.yml` runs `Tools/check-main-health.py` on every push
+to `main`, every fifteen minutes and on demand. The required checks block a pull request,
+but nothing watched the branch they land on: `main` carried both `Validate` legs red at
+`68811c5` and `Lint` red at `b01f932` on 2026-12-03 and no run said so. The audit reads
+the tip of `main` and judges its check runs against the same list the ruleset audit
+compares the ruleset with — `REQUIRED_CONTEXTS` plus `REVIEW_CHECK`, imported from
+`Tools/check-ruleset.py` rather than copied, and with it the retry and the rate-limit test
+— failing on `failure`, `cancelled`, `timed_out`, `action_required`, `startup_failure`,
+`stale` and any completed conclusion it does not know as a pass (`success`, `neutral` and
+`skipped` are passes, since GitHub counts `skipped` as a success for a required check). A
+context with no check run at all, or one still queued, is printed and counted but does not
+fail the run: every push spends minutes there, and the fault this audit is for is a check
+that concluded red. The schedule is every fifteen minutes rather than daily because the
+tip moves — both of those reds cleared within the hour, one by the next merge and one by a
+re-run — so a daily run would have judged a green `main`. The push trigger judges the tip
+as soon as it lands, while its checks are still queued, and is also what gives a brand-new
+audit a successful run on the merge that adds it: `Tools/check-audit-runs.py` fails a
+watched audit that has never succeeded, and a schedule alone could not have one ready by
+that merge. It keeps the same token, timeout, issue report and `simulate_failure` drill as
+the pin and ruleset audits, and `Tools/test_check_main_health.py` pins it offline.
 
 `.github/workflows/pin-review.yml` runs the same audit on a pull request that changes a
 workflow, with its own read-only token, so a pin is judged before the review finishes

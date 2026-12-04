@@ -47,6 +47,10 @@ NOT_HERE = {
         "compares the two servers; core-checks.yml runs it on both runtimes and, called "
         "with a macOS runner, on macOS"
     ),
+    "check-main-health.py": (
+        "asks the GitHub API for the tip of main; main-health-audit.yml judges it on "
+        "every push to main, every fifteen minutes and on demand"
+    ),
     "check-pins.py": "asks GitHub and Docker Hub; pin-audit.yml runs it daily",
     "check-ruleset.py": (
         "asks the GitHub API for a stored ruleset; ruleset-audit.yml runs it daily and "

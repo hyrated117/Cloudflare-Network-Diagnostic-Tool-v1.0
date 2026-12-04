@@ -13,6 +13,30 @@ entries have been removed. The first version in this repository is `1.0.0`.
 ## [Unreleased]
 
 ### Added
+- `Tools/check-audit-runs.py` now also asks whether `ci.yml`'s own nightly run still
+  happens. That `schedule` is the only run that judges a tip of `main` nothing else
+  touches — the tip check leaves a merge younger than its grace to a later run, and a
+  repository nothing else touches produces none of the others — so a cron GitHub stops
+  creating would leave the tip unjudged with every check here still green: the audits'
+  own last successes stay fresh, and the tip lookup reads the audits' runs at the tip
+  rather than this workflow's schedule. The newest run the `schedule` event created is
+  aged against the same bound as the audits, exclusive and for the same reason, and any
+  conclusion counts, since the question is whether the cron fired and a red nightly
+  reports itself as a required check on the tip. The lookup filters by `event=schedule`
+  rather than reading the workflow's newest run, which would be a push or a pull request
+  and would read as a fresh cron forever. A `schedule` that has never produced a run is
+  `waiting` and not red, because a cron that has not come round yet looks exactly like one
+  GitHub is dropping, and the line reports which of the two it can see: it reads the
+  repository's own scheduled runs, where another workflow's cron firing means the
+  scheduler is alive here and the silence is this workflow's, and nothing firing anywhere
+  leaves the question one level out. Run against the live repository it prints `waiting`
+  with "GitHub's scheduler is alive here", which is the state that prompted it:
+  `ci.yml`'s cron has created no run while the macOS and pin audits' crons fired that
+  morning. `Tools/test_check_audit_runs.py` pins a nightly that fired, one past the bound,
+  one failed by a `--max-age-hours` it did not set, a red one that still proves the cron
+  fires, both never-fired readings, an unreadable date, an unanswerable request, the
+  repair mode not reading it at all, and the watched name held equal to the workflow the
+  rules name their required checks in.
 - The daily schedule in `ci.yml` records what it costs, in its own comment and in
   `CONTRIBUTING.md`: the measured price of the nightly `Validate` run — seven jobs, 133
   job-seconds (about 2.2 job-minutes) and 42 seconds wall on the CI run for `1c3e6be`, the
@@ -1073,6 +1097,12 @@ entries have been removed. The first version in this repository is `1.0.0`.
   early-ending doc, the escaping and the quiet passing tree.
 
 ### Fixed
+- `Tools/test_check_runbook_copies.py` no longer prints the copy guard's failure when the
+  shipped pair parts: the repository case runs the guard with its output captured and puts
+  the message in the assertion, so a divergent pull request posts one `::error` annotation
+  on `docs/Workers-Builds.md` per `Validate` leg instead of the same annotation twice. The
+  capture is pinned on a temporary tree, where the annotation is in the captured text and
+  nothing reaches stdout.
 - The Workers Builds runbook's Part A now says to pick the account whose id ends in
   `582f1`, not `852f1`: `28812e930e353da2e817e82da88582f1` ends in the former, and a reader
   matching the wrong suffix is how the other account gets opened. The Short version shortens

@@ -38,6 +38,19 @@ slips through for good. A tip that lands while a failure is being confirmed is l
 same way, a committer date ahead of the clock counts as no age so clock skew cannot hold a
 tip unjudged, and a bound that is negative, NaN or infinite is refused rather than applied.
 
+`ci.yml`'s own `schedule` is watched one step further out, because it is the only run that
+judges a tip of `main` nothing else touches. Pinned here: a nightly that fired this
+morning passes while one past the bound fails and names the schedule and how to re-enable
+it, an older run is failed by a `--max-age-hours` it did not set, and a *red* nightly still
+passes, since the question is whether the cron fired rather than whether the tree is
+sound. A `schedule` that has never produced a run is `waiting` and not red, and the line
+reports which silence it is from the repository's other scheduled runs: a cron firing for
+another workflow means GitHub's scheduler is alive here, nothing firing anywhere leaves the
+question one level out, and a read that cannot be answered says so without changing the
+verdict. An unreadable date or an unanswerable request is `unknown` rather than red, the
+repair mode does not read it at all, and the watched name is held equal to the workflow
+`Tools/check-workflows.py` names its required checks in, so the two cannot part.
+
 The one thing that is deliberately not a failure is pinned too: a refusal, an unreachable
 host or a body that will not parse prints `unknown` and exits zero, since this runs inside
 the required `Validate` job and an outage in the API that reports on the audits must not
@@ -144,10 +157,12 @@ def counted(number):
 
 
 def healthy(**overrides):
-    """A passing run's answers: one merge on main and every audit ran for its tip."""
+    """A passing run's answers: a merge on main, every audit at its tip, and a nightly."""
     answers = {
         "runs?branch=main": (runs(TIP), None),
         "commits?sha=main": (commits((TIP, 1.0)), None),
+        "ci.yml/runs?event=schedule": (answer(2), None),
+        "actions/runs?event=schedule": (answer(3), None),
         "runs?event=schedule": (counted(0), None),
     }
     for name in ("pin-audit.yml", "ruleset-audit.yml", "main-health-audit.yml"):
@@ -385,7 +400,13 @@ class Running(unittest.TestCase):
 
         status, _, _ = run_main(request=request, environ={"GITHUB_TOKEN": "a-token"})
         self.assertEqual(status, 0)
-        counted_urls = [(url, token) for url, token in seen if "event=schedule" in url]
+        # The nightly's own lookup and the repository-wide one carry that event too; these
+        # three are the audits' counts, one each.
+        counted_urls = [
+            (url, token)
+            for url, token in seen
+            if "event=schedule" in url and "/workflows/" in url and "ci.yml" not in url
+        ]
         self.assertEqual(len(counted_urls), 3)
         for name in ("pin-audit.yml", "ruleset-audit.yml", "main-health-audit.yml"):
             self.assertIn(
@@ -455,8 +476,14 @@ class Running(unittest.TestCase):
         urls = [url for url, _ in seen]
         self.assertEqual(
             len(urls),
-            10,
-            "three successes, three counts, the tip of main, and three run lookups",
+            11,
+            "three successes, three counts, the tip of main, three run lookups, the "
+            "nightly",
+        )
+        self.assertIn(
+            "https://api.github.com/repos/owner/name/actions/workflows/ci.yml/runs"
+            "?event=schedule&per_page=1",
+            urls,
         )
         self.assertIn(
             "https://api.github.com/repos/owner/name/commits?sha=main&per_page=1", urls
@@ -526,6 +553,166 @@ class Running(unittest.TestCase):
         self.assertIn("unknown pin-audit.yml", out)
         self.assertIn("unknown ruleset-audit.yml", out)
         self.assertIn("unknown main-health-audit.yml", out)
+
+
+class Nightly(unittest.TestCase):
+    """`ci.yml`'s own `schedule`: the run that judges a tip nothing else touches."""
+
+    EMPTY = {"total_count": 0, "workflow_runs": []}
+
+    def test_a_nightly_that_fired_this_morning_is_fresh_and_named(self):
+        status, out, err = run_main(request=replies(healthy()))
+        self.assertEqual(status, 0)
+        self.assertEqual(err, "")
+        self.assertIn("ok ci.yml's nightly run last fired 2.0h ago", out)
+        self.assertIn("the nightly ci.yml fired", out)
+
+    def test_the_lookup_filters_the_schedule_event(self):
+        # `ci.yml` runs all day on pushes and pull requests: its newest run answers a
+        # different question, and reading it would call the cron fresh forever.
+        status, _, _ = run_main(
+            request=replies(healthy(**{"ci.yml/runs?event=schedule": (answer(2), None)}))
+        )
+        self.assertEqual(status, 0)
+        self.assertIn("event=schedule", check_audit_runs.schedule_runs_url("owner/name"))
+        self.assertNotIn("status=success", check_audit_runs.schedule_runs_url("owner/name"))
+
+    def test_a_nightly_past_the_bound_fails_and_names_the_schedule(self):
+        status, out, err = run_main(
+            request=replies(healthy(**{"ci.yml/runs?event=schedule": (answer(41.5), None)}))
+        )
+        self.assertEqual(status, 1)
+        self.assertIn("ci.yml's nightly run last fired 41.5h ago", err)
+        self.assertIn("36h bound", err)
+        self.assertIn("only run that judges a tip of main", err)
+        self.assertIn("sixty days without activity", err)
+        self.assertIn("Re-enable the workflow's schedule in the Actions tab", err)
+        self.assertIn("the nightly ci.yml has stopped firing", out)
+
+    def test_the_bound_is_the_flag_for_the_nightly_too(self):
+        fresh, _, _ = run_main(
+            request=replies(healthy(**{"ci.yml/runs?event=schedule": (answer(1), None)}))
+        )
+        self.assertEqual(fresh, 0)
+        stale, _, err = run_main(
+            ["--max-age-hours", "0.5"],
+            request=replies(healthy(**{"ci.yml/runs?event=schedule": (answer(1), None)})),
+        )
+        self.assertEqual(stale, 1)
+        self.assertIn("0.5h bound", err)
+
+    def test_a_red_nightly_still_proves_the_cron_fires(self):
+        # The question is whether the cron fired, not whether the tree is sound: that red
+        # is already a red required check on the tip, and the audit that files it.
+        body = {
+            "total_count": 1,
+            "workflow_runs": [
+                {"event": "schedule", "updated_at": ago(2), "conclusion": "failure"}
+            ],
+        }
+        status, out, err = run_main(
+            request=replies(healthy(**{"ci.yml/runs?event=schedule": (body, None)}))
+        )
+        self.assertEqual(status, 0)
+        self.assertEqual(err, "")
+        self.assertIn("ok ci.yml's nightly run last fired 2.0h ago", out)
+
+    def test_a_schedule_that_never_fired_passes_and_names_which_silence_it_is(self):
+        # A cron added a moment ago looks exactly like one GitHub is dropping, so this is
+        # `waiting` rather than red; another workflow's cron firing says which it is.
+        status, out, err = run_main(
+            request=replies(healthy(**{
+                "ci.yml/runs?event=schedule": (self.EMPTY, None),
+                "actions/runs?event=schedule": (answer(3), None),
+            }))
+        )
+        self.assertEqual(status, 0)
+        self.assertEqual(err, "")
+        self.assertIn(
+            "waiting ci.yml: no run has ever been created by its `schedule` event", out
+        )
+        self.assertIn("while another workflow's `schedule` ran 3.0h ago", out)
+        self.assertIn("GitHub's scheduler is alive here", out)
+        self.assertIn("the nightly ci.yml has never fired here", out)
+
+    def test_a_repository_where_no_cron_has_run_says_the_question_is_one_level_out(self):
+        status, out, _ = run_main(
+            request=replies(healthy(**{
+                "ci.yml/runs?event=schedule": (self.EMPTY, None),
+                "actions/runs?event=schedule": (self.EMPTY, None),
+            }))
+        )
+        self.assertEqual(status, 0)
+        self.assertIn("the silence is not this workflow's alone", out)
+
+    def test_an_unreadable_scheduled_run_elsewhere_still_reports_the_nightly(self):
+        status, out, _ = run_main(
+            request=replies(healthy(**{
+                "ci.yml/runs?event=schedule": (self.EMPTY, None),
+                "actions/runs?event=schedule": (None, "api.github.com answered HTTP 500"),
+            }))
+        )
+        self.assertEqual(status, 0)
+        self.assertIn("other scheduled runs could not be read", out)
+        self.assertIn("api.github.com answered HTTP 500", out)
+
+    def test_a_nightly_with_no_readable_date_is_unknown_and_does_not_fail(self):
+        body = {"workflow_runs": [{"event": "schedule", "updated_at": "nope"}]}
+        status, out, err = run_main(
+            request=replies(healthy(**{"ci.yml/runs?event=schedule": (body, None)}))
+        )
+        self.assertEqual(status, 0)
+        self.assertEqual(err, "")
+        self.assertIn("unknown ci.yml: the run the API returned for its `schedule`", out)
+
+    def test_an_unanswerable_nightly_request_is_unknown_and_does_not_fail(self):
+        status, out, err = run_main(
+            request=replies(healthy(**{
+                "ci.yml/runs?event=schedule": (None, "api.github.com answered HTTP 403")
+            }))
+        )
+        self.assertEqual(status, 0)
+        self.assertEqual(err, "")
+        self.assertIn("unknown ci.yml: api.github.com answered HTTP 403", out)
+
+    def test_the_repair_mode_does_not_read_the_nightly(self):
+        def request(url, token=None):
+            if "status=success" in url:
+                return answer(), None
+            raise AssertionError(f"the repair mode must not read the nightly: {url}")
+
+        status, out, err = run_main(["--dispatch-stale"], request=request)
+        self.assertEqual(status, 0)
+        self.assertEqual(err, "")
+        self.assertNotIn("nightly", out)
+
+    def test_the_verdicts_name_the_four_states(self):
+        fired, fired_line = check_audit_runs.schedule_verdict(
+            "ci.yml", {"event": "schedule", "updated_at": ago(2)}, NOW, 36.0
+        )
+        self.assertEqual(fired, "fired")
+        self.assertIn("2.0h ago", fired_line)
+        never, never_line = check_audit_runs.schedule_verdict("ci.yml", None, NOW, 36.0)
+        self.assertEqual(never, "never")
+        self.assertIn("no run has ever been created", never_line)
+        missed, missed_line = check_audit_runs.schedule_verdict(
+            "ci.yml", {"updated_at": ago(40)}, NOW, 36.0
+        )
+        self.assertEqual(missed, "missed")
+        self.assertIn("40.0h ago", missed_line)
+        unknown, _ = check_audit_runs.schedule_verdict(
+            "ci.yml", {"updated_at": "nope"}, NOW, 36.0
+        )
+        self.assertEqual(unknown, "unknown")
+
+    def test_the_nightly_name_is_the_workflow_the_rules_name_their_required_checks_in(self):
+        spec = importlib.util.spec_from_file_location(
+            "check_workflows", TOOLS / "check-workflows.py"
+        )
+        check_workflows = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(check_workflows)
+        self.assertEqual(check_audit_runs.NIGHTLY_WORKFLOW, check_workflows.CI_WORKFLOW)
+        self.assertNotIn(check_audit_runs.NIGHTLY_WORKFLOW, check_audit_runs.audits())
 
 
 class Dispatching(unittest.TestCase):
@@ -671,6 +858,8 @@ class Dispatching(unittest.TestCase):
         def request(url, token=None):
             if "/commits" in url:
                 return commits((TIP, 1.0)), None
+            if "event=schedule" in url:
+                return answer(2), None
             if "branch=main" in url:
                 return runs(TIP), None
             for name in check_audit_runs.audits():

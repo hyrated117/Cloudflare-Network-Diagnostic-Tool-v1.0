@@ -20,6 +20,12 @@ name: Pin audit
 # failure rather than a fresh issue per run, carrying the `FAIL` lines the audit printed.
 # That is why this workflow asks for `issues: write` alongside a read-only checkout.
 #
+# The issue names how the run that filed it was started — a merge, the schedule, or a
+# hand dispatch — rather than calling all three scheduled: a push to `main` and a dispatch
+# file the same issue the cron does, and a reader told "scheduled" acts on a run whose slot
+# may never have fired. The sentence takes its word from `github.event_name` through one
+# `trigger` value, and `Tools/check-workflows.py` holds both the mapping and the claim to it.
+#
 # The issue steps are the half of this workflow a passing run never reaches, and a real
 # fault is the wrong way to try them: a pin is only reported when a release tag moved or a
 # lookup was refused, and neither is something to stage on purpose. A dispatch can
@@ -116,6 +122,16 @@ jobs:
           output=$(cat pin-audit.log 2>/dev/null || true)
           failures=$(printf '%s\n' "$output" | grep '^FAIL' || true)
           count=$(printf '%s\n' "$failures" | grep -c '^FAIL' || true)
+          # The issue names the trigger this run actually had, so a merge and a hand dispatch
+          # are not reported as a scheduled failure: the three triggers are read from
+          # `github.event_name`, and any other event says its own name rather than borrowing
+          # one of theirs.
+          trigger=$(case "${{ github.event_name }}" in
+            schedule) printf 'scheduled' ;;
+            push) printf 'push-triggered' ;;
+            workflow_dispatch) printf 'dispatch-triggered' ;;
+            *) printf '%s-triggered' "${{ github.event_name }}" ;;
+          esac)
           # A drilled run is not a fault, so it must not read like one: this branch comes
           # first, before any branch that claims the audit found something, and says that
           # nothing was checked. The input is empty on a scheduled run, so neither claim
@@ -125,15 +141,15 @@ jobs:
             detail=$failures
             closing='This run asked for the drill by setting simulate_failure, so there is nothing to fix. The next run without it closes this issue.'
           elif [ -z "$output" ]; then
-            opening=$(printf 'The scheduled pin audit failed on run %s before it printed anything, so it stopped in a step ahead of the audit and no pin was judged.' "$run_url")
+            opening=$(printf 'The %s pin audit failed on run %s before it printed anything, so it stopped in a step ahead of the audit and no pin was judged.' "$trigger" "$run_url")
             detail='no audit output: the job failed before the audit step ran'
             closing='The failure is in a step ahead of the audit, so the run log names it: checkout, setup-python or the workflow itself.'
           elif [ "$count" = '0' ]; then
-            opening=$(printf 'The scheduled pin audit failed on run %s before it could judge every pin; the tail of its output is below.' "$run_url")
+            opening=$(printf 'The %s pin audit failed on run %s before it could judge every pin; the tail of its output is below.' "$trigger" "$run_url")
             detail=$(printf '%s\n' "$output" | tail -20)
             closing='The audit stopped without naming a pin, so the run log and the output above are where the cause is.'
           else
-            opening=$(printf 'The scheduled pin audit failed on run %s: %s pin(s) could not be confirmed.' "$run_url" "$count")
+            opening=$(printf 'The %s pin audit failed on run %s: %s pin(s) could not be confirmed.' "$trigger" "$run_url" "$count")
             detail=$failures
             closing='Each line names the pin, the release its comment claims and where it is written. A pin lands here when its tag no longer points at the pinned commit, when the release was deleted, or when the token could not make the lookup at all (HTTP 403). Fix the pin or the tag, then re-run the audit with workflow_dispatch.'
           fi

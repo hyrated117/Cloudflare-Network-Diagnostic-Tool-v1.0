@@ -245,6 +245,8 @@ class Report(unittest.TestCase):
         )
         self.assertIn("none concluded in a failure state", out)
         self.assertIn("8 passed, 0 red", out)
+        # What the closer reads: every context was judged, so its stronger sentence is true.
+        self.assertIn("state: complete", out)
         self.assertEqual("", err)
 
     def test_a_red_tip_exits_one_and_names_the_check_and_its_run(self):
@@ -262,6 +264,9 @@ class Report(unittest.TestCase):
         self.assertEqual(0, status, err)
         self.assertIn(f"pending {LINT}: in_progress", out)
         self.assertIn("1 pending", out)
+        # A run that passed inside the grace judged less than every check, and the closer
+        # has to say so rather than claim every required check passed.
+        self.assertIn("state: partial", out)
         self.assertEqual("", err)
 
     def test_a_missing_check_within_the_grace_does_not_fail(self):
@@ -272,6 +277,7 @@ class Report(unittest.TestCase):
         self.assertEqual(0, status, err)
         self.assertIn(f"missing {LINT}: no check run", out)
         self.assertIn("1 missing", out)
+        self.assertIn("state: partial", out)
         self.assertEqual("", err)
 
     def test_a_red_check_fails_before_the_grace_is_over(self):

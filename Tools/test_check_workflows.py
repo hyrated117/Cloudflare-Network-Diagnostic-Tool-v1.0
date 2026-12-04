@@ -3247,7 +3247,7 @@ class MainHealthAuditRule(unittest.TestCase):
         data = self.shipped()
         step = self.reporter_step(data)
         claim = (
-            "opening=$(printf 'The scheduled main health audit failed on run %s: "
+            "opening=$(printf 'The %s main health audit failed on run %s: "
             "%s problem(s) with the tip of main.'"
         )
         self.assertIn(claim, step["run"])
@@ -3309,6 +3309,216 @@ class MainHealthAuditRule(unittest.TestCase):
         problems = self.failures(data)
         self.assertEqual(len(problems), 1, problems)
         self.assertIn("push trigger filters by paths-ignore", problems[0])
+
+
+class AuditTriggerRule(unittest.TestCase):
+    """Each audit's issue names the trigger the run had, not the one it usually has.
+
+    A push to `main` and a hand dispatch file the same issue as the cron does, and every
+    claim used to open "The scheduled … audit failed": the issue said a scheduled run had
+    found something when the run that found it was a merge. These cases mutate the shipped
+    reporters, so the sentence GitHub actually prints is the one proved to take its word
+    from `github.event_name`.
+    """
+
+    def setUp(self):
+        check_workflows.problems.clear()
+
+    def shipped(self, name):
+        """The workflow as GitHub reads it, with the `on:` key spelled the way YAML 1.1 does."""
+        import yaml
+
+        path = pathlib.Path(__file__).resolve().parent.parent / ".github" / "workflows" / name
+        data = yaml.safe_load(path.read_text(encoding="utf-8"))
+        if True in data:  # PyYAML resolves the bare key `on` as the boolean True.
+            data["on"] = data.pop(True)
+        return data
+
+    def failures(self, index, data, sources=None):
+        audit = check_workflows.SCHEDULED_AUDITS[index]
+        quiet(
+            check_workflows.check_audit_wording,
+            f".github/workflows/{audit['workflow']}",
+            data,
+            audit,
+            sources=sources,
+        )
+        return check_workflows.problems
+
+    def reporter(self, data):
+        """The step that writes the issue on a failure."""
+        return next(
+            step
+            for job in data["jobs"].values()
+            for step in job.get("steps") or []
+            if "gh issue" in str(step.get("run") or "")
+            and "failure" in str(step.get("if") or "")
+        )
+
+    def body(self):
+        return (
+            pathlib.Path(__file__).resolve().parent / "ruleset-audit-issue.sh"
+        ).read_text(encoding="utf-8")
+
+    @unittest.skipUnless(HAVE_YAML, "check-workflows.py imports PyYAML inside main()")
+    def test_every_shipped_audit_names_its_trigger(self):
+        for index, audit in enumerate(check_workflows.SCHEDULED_AUDITS):
+            check_workflows.problems.clear()
+            self.assertEqual(self.failures(index, self.shipped(audit["workflow"])), [])
+
+    @unittest.skipUnless(HAVE_YAML, "check-workflows.py imports PyYAML inside main()")
+    def test_a_claim_that_calls_a_push_scheduled_fails(self):
+        data = self.shipped("pin-audit.yml")
+        step = self.reporter(data)
+        step["run"] = step["run"].replace(
+            "The %s pin audit failed", "The scheduled pin audit failed", 1
+        )
+        problems = self.failures(0, data)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("still opens", problems[0])
+        self.assertIn("The scheduled pin audit failed", problems[0])
+
+    @unittest.skipUnless(HAVE_YAML, "check-workflows.py imports PyYAML inside main()")
+    def test_a_reporter_without_the_trigger_mapping_fails(self):
+        data = self.shipped("main-health-audit.yml")
+        step = self.reporter(data)
+        lines = step["run"].splitlines()
+        start = next(
+            index for index, line in enumerate(lines) if line.strip().startswith("trigger=$(case")
+        )
+        end = next(index for index in range(start, len(lines)) if lines[index].strip() == "esac)")
+        step["run"] = "\n".join(lines[:start] + lines[end + 1 :])
+        problems = self.failures(2, data)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("does not derive a `trigger` word", problems[0])
+
+    @unittest.skipUnless(HAVE_YAML, "check-workflows.py imports PyYAML inside main()")
+    def test_a_mapping_that_calls_a_push_scheduled_fails(self):
+        data = self.shipped("ruleset-audit.yml")
+        step = self.reporter(data)
+        step["run"] = step["run"].replace(
+            "push) printf 'push-triggered' ;;", "push) printf 'scheduled' ;;"
+        )
+        problems = self.failures(1, data)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("does not derive a `trigger` word", problems[0])
+
+    @unittest.skipUnless(HAVE_YAML, "check-workflows.py imports PyYAML inside main()")
+    def test_a_body_that_lost_the_trigger_claim_fails(self):
+        # The workflow's own fallback still prints the claim for the run where the script
+        # composed nothing, so the body is checked on its own rather than through it.
+        sources = {
+            "Tools/ruleset-audit-issue.sh": self.body().replace(
+                "The %s ruleset audit failed", "The ruleset audit failed"
+            )
+        }
+        problems = self.failures(1, self.shipped("ruleset-audit.yml"), sources=sources)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("no longer prints", problems[0])
+        self.assertIn("ruleset audit failed on run", problems[0])
+
+    @unittest.skipUnless(HAVE_YAML, "check-workflows.py imports PyYAML inside main()")
+    def test_a_fallback_that_calls_every_run_scheduled_fails(self):
+        data = self.shipped("ruleset-audit.yml")
+        step = self.reporter(data)
+        step["run"] = step["run"].replace(
+            "The %s ruleset audit failed", "The scheduled ruleset audit failed", 1
+        )
+        problems = self.failures(1, data)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("still opens", problems[0])
+
+    @unittest.skipUnless(HAVE_YAML, "check-workflows.py imports PyYAML inside main()")
+    def test_a_step_that_does_not_hand_the_trigger_over_fails(self):
+        data = self.shipped("ruleset-audit.yml")
+        step = self.reporter(data)
+        step["run"] = "\n".join(
+            line for line in step["run"].splitlines() if "--trigger" not in line
+        )
+        problems = self.failures(1, data)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("as --trigger", problems[0])
+
+
+class CloserClaimRule(unittest.TestCase):
+    """The main-health closer says every check passed only when it judged every check.
+
+    A passing run can leave a required context queued or missing inside the grace window,
+    and the closer used to say "every required check on the tip of main passed" for those
+    runs too. The audit's last line now says which judgment it reached, and these cases
+    hold the stronger sentence inside the branch for a complete one.
+    """
+
+    AUDIT = check_workflows.SCHEDULED_AUDITS[2]
+    LABEL = ".github/workflows/main-health-audit.yml"
+    COMPLETE = '"$state" = \'complete\''
+    PARTIAL = "no required check on the tip of main had concluded in a failure state"
+
+    def setUp(self):
+        check_workflows.problems.clear()
+
+    def shipped(self):
+        import yaml
+
+        path = pathlib.Path(__file__).resolve().parent.parent / self.LABEL
+        data = yaml.safe_load(path.read_text(encoding="utf-8"))
+        if True in data:
+            data["on"] = data.pop(True)
+        return data
+
+    def failures(self, data):
+        quiet(check_workflows.check_audit_wording, self.LABEL, data, self.AUDIT)
+        return check_workflows.problems
+
+    def closer(self, data):
+        return next(
+            step
+            for job in data["jobs"].values()
+            for step in job.get("steps") or []
+            if "issue close" in str(step.get("run") or "")
+            and "success" in str(step.get("if") or "")
+        )
+
+    @unittest.skipUnless(HAVE_YAML, "check-workflows.py imports PyYAML inside main()")
+    def test_the_shipped_closer_splits_on_the_state(self):
+        self.assertEqual(self.failures(self.shipped()), [])
+
+    @unittest.skipUnless(HAVE_YAML, "check-workflows.py imports PyYAML inside main()")
+    def test_a_closer_that_never_reads_the_log_fails(self):
+        data = self.shipped()
+        step = self.closer(data)
+        step["run"] = "\n".join(
+            line for line in step["run"].splitlines() if "main-health.log" not in line
+        )
+        problems = self.failures(data)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("never reads main-health.log", problems[0])
+
+    @unittest.skipUnless(HAVE_YAML, "check-workflows.py imports PyYAML inside main()")
+    def test_a_closer_that_claims_every_check_passed_unconditionally_fails(self):
+        data = self.shipped()
+        step = self.closer(data)
+        self.assertIn(self.COMPLETE, step["run"])
+        step["run"] = step["run"].replace(
+            f"if [ {self.COMPLETE} ]; then", "if true; then", 1
+        )
+        problems = self.failures(data)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("no longer branches", problems[0])
+        self.assertIn('"$state"', problems[0])
+
+    @unittest.skipUnless(HAVE_YAML, "check-workflows.py imports PyYAML inside main()")
+    def test_a_closer_that_drops_the_weaker_sentence_fails(self):
+        data = self.shipped()
+        step = self.closer(data)
+        self.assertIn(self.PARTIAL, step["run"])
+        step["run"] = step["run"].replace(
+            self.PARTIAL, "nothing on the tip of main is red", 1
+        )
+        problems = self.failures(data)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("no longer prints", problems[0])
+        self.assertIn("still pending or missing", problems[0])
 
 
 class SharedChecksRule(unittest.TestCase):

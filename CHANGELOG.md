@@ -608,6 +608,18 @@ entries have been removed. The first version in this repository is `1.0.0`.
   read-only scope, and
   `Tools/test_check_workflows.py` pins each of them — a changed path, a literal token,
   `pull_request_target`, a write scope and the shipped file included
+- The measurement the audits' crons have been missing, recorded in `CONTRIBUTING.md`
+  instead of argued from their run lists: a probe workflow merged to `main` on 2026-12-04 at
+  03:51:30Z with one `schedule` trigger (`*/5 * * * *`), no action, no checkout and no
+  token produced no run over seven due slots — 03:55 through 04:25Z — while its own
+  `state` read `active`, so the three audits' cron lines are valid, on the default branch
+  and untouched by the documented auto-disable causes, and the dispatcher is what is not
+  delivering. The scheduled-audit rule keeps requiring each audit's daily cron anyway:
+  a cron costs nothing to declare, it is the only route back to a daily run if the
+  dispatcher recovers, and a rule that stopped asking would let a deleted `schedule` pass
+  unnoticed. The probe stays on `main` for a full day before it is removed, and a decision
+  to stop expecting a daily run would have to move `Tools/check-audit-runs.py`'s bound with
+  it, since a bound of a day and a half assumes the cron carries the cadence
 
 ### Removed
 - `Tools/check-stack.py` and its self-test. Every branch in the stack is merged into

@@ -161,7 +161,9 @@ a matrix value or through an expression nothing there can resolve — nor wait o
 tag. `.github/workflows/core-checks.yml` must stay callable and keep all six commands —
 the syntax checks, the smoke test, conformance, the differential test, the injection test
 and the session-survival test — because both callers read that one copy.
-`.github/workflows/pin-audit.yml` must keep a `schedule` whose cron fires every day, its
+`.github/workflows/pin-audit.yml` must keep a `schedule` whose cron fires every day
+(declared for the cadence, not because the dispatcher has ever created a run here — see
+the record beside the run watchdog), its
 `workflow_dispatch` trigger, a positive `timeout-minutes`, and a step that hands
 `Tools/check-pins.py` to a python interpreter with `GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}`
 — the path in an `echo` audits nothing, and a literal or other expression authorises
@@ -392,6 +394,26 @@ not be blocked by an outage in the API that reports on the audits when nothing i
 change is wrong. `Tools/test_check_audit_runs.py` pins both sides of the bound, the
 never-succeeded and unknown paths, and the watched list, which it holds equal to the
 `SCHEDULED_AUDITS` entries above, so a third scheduled audit cannot land unwatched.
+
+The cron was then put on trial directly, rather than inferred from the audits: a probe
+workflow merged to `main` on 2026-12-04 at 03:51:30Z carries one trigger — `schedule` with
+`*/5 * * * *` — one job with no action, no checkout and no token, and a step that prints the
+clock and `$GITHUB_EVENT_NAME`. Seven slots came due (03:55 through 04:25Z) and the Actions
+API returned no run for any of them, `total_count: 0` at 04:28:17Z, while the workflow read
+`state: active`; it stays on `main` for a full day before it is read and removed, because an
+afternoon is shorter than the delay GitHub documents under load. Two things follow. The
+three audits' crons are not misconfigured: a valid `cron` on the default branch, in a
+repository that is neither a fork nor sixty days idle, is all a schedule needs, and there is
+nothing in those files to repair. And putting the file on `main` — GitHub's own remedy for a
+schedule it has stopped reading — did not revive the trigger, so the fault is not in this
+tree. The requirement stays as it is, each audit keeping a `schedule` whose cron fires every
+day: a cron is free to declare and is the only route back to a daily run if the dispatcher
+recovers, while deleting it would make the gap permanent and invisible — the rule exists to
+stop that deletion, not to certify that GitHub creates the runs. What carries the audits
+meanwhile is the push trigger below, and what notices if even that stops is
+`Tools/check-audit-runs.py`; if the probe is still empty after its day, the thing to revisit
+is the watchdog's bound rather than the cron, since a bound that assumes a daily run has to
+move with any decision to stop expecting one.
 
 All three audits also run on a push to `main`. A schedule GitHub does not create at its
 minute is what turned that watchdog into a red required check for a fault only a hand

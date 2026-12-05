@@ -247,9 +247,9 @@ jobs:
           # nothing was judged. The input is empty on a scheduled or pushed run, so neither
           # claim below is ever reached by one.
           if [ "${{ inputs.simulate_failure }}" = 'true' ]; then
-            opening=$(printf 'The main health audit was drilled on run %s by workflow_dispatch (simulate_failure). No check was judged, so nothing is known to be red on main: this issue exists to exercise these steps, and the next run without the input closes it.' "$run_url")
+            opening=$(printf 'The main health audit was drilled on run %s by workflow_dispatch (simulate_failure). No check was judged, so nothing is known to be red on main: this issue exists to exercise these steps, and the next run that passes closes it.' "$run_url")
             detail=$failures
-            closing='This run asked for the drill by setting simulate_failure, so there is nothing to fix. The next run without it closes this issue.'
+            closing='This run asked for the drill by setting simulate_failure, so there is nothing to fix. A run that passes closes this issue.'
           elif [ -z "$output" ]; then
             opening=$(printf 'The %s main health audit failed on run %s before it printed anything, so it stopped in a step ahead of the audit and no check on main was judged.' "$trigger" "$run_url")
             detail='no audit output: the job failed before the audit step ran'

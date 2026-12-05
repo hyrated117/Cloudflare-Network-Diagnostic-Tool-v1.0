@@ -485,6 +485,9 @@ AUDIT_INVOCATION = audit_invocation(AUDIT_SCRIPT)
 # real finding's issue reads it back; a second literal in the rule would be a second place
 # to fix.
 DRILL_TITLE = "AUDIT_DRILL_ISSUE"
+# main-health's staged pass closes the drill's issue, and it carries an input of its own, so
+# a body that promises a run "without the input" closes it names a run that may never come.
+DRILL_PASS_CLAIM = "A run that passes closes this issue."
 # The scheduled audits: each asks GitHub what it stores, nothing gates on any of them, so
 # each must keep its triggers, its timeout, its token, its command and — since a red
 # scheduled row is read by nobody — one issue that its failures open, refresh and close.
@@ -3881,6 +3884,32 @@ past 65,536 characters is refused with a 422 that files nothing.
                     fail(
                         f"{label}: the closer chooses {name} without closing it, so a "
                         "failure drill's issue stays open after the fault it staged is gone"
+                    )
+
+            # The drill body must not promise that only a run without the input closes it:
+            # the staged pass carries an input of its own and closes it too, so a body that
+            # says otherwise sends a reader looking for a run that may never come. The two
+            # sentences are pinned, as the claims above are, because one that only nearly
+            # says "a passing run" leaves the same wait.
+            if drill_issue.get("closer") and drill and drill.get("input"):
+                if (
+                    "without the input" in reporter_script
+                    or "without it closes" in reporter_script
+                ):
+                    fail(
+                        f"{label}: the drill body says a run without the input closes the "
+                        "drill's issue, but the staged pass "
+                        f"(`{drill_issue['closer']}`) carries an input and closes it too, "
+                        "so the sentence promises a run that may never come"
+                    )
+                elif (
+                    "the next run that passes closes it" not in reporter_script
+                    or DRILL_PASS_CLAIM not in reporter_script
+                ):
+                    fail(
+                        f"{label}: the drill body does not say that a passing run closes "
+                        f"the drill's issue — `{DRILL_PASS_CLAIM}` — so a reader is left "
+                        "without what closes it"
                     )
 
     # `gh` with no token refuses the write, so a step that omits it announces nothing and

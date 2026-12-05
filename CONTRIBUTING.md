@@ -341,7 +341,7 @@ or a lookup was refused — so all four audits declare `simulate_failure` on
 `workflow_dispatch`, a boolean that defaults to false: a dispatch that sets it writes one
 canned `FAIL: ` line to the log the reporter reads and fails the job, and the reporter
 asks that input before it claims anything, so the drilled issue says on its first line
-that nothing was checked instead of accusing a check, and the next clean run closes it.
+that nothing was checked instead of accusing a check, and a passing run closes it.
 Neither the stored ruleset, a pin, the tip of `main` nor a published release is read or
 changed by the drill,
 and a scheduled run
@@ -435,8 +435,11 @@ that names the issue — an unguarded choice would file every real failure as a 
 branch's header is pinned whole, each drill input tested for `'true'` and joined by `||`,
 so a comparison flipped to `'false'`, one joined to an always-true test, or one reading
 another audit's input fails the check instead of filing every real failure under the
-drill's title. A passing run that is not a drill closes the drill's issue too, so one a
-failure drill leaves behind does not outlive it. The workflow header records what the cron
+drill's title. A passing run closes the drill's issue — the closer's staged-pass branch
+closes only it, and a run that is not a drill closes one a failure drill left behind — so
+one left behind does not outlive it. The drill body says a passing run closes it, not a run
+without the input: the staged pass carries an input of its own and closes it too, and
+`Tools/check-workflows.py` pins both sentences. The workflow header records what the cron
 has produced, and `Tools/check-audit-runs.py` prints the current count.
 
 The pin, ruleset and verify-release audits hold the same second title, for the same reason

@@ -261,7 +261,10 @@ filed in, and the `simulate_partial` pass that followed closed it: a fault nobod
 ended by a run that judged nothing. An entry that declares `drill_issue` holds the second
 job-level title to a value of its own, each step to choosing it inside its drill input's
 branch and before the lookup, and the closer to choosing it again for a pass that is not a
-drill, so a failure drill's issue does not outlive it.
+drill, so a failure drill's issue does not outlive it. That branch is pinned whole, each
+drill input tested for `'true'` and joined by `||`, so a guard flipped to `'false'` or
+joined to an always-true test fails instead of filing every real failure under the drill's
+title.
 
 The ruleset audit's body is composed in `Tools/ruleset-audit-issue.sh` rather than in the
 step, so those branches are not reachable only by dispatch: the rule holds the step to
@@ -982,6 +985,40 @@ def branch_body(script, marker):
         r"^" + re.escape(indent) + r"(?:elif\b|else\b|fi\b)", re.MULTILINE
     ).search(script, at)
     return script[start : ends.start() if ends else len(script)]
+
+
+def drill_condition(name):
+    """The comparison that makes a drill input true, as the text it has to be.
+
+    A rule that only asked whether the input's name appears in a branch's header accepted a
+    comparison flipped to `'false'`, one joined to `[ 1 = 1 ]`, and one reading another
+    audit's input: every one of them still names the input and still opens a branch with the
+    drill's title in it, so the title would be chosen on every real failure instead of only
+    on a drill's.
+    """
+    return f'[ "${{{{ inputs.{name} }}}}" = ' + "'true'" + " ]"
+
+
+def drill_guard(names):
+    """The header a drill title may be chosen under: every drill input tested for true."""
+    return " || ".join(drill_condition(name) for name in names)
+
+
+def branch_header(script, marker):
+    """The `if`/`elif` line that opens the branch holding `marker`, or None.
+
+    `branch_bodies` starts at the marker, which is the guard itself when the marker is an
+    input's first mention, so the body it returns does not carry that guard's `if`. This
+    walks back to the line, which is where a flipped or widened comparison is written.
+    """
+    at = script.find(marker)
+    if at < 0:
+        return None
+    for line in reversed(script[:at].splitlines()):
+        stripped = line.lstrip()
+        if stripped.startswith("if ") or stripped.startswith("elif "):
+            return stripped
+    return None
 
 
 def body_source(path, sources=None):
@@ -3040,10 +3077,15 @@ past 65,536 characters is refused with a 422 that files nothing.
     drill run on a red `main` replaced the open finding's body with canned output and the
     staged pass that followed closed it. The reporter and the closer each choose that title
     inside the branch their drill input selects — an unguarded choice would file every real
-    failure as a drill — and before the lookup that names the issue. The closer chooses it a
-    second time for a pass that is not a drill, so a failure drill's issue does not outlive
-    its drill; that is the one place a step may have two lookups, and both are the same
-    pinned line.
+    failure as a drill — and before the lookup that names the issue. The header is pinned
+    whole, each drill input tested for `'true'` and joined by `||`, because a rule that only
+    asked whether the input's name appears there accepted a comparison flipped to `'false'`,
+    one joined to an always-true test, and one reading another audit's input, each of which
+    still names the input and opens a branch with the drill's title in it. A closer reached
+    by a staged pass is held to its own input tested for `'true'` for the same reason. The
+    closer chooses the title a second time for a pass that is not a drill, so a failure
+    drill's issue does not outlive its drill; that is the one place a step may have two
+    lookups, and both are the same pinned line.
 
     Every reporter also has to name the repository for `gh` in its own env, whatever
     composes its body: a failed checkout leaves no `origin` for `gh` to infer, and the step
@@ -3751,6 +3793,7 @@ past 65,536 characters is refused with a 422 that files nothing.
                 for input_name in inputs
             ):
                 inputs = []
+            placed = True
             for input_name in inputs:
                 branches = branch_bodies(reporter_script, "inputs." + input_name)
                 if not any(chosen in body for body in branches):
@@ -3759,7 +3802,22 @@ past 65,536 characters is refused with a 422 that files nothing.
                         f"inputs.{input_name} selects, so that drill would file under the "
                         f"drill's title and {drill_issue['never']}"
                     )
+                    placed = False
                     break
+            # The branch's header is pinned whole, as the lookup is. A rule that only asked
+            # whether the input's name appears there accepts a comparison flipped to
+            # 'false', one joined to an always-true test and one reading another audit's
+            # input; each still names the input and still opens a branch with the drill's
+            # title in it, so every real failure would be filed under that title.
+            if placed and inputs:
+                guard = f"if {drill_guard(inputs)}; then"
+                if f"{guard}\n  {chosen}\nfi" not in reporter_script:
+                    fail(
+                        f"{label}: the reporter's drill guard is not the drill inputs "
+                        f"tested for 'true' — `{guard}` — so a guard flipped to 'false', "
+                        "one joined to an always-true test, or one reading another audit's "
+                        "input would file every real failure under the drill's title"
+                    )
             if (
                 ISSUE_LOOKUP in reporter_script
                 and reporter_script.find(chosen) > reporter_script.find(ISSUE_LOOKUP)
@@ -3784,6 +3842,21 @@ past 65,536 characters is refused with a 422 that files nothing.
                         f"{label}: the closer chooses {name} outside the branch "
                         f"inputs.{drill_issue['closer']} selects, so a staged pass would "
                         "close the issue a real finding is filed in"
+                    )
+                    found = False
+                elif branch_header(closer_script, chosen) != (
+                    f"if {drill_condition(drill_issue['closer'])}; then"
+                ):
+                    # The staged-pass branch is pinned the same way: flipped to 'false' it
+                    # closes the real issue on a drill, and always true it closes the
+                    # drill's and leaves the real one open after a pass.
+                    fail(
+                        f"{label}: the closer's staged-pass guard is not "
+                        f"inputs.{drill_issue['closer']} tested for 'true' — "
+                        f"`if {drill_condition(drill_issue['closer'])}; then` — so a guard "
+                        "flipped to 'false', or one joined to an always-true test, would "
+                        "close the issue a real finding is filed in, or leave it open "
+                        "after a pass"
                     )
                     found = False
                 elif closer_script.find(chosen) > closer_script.find(ISSUE_LOOKUP):

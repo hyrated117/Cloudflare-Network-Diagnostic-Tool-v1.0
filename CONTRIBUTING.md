@@ -431,10 +431,13 @@ for both, a `simulate_failure` or `simulate_drift` dispatch on a red `main` repl
 open finding's body with canned text and the `simulate_partial` pass closed it, ending a
 fault nobody had fixed. So the job holds two titles, `AUDIT_ISSUE` and `AUDIT_DRILL_ISSUE`,
 and each issue step chooses the second inside its drill input's branch, before the lookup
-that names the issue — an unguarded choice would file every real failure as a drill. A
-passing run that is not a drill closes the drill's issue too, so one a failure drill leaves
-behind does not outlive it. The workflow header records what the cron has produced, and
-`Tools/check-audit-runs.py` prints the current count.
+that names the issue — an unguarded choice would file every real failure as a drill. That
+branch's header is pinned whole, each drill input tested for `'true'` and joined by `||`,
+so a comparison flipped to `'false'`, one joined to an always-true test, or one reading
+another audit's input fails the check instead of filing every real failure under the
+drill's title. A passing run that is not a drill closes the drill's issue too, so one a
+failure drill leaves behind does not outlive it. The workflow header records what the cron
+has produced, and `Tools/check-audit-runs.py` prints the current count.
 
 The pin, ruleset and verify-release audits hold the same second title, for the same reason
 in their own form: they comment a body onto the open issue rather than replacing it, and a
@@ -445,7 +448,12 @@ finding's issue under drill text a later real failure then commented on. Each ch
 `AUDIT_DRILL_ISSUE` inside every drill input's branch, and each closer closes a drill's
 issue a later pass finds, after it closes the real one. `Tools/check-workflows.py` asks for
 both of every audit that declares the title, so a guard that covers three of the ruleset
-audit's four drills fails the check.
+audit's four drills fails the check. The branch header is pinned whole as well — every
+drill input tested for `'true'` and joined by `||` — because a guard flipped to `'false'`,
+joined to an always-true test or reading another audit's input still names its input and
+still opens the branch. `Tools/test_check_workflows.py` flips, widens and renames that
+comparison in each of the four audits, and main-health's staged-pass guard in its closer,
+so each way fails.
 
 `.github/workflows/verify-release-audit.yml` is the fourth, and the one that reads a
 release back. `release.yml` dispatches the verifier and learns nothing from it, since

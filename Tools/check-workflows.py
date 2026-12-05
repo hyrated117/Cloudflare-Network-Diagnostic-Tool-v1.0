@@ -498,6 +498,17 @@ SCHEDULED_AUDITS = (
         # is what a dispatch sets, `marker` identifies the step that writes the canned
         # failure, `log` is the file the reporter reads, and `claim` is the wording the
         # reporter prints for a real failure — which a drill must never be filed under.
+        #
+        # The drill is held out of the finding's issue for the same reason main-health's is:
+        # the reporter above is the step a fault reaches, so a drill that shared its title
+        # would comment canned output into the thread a real finding lives in.
+        "drill_issue": {
+            "title": DRILL_TITLE,
+            "never": (
+                "a drill would comment its canned body onto the issue a real finding is "
+                "reported in"
+            ),
+        },
         "drill": {
             "input": "simulate_failure",
             "marker": "canned pin-audit drill",
@@ -545,6 +556,17 @@ SCHEDULED_AUDITS = (
         # to `main`. `input` is what a dispatch sets, `marker` is what identifies the step
         # that writes the canned failure, and `log` is the file the reporter reads, which
         # the drill must write so the issue carries its line instead of "no output".
+        #
+        # All four drills share the reporter a fault reaches, so all four are held out of
+        # the finding's issue: one that was not would comment canned output into the thread
+        # a real drift lives in, which is the record someone repairs from.
+        "drill_issue": {
+            "title": DRILL_TITLE,
+            "never": (
+                "a drill would comment its canned body onto the issue a real finding is "
+                "reported in"
+            ),
+        },
         "drill": {
             "input": "simulate_failure",
             "marker": "canned ruleset-audit drill",
@@ -784,6 +806,17 @@ SCHEDULED_AUDITS = (
         # The dispatch-only drill, for the issue steps a passing run never reaches: a real
         # unverified release is the wrong way to try them, since publishing one to exercise
         # the reporter would ship exactly the bytes this audit exists to find unchecked.
+        #
+        # The drill is held out of the finding's issue for the same reason main-health's is:
+        # the reporter above is the step a fault reaches, so a drill that shared its title
+        # would comment canned output into the thread a real finding lives in.
+        "drill_issue": {
+            "title": DRILL_TITLE,
+            "never": (
+                "a drill would comment its canned body onto the issue a real finding is "
+                "reported in"
+            ),
+        },
         "drill": {
             "input": "simulate_failure",
             "marker": "canned verify-release-audit drill",
@@ -3497,15 +3530,17 @@ past 65,536 characters is refused with a 422 that files nothing.
             )
 
     # A drill exercises the issue steps rather than a fault, so an entry that declares
-    # `drill_issue` keeps a second job-level title for it. With one title for both, a
-    # `simulate_failure` or `simulate_drift` dispatch while `main` was red replaced the body
-    # of the issue a real finding was filed in, and the `simulate_partial` pass that
-    # followed closed it: a fault nobody had fixed, ended by a run that judged nothing.
-    # Each step has to choose the drill title inside the branch its drill input selects — a
-    # choice made on every run would file every real failure under the drill's title — and
-    # before the lookup, which is what names the issue. The closer chooses the real title
-    # again for a pass that is not a drill, so a failure drill's issue does not outlive it:
-    # that is the one step allowed a second lookup, and the two are the same pinned line.
+    # `drill_issue` keeps a second job-level title for it, in every audit that has one. With
+    # one title for both, a drill dispatch while a fault was really open wrote its canned
+    # reading into the issue that finding is reported in: main-health replaced the body and
+    # the `simulate_partial` pass that followed closed it, and the three comment-form audits
+    # added a comment to the thread someone repairs from. Each step has to choose the drill
+    # title inside the branch its drill input selects — a choice made on every run would
+    # file every real failure under the drill's title — and before the lookup, which is what
+    # names the issue. A closer that a drill reaches chooses the drill title there too; every
+    # closer closes a drill's issue left behind on a later pass, so it does not outlive the
+    # drill. That is the one step allowed a second lookup, and the two are the same pinned
+    # line.
     drill_issue = audit.get("drill_issue")
     if drill_issue:
         name = drill_issue["title"]
@@ -3536,53 +3571,81 @@ past 65,536 characters is refused with a 422 that files nothing.
         else:
             reporter_script = pair[0][1]["script"]
             closer_script = pair[1][1]["script"]
-            inputs = [drill_issue["closer"]]
+            # Every input a dispatch can drill with, so a guard covering three of the ruleset
+            # audit's four leaves the fourth writing into a real finding's issue.
+            inputs = []
             if drill and drill.get("input"):
                 inputs.append(drill["input"])
             if drill and drill.get("drift"):
                 inputs.append(drill["drift"]["input"])
-            reporter_branches = [
-                body
-                for input_name in inputs[1:]
-                for body in branch_bodies(reporter_script, "inputs." + input_name)
-            ]
-            if not any(chosen in body for body in reporter_branches):
-                fail(
-                    f"{label}: the reporter chooses {name} outside the branch its drill "
-                    "input selects, so a failed push to `main` would file under the "
-                    f"drill's title and {drill_issue['never']}"
-                )
-            elif reporter_script.find(chosen) > reporter_script.find(ISSUE_LOOKUP):
+            if drill:
+                for shape in (drill.get("shapes") or {}).values():
+                    inputs.append(shape["input"])
+            # A reporter that finds nothing, or reads no drill input at all, is already
+            # reported by the wording rule beside this one; it is not asked again here.
+            if ISSUE_LOOKUP not in reporter_script or not any(
+                branch_bodies(reporter_script, "inputs." + input_name)
+                for input_name in inputs
+            ):
+                inputs = []
+            for input_name in inputs:
+                branches = branch_bodies(reporter_script, "inputs." + input_name)
+                if not any(chosen in body for body in branches):
+                    fail(
+                        f"{label}: the reporter chooses {name} outside the branch "
+                        f"inputs.{input_name} selects, so that drill would file under the "
+                        f"drill's title and {drill_issue['never']}"
+                    )
+                    break
+            if (
+                ISSUE_LOOKUP in reporter_script
+                and reporter_script.find(chosen) > reporter_script.find(ISSUE_LOOKUP)
+            ):
                 fail(
                     f"{label}: the reporter chooses {name} only after the lookup, so it "
                     "looks up the real issue first and a drill still replaces that body"
                 )
-            closer_branches = branch_bodies(
-                closer_script, "inputs." + drill_issue["closer"]
-            )
-            if not any(chosen in body for body in closer_branches):
-                fail(
-                    f"{label}: the closer chooses {name} outside the branch "
-                    f"inputs.{drill_issue['closer']} selects, so a staged pass would close "
-                    "the issue a real finding is filed in"
+            # A staged pass is the one drill that reaches the closer, so an audit that has
+            # one chooses the drill title before its lookup; the others choose it after the
+            # real close, to take away an issue a failure drill left behind.
+            needed = 1
+            closer_has_lookup = ISSUE_LOOKUP in closer_script
+            found = True
+            if drill_issue.get("closer") and closer_has_lookup:
+                needed = 2
+                closer_branches = branch_bodies(
+                    closer_script, "inputs." + drill_issue["closer"]
                 )
-            elif closer_script.find(chosen) > closer_script.find(ISSUE_LOOKUP):
-                fail(
-                    f"{label}: the closer chooses {name} only after the lookup, so it "
-                    "finds the real issue first and a staged pass still closes it"
-                )
-            elif closer_script.count(chosen) < 2:
-                fail(
-                    f"{label}: the closer never chooses {name} again for a pass that is "
-                    "not a drill, so a failure drill's issue stays open after the fault it "
-                    "staged is gone"
-                )
-            elif closer_script.rindex("gh issue close") < closer_script.rindex(chosen):
-                fail(
-                    f"{label}: the closer chooses {name} for the second time without "
-                    "closing it, so a failure drill's issue stays open after the fault it "
-                    "staged is gone"
-                )
+                if not any(chosen in body for body in closer_branches):
+                    fail(
+                        f"{label}: the closer chooses {name} outside the branch "
+                        f"inputs.{drill_issue['closer']} selects, so a staged pass would "
+                        "close the issue a real finding is filed in"
+                    )
+                    found = False
+                elif closer_script.find(chosen) > closer_script.find(ISSUE_LOOKUP):
+                    fail(
+                        f"{label}: the closer chooses {name} only after the lookup, so it "
+                        "finds the real issue first and a staged pass still closes it"
+                    )
+                    found = False
+            if found and closer_has_lookup:
+                if closer_script.count(chosen) < needed:
+                    fail(
+                        f"{label}: the closer never chooses {name} to take away a "
+                        "drill's issue, so a failure drill's issue stays open after the "
+                        "fault it staged is gone"
+                    )
+                elif closer_script.rindex(chosen) < closer_script.find("gh issue close"):
+                    fail(
+                        f"{label}: the closer chooses {name} before the first close, so a "
+                        "passing run would close the drill's issue instead of the real one"
+                    )
+                elif closer_script.rindex("gh issue close") < closer_script.rindex(chosen):
+                    fail(
+                        f"{label}: the closer chooses {name} without closing it, so a "
+                        "failure drill's issue stays open after the fault it staged is gone"
+                    )
 
     # `gh` with no token refuses the write, so a step that omits it announces nothing and
     # the failure it exists to report never reaches the issue list.
@@ -3634,9 +3697,14 @@ past 65,536 characters is refused with a 422 that files nothing.
             if "gh issue list" in line
         ]
         allowed = [ISSUE_LOOKUP]
-        if audit.get("drill_issue") and when == "closes the issue on a pass":
+        if (
+            audit.get("drill_issue")
+            and when == "closes the issue on a pass"
+            and name in entry["script"]
+        ):
             # The second is the drill title's: the closer looks the real issue up, then the
-            # drill's, so a failure drill's issue does not outlive its drill.
+            # drill's, so a failure drill's issue does not outlive its drill. A closer that
+            # lost that choice is reported by the drill rule alone, not for its line count.
             allowed = [ISSUE_LOOKUP, ISSUE_LOOKUP]
         if lookups != allowed:
             fail(

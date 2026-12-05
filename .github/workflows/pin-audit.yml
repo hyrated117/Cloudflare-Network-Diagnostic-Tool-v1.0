@@ -65,6 +65,11 @@ jobs:
       # One title for both issue steps. Each finds the issue by it, so a second copy in a
       # step could drift by a character and leave the closer with nothing to find.
       AUDIT_ISSUE: 'Pin audit: a pin no longer matches its release'
+      # A drill exercises the issue steps, not the fault they report: with one title, a
+      # `simulate_failure` dispatch while a pin was really broken commented its canned body
+      # onto the issue that finding is reported in. So a drill files under a title of its
+      # own, chosen in the step below before it looks the issue up.
+      AUDIT_DRILL_ISSUE: 'Pin audit: a drill of the audit issue steps (nothing was judged)'
     # No concurrency group: a dispatch and a scheduled run are not two attempts at one
     # commit, and neither cancels the other.
     steps:
@@ -167,6 +172,13 @@ jobs:
             printf '%s\n' "$detail" | sed 's/^/    /'
             printf '\n%s\n' "$closing"
           } > pin-audit-issue.md
+          # A drill is not a fault, and this step is the one a fault reaches: a drilled run
+          # looks the drill's issue up instead, so it never adds its canned body to the
+          # issue a real finding is reported in. The input is empty on a scheduled or
+          # pushed run, so the real title is the only one those can choose.
+          if [ "${{ inputs.simulate_failure }}" = 'true' ]; then
+            AUDIT_ISSUE="$AUDIT_DRILL_ISSUE"
+          fi
           number=$(gh issue list --state open --limit 1000 --json number,title --jq ".[] | select(.title == \"$AUDIT_ISSUE\") | .number" | head -1)
           if [ -n "$number" ]; then
             gh issue comment "$number" --body-file pin-audit-issue.md
@@ -194,5 +206,13 @@ jobs:
           number=$(gh issue list --state open --limit 1000 --json number,title --jq ".[] | select(.title == \"$AUDIT_ISSUE\") | .number" | head -1)
           if [ -n "$number" ]; then
             gh issue close "$number" --comment "The pin audit passes again as of run ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}, so every pin still matches its release. The next failure opens this again."
+          fi
+          # A drill's issue is closed by a later passing run: a failure drill that nothing
+          # followed would otherwise leave it open, and nothing would read it again. The
+          # same lookup by the drill title, which is this step's second.
+          AUDIT_ISSUE="$AUDIT_DRILL_ISSUE"
+          number=$(gh issue list --state open --limit 1000 --json number,title --jq ".[] | select(.title == \"$AUDIT_ISSUE\") | .number" | head -1)
+          if [ -n "$number" ]; then
+            gh issue close "$number" --comment "A drill's issue is closed by a later passing run: the pin audit passed on run ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}, and the drill that filed this asked for a failure rather than finding one."
           fi
 

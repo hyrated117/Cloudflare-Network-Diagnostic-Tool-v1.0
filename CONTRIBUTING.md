@@ -427,6 +427,17 @@ passing run that is not a drill closes the drill's issue too, so one a failure d
 behind does not outlive it. The workflow header records what the cron has produced, and
 `Tools/check-audit-runs.py` prints the current count.
 
+The pin, ruleset and verify-release audits hold the same second title, for the same reason
+in their own form: they comment a body onto the open issue rather than replacing it, and a
+drill reaches that reporter. With one title, a `simulate_failure` dispatch — or, on the
+ruleset audit, any of its four drills — while a finding was open added its canned reading to
+the thread that finding is repaired from, and a drill that ran with nothing open filed the
+finding's issue under drill text a later real failure then commented on. Each chooses
+`AUDIT_DRILL_ISSUE` inside every drill input's branch, and each closer closes a drill's
+issue a later pass finds, after it closes the real one. `Tools/check-workflows.py` asks for
+both of every audit that declares the title, so a guard that covers three of the ruleset
+audit's four drills fails the check.
+
 `.github/workflows/verify-release-audit.yml` is the fourth, and the one that reads a
 release back. `release.yml` dispatches the verifier and learns nothing from it, since
 `gh workflow run` only asks GitHub for a run: a refused dispatch, a verifier that concluded

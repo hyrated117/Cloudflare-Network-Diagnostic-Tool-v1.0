@@ -935,6 +935,18 @@ entries have been removed. The first version in this repository is `1.0.0`.
   `Tools/check-workflows.py` holds both titles, both choices and the closer's second
   lookup, and `Tools/test_check_workflows.py` drops and merges them and unpins that lookup
   in cases that each fail.
+- The pin, ruleset and verify-release audits' drills no longer write into the issue a real
+  finding is reported in. Their reporter comments a body onto the open issue, and a drill
+  reaches it: with one title, a `simulate_failure` dispatch — or, on the ruleset audit, any
+  of its four drills — while a fault was really open added its canned reading to the thread
+  someone repairs from, and one that ran with nothing open filed the finding's issue under
+  drill text a later real failure then commented on. Each job now holds
+  `AUDIT_DRILL_ISSUE`, chosen inside every drill input's branch and before the lookup that
+  names the issue, and each closer looks the drill title up after closing the real one, so
+  a drill's issue left behind does not outlive it. `Tools/check-workflows.py` requires both
+  of every audit with a second title — a guard missing one of the ruleset audit's four
+  drills is a failure of its own — and `Tools/test_check_workflows.py` drops, merges,
+  unguards and mis-orders them in cases that each fail.
 - `CONTRIBUTING.md`'s watchdog paragraph no longer says `ci.yml`'s zero scheduled runs are
   "the cron not having come round" as though that held for good: its first slot at
   2026-12-05T05:23Z passes on its own, and the sentence would have read as a settled answer

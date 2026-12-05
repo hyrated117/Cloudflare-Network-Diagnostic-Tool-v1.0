@@ -453,7 +453,11 @@ another ref proves that copy runs and not that the audit still runs — from ins
 `ci.yml`'s `validate` job — a check required on `main`, so the next pull
 request reports it — and fails when that run is older than a day and a half
 (`--max-age-hours`, exclusive: a run exactly that old still passes), when the audit has
-never succeeded, or when no `*-audit.yml` is found to watch at all. It is a step of that
+never succeeded, or when no `*-audit.yml` is found to watch at all. It also ages
+`codeql.yml`'s weekly `schedule` against eight days, whatever its run concluded: that cron is
+not the workflow's only run — every push and pull request scans — but it is the only one that
+re-reads unchanged code against CodeQL's current queries, and a red weekly scan opens no
+issue. It is a step of that
 job rather than a job of its own, because a new job would report a check nothing requires
 on `main`. Its `actions: read` is declared in `ci.yml`'s top-level `permissions` block, not
 on the job: `ci.yml` is callable, and for a callable workflow that block is what it

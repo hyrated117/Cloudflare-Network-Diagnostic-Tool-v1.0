@@ -1062,6 +1062,15 @@ entries have been removed. The first version in this repository is `1.0.0`.
   of every audit with a second title — a guard missing one of the ruleset audit's four
   drills is a failure of its own — and `Tools/test_check_workflows.py` drops, merges,
   unguards and mis-orders them in cases that each fail.
+- A drill's own title could still be chosen under a flipped or always-true guard. The rule
+  held each step to choosing `AUDIT_DRILL_ISSUE` inside the branch that named its drill
+  input, and a comparison flipped to `'false'`, or one joined to `[ 1 = 1 ]`, names the
+  input and opens that branch too: every real failure would have filed under the drill's
+  title and every drill under the finding's, the fault the two titles exist to prevent.
+  `Tools/check-workflows.py` now pins the branch header whole — each drill input tested for
+  `'true'` and joined by `||` — for the reporter in all four audits and for main-health's
+  staged-pass closer, and `Tools/test_check_workflows.py` flips, widens and renames that
+  comparison in each of them, with the closer's own two cases on main-health.
 - `CONTRIBUTING.md`'s watchdog paragraph no longer says `ci.yml`'s zero scheduled runs are
   "the cron not having come round" as though that held for good: its first slot at
   2026-12-05T05:23Z passes on its own, and the sentence would have read as a settled answer

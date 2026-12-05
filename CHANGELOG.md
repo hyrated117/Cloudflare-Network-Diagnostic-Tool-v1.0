@@ -13,6 +13,13 @@ entries have been removed. The first version in this repository is `1.0.0`.
 ## [Unreleased]
 
 ### Added
+- `Tools/check-workflows.py` holds `verify-release.yml`'s `tag` input to `required: true`.
+  The report names the tag, and a dispatch sends only the inputs it is given, so an
+  optional input lets a run start with none, verify nothing and file an issue naming no
+  release; the flag was there but nothing in the tree said so, and dropping it left every
+  check green. `Tools/test_check_workflows.py` adds a case for a missing input, one for
+  `required: false` and one for an input that leaves the flag out, beside the shipped
+  workflow's own.
 - `Tools/check-audit-runs.py --dispatch-stale` starts the scheduled workflows the audits'
   lines do not cover, as well as the audits. A red line from `macos.yml`,
   `security-scan.yml` or `codeql.yml` named only the Actions tab, because the repair

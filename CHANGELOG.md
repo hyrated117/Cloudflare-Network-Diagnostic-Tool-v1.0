@@ -1579,12 +1579,17 @@ entries have been removed. The first version in this repository is `1.0.0`.
   the server does not speak
 
 ### Fixed
-- `Tools/test_check_runbook_copies.py` no longer prints the copy guard's failure when the
-  shipped pair parts: the repository case runs the guard with its output captured and puts
-  the message in the assertion, so a divergent pull request posts one `::error` annotation
-  on `docs/Workers-Builds.md` per `Validate` leg instead of the same annotation twice. The
-  capture is pinned on a temporary tree, where the annotation is in the captured text and
-  nothing reaches stdout.
+- `Tools/test_check_runbook_copies.py` no longer posts the copy guard's annotations twice
+  when the shipped pair parts. The repository case runs the guard with its output captured
+  and puts the message in the assertion, so the guard's own stdout posts nothing — but
+  `unittest` prints that assertion message into the job log, and the `::error` commands it
+  carried were posted again, six of the seven (the first having the failure text glued to
+  it), taking the slots the runner keeps for its two failed children and the step's failure
+  line. Ten divergent lines therefore still ended with the self-test's child annotation and
+  the step's line dropped, while `annotations_count: 10` read as success because two doc
+  annotations were repeats. Each captured command line is now prefixed with a space, which
+  leaves it readable and starts no command, and the self-test pins a failing capture that
+  holds `::error` and no line that starts one.
 - The Workers Builds runbook's Part A now says to pick the account whose id ends in
   `582f1`, not `852f1`: `28812e930e353da2e817e82da88582f1` ends in the former, and a reader
   matching the wrong suffix is how the other account gets opened. The Short version shortens

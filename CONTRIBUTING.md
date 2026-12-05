@@ -556,11 +556,13 @@ and the write stays on this dispatch; `Tools/check-workflows.py` holds it there,
 when that workflow gains a trigger of its own, when it loses `actions: write` or adds
 another write scope beside it, when its step stops passing `--dispatch-stale` or reading
 the job's own `GITHUB_TOKEN`, when its `max_age_hours` input stops matching the default
-`Tools/check-audit-runs.py` declares — read from the script's `MAX_AGE_HOURS`, not copied
-into the rule — or stops reaching the script as `--max-age-hours`, when its concurrency
+`Tools/check-audit-runs.py` declares —
+read from the script's `MAX_AGE_HOURS`, not copied into the rule — or stops reaching the
+script as `--max-age-hours`, when its concurrency
 group disappears, keys on `github.run_id` or cancels the press in flight, and when
 `ci.yml`'s top-level `actions` scope is anything but `read` or another workflow runs the
-flag at all. The script dispatches each audit the
+flag at all. That step passes no `--ref`, so the branch the press judges
+and the branch it starts a run on are both `main`. The script dispatches each audit the
 watchdog would have failed — a stale one and one that has never succeeded — on `main`
 (`--ref`) and prints what it started, naming the address of each run it created, but it
 first asks whether the audit already has a run

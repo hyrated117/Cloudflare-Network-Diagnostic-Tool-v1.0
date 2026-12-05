@@ -920,6 +920,16 @@ entries have been removed. The first version in this repository is `1.0.0`.
   `Validate` and the entries that described them are gone
 
 ### Changed
+- `Tools/check-audit-runs.py --dispatch-stale` judges each audit on the ref it dispatches
+  on. The last-success lookup was pinned to `main` while the dispatch took `--ref`, so a
+  press with `--ref release` read `main`'s successes, started a run on `release`, and
+  reported it as a repair — leaving `main` exactly as stale as it found it. `runs_url` now
+  takes the ref, the press passes the one it dispatches on, and the three lookups it makes
+  (last success, dedupe, started run) all name that ref. The default press is unchanged:
+  `main` is still what the watchdog judges, and `--ref` is now explicitly the branch to
+  judge and dispatch. `Tools/test_check_audit_runs.py` pins the URL for both refs and that
+  a press on `release` reads `release`'s successes, and its fake now answers by the parsed
+  query so a run queued on one ref can be shown not to hold a dispatch on another.
 - The three workflow headers that explain their own `schedule` triggers — `pin-audit.yml`,
   `verify-release-audit.yml` and `ci.yml` — said GitHub drops a scheduled run when its minute
   is busy, which the measured cadence contradicts; they now say the dispatcher skips their

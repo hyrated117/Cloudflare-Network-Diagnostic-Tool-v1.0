@@ -156,7 +156,8 @@ red scheduled row is not the only sign — including when the job fails before t
 itself runs, where the issue points at the run log instead of a pin; a passing run closes
 it again. A schedule that stops firing reports nothing at all, so
 `Tools/check-audit-runs.py` asks the Actions API for each audit's last success on `main`
-from `ci.yml` and fails once it is more than a day and a half old: GitHub disables a
+from `ci.yml` and fails once it is more than a day and a half old (the repair asks and
+dispatches on the same ref, `main` unless `--ref` says otherwise): GitHub disables a
 `schedule` in a public repository after sixty days without activity, and the tab keeps the
 last green row either way. `--dispatch-stale`, run by
 `.github/workflows/dispatch-stale-audits.yml` on a hand dispatch, starts a run for an audit

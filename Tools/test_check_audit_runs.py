@@ -8,12 +8,16 @@ start the missing run, a run exactly as old as the
 bound still passes because the bound is the first age that fails, a workflow whose last
 success never happened fails rather than passing as fresh, and a run whose timestamps do
 not parse is unknown rather than either. `--max-age-hours` is shown to be the number that
-decides, so the default cannot be hard-wired past the flag. The lookup is tied to `main`
-too: the URL it asks for carries `branch=main`, so a success on another ref — a pull
+decides, so the default cannot be hard-wired past the flag. The lookup is tied to one ref
+too: the URL it asks for carries `branch=<ref>`, so a success on another ref — a pull
 request's branch, or a dispatch pointed at one — cannot stand in as freshness for the push
-and `schedule` triggers that only fire there. The failure line names the dispatcher
-skipping its slot rather than a busy minute, because the cadence measured here is sparse
-rather than slow: a quarter-hourly cron delivered two runs in a day.
+and `schedule` triggers that only fire on `main`. The repair judges the ref it dispatches
+on, so a press on another branch cannot read `main`'s successes and then report a run
+somewhere else as that branch's repair. The repair's fake answers by the parsed query
+rather than by a substring, so a run queued on `release` is visible to a press on
+`release` and invisible to one on `main`. The failure line names the dispatcher skipping
+its slot rather than a busy minute, because the cadence measured here is sparse rather
+than slow: a quarter-hourly cron delivered two runs in a day.
 
 The watched list is held to the tree and to the rules: every audit is found, a
 `-audit.yml` or `-audit.yaml` added beside them is picked up rather than ignored, a
@@ -111,6 +115,7 @@ import os
 import pathlib
 import tempfile
 import unittest
+import urllib.parse
 from datetime import datetime, timedelta, timezone
 from unittest import mock
 
@@ -360,9 +365,16 @@ class Reading(unittest.TestCase):
         # The push and `schedule` triggers fire on `main`, so a success on another ref is
         # not freshness for them: the lookup asks for that branch alone.
         self.assertEqual(
-            check_audit_runs.runs_url("owner/name", "pin-audit.yml"),
+            check_audit_runs.runs_url("owner/name", "pin-audit.yml", "main"),
             "https://api.github.com/repos/owner/name/actions/workflows/pin-audit.yml"
             "/runs?branch=main&status=success&per_page=1",
+        )
+
+    def test_the_last_success_is_read_on_the_ref_it_is_asked_about(self):
+        self.assertEqual(
+            check_audit_runs.runs_url("owner/name", "pin-audit.yml", "release"),
+            "https://api.github.com/repos/owner/name/actions/workflows/pin-audit.yml"
+            "/runs?branch=release&status=success&per_page=1",
         )
 
     def test_the_conclusion_time_is_preferred_over_the_trigger(self):
@@ -1112,15 +1124,20 @@ class Dispatching(unittest.TestCase):
         success_trouble=None,
         started=({"workflow_runs": [STARTED]}, None),
         started_reads=(),
+        open_by_ref=None,
         argv=(),
     ):
         """Run the repair over the tree's audits: (status, stdout, stderr, sends).
 
-        `started` answers the listing read for the run a dispatch created; it is asked for
-        only after a dispatch, and `started_reads` holds the answers to use before it, so a
-        run GitHub has not written yet can be pinned. `success_trouble` fails every audit's
+        Requests are routed by their parsed query rather than by a substring, so the two
+        listings cannot be confused and a URL this does not expect fails loudly. `started`
+        answers the listing read for the run a dispatch created; it is asked for only after
+        a dispatch, and `started_reads` holds the answers to use before it, so a run GitHub
+        has not written yet can be pinned. `success_trouble` fails every audit's
         last-success read, and `looked` is those reads in the order they were asked. The
-        listings read and the waits taken are left on the test as `listings` and `pauses`.
+        listings read, the dedupe lookups and the waits taken are left on the test as
+        `listings`, `open_urls` and `pauses`; `open_by_ref` answers the dedupe lookup per
+        ref, so a run open on one branch can be told apart from the ref being pressed.
         """
         ages = dict(self.AGES if ages is None else ages)
         for name in check_audit_runs.audits():
@@ -1128,25 +1145,32 @@ class Dispatching(unittest.TestCase):
         sent, listings, pauses, looked, urls, opens = [], [], [], [], [], []
         early = list(started_reads)
         def request(url, token=None):
-            if "event=workflow_dispatch" in url:
+            parsed = urllib.parse.urlsplit(url)
+            query = urllib.parse.parse_qs(parsed.query)
+            if query.get("event") == ["workflow_dispatch"]:
                 listings.append(url)
                 return early.pop(0) if early else started
-            if "per_page=10" in url:
+            if query.get("status") == ["success"]:
+                name = parsed.path.split("/workflows/")[-1].split("/")[0]
+                if name not in ages:
+                    raise AssertionError(f"unexpected workflow in: {url}")
+                looked.append(name)
+                urls.append(url)
+                if success_trouble:
+                    return None, success_trouble
+                if ages[name] is None:
+                    return {"total_count": 0, "workflow_runs": []}, None
+                return answer(ages[name]), None
+            if query.get("per_page") == ["10"]:
                 opens.append(url)
                 if open_trouble:
                     return None, open_trouble
+                ref = (query.get("branch") or [""])[0]
+                if open_by_ref and ref in open_by_ref:
+                    return open_by_ref[ref], None
                 if open_body is not None:
                     return open_body, None
                 return {"workflow_runs": []}, None
-            for name, hours in ages.items():
-                if name in url:
-                    looked.append(name)
-                    urls.append(url)
-                    if success_trouble:
-                        return None, success_trouble
-                    if hours is None:
-                        return {"total_count": 0, "workflow_runs": []}, None
-                    return answer(hours), None
             raise AssertionError(f"unexpected request: {url}")
 
         def send(url, ref, token=None):
@@ -1311,6 +1335,39 @@ class Dispatching(unittest.TestCase):
         self.assertEqual(status, 0)
         self.assertEqual(len(sent), 1)
         self.assertIn("branch=release&per_page=10", self.open_urls[0])
+
+    def test_a_press_on_another_ref_judges_and_starts_that_ref(self):
+        # Judging a different branch from the one it starts a run on would leave the ref it
+        # dispatched to no fresher and print a repair that changed nothing on either.
+        status, _, _, sent = self.repair(argv=("--ref", "release"))
+        self.assertEqual(status, 0)
+        self.assertEqual(len(sent), 1)
+        self.assertEqual(sent[0][1], "release")
+        self.assertEqual(len(self.urls), len(check_audit_runs.audits()))
+        for url in self.urls:
+            self.assertIn("branch=release&status=success&per_page=1", url)
+
+    def test_a_run_open_on_another_ref_does_not_hold_the_dispatch(self):
+        # The fake answers by the parsed query, so a queued run on `release` is visible to
+        # a press on `release` and invisible to one on `main` — which is the point of
+        # the ref on the dedupe lookup.
+        status, out, err, sent = self.repair(
+            open_by_ref={"release": {"workflow_runs": [{"status": "queued"}]}}
+        )
+        self.assertEqual(status, 0)
+        self.assertEqual(err, "")
+        self.assertEqual(len(sent), 1, "a run queued on release is not main's")
+        self.assertIn("branch=main&per_page=10", self.open_urls[0])
+        self.assertIn("1 dispatched, 0 already running", out)
+
+    def test_a_run_open_on_the_ref_being_pressed_still_holds_it(self):
+        status, out, _, sent = self.repair(
+            argv=("--ref", "release"),
+            open_by_ref={"release": {"workflow_runs": [{"status": "queued"}]}},
+        )
+        self.assertEqual(status, 0)
+        self.assertEqual(sent, [])
+        self.assertIn("1 already running", out)
 
     def test_an_audit_with_a_run_already_queued_is_not_dispatched(self):
         status, out, err, sent = self.repair(

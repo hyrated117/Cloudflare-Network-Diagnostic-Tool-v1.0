@@ -867,6 +867,16 @@ entries have been removed. The first version in this repository is `1.0.0`.
   `Validate` and the entries that described them are gone
 
 ### Changed
+- `docs/Workers-Builds.state` records the date its pin was last held to a read of the
+  Freebuff doc, and `Tools/check-runbook-copies.py` posts a `::warning` on that line once
+  the date is more than 30 days old instead of waiting for a maintainer to remember the
+  read: a green tree only says the record and the pin agree with each other, so an old
+  date is the prompt that the doc may have moved while every run stayed quiet. The warning
+  does not fail the run — an old pin is not evidence the record is wrong — a live read that
+  passes says to record today's date there, and a date that is not `YYYY-MM-DD` or is after
+  today is refused, since it would never come due. `Tools/test_check_runbook_copies.py`
+  (64 → 72 tests) holds a date at the interval and one day past it, both quiet and warning
+  cases, the live read that asks for today's date, and each refused date.
 - `CONTRIBUTING.md`'s watchdog paragraph no longer says `ci.yml`'s zero scheduled runs are
   "the cron not having come round" as though that held for good: its first slot at
   2026-12-05T05:23Z passes on its own, and the sentence would have read as a settled answer

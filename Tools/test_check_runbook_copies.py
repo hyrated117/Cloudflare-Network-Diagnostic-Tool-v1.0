@@ -27,12 +27,18 @@ read, a newer revision says whether the text moved with it, an older one says to
 doc, a read that is missing or whose revision is not a number is named, and a failing live
 run leaves the record and the state byte for byte as they were.
 
+The state's recorded date is pinned against a held clock: a date inside the interval is
+quiet, one exactly at it is still quiet, one day past it warns on the state's line and still
+passes the run, a live read that passes asks for today's date instead, and a date that is
+not `YYYY-MM-DD`, a day that is not a day, and a date after today are refused.
+
 Stdlib only, and the repository is only read by the last case, which runs the shipped
 copies through the check.
 """
 
 import base64
 import contextlib
+import datetime
 import hashlib
 import importlib.util
 import io
@@ -74,9 +80,11 @@ def record(body, *seals):
 SOUND = record(DOC_TEXT, seal("b-1", "aaa"), seal("b-2", "bbb"))
 
 
-def state(record_text, artifact=ARTIFACT_ID, revision="28", digest=None):
+def state(record_text, artifact=ARTIFACT_ID, revision="28", digest=None, recorded=None):
+    """The pin, recorded today unless a case holds the date still."""
     digest = digest or hashlib.sha256(record_text.encode("utf-8")).hexdigest()
-    return f"artifact {artifact}\nrevision {revision}\nrecord {digest}\n"
+    day = recorded or datetime.date.today().isoformat()
+    return f"artifact {artifact}\nrevision {revision}\nrecord {digest}\nrecorded {day}\n"
 
 
 def agreed(root):
@@ -215,11 +223,11 @@ class Pin(unittest.TestCase):
         self.assertIsInstance(result, str, result)
         self.assertIn(expected, output.getvalue() + result)
 
-    def run_main(self):
+    def run_main(self, today=None):
         """What the check writes to each stream, and what it returns."""
         stdout, stderr = io.StringIO(), io.StringIO()
         with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
-            result = check.main(self.root)
+            result = check.main(self.root, today=today)
         return stdout.getvalue(), stderr.getvalue(), result
 
     def test_a_pinned_tree_passes(self):
@@ -325,7 +333,7 @@ class Pin(unittest.TestCase):
     def test_a_state_line_that_is_not_a_pair_is_annotated_at_its_line(self):
         self.write(check.STATE, state(SOUND) + "loose words here\n")
         stdout, _, _ = self.run_main()
-        self.assertIn(f"::error file={check.STATE},line=4,col=1::", stdout)
+        self.assertIn(f"::error file={check.STATE},line=5,col=1::", stdout)
         self.assertIn("is not `<key> <value>`", stdout)
 
     def test_a_revision_that_is_not_a_number_is_annotated_at_its_line(self):
@@ -408,7 +416,7 @@ class Pin(unittest.TestCase):
     def test_a_state_key_pinned_twice_is_annotated_at_its_line(self):
         self.write(check.STATE, state(SOUND) + f"artifact {ARTIFACT_ID}\n")
         stdout, _, _ = self.run_main()
-        self.assertIn(f"::error file={check.STATE},line=4,col=1::", stdout)
+        self.assertIn(f"::error file={check.STATE},line=5,col=1::", stdout)
         self.assertIn("artifact is pinned twice", stdout)
 
     def test_a_missing_key_is_annotated_on_the_file(self):
@@ -484,6 +492,62 @@ class Pin(unittest.TestCase):
         self.assertEqual(stdout.count("::error"), check.STEP_LIMIT)
         self.assertIn(f"{15 - check.STEP_LIMIT} refusal(s) left out", stderr)
 
+    def test_a_pin_inside_the_interval_is_quiet(self):
+        self.write(check.STATE, state(SOUND, recorded="2026-11-01"))
+        stdout, stderr, result = self.run_main(today=datetime.date(2026, 12, 1))
+        self.assertEqual(result, 0, stderr)
+        self.assertNotIn("::warning", stdout)
+        self.assertNotIn("WARN:", stderr)
+
+    def test_a_pin_exactly_at_the_interval_is_still_quiet(self):
+        self.write(
+            check.STATE,
+            state(SOUND, recorded="2026-11-01"),
+        )
+        stdout, stderr, result = self.run_main(
+            today=datetime.date(2026, 11, 1) + datetime.timedelta(days=check.PIN_AGE_DAYS)
+        )
+        self.assertEqual(result, 0, stderr)
+        self.assertNotIn("::warning", stdout)
+
+    def test_a_pin_past_the_interval_warns_without_failing(self):
+        self.write(check.STATE, state(SOUND, recorded="2026-11-01"))
+        later = datetime.date(2026, 11, 1) + datetime.timedelta(
+            days=check.PIN_AGE_DAYS + 1
+        )
+        stdout, stderr, result = self.run_main(today=later)
+        self.assertEqual(result, 0, stderr)
+        self.assertIn(f"::warning file={check.STATE},line=4,col=1::", stdout)
+        self.assertIn("31 days ago", stdout)
+        self.assertIn("--live", stdout)
+        self.assertIn("WARN:", stderr)
+
+    def test_a_pin_dated_after_today_is_refused(self):
+        self.write(check.STATE, state(SOUND, recorded="2026-12-02"))
+        stdout, stderr, result = self.run_main(today=datetime.date(2026, 12, 1))
+        self.assertIsInstance(result, str, result)
+        self.assertIn("after today", stderr)
+        self.assertIn(f"::error file={check.STATE},line=4,col=1::", stdout)
+
+    def test_a_recorded_date_that_is_not_shaped_like_one_is_refused(self):
+        self.write(check.STATE, state(SOUND, recorded="2026-12-04T10:27"))
+        stdout, stderr, _ = self.run_main()
+        self.assertIn("is not a date written YYYY-MM-DD", stderr)
+        self.assertIn(f"::error file={check.STATE},line=4,col=1::", stdout)
+
+    def test_a_recorded_date_that_is_no_day_is_refused(self):
+        self.write(check.STATE, state(SOUND, recorded="2026-13-01"))
+        stdout, stderr, _ = self.run_main()
+        self.assertIn("is not a date written YYYY-MM-DD", stderr)
+        self.assertIn(f"::error file={check.STATE},line=4,col=1::", stdout)
+
+    def test_a_state_that_pins_no_date_is_refused(self):
+        digest = hashlib.sha256(SOUND.encode("utf-8")).hexdigest()
+        self.write(
+            check.STATE, f"artifact {ARTIFACT_ID}\nrevision 28\nrecord {digest}\n"
+        )
+        self.assert_refused("pins no recorded")
+
 
 class Live(unittest.TestCase):
     """The mode that holds the record and the pin to a read of the doc itself."""
@@ -502,17 +566,27 @@ class Live(unittest.TestCase):
         path.write_bytes(text.encode("utf-8"))
         return path
 
-    def run_live(self, text, revision="28"):
+    def run_live(self, text, revision="28", today=None):
         """What a live read writes to each stream, and what it returns."""
         live = str(self.write("live.md", text))
         stdout, stderr = io.StringIO(), io.StringIO()
         with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
-            result = check.main(self.root, live=live, revision=revision)
+            result = check.main(
+                self.root, live=live, revision=revision, today=today
+            )
         return stdout.getvalue(), stderr.getvalue(), result
 
     def test_the_doc_at_the_pinned_revision_passes(self):
         _, stderr, result = self.run_live(SOUND)
         self.assertEqual(result, 0, stderr)
+
+    def test_a_current_read_of_a_stale_pin_asks_for_todays_date(self):
+        self.write(check.STATE, state(SOUND, recorded="2026-11-01"))
+        stdout, stderr, result = self.run_live(SOUND, today=datetime.date(2026, 12, 2))
+        self.assertEqual(result, 0, stderr)
+        self.assertIn("::warning", stdout)
+        self.assertIn("this read is current", stdout)
+        self.assertIn("record 2026-12-02", stdout)
 
     def test_a_read_without_the_seal_lines_is_read(self):
         _, stderr, result = self.run_live(DOC_TEXT)

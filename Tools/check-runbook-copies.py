@@ -6,7 +6,8 @@ The runbook is one text in two places: the Freebuff doc it is written in, and
 can read the doc, so the text it was recorded from is kept beside that copy, in
 `docs/Workers-Builds.artifact.md` — the artifact's own text at a revision, its trailing
 `[//]: # "fb-suggestion: …"` seal lines included — and `docs/Workers-Builds.state` names
-the artifact, the revision the record was read at and the record's digest.
+the artifact, the revision the record was read at, the record's digest and the date the pin
+was last held to a read of the doc.
 
 The two texts are lined up by content once the seal lines are set aside, not by line number:
 a step inserted in the doc shifts every line below it, and pairing line 5 with line 5 would
@@ -50,6 +51,14 @@ the trailing seal lines is read too — and the revision the app shows, and hold
 and the pin to it. It never writes: a record that is stale is re-recorded by copying the
 doc and re-pinning both, which is a separate change with its own review.
 
+That read is asked for rather than remembered: the state's own date is how long the pin has
+gone unread, and past `PIN_AGE_DAYS` the check warns — a GitHub `::warning` on the state's
+line and a line in the log — instead of failing, because an old pin is not evidence the
+record is wrong, only that every green run since has said nothing about the doc. The
+warning names the date and the days since and asks for the live read; a live read that
+passes says to record today's date there. A date that is not `YYYY-MM-DD`, and one dated
+after today, are refused, since neither can come due.
+
     python3 Tools/check-runbook-copies.py
     python3 Tools/check-runbook-copies.py --live <doc-as-served.md> --revision <n>
 """
@@ -64,6 +73,7 @@ import re
 import sys
 import unicodedata
 from collections import namedtuple
+from datetime import date
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -77,7 +87,12 @@ DIGEST = re.compile(r"^[0-9a-f]{64}$")
 ARTIFACT = re.compile(
     r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
 )
-STATE_KEYS = ("artifact", "revision", "record")
+DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+STATE_KEYS = ("artifact", "revision", "record", "recorded")
+# Days a pin may go unread before the check asks for a live read again. The pin is a claim
+# about a doc this repository cannot open, and the state says when that claim was last held
+# to one: this warning is what asks for the read, since a maintainer's memory is not a check.
+PIN_AGE_DAYS = 30
 # GitHub keeps ten annotations per step and drops the rest, so a tree with more than ten
 # faults counts the ones it could not annotate in the log: the runner's own line for the
 # failed child is the annotation GitHub may drop when all ten are used.
@@ -180,6 +195,21 @@ def trimmed(lines):
     while lines and not lines[-1].strip():
         lines.pop()
     return lines
+
+
+def recorded_day(text):
+    """The date a `recorded` value names, or None where it names no date.
+
+    A day, not a timestamp: the live read is a person's or an agent's, and the day it was
+    made is what the interval is counted in. `fromisoformat` reads forms the state is not
+    written in on newer Pythons, so the shape is held to `YYYY-MM-DD` first.
+    """
+    if not DATE.match(text):
+        return None
+    try:
+        return date.fromisoformat(text)
+    except ValueError:
+        return None
 
 
 def invisible(character):
@@ -324,8 +354,8 @@ def compare(doc, record):
 
 
 def read_state(text):
-    """The artifact, revision and record digest the state pins; its own faults; and where
-    each key sits, so a pin that moved is annotated on the line that holds it."""
+    """The artifact, revision, record digest and date the state pins; its own faults; and
+    where each key sits, so a pin that moved is annotated on the line that holds it."""
     pinned, places, problems, faults = {}, {}, [], []
     for number, line in enumerate(text.splitlines(), 1):
         fields = line.split()
@@ -369,6 +399,14 @@ def read_state(text):
             STATE,
             places["record"],
             f"record {pinned['record']!r} is not a sha256 digest",
+        )
+    if "recorded" in pinned and recorded_day(pinned["recorded"]) is None:
+        refused(
+            problems,
+            faults,
+            STATE,
+            places["recorded"],
+            f"recorded {pinned['recorded']!r} is not a date written YYYY-MM-DD",
         )
     return pinned, places, problems, faults
 
@@ -430,13 +468,13 @@ def escaped(text):
     return text.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
 
 
-def annotate(path, line, message):
-    """One `::error` command on a file's line, or on the file where it has no line."""
+def annotate(path, line, message, level="error"):
+    """One `::error` (or `::warning`) command on a file's line, or on the file itself."""
     where = f"file={path}" if line is None else f"file={path},line={line},col=1"
-    print(f"::error {where}::{escaped(message)}", flush=True)
+    print(f"::{level} {where}::{escaped(message)}", flush=True)
 
 
-def main(root=ROOT, live=None, revision=None):
+def main(root=ROOT, live=None, revision=None, today=None):
     """Compare the doc with the record and the record with its pin; 0 or a message.
 
     Every fault that sits on one line is annotated there, in the file that holds it: each
@@ -448,7 +486,10 @@ def main(root=ROOT, live=None, revision=None):
 
     With `live` and `revision`, the record and the pin are also held to a read of the doc
     itself — the one thing this tree cannot do for itself — and the command fails when the
-    doc's text or its revision has moved past them.
+    doc's text or its revision has moved past them. The state's recorded date is judged
+    against `today` (the wall clock where none is given), which is how the self-test holds a
+    date at the interval's edge; a pin older than `PIN_AGE_DAYS`, or a date after today, is
+    the subject of a warning or a refusal as described above.
     """
     for name in (DOC, RECORD, STATE):
         if (root / name).is_symlink():
@@ -490,6 +531,21 @@ def main(root=ROOT, live=None, revision=None):
         problems.append(detail)
         faults.append(Fault(STATE, places.get("record", 1), detail))
 
+    now = date.today() if today is None else today
+    day = recorded_day(pinned.get("recorded", ""))
+    stale = None
+    if day is not None:
+        if day > now:
+            detail = (
+                f"{STATE} records {day.isoformat()}, after today ({now.isoformat()}): a "
+                "date from the future never comes due, so nothing would ever ask for "
+                "the live read"
+            )
+            problems.append(detail)
+            faults.append(Fault(STATE, places.get("recorded", 1), detail))
+        elif (now - day).days > PIN_AGE_DAYS:
+            stale = (now - day).days
+
     live_problems, live_diff = [], []
     if live is not None or revision is not None:
         if live is None or revision is None:
@@ -500,6 +556,22 @@ def main(root=ROOT, live=None, revision=None):
         live_problems, live_diff = live_read(live, revision, record, pinned)
         problems += live_problems
 
+    warning = None
+    if stale is not None:
+        if live is not None and not live_problems:
+            warning = (
+                f"{STATE} was last recorded on {day.isoformat()}, {stale} days ago: this "
+                f"read is current, so record {now.isoformat()} there as `recorded`, and "
+                "the next runs know the pin was read"
+            )
+        else:
+            warning = (
+                f"{STATE} was last recorded on {day.isoformat()}, {stale} days ago, past "
+                f"the {PIN_AGE_DAYS} days this check allows: nothing here can read the "
+                "doc, so run `--live "
+                "<doc> --revision <n>` and record today's date there"
+            )
+
     for fault in faults[:STEP_LIMIT]:
         annotate(fault.path, fault.line, fault.message)
     left_out = len(faults) - STEP_LIMIT
@@ -509,6 +581,10 @@ def main(root=ROOT, live=None, revision=None):
             f"{STEP_LIMIT} per step",
             file=sys.stderr,
         )
+
+    if warning:
+        annotate(STATE, places.get("recorded"), warning, level="warning")
+        print(f"WARN: {warning}", file=sys.stderr)
 
     if comparison.problems:
         print(f"the whole difference between {DOC} and {RECORD}:", file=sys.stderr)

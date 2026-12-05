@@ -18,10 +18,13 @@ a row may not). A run is aged from when it concluded rather than when it was que
 run that waited for a runner does not read as stale while it is still the newest success,
 and the line names the event that produced it — a `workflow_dispatch` proves the audit's
 own code, token and issue path still work, while a `schedule` proves the cron still fires,
-and the difference is worth seeing. A workflow that has never succeeded fails as well: no
-green run is not a fresh one. So does finding no `*-audit.yml` at all, because an audit
-renamed out of that spelling would otherwise stop being watched and pass by watching
-nothing.
+and the difference is worth seeing. The run counted is the newest success *on `main`*,
+the branch both triggers fire on: a success on another ref — a pull request's branch, or a
+dispatch someone pointed elsewhere — proves that copy runs, not that the audit still runs
+where it is watched, and counting it would let a stale `main` read as fresh. A workflow
+that has never succeeded on `main` fails as well: no green run is not a fresh one. So does
+finding no `*-audit.yml` at all, because an audit renamed out of that spelling would
+otherwise stop being watched and pass by watching nothing.
 
 The nightly `ci.yml` run is the same blind spot one step further out, and this watches it
 too. `ci.yml`'s `schedule` is the only run that judges a tip of `main` nothing else
@@ -251,7 +254,7 @@ def newest_run(body):
 
 
 def newest_success(body):
-    """The newest run a `status=success&per_page=1` lookup answered, or None.
+    """The newest run a `branch=main&status=success&per_page=1` lookup answered, or None.
 
     The same read as `newest_run`, named for the question its caller asks: an audit's age
     is measured from its last success, where the nightly's is measured from the newest run
@@ -565,10 +568,16 @@ def coverage(name, tip, shas):
 
 
 def runs_url(repo, workflow):
-    """The one-request lookup for a workflow's newest successful run."""
+    """The one-request lookup for a workflow's newest successful run on `main`.
+
+    Filtered by the branch the audits' push and `schedule` triggers fire on, because a run
+    on another ref is not a run of them: a pull request's branch, or a dispatch someone
+    pointed elsewhere, proves that copy runs and says nothing about the audit this watches,
+    and counting it would let a `main` whose triggers have stopped read as fresh.
+    """
     return (
         f"https://api.github.com/repos/{repo}/actions/workflows/{workflow}/runs"
-        "?status=success&per_page=1"
+        f"?branch={MAIN}&status=success&per_page=1"
     )
 
 

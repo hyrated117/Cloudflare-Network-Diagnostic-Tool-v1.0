@@ -8,7 +8,10 @@ start the missing run, a run exactly as old as the
 bound still passes because the bound is the first age that fails, a workflow whose last
 success never happened fails rather than passing as fresh, and a run whose timestamps do
 not parse is unknown rather than either. `--max-age-hours` is shown to be the number that
-decides, so the default cannot be hard-wired past the flag.
+decides, so the default cannot be hard-wired past the flag. The lookup is tied to `main`
+too: the URL it asks for carries `branch=main`, so a success on another ref — a pull
+request's branch, or a dispatch pointed at one — cannot stand in as freshness for the push
+and `schedule` triggers that only fire there.
 
 The watched list is held to the tree and to the rules: every audit is found, a
 `-audit.yml` or `-audit.yaml` added beside them is picked up rather than ignored, a
@@ -175,7 +178,7 @@ def counted(number):
 def healthy(**overrides):
     """A passing run's answers: a merge on main, every audit at its tip, and a nightly."""
     answers = {
-        "runs?branch=main": (runs(TIP), None),
+        "runs?branch=main&head_sha": (runs(TIP), None),
         "commits?sha=main": (commits((TIP, 1.0)), None),
         "ci.yml/runs?event=schedule": (answer(2), None),
         "actions/runs?event=schedule": (answer(3), None),
@@ -189,7 +192,7 @@ def healthy(**overrides):
     # workflow name, so a per-audit run answer has to be looked for first, then the one
     # every audit shares, and only then the plain name.
     def rank(needle):
-        if "/runs?branch=main" in needle:
+        if "head_sha" in needle:
             return 0
         if needle.startswith("runs?branch"):
             return 1
@@ -201,7 +204,12 @@ def healthy(**overrides):
             return 3
         return 4
 
-    return {needle: answers[needle] for needle in sorted(answers, key=rank)}
+    # The name breaks ties, so a per-audit answer to the tip lookup is asked before the one
+    # every audit shares; `sorted` alone would keep the order they were inserted in.
+    return {
+        needle: answers[needle]
+        for needle in sorted(answers, key=lambda needle: (rank(needle), needle))
+    }
 
 
 def before(now, hours):
@@ -225,7 +233,7 @@ def healthy_at(now, nightly=None):
         "workflow_runs": [{"event": "schedule", "updated_at": before(now, 3)}],
     }
     return {
-        "runs?branch=main": (runs(TIP), None),
+        "runs?branch=main&head_sha": (runs(TIP), None),
         "commits?sha=main": (commits((TIP, 1.0)), None),
         **{name: (audit, None) for name in check_audit_runs.audits()},
         "ci.yml/runs?event=schedule": (nightly, None),
@@ -330,6 +338,15 @@ class Reading(unittest.TestCase):
         body = answer()
         body["total_count"] = 0
         self.assertIsNotNone(check_audit_runs.newest_success(body))
+
+    def test_the_last_success_is_read_on_main(self):
+        # The push and `schedule` triggers fire on `main`, so a success on another ref is
+        # not freshness for them: the lookup asks for that branch alone.
+        self.assertEqual(
+            check_audit_runs.runs_url("owner/name", "pin-audit.yml"),
+            "https://api.github.com/repos/owner/name/actions/workflows/pin-audit.yml"
+            "/runs?branch=main&status=success&per_page=1",
+        )
 
     def test_the_conclusion_time_is_preferred_over_the_trigger(self):
         run = {"created_at": ago(40), "updated_at": ago(1)}
@@ -448,7 +465,7 @@ class Running(unittest.TestCase):
             seen.append((url, token))
             if "/commits" in url:
                 return commits((TIP, 1.0)), None
-            if "branch=main" in url:
+            if "head_sha=" in url:
                 return runs(TIP), None
             if "event=schedule" in url:
                 return counted(0), None
@@ -521,7 +538,7 @@ class Running(unittest.TestCase):
             seen.append((url, token))
             if "/commits" in url:
                 return commits((TIP, 1.0)), None
-            if "branch=main" in url:
+            if "head_sha=" in url:
                 return runs(TIP), None
             return answer(), None
 
@@ -547,7 +564,7 @@ class Running(unittest.TestCase):
         for name in ("pin-audit.yml", "ruleset-audit.yml", "main-health-audit.yml"):
             self.assertIn(
                 "https://api.github.com/repos/owner/name/actions/workflows/"
-                f"{name}/runs?status=success&per_page=1",
+                f"{name}/runs?branch=main&status=success&per_page=1",
                 urls,
             )
             self.assertIn(
@@ -897,7 +914,7 @@ class Dispatching(unittest.TestCase):
         ages = dict(self.AGES if ages is None else ages)
         for name in check_audit_runs.audits():
             ages.setdefault(name, 1.0)
-        sent, listings, pauses, looked = [], [], [], []
+        sent, listings, pauses, looked, urls = [], [], [], [], []
         early = list(started_reads)
         def request(url, token=None):
             if "event=workflow_dispatch" in url:
@@ -912,6 +929,7 @@ class Dispatching(unittest.TestCase):
             for name, hours in ages.items():
                 if name in url:
                     looked.append(name)
+                    urls.append(url)
                     if success_trouble:
                         return None, success_trouble
                     if hours is None:
@@ -933,7 +951,15 @@ class Dispatching(unittest.TestCase):
         self.listings = listings
         self.pauses = pauses
         self.looked = looked
+        self.urls = urls
         return status, out, err, sent
+
+    def test_the_repair_reads_the_last_success_on_main(self):
+        status, _, _, _ = self.repair()
+        self.assertEqual(status, 0)
+        self.assertEqual(len(self.urls), len(check_audit_runs.audits()))
+        for url in self.urls:
+            self.assertIn("/runs?branch=main&status=success&per_page=1", url)
 
     def test_a_stale_audit_is_dispatched_on_main_with_the_job_token(self):
         status, out, err, sent = self.repair()
@@ -1207,7 +1233,7 @@ class Dispatching(unittest.TestCase):
                 return commits((TIP, 1.0)), None
             if "event=schedule" in url:
                 return answer(2), None
-            if "branch=main" in url:
+            if "head_sha=" in url:
                 return runs(TIP), None
             for name in check_audit_runs.audits():
                 if name in url:
@@ -1241,7 +1267,7 @@ class Merges(unittest.TestCase):
     def test_the_tip_an_audit_has_no_run_at_fails_and_names_it(self):
         status, out, err = run_main(
             request=replies(healthy(**{
-                "pin-audit.yml/runs?branch=main": (runs(SKIPPED), None),
+                "pin-audit.yml/runs?branch=main&head_sha": (runs(SKIPPED), None),
             }))
         )
         self.assertEqual(status, 1)
@@ -1262,7 +1288,7 @@ class Merges(unittest.TestCase):
     def test_a_dispatch_at_the_tip_closes_the_gap(self):
         status, out, err = run_main(
             request=replies(healthy(**{
-                "runs?branch=main": (runs(TIP, event="workflow_dispatch"), None),
+                "runs?branch=main&head_sha": (runs(TIP, event="workflow_dispatch"), None),
             }))
         )
         self.assertEqual(status, 0)
@@ -1273,7 +1299,7 @@ class Merges(unittest.TestCase):
         def request(url, token=None):
             if "commits" in url:
                 return commits((TIP, 1.0)), None
-            if "branch=main" in url:
+            if "head_sha=" in url:
                 raise AssertionError(f"a push must not judge its own tip: {url}")
             return answer(), None
 
@@ -1299,7 +1325,7 @@ class Merges(unittest.TestCase):
         # the push's own; the event is what separates the two.
         status, _, err = run_main(
             request=replies(healthy(**{
-                "pin-audit.yml/runs?branch=main": (runs(SKIPPED), None),
+                "pin-audit.yml/runs?branch=main&head_sha": (runs(SKIPPED), None),
             })),
             environ={
                 "GITHUB_EVENT_NAME": "schedule",
@@ -1313,7 +1339,7 @@ class Merges(unittest.TestCase):
     def test_a_later_push_judges_the_tip(self):
         status, _, err = run_main(
             request=replies(healthy(**{
-                "pin-audit.yml/runs?branch=main": (runs(SKIPPED), None),
+                "pin-audit.yml/runs?branch=main&head_sha": (runs(SKIPPED), None),
             })),
             environ={
                 "GITHUB_EVENT_NAME": "push",
@@ -1328,7 +1354,7 @@ class Merges(unittest.TestCase):
         def request(url, token=None):
             if "commits" in url:
                 return commits((TIP, 1.0)), None
-            if "branch=main" in url:
+            if "head_sha=" in url:
                 raise AssertionError(f"a tag release must not judge main's tip: {url}")
             return answer(), None
 
@@ -1372,7 +1398,7 @@ class Merges(unittest.TestCase):
         def request(url, token=None):
             if "commits" in url:
                 return commits((TIP, 0.001)), None
-            if "branch=main" in url:
+            if "head_sha=" in url:
                 raise AssertionError(f"a merge this young must not be judged: {url}")
             return answer(), None
 
@@ -1391,7 +1417,7 @@ class Merges(unittest.TestCase):
         status, out, err = run_main(
             request=replies(healthy(**{
                 "commits?sha=main": (commits((TIP, 0.2)), None),
-                "pin-audit.yml/runs?branch=main": (runs(SKIPPED), None),
+                "pin-audit.yml/runs?branch=main&head_sha": (runs(SKIPPED), None),
             }))
         )
         self.assertEqual(status, 1)
@@ -1402,7 +1428,7 @@ class Merges(unittest.TestCase):
         def request(url, token=None):
             if "commits" in url:
                 return commits((TIP, 0.001)), None
-            if "branch=main" in url:
+            if "head_sha=" in url:
                 return runs(SKIPPED), None
             return answer(), None
 
@@ -1438,7 +1464,7 @@ class Merges(unittest.TestCase):
             ["--grace-minutes", "0"],
             request=replies(healthy(**{
                 "commits?sha=main": (commits((TIP, -1.0)), None),
-                "pin-audit.yml/runs?branch=main": (runs(SKIPPED), None),
+                "pin-audit.yml/runs?branch=main&head_sha": (runs(SKIPPED), None),
             })),
         )
         self.assertEqual(status, 1)
@@ -1487,7 +1513,7 @@ class Merges(unittest.TestCase):
 
     def test_an_unreadable_run_list_is_unknown_and_does_not_fail(self):
         status, out, err = run_main(
-            request=replies(healthy(**{"pin-audit.yml/runs?branch=main": (
+            request=replies(healthy(**{"pin-audit.yml/runs?branch=main&head_sha": (
                 {"total_count": 1}, None)}))
         )
         self.assertEqual(status, 0)

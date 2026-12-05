@@ -155,10 +155,10 @@ the pins it could not confirm, and refreshes the open one instead of filing anot
 red scheduled row is not the only sign — including when the job fails before the audit
 itself runs, where the issue points at the run log instead of a pin; a passing run closes
 it again. A schedule that stops firing reports nothing at all, so
-`Tools/check-audit-runs.py` asks the Actions API for each audit's last success from
-`ci.yml` and fails once it is more than a day and a half old: GitHub disables a `schedule`
-in a public repository after sixty days without activity, and the tab keeps the last green
-row either way. `--dispatch-stale`, run by
+`Tools/check-audit-runs.py` asks the Actions API for each audit's last success on `main`
+from `ci.yml` and fails once it is more than a day and a half old: GitHub disables a
+`schedule` in a public repository after sixty days without activity, and the tab keeps the
+last green row either way. `--dispatch-stale`, run by
 `.github/workflows/dispatch-stale-audits.yml` on a hand dispatch, starts a run for an audit
 that is stale or that has never succeeded and skips one that already has a run queued or
 working; starting a run is `actions: write`, which is why it is a workflow of its own and

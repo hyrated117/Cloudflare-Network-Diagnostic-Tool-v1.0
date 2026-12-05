@@ -104,7 +104,11 @@ refused before anything is started when an audit is already past the default bou
 the success such a press would start would stand in for that finding for the next day and
 a half; the press on a tree the watchdog calls fresh still starts every audit, an
 unreadable lookup does not turn that refusal into a failure, and a success exactly as old
-as the bound does not trigger it.
+as the bound does not trigger it. What the press printed is appended to
+`$GITHUB_STEP_SUMMARY` too, so the record outlives the log: the line for each audit, the
+counts, and the refusal that started nothing — inside a fence one backtick longer than any
+the lines carry, with a summary that cannot be written warning rather than failing the
+press.
 
     python3 Tools/test_check_audit_runs.py
 
@@ -159,7 +163,16 @@ def replies(mapping):
 
 TIP = "b" * 40
 SKIPPED = "a" * 40
-ACTIONS_CONTEXT = ("GITHUB_EVENT_NAME", "GITHUB_REF", "GITHUB_SHA")
+# The Actions context, dropped from the environment `run_main` gives the tool: a `Validate`
+# job sets these for a pull request, and left in they would decide which runs are judged.
+# `$GITHUB_STEP_SUMMARY` is dropped with them because `Validate` sets that for every step,
+# so a press case would otherwise append to the runner's own summary.
+ACTIONS_CONTEXT = (
+    "GITHUB_EVENT_NAME",
+    "GITHUB_REF",
+    "GITHUB_SHA",
+    "GITHUB_STEP_SUMMARY",
+)
 
 
 def commits(*pairs):
@@ -271,9 +284,11 @@ def run_main(argv=(), request=None, send=None, now=NOW, environ=None, pause=None
 
     The Actions context is dropped from the environment this runs in, because a `Validate`
     job runs this suite with a pull request's event, ref and sha set: left in, they would
-    decide which runs are judged and a test would pass or fail by where it is run. `pause`
-    is what the repair waits with between reads for a run GitHub has not written yet, so a
-    test can record the wait instead of taking it.
+    decide which runs are judged and a test would pass or fail by where it is run.
+    `$GITHUB_STEP_SUMMARY` is dropped with them for the same reason, since a press case
+    would otherwise append to the runner's own summary. `pause` is what the repair waits
+    with between reads for a run GitHub has not written yet, so a test can record the wait
+    instead of taking it.
     """
     out, err = io.StringIO(), io.StringIO()
     ambient = {
@@ -1130,6 +1145,7 @@ class Dispatching(unittest.TestCase):
         open_by_ref=None,
         open_by_name=None,
         argv=(),
+        summary=None,
     ):
         """Run the repair over the tree's audits: (status, stdout, stderr, sends).
 
@@ -1190,7 +1206,11 @@ class Dispatching(unittest.TestCase):
             ["--dispatch-stale", *argv],
             request=request,
             send=send,
-            environ={"GITHUB_TOKEN": "a-token"},
+            environ={
+                "GITHUB_TOKEN": "a-token",
+                # The case's own file, or empty: the runner's summary is never appended to.
+                "GITHUB_STEP_SUMMARY": summary or "",
+            },
             pause=pauses.append,
         )
         self.listings = listings
@@ -1615,6 +1635,89 @@ class Dispatching(unittest.TestCase):
             check_audit_runs.open_run({"workflow_runs": [{"status": "waiting"}]})["status"],
             "waiting",
         )
+    def test_a_press_writes_its_lines_to_the_step_summary(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = pathlib.Path(folder) / "summary.md"
+            status, out, err, _ = self.repair(summary=str(path))
+            body = path.read_text(encoding="utf-8")
+        self.assertEqual(status, 0, err)
+        self.assertIn("## Audits dispatched by a press", body)
+        self.assertIn("A press at a 36h bound on main.", body)
+        dispatched = (
+            "dispatched pin-audit.yml on main: it last succeeded 40.0h ago "
+            "(2026-12-01T20:00:00Z), past the 36h bound; the run it started is "
+            "https://github.com/owner/name/actions/runs/99"
+        )
+        self.assertIn(dispatched, out)
+        self.assertIn(dispatched, body)
+        self.assertIn(
+            "3 of 4 audit(s) fresh, 0 left stale, 1 dispatched, 0 held by a run, 0 unknown",
+            body,
+        )
+        self.assertIn("\n```\n", body)
+
+    def test_a_held_audit_is_named_in_the_step_summary_too(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = pathlib.Path(folder) / "summary.md"
+            status, _, _, _ = self.repair(
+                open_body={"workflow_runs": [{"id": 7, "status": "queued"}]},
+                summary=str(path),
+            )
+            body = path.read_text(encoding="utf-8")
+        self.assertEqual(status, 0)
+        self.assertIn(
+            "queued pin-audit.yml: it last succeeded 40.0h ago "
+            "(2026-12-01T20:00:00Z), past the 36h bound, and a run is already queued",
+            body,
+        )
+        self.assertIn("0 left stale, 0 dispatched, 1 held by a run", body)
+
+    def test_a_refused_press_writes_the_refusal_and_its_finding(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = pathlib.Path(folder) / "summary.md"
+            status, _, _, sent = self.repair(
+                argv=("--max-age-hours", "0"), summary=str(path)
+            )
+            body = path.read_text(encoding="utf-8")
+        self.assertEqual(status, 1)
+        self.assertEqual(sent, [])
+        self.assertIn("FAIL: pin-audit.yml last succeeded 40.0h ago", body)
+        self.assertIn("nothing was dispatched", body)
+        self.assertIn("refused: 1 audit(s) already past the 36h bound", body)
+        self.assertIn("started nothing", body)
+
+    def test_a_step_summary_that_cannot_be_written_does_not_fail_the_press(self):
+        with tempfile.TemporaryDirectory() as folder:
+            missing = pathlib.Path(folder) / "no-such-dir" / "summary.md"
+            status, out, err, sent = self.repair(summary=str(missing))
+        self.assertEqual(status, 0, err)
+        self.assertEqual(len(sent), 1)
+        self.assertIn("warning: could not write the step summary", err)
+        self.assertNotIn("FAIL", err)
+        self.assertIn("dispatched pin-audit.yml", out)
+
+    def test_a_fence_outlasts_any_backticks_the_api_quoted(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = pathlib.Path(folder) / "summary.md"
+            with mock.patch.dict(
+                os.environ, {check_audit_runs.STEP_SUMMARY: str(path)}
+            ):
+                check_audit_runs.press_step_summary(
+                    ["unknown pin-audit.yml: api.github.com said ```nope```"], 36.0, "main"
+                )
+            body = path.read_text(encoding="utf-8")
+        self.assertIn("\n````\n", body)
+        self.assertIn("```nope```", body)
+
+    def test_the_watchdog_mode_writes_no_step_summary(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = pathlib.Path(folder) / "summary.md"
+            status, _, _ = run_main(
+                request=replies(healthy()),
+                environ={"GITHUB_STEP_SUMMARY": str(path)},
+            )
+            self.assertEqual(status, 0)
+            self.assertFalse(path.exists())
 
 
 class Merges(unittest.TestCase):

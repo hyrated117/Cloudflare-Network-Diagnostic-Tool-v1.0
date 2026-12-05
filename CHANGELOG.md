@@ -927,6 +927,15 @@ entries have been removed. The first version in this repository is `1.0.0`.
   `Validate` and the entries that described them are gone
 
 ### Changed
+- `Tools/check-audit-runs.py --dispatch-stale` appends what it printed to
+  `$GITHUB_STEP_SUMMARY`, so a press's record outlives the log it was read in: the line for
+  each audit, the summary counts, and the refusal a lowered bound prints with the finding
+  behind it. The lines go in a fenced block one backtick longer than any run they carry, so
+  an answer the API quoted cannot close it and write the rest of the page. Writing is best
+  effort: a file that cannot be written is a warning and never a failure, because the
+  press's verdict is about the audits. `Tools/test_check_audit_runs.py` pins the lines a
+  dispatch, a held audit and a refusal write, the longer fence, and a summary that cannot
+  be written leaving the press passing and dispatching.
 - `Tools/check-audit-runs.py --dispatch-stale` prints the finding that made an audit stale
   on the line for the audit it leaves alone, as the line for one it starts already did:
   `queued pin-audit.yml: it last succeeded 40.0h ago (2026-12-01T20:00:00Z), past the 36h

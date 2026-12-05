@@ -432,7 +432,9 @@ No audit can report that it stopped happening: GitHub disables a `schedule` in a
 public repository after sixty days without activity and drops scheduled runs when their
 minute is busy, and the Actions tab keeps the last green row either way. So
 `Tools/check-audit-runs.py` asks the Actions API for each audit's newest *successful* run
-from inside `ci.yml`'s `validate` job — a check required on `main`, so the next pull
+on `main` — the one branch its push and `schedule` triggers fire on, so a success on
+another ref proves that copy runs and not that the audit still runs — from inside
+`ci.yml`'s `validate` job — a check required on `main`, so the next pull
 request reports it — and fails when that run is older than a day and a half
 (`--max-age-hours`, exclusive: a run exactly that old still passes), when the audit has
 never succeeded, or when no `*-audit.yml` is found to watch at all. It is a step of that

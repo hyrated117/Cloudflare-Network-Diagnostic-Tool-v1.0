@@ -13,6 +13,17 @@ entries have been removed. The first version in this repository is `1.0.0`.
 ## [Unreleased]
 
 ### Added
+- `Tools/check-audit-runs.py` reads each audit's last success on `main` rather than
+  anywhere in the repository. The push and `schedule` triggers fire on `main` only, so a
+  success on another ref — a pull request's branch, or a dispatch someone pointed
+  elsewhere — proves that copy runs and says nothing about the audit this watches;
+  counting it would let a `main` whose triggers have stopped read as fresh for another day
+  and a half. The lookup
+  carries `branch=main` beside `status=success`, and `--dispatch-stale` reads through the
+  same call, so the drill, the repair and the required check all age the same row.
+  `Tools/test_check_audit_runs.py` pins the URL the lookup builds and the one both modes
+  ask for, and its run fixtures key the tip lookup by `head_sha` so a success answer cannot
+  be read as a run at the tip.
 - `Tools/check-audit-runs.py` refuses a `--dispatch-stale` press whose bound is below its
   own 36 hours while any audit is already past that bound. The `0` drill exists to reach
   the dedupe lookup and the dispatch POST on a tree whose audits are all fresh, and every

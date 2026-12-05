@@ -7,7 +7,10 @@ name: Dispatch stale audits
 # request and runs for any branch anyone pushes, so a token that writes to the Actions API
 # does not belong in that check; the write lives here instead, on a dispatch someone asks
 # for. Nothing runs this on its own: a schedule would make the watchdog act on the audits it
-# watches, and a push would let an ordinary merge dispatch without anyone asking.
+# watches, and a push would let an ordinary merge dispatch without anyone asking. It starts
+# the other schedules too: a red line from `macos.yml`, `security-scan.yml` or `codeql.yml`
+# used to end at the Actions tab, so `--dispatch-stale` now starts that workflow when its own
+# cron has stopped delivering runs and the file carries a `workflow_dispatch`.
 on:
   workflow_dispatch:
     # The bound the script applies, passed straight through, because a press with no value
@@ -87,7 +90,10 @@ jobs:
       # That line carries the finding that made the audit stale as well — its last
       # success's age with the moment it is measured from, and the bound — and the summary
       # leads with the ref it judged, counting a held audit apart from what is left stale,
-      # since a held audit is not repaired yet. Every line the script
+      # since a held audit is not repaired yet. A scheduled workflow the audits' lines do
+      # not cover is started the same way, judged against the bound its own cron allows, and
+      # its line says the run is a `workflow_dispatch` rather than a `schedule` run, so the
+      # cron's question is still open. Every line the script
       # prints is also appended to `$GITHUB_STEP_SUMMARY`, so the record of what this
       # press started — or refused to, and why — is on the run's own page once the log
       # is gone. The step fails only on a dispatch GitHub

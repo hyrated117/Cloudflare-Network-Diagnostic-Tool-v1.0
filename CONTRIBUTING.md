@@ -619,6 +619,19 @@ concluded while it waited is dispatched again, as main-health was after finishin
 seconds during the drill, and `cancel-in-progress` is false so no press is stopped with
 part of the three audits dispatched.
 
+The press starts the other schedules too. `codeql.yml`'s weekly scan and every workflow the
+tree schedules that is not an audit — `macos.yml` and `security-scan.yml` today — are judged
+by the newest run their own `schedule` created against the bound that cron allows, the same
+bound the watchdog ages them with, and one past it is started on the press's ref when the
+file carries a `workflow_dispatch`. That trigger is read from the workflow's `on:` block, so
+a workflow without one fails the press and says so instead of being attempted, and
+`codeql.yml` gained one for this. What the press cannot do is make a cron fire: the run it
+starts is a `workflow_dispatch`, the age that failed is read from `schedule` runs, so the
+press prints the finding and the run's address and counts that workflow as started, not
+fresh, and the line names the press while saying the cron's question is still open. `ci.yml`
+is not in the set: the press does not judge the tip of `main`, and the nightly's line is that
+watch's own failure.
+
 All three audits also run on a push to `main`. A schedule GitHub does not create at its
 minute is what turned that watchdog into a red required check for a fault only a hand
 dispatch could clear. What their crons have produced is not written down here, because the

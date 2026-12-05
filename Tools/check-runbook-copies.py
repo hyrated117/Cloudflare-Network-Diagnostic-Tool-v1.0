@@ -32,7 +32,8 @@ seal lines are read before they are set aside — each has to decode to one bloc
 kind and one hash, used once, with the padding the app leaves off added back before the
 payload is decoded — because a record without them is the doc copied beside itself,
 which proves nothing. What the seals are not is a check on the text they name: they are
-read for their shape, and the pin below is what catches an edit.
+read for their shape here, and the pin below is what catches an edit; `--outline` is what
+holds their ids and hashes to the doc's own blocks.
 
 The pin is what makes the record a claim rather than a second copy: the digest in
 `docs/Workers-Builds.state` is the record's own bytes, so a record that moved after it was
@@ -51,6 +52,14 @@ the trailing seal lines is read too — and the revision the app shows, and hold
 and the pin to it. It never writes: a record that is stale is re-recorded by copying the
 doc and re-pinning both, which is a separate change with its own review.
 
+A text that agrees is not the whole doc: the app gives each block an id and a hash, the
+record's trailing seal lines record both, and a block the app re-seals or renumbers keeps
+every word, so `--live` passes while the seals name blocks the doc no longer has. `--outline
+FILE` takes the block list the app serves beside the text — one `index kind hash: text` line
+per block, with the id each block carries — and holds every seal to it: the id must still be
+a block, with the hash the seal recorded. It reads no text, so it is run beside `--live`,
+not instead of it, and it never writes either.
+
 That read is asked for rather than remembered: the state's own date is how long the pin has
 gone unread, and past `PIN_AGE_DAYS` the check warns — a GitHub `::warning` on the state's
 line and a line in the log — instead of failing, because an old pin is not evidence the
@@ -61,6 +70,7 @@ after today, are refused, since neither can come due.
 
     python3 Tools/check-runbook-copies.py
     python3 Tools/check-runbook-copies.py --live <doc-as-served.md> --revision <n>
+    python3 Tools/check-runbook-copies.py --outline <block-outline.txt>
 """
 
 import argparse
@@ -83,6 +93,14 @@ STATE = "docs/Workers-Builds.state"
 
 # One trailing line per sealed block: the app's base64 of {"id", "kind", "hash"}.
 SEAL = re.compile(r'^\[//\]: # "fb-suggestion: ([A-Za-z0-9+/=]+)"$')
+# One line of the block list `read_artifact` serves beside the doc: the block's position,
+# kind, hash, the id the app gave it where it shows one, and the start of its text.
+BLOCK = re.compile(
+    r"^\s*(?P<index>\d+)\s+(?P<kind>\S+)\s+(?P<hash>[0-9a-z]+)"
+    r"(?:\s+id=(?P<id>\S+?))?:\s?(?P<text>.*)$"
+)
+# The outline's first line, which says how many block lines follow it.
+BLOCKS = re.compile(r"^(?P<count>\d+) blocks?\.")
 DIGEST = re.compile(r"^[0-9a-f]{64}$")
 ARTIFACT = re.compile(
     r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
@@ -133,10 +151,11 @@ def unique_members(pairs):
 def seals(lines):
     """The trailing seal lines set aside, and what is wrong with them.
 
-    Returns `(body, problems, faults)`: the lines above the tail, one problem per line that
-    is not a seal the app could have written, and the same faults with the line each one sits
-    on. A record with no tail at all is refused here, because the comparison below cannot
-    tell that file from the doc copied beside itself.
+    Returns `(body, sealed, problems, faults)`: the lines above the tail, each seal as the
+    line it sits on and the id, kind and hash it holds, one problem per line that is not a
+    seal the app could have written, and the same faults with the line each one sits on. A
+    record with no tail at all is refused here, because the comparison below cannot tell
+    that file from the doc copied beside itself.
     """
     cut = len(lines)
     while cut and SEAL.match(lines[cut - 1]):
@@ -151,8 +170,9 @@ def seals(lines):
         )
         problems.append(message)
         faults.append(Fault(RECORD, len(lines) or 1, message))
-        return body, problems, faults
+        return body, [], problems, faults
     ids, hashes = set(), set()
+    sealed = []
     for number, line in enumerate(tail, cut + 1):
         encoded = SEAL.match(line).group(1)
         padded = encoded + "=" * (-len(encoded) % 4)
@@ -186,7 +206,45 @@ def seals(lines):
             refused(problems, faults, RECORD, number, f"hash {seal['hash']!r} is sealed twice")
         ids.add(seal["id"])
         hashes.add(seal["hash"])
-    return body, problems, faults
+        sealed.append((number, seal))
+    return body, sealed, problems, faults
+
+
+def outline_blocks(text):
+    """The blocks the live outline lists, by the id each one carries, and its own faults.
+
+    The outline is the block list `read_artifact` serves beside the doc: a first line saying
+    how many blocks follow, then one `index kind hash: text` line each, with `id=…` only
+    where the app gave a block an id of its own. A block with no id line is `b-<hash>`,
+    which is the id the app would seal it with. Returns `(blocks, problems)`, each block
+    mapped to its hash and the outline line it sits on.
+    """
+    lines = text.splitlines()
+    declared, start = None, None
+    for number, line in enumerate(lines, 1):
+        count = BLOCKS.match(line)
+        if count:
+            declared, start = int(count.group("count")), number
+            break
+    if declared is None:
+        return {}, ["does not start with the number of blocks it lists (`<n> blocks.`)"]
+    blocks, problems = {}, []
+    for number in range(start + 1, len(lines) + 1):
+        line = lines[number - 1]
+        if not line.strip():
+            continue
+        block = BLOCK.match(line)
+        if block is None:
+            problems.append(f"line {number} is not one block: {line!r}")
+            continue
+        named = block.group("id") or "b-" + block.group("hash")
+        if named in blocks:
+            problems.append(f"line {number} gives block {named!r} a second time")
+            continue
+        blocks[named] = (block.group("hash"), number)
+    if declared != len(blocks):
+        problems.append(f"says {declared} blocks and lists {len(blocks)}")
+    return blocks, problems
 
 
 def trimmed(lines):
@@ -312,7 +370,7 @@ def compare(doc, record):
     with the line it sits on, and `diff` is the whole divergence as a unified diff, which
     the log prints uncapped.
     """
-    body, problems, faults = seals(record.splitlines())
+    body, _, problems, faults = seals(record.splitlines())
     lines = trimmed(doc.splitlines())
     body = trimmed(body)
     doc_faults = []
@@ -463,6 +521,51 @@ def live_read(path, revision, record, pinned):
     return problems, diff
 
 
+def outline_read(path, record):
+    """The record's seals held to the live artifact's block outline.
+
+    The text comparison cannot see a block the app re-seals: it can keep every word and
+    give the block a new id, or a new hash, and the doc still reads as the record while the
+    record's seals name blocks it no longer has. The outline is the block list the app
+    serves beside the text, so each seal must resolve to a block with the id the seal
+    records and the hash it records. Returns the problems, the faults on the record's seal
+    lines, and how many seals were held to the outline.
+    """
+    try:
+        text = Path(path).read_text(encoding="utf-8")
+    except OSError as error:
+        return [f"cannot read the outline at {path}: {error.strerror or error}"], [], 0
+    except UnicodeDecodeError as error:
+        return [f"the outline at {path} is not UTF-8 text: {error}"], [], 0
+    blocks, problems = outline_blocks(text)
+    problems = [f"{path}: {problem}" for problem in problems]
+    faults = []
+    sealed = seals(record.splitlines())[1]
+    for number, seal in sealed:
+        where = blocks.get(seal["id"])
+        if where is None:
+            refused(
+                problems,
+                faults,
+                RECORD,
+                number,
+                f"block {seal['id']!r} is sealed in the record but the live outline has "
+                "no block with that id: the app re-sealed or renumbered it, so copy the "
+                "record again",
+            )
+        elif where[0] != seal["hash"]:
+            refused(
+                problems,
+                faults,
+                RECORD,
+                number,
+                f"block {seal['id']!r} is sealed as {seal['hash']!r} but the live "
+                f"outline has {where[0]!r}: the app renumbered it, so copy the record "
+                "again",
+            )
+    return problems, faults, len(sealed)
+
+
 def escaped(text):
     """A message GitHub's workflow-command parser reads as text, not as another command."""
     return text.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
@@ -474,7 +577,7 @@ def annotate(path, line, message, level="error"):
     print(f"::{level} {where}::{escaped(message)}", flush=True)
 
 
-def main(root=ROOT, live=None, revision=None, today=None):
+def main(root=ROOT, live=None, revision=None, outline=None, today=None):
     """Compare the doc with the record and the record with its pin; 0 or a message.
 
     Every fault that sits on one line is annotated there, in the file that holds it: each
@@ -489,7 +592,9 @@ def main(root=ROOT, live=None, revision=None, today=None):
     doc's text or its revision has moved past them. The state's recorded date is judged
     against `today` (the wall clock where none is given), which is how the self-test holds a
     date at the interval's edge; a pin older than `PIN_AGE_DAYS`, or a date after today, is
-    the subject of a warning or a refusal as described above.
+    the subject of a warning or a refusal as described above. `outline` is the block list
+    the app serves beside that text, and holds each of the record's seals to the block it
+    names; it is read on its own or beside a live read.
     """
     for name in (DOC, RECORD, STATE):
         if (root / name).is_symlink():
@@ -555,6 +660,11 @@ def main(root=ROOT, live=None, revision=None, today=None):
             )
         live_problems, live_diff = live_read(live, revision, record, pinned)
         problems += live_problems
+    outline_problems, outline_faults, sealed_checked = [], [], 0
+    if outline is not None:
+        outline_problems, outline_faults, sealed_checked = outline_read(outline, record)
+        problems += outline_problems
+        faults += outline_faults
 
     warning = None
     if stale is not None:
@@ -606,6 +716,12 @@ def main(root=ROOT, live=None, revision=None, today=None):
             f"ok the doc's text is the record's at revision {pinned['revision']}, "
             f"artifact {pinned['artifact']}: the pin is current"
         )
+    if outline is not None:
+        print(
+            f"ok the record's {sealed_checked} seal(s) resolve to the live outline's "
+            "blocks, id and hash both"
+        )
+    if live is not None or outline is not None:
         return 0
 
     print(
@@ -626,8 +742,15 @@ if __name__ == "__main__":
     parser.add_argument(
         "--revision", metavar="N", help="the artifact revision --live was read at"
     )
+    parser.add_argument(
+        "--outline",
+        metavar="FILE",
+        help="the artifact's block outline as the app serves it, held to the record's seals",
+    )
     arguments = parser.parse_args()
-    result = main(live=arguments.live, revision=arguments.revision)
+    result = main(
+        live=arguments.live, revision=arguments.revision, outline=arguments.outline
+    )
     if isinstance(result, str):
         print(result, file=sys.stderr)
         sys.exit(1)

@@ -1587,9 +1587,11 @@ entries have been removed. The first version in this repository is `1.0.0`.
   it), taking the slots the runner keeps for its two failed children and the step's failure
   line. Ten divergent lines therefore still ended with the self-test's child annotation and
   the step's line dropped, while `annotations_count: 10` read as success because two doc
-  annotations were repeats. Each captured command line is now prefixed with a space, which
-  leaves it readable and starts no command, and the self-test pins a failing capture that
-  holds `::error` and no line that starts one.
+  annotations were repeats. Each captured command line is now prefixed with a backslash,
+  which leaves it readable and cannot start a command even after GitHub trims the line's
+  leading spaces — a space could not, as a ten-line probe showed the space-prefixed lines
+  taking the slots again — and the self-test pins a failing capture whose every line starts
+  no command.
 - The Workers Builds runbook's Part A now says to pick the account whose id ends in
   `582f1`, not `852f1`: `28812e930e353da2e817e82da88582f1` ends in the former, and a reader
   matching the wrong suffix is how the other account gets opened. The Short version shortens

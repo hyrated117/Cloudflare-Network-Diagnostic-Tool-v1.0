@@ -444,8 +444,9 @@ named as a failure too, because an exemption list is a hole nobody re-reads, and
 not turn one run into dozens of requests.
 
 No audit can report that it stopped happening: GitHub disables a `schedule` in a
-public repository after sixty days without activity and drops scheduled runs when their
-minute is busy, and the Actions tab keeps the last green row either way. So
+public repository after sixty days without activity and drops scheduled runs whenever it
+skips their slot, which here is most of them, and the Actions tab keeps the last green row
+either way. So
 `Tools/check-audit-runs.py` asks the Actions API for each audit's newest *successful* run
 on `main` — the one branch its push and `schedule` triggers fire on, so a success on
 another ref proves that copy runs and not that the audit still runs — from inside
@@ -483,13 +484,19 @@ three audits' crons are not misconfigured: a valid `cron` on the default branch,
 repository that is neither a fork nor sixty days idle, is all a schedule needs, and there is
 nothing in those files to repair. And putting the file on `main` — GitHub's own remedy for a
 schedule it has stopped reading — did not revive the trigger within the afternoon it was
-measured over. What the rest of the probe's day showed is that the dispatcher here is slow
-rather than absent: the probe's first `schedule` run was created at 13:51:30Z, ten hours
-after its file landed, and `main-health-audit.yml`'s quarter-hourly cron, which had produced
-nothing since its file landed at 00:14:41Z, produced its first run at 13:28:05Z that same
-afternoon. Every cron added to this repository has been slow to start — the probe's seven
-slots produced nothing while it sat on `main` — and its first run came ten to thirty hours
-after the file landed (the probe 10 hours, main-health 13, the ruleset audit 23, the pin
+measured over. What the rest of the probe's day showed is that the dispatcher here is
+sparse rather than slow: the runs arrive, but most slots produce none, so a cron that started
+is not a cron that keeps to its schedule. The probe's first `schedule` run was created at
+13:51:30Z, ten hours after its file landed, and `main-health-audit.yml`'s quarter-hourly cron,
+which had produced nothing since its file landed at 00:14:41Z, produced its first run at
+13:28:05Z that same afternoon — and then mostly nothing: read a day later, at
+2026-12-05T00:20Z, that cron had produced two `schedule` runs in all, at 13:28:05Z and
+21:36:27Z on 2026-12-04, eight hours and eight minutes apart, with thirty-one of the
+thirty-two quarter-hour slots between them empty and every slot from 21:51Z to 00:06Z empty
+as well, while the workflow read `state: active`. Every cron added to this repository has also
+been slow to start — the probe's seven slots produced nothing while it sat on `main` — and
+its first run came ten to thirty hours after the file landed (the probe 10 hours, main-health
+13, the ruleset audit 23, the pin
 audit 28, the macOS cron 28), which is what GitHub documents: a `schedule` is best effort,
 the delay has no upper bound, and a dropped occurrence leaves no run behind to say it
 happened. Each figure is the gap between the commit that added the workflow and the first

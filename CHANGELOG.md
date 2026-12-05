@@ -901,6 +901,15 @@ entries have been removed. The first version in this repository is `1.0.0`.
   `Validate` and the entries that described them are gone
 
 ### Changed
+- `CONTRIBUTING.md` and `Tools/check-audit-runs.py` described the scheduled dispatcher as
+  slow to start and as dropping a run when its minute was busy, and read the 36-hour bound
+  as one late daily run being survivable while two in a row were not. The measured cadence
+  is sparser than that: `main-health-audit.yml`'s quarter-hourly cron produced two runs in
+  a day, eight hours apart, leaving thirty-one of the thirty-two slots between them empty.
+  Both now say sparse rather than slow, the bound is described as the age worth reporting
+  rather than a line between a late run and a stopped one, and every line that blamed a
+  busy minute names the skipped slot instead; `Tools/test_check_audit_runs.py` holds the
+  failure line to that
 - `CHANGELOG.md`'s `[Unreleased]` section held two `### Changed` groups and two `### Fixed`
   groups, so the same kind of change sat in two places and a reader could not see them
   together. They are folded into one of each, and `Tools/check-version.py` now fails when a

@@ -11,7 +11,9 @@ not parse is unknown rather than either. `--max-age-hours` is shown to be the nu
 decides, so the default cannot be hard-wired past the flag. The lookup is tied to `main`
 too: the URL it asks for carries `branch=main`, so a success on another ref — a pull
 request's branch, or a dispatch pointed at one — cannot stand in as freshness for the push
-and `schedule` triggers that only fire there.
+and `schedule` triggers that only fire there. The failure line names the dispatcher
+skipping its slot rather than a busy minute, because the cadence measured here is sparse
+rather than slow: a quarter-hourly cron delivered two runs in a day.
 
 The watched list is held to the tree and to the rules: every audit is found, a
 `-audit.yml` or `-audit.yaml` added beside them is picked up rather than ignored, a
@@ -397,6 +399,14 @@ class Verdicts(unittest.TestCase):
         self.assertIn(".github/workflows/dispatch-stale-audits.yml", message)
         self.assertIn("from the Actions tab", message)
         self.assertNotIn("the workflow once by hand", message)
+
+    def test_the_failure_blames_a_skipped_slot_rather_than_a_busy_minute(self):
+        # The dispatcher here produced two runs in a day of a quarter-hourly cron, so a
+        # line that offers "its minute is busy" as the explanation reads as one lost run
+        # and hides how often a live schedule goes quiet.
+        _, message = self.verdict(answer(41.5))
+        self.assertIn("skips its slot", message)
+        self.assertNotIn("busy", message)
 
     def test_never_succeeding_fails_and_says_so(self):
         ok, message = self.verdict({"total_count": 0, "workflow_runs": []})

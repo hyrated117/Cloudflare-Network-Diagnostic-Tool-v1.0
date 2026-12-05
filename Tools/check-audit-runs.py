@@ -8,15 +8,19 @@ concluded red on the tip of `main`. Nothing gates on any of them: their runs
 are rows in the Actions tab, and a failure reaches a reader through the issue they open,
 not through a merge button. That makes their own schedule the one thing that can fail and
 report nothing at all. GitHub disables a `schedule` trigger in a public repository after
-sixty days without activity, and a scheduled run can also be dropped when its minute is
-busy; either way the tab keeps showing the last green run, and a green row from three
-weeks ago looks exactly like an audit that ran this morning.
+sixty days without activity, and a scheduled run is dropped whenever the dispatcher skips
+its slot, which here is most of them rather than an occasional busy minute; either way the
+tab keeps showing the last green run, and a green row from three weeks ago looks exactly
+like an audit that ran this morning.
 
 So this asks the Actions API for each audit's last *successful* run and fails when it is
-older than `--max-age-hours` (36 by default: one daily run may be late or dropped, two in
-a row may not). A run is aged from when it concluded rather than when it was queued, so a
-run that waited for a runner does not read as stale while it is still the newest success,
-and the line names the event that produced it — a `workflow_dispatch` proves the audit's
+older than `--max-age-hours` (36 by default). The number is a threshold for a reader to act
+on, not a line between late and stopped: measured on 2026-12-05, a quarter-hourly cron here
+had produced two runs in a day and left thirty-one of the thirty-two slots between them
+empty, so a live schedule can be silent for a day and a half and a disabled one cannot be
+told from it by age alone. A run is aged from when it concluded rather than when it was
+queued, so a run that waited for a runner does not read as stale while it is still the
+newest success, and the line names the event that produced it — a `workflow_dispatch` proves the audit's
 own code, token and issue path still work, while a `schedule` proves the cron still fires,
 and the difference is worth seeing. The run counted is the newest success *on `main`*,
 the branch both triggers fire on: a success on another ref — a pull request's branch, or a
@@ -49,11 +53,11 @@ moment is the first time GitHub could have created the run; the same bound is me
 from there, so a schedule that has had a slot and then the bound past it and has still
 produced nothing fails. That is two opportunities missed rather than the first one
 accusing a cron on the day it arrives, and it is generous because the scheduler here is
-slow to start one: every cron added to this repository had its first slot skipped and its
-first run arrive between ten and forty hours after the file landed, which is what GitHub
-documents — a `schedule` is best effort, has no upper bound on its delay, and a dropped
-occurrence leaves no row at all. Either way the first run the cron creates is judged like
-any other.
+sparse rather than slow: every cron added to this repository had its first slot skipped and
+its first run arrive between ten and forty hours after the file landed, and one that has
+started keeps skipping most of its slots, which is what GitHub documents — a `schedule` is
+best effort, has no upper bound on its delay, and a dropped occurrence leaves no row at
+all. Either way the first run the cron creates is judged like any other.
 
 Which workflows to watch is read from the tree, by the name this repository writes them
 with. `Tools/check-workflows.py` holds those same files to their triggers, their token
@@ -203,7 +207,8 @@ MAIN = "main"
 # The trigger whose record the documentation points at instead of dating it in every file:
 # how many runs it created is asked of the API and printed on every run.
 SCHEDULE = "schedule"
-# One daily run may be late or dropped; two in a row may not, so a day and a half.
+# Most slots here are skipped rather than an occasional one, so a day and a half of silence
+# is the first worth reporting rather than the point a stopped cron is told apart.
 MAX_AGE_HOURS = 36.0
 # The workflow whose own daily `schedule` is the run that judges a tip of `main` nothing
 # else touches. `Tools/check-workflows.py` holds that cron on this file, and
@@ -318,7 +323,8 @@ def verdict(name, run, now, bound):
             f"{name} last succeeded {age:.1f}h ago ({stamp}{by}), more than the "
             f"{bound:g}h bound. A schedule that stops firing reports nothing: GitHub "
             "disables a `schedule` in a public repository after sixty days without "
-            "activity, and a scheduled run is dropped when its minute is busy. Dispatch "
+            "activity, and a scheduled run is dropped whenever the dispatcher skips its "
+            "slot, most of them here. Dispatch "
             "`.github/workflows/dispatch-stale-audits.yml` once from the Actions tab, "
             "then confirm this audit's schedule is still enabled"
         )
@@ -408,8 +414,9 @@ def never_verdict(name, now, bound, since, due):
             f"{red.strftime(STAMP)}. That schedule is the only run that judges a tip of "
             f"{MAIN} nothing else touches, so this cannot read as 'it has not come round "
             "yet' for good: a `schedule` in a public repository is disabled after sixty days "
-            "without activity, and a run is dropped when its minute is busy, with no row "
-            "left to say so. Re-enable the workflow's schedule in the Actions tab and "
+            "without activity, and a run is dropped whenever the dispatcher skips its "
+            "slot — most of them here — with no row left to say so. Re-enable the "
+            "workflow's schedule in the Actions tab and "
             "confirm its cron is unchanged; if the schedule was removed and re-added since, "
             "record the moment it landed in `NIGHTLY_SINCE` so this ages from it"
         )
@@ -429,7 +436,8 @@ def schedule_verdict(name, run, now, bound, since=None, due=None):
     different word — `fired`, `missed`, `never`, `overdue` and `unknown` — and the two
     absences are not the same: `never` is a cron whose wait has not ended, `overdue` one
     that has had its slot and more. The bound is the audits' own, exclusive, for the same
-    reason: one daily run may be late or dropped, two in a row may not.
+    reason: it is the first age worth reporting rather than a count of missed runs, since
+    most slots here are dropped and a live daily cron can miss several in a row.
 
     The run is the newest one the `schedule` event created, whatever its conclusion. The
     question is whether the cron still fires, and a red nightly answers it as well as a
@@ -452,8 +460,9 @@ def schedule_verdict(name, run, now, bound, since=None, due=None):
             f"{bound:g}h bound. That schedule is the only run that judges a tip of {MAIN} "
             "nothing else touches, so a cron that stops firing leaves the tip unjudged and "
             "reports nothing: GitHub disables a `schedule` in a public repository after "
-            "sixty days without activity, and a scheduled run is dropped when its minute "
-            "is busy. Re-enable the workflow's schedule in the Actions tab and confirm "
+            "sixty days without activity, and a scheduled run is dropped whenever the "
+            "dispatcher skips its slot, most of them here. Re-enable the workflow's "
+            "schedule in the Actions tab and confirm "
             "its cron is unchanged"
         )
     return "fired", f"{name}'s nightly run last fired {age:.1f}h ago ({stamp})"

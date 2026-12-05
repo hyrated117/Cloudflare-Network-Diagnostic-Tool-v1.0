@@ -1102,6 +1102,11 @@ entries have been removed. The first version in this repository is `1.0.0`.
   `'true'` and joined by `||` — for the reporter in all four audits and for main-health's
   staged-pass closer, and `Tools/test_check_workflows.py` flips, widens and renames that
   comparison in each of them, with the closer's own two cases on main-health.
+- A main-health drill's issue said "the next run without the input" closes it, but the
+  `simulate_partial` pass carries an input and closes the drill's issue, so the sentence
+  promised a run that might never come. It now says a passing run closes it, and
+  `Tools/check-workflows.py` fails either the old wording or a body that stops naming the
+  passing run, with `Tools/test_check_workflows.py` putting each back in a failing case.
 - `CONTRIBUTING.md`'s watchdog paragraph no longer says `ci.yml`'s zero scheduled runs are
   "the cron not having come round" as though that held for good: its first slot at
   2026-12-05T05:23Z passes on its own, and the sentence would have read as a settled answer

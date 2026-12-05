@@ -4598,6 +4598,61 @@ class DrillIssueRule(unittest.TestCase):
         self.assertIn("outside the branch inputs.simulate_failure selects", problems[0])
 
     @unittest.skipUnless(HAVE_YAML, "check-workflows.py imports PyYAML inside main()")
+    def test_a_drill_body_promising_a_run_without_the_input_fails(self):
+        # The staged pass carries an input and closes the drill's issue, so the old promise
+        # named a run that may never come.
+        data = self.shipped()
+        step = self.reporter(data)
+        run = step["run"]
+        self.assertIn("and the next run that passes closes it.", run)
+        self.assertIn("A run that passes closes this issue.", run)
+        step["run"] = run.replace(
+            "and the next run that passes closes it.",
+            "and the next run without the input closes it.",
+        ).replace(
+            "A run that passes closes this issue.",
+            "The next run without it closes this issue.",
+        )
+        problems = self.failures(data)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("carries an input and closes it too", problems[0])
+
+    @unittest.skipUnless(HAVE_YAML, "check-workflows.py imports PyYAML inside main()")
+    def test_a_drill_body_that_stops_naming_a_passing_run_fails(self):
+        data = self.shipped()
+        step = self.reporter(data)
+        run = step["run"]
+        self.assertIn("and the next run that passes closes it.", run)
+        self.assertIn("A run that passes closes this issue.", run)
+        step["run"] = run.replace(
+            "and the next run that passes closes it.", "and a later run closes it."
+        ).replace(
+            "A run that passes closes this issue.", "A later run closes this issue."
+        )
+        problems = self.failures(data)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("does not say that a passing run closes", problems[0])
+
+    @unittest.skipUnless(HAVE_YAML, "check-workflows.py imports PyYAML inside main()")
+    def test_a_comment_carrying_the_sentence_does_not_stand_in_for_the_body(self):
+        # The words in a comment or another branch must not satisfy the check for the
+        # branch that composes the drill's body.
+        data = self.shipped()
+        step = self.reporter(data)
+        run = step["run"]
+        self.assertIn("A run that passes closes this issue.", run)
+        step["run"] = run.replace(
+            "A run that passes closes this issue.", "A later run closes this issue."
+        ).replace(
+            "set -euo pipefail",
+            "# A run that passes closes this issue.\n          set -euo pipefail",
+            1,
+        )
+        problems = self.failures(data)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("does not say that a passing run closes", problems[0])
+
+    @unittest.skipUnless(HAVE_YAML, "check-workflows.py imports PyYAML inside main()")
     def test_a_closer_staged_pass_guard_flipped_to_false_fails(self):
         # Flipped, the staged pass chooses the real title and closes the finding's issue.
         data = self.shipped()

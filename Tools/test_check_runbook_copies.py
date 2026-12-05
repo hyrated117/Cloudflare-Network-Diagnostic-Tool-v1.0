@@ -15,8 +15,9 @@ and left out where no line holds the fault; GitHub keeps ten per step, so the gu
 three short of them and a tree with more is counted in the log, the whole divergence is
 printed there as a unified diff, which the cap does not touch, and written to
 `$GITHUB_STEP_SUMMARY` when the step has one, so the lines past the cap still survive. The
-shipped pair's own run captures the output and holds the summary still, so the suite posts
-the guard's annotation and writes the run's summary once rather than twice. The pin is pinned too, on a
+shipped pair's own run captures the output, defuses the commands in it and holds the summary
+still, so a failing capture carried in an assertion message posts nothing and the run's
+summary is written once. The pin is pinned too, on a
 temporary tree: a record whose digest moved is refused, a state that pins no key, a
 revision that is not a number and a record that is not a digest each fail, and a sound
 tree passes end to end.
@@ -118,18 +119,35 @@ def state(record_text, artifact=ARTIFACT_ID, revision="28", digest=None, recorde
     return f"artifact {artifact}\nrevision {revision}\nrecord {digest}\nrecorded {day}\n"
 
 
+def defused(text):
+    """The output with every workflow command made inert, and nothing else changed.
+
+    GitHub reads a command only where a line starts with `::`, so a space in front is enough
+    to keep the text readable in an assertion message while starting no command: `unittest`
+    prints that message into the job log, and an `::error` line carried there would be
+    posted a second time.
+    """
+    return "".join(
+        " " + line if line.startswith("::") else line
+        for line in text.splitlines(keepends=True)
+    )
+
+
 def agreed(root):
-    """What `check.main` returns, with its output captured: the suite posts one annotation.
+    """What `check.main` returns, with its output captured and its commands defused.
 
     `$GITHUB_STEP_SUMMARY` is held still for the same reason: the shipped tree's run of the
     guard is the one that writes the run's summary, and this second run would append the
-    same divergence to it again.
+    same divergence to it again. The capture is defused because the repository case hands
+    it to `assertEqual` as the message, and `unittest` prints that message into the log: the
+    guard's own annotations would be posted a second time and take the slots the runner
+    keeps for its two failed children and the step's failure line.
     """
     held = os.environ.pop(check.STEP_SUMMARY, None)
     output = io.StringIO()
     try:
         with contextlib.redirect_stdout(output), contextlib.redirect_stderr(output):
-            return check.main(root), output.getvalue()
+            return check.main(root), defused(output.getvalue())
     finally:
         if held is not None:
             os.environ[check.STEP_SUMMARY] = held
@@ -885,6 +903,24 @@ class Repository(unittest.TestCase):
     def test_the_shipped_copies_agree(self):
         result, output = agreed(check.ROOT)
         self.assertEqual(result, 0, output)
+
+    def test_a_failing_capture_posts_no_annotation(self):
+        """`unittest` prints this capture into the log, so its commands must be inert."""
+        with tempfile.TemporaryDirectory() as temporary:
+            root = pathlib.Path(temporary)
+            for name, text in (
+                (check.DOC, DOC_TEXT.replace("Another", "A second")),
+                (check.RECORD, SOUND),
+                (check.STATE, state(SOUND)),
+            ):
+                path = root / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(text, encoding="utf-8")
+            result, output = agreed(root)
+        self.assertIsInstance(result, str, result)
+        self.assertIn("::error", output)
+        for line in output.splitlines():
+            self.assertFalse(line.startswith("::"), line)
 
 
 if __name__ == "__main__":

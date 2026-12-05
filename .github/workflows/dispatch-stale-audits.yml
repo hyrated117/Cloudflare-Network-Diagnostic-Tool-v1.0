@@ -85,8 +85,10 @@ jobs:
       # being reported from a repair that was skipped. That line carries the finding that
       # made the audit stale as well — its last success's age with the moment it is
       # measured from, and the bound — and the summary counts a held audit apart from what
-      # is left stale, since a held audit is not repaired yet. The step fails only on a
-      # dispatch GitHub
+      # is left stale, since a held audit is not repaired yet. Every line the script
+      # prints is also appended to `$GITHUB_STEP_SUMMARY`, so the record of what this
+      # press started — or refused to, and why — is on the run's own page once the log
+      # is gone. The step fails only on a dispatch GitHub
       # refused (a 403 here means the token is missing `actions: write`) or on an audit it
       # could not dispatch, not on one it started.
       - name: Dispatch each stale audit

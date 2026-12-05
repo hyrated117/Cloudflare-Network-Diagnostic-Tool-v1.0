@@ -196,7 +196,10 @@ already going to be reported or the repair was skipped. It carries the finding t
 it stale as well — the age of its last success, the moment that is measured from and the
 bound it passed — since a press that leaves an audit alone is the only record of that
 fault until the next one, and the summary counts a held audit apart from what is left
-stale. The stale line itself names this workflow, so a reader who reaches it from the
+stale. Every line this mode prints is appended to the run's step summary as well, because
+a hand dispatch's log is read by whoever pressed it and the page of the run it created is
+what a reader finds afterwards, a press that refused to start anything included. The stale
+line itself names this workflow, so a reader who reaches it from the
 required check is handed the repair rather than an instruction to dispatch something by
 hand and work out which file that means.
 
@@ -263,6 +266,10 @@ DAILY_CRON = re.compile(r"-\s*cron:\s*['\"](\d{1,2})\s+(\d{1,2})\s+\*\s+\*\s+\*[
 GRACE_MINUTES = 5.0
 # The shape GitHub writes both timestamps in.
 STAMP = "%Y-%m-%dT%H:%M:%SZ"
+# Where GitHub hands a step a file whose Markdown it shows on the run's own page. A hand
+# dispatch is read in its log by whoever pressed it and by whoever finds the run afterwards;
+# this is the half of that record which outlives the log.
+STEP_SUMMARY = "GITHUB_STEP_SUMMARY"
 # How many times the listing is read for the run a dispatch started, and how long between
 # reads. GitHub writes that run a moment after the dispatch answers, so the first read
 # usually finds it and the rest cover a slower write than that; four reads is a few
@@ -925,6 +932,48 @@ def dispatch_note(run, now, bound):
     )
 
 
+def press_step_summary(lines, bound, ref):
+    """Append what a press did to the run's step summary, when the run has one.
+
+    A hand dispatch's log is read by whoever pressed it and by whoever finds the run
+    afterwards; the summary on that run's own page is the part that outlives the log. The
+    lines written are the ones the log carried, so the two cannot come to say different
+    things. They go in a fenced block rather than a table because they are sentences this
+    script builds with answers the API gave it quoted: a table would have to escape every
+    cell to stop a hostile answer rewriting the page, where a fence only has to be longer
+    than the backticks it wraps. Writing is best effort, as the main-health audit's summary
+    is: a file that cannot be written is a warning and never a failure, because the press's
+    verdict is about the audits and not about this file.
+    """
+    path = os.environ.get(STEP_SUMMARY)
+    if not path or not lines:
+        return False
+    # One backtick longer than any run the lines carry, or an answer the API quoted could
+    # close the block and write the rest of the page itself.
+    ticks = re.findall(r"`+", "\n".join(lines))
+    fence = "`" * max(3, max((len(tick) for tick in ticks), default=0) + 1)
+    rows = [
+        "## Audits dispatched by a press",
+        "",
+        f"A press at a {bound:g}h bound on {ref}. What it printed, in order:",
+        "",
+        fence,
+        *lines,
+        fence,
+        "",
+    ]
+    try:
+        with open(path, "a", encoding="utf-8") as handle:
+            handle.write("\n".join(rows) + "\n")
+    except OSError as error:
+        print(
+            f"warning: could not write the step summary {path}: {error}",
+            file=sys.stderr,
+        )
+        return False
+    return True
+
+
 def main(argv=None, request=None, send=None, now=None, pause=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument(
@@ -1020,6 +1069,15 @@ def main(argv=None, request=None, send=None, now=None, pause=None):
         read[name] = (body, problem)
         return body, problem
 
+    # The lines this mode prints, kept in the same words for the run's step summary: a
+    # reader who finds the run afterwards reads its own page and not the log, so the summary
+    # is written from these rather than rebuilt beside them.
+    press = []
+
+    def say(message, problem=False):
+        press.append(message)
+        print(message, file=sys.stderr if problem else sys.stdout)
+
     if args.dispatch_stale and args.max_age_hours < MAX_AGE_HOURS:
         overdue = []
         for name in names:
@@ -1032,18 +1090,19 @@ def main(argv=None, request=None, send=None, now=None, pause=None):
             for name in overdue:
                 body, _ = success(name)
                 note = dispatch_note(newest_success(body), moment_now, MAX_AGE_HOURS)
-                print(
+                say(
                     f"FAIL: {name} {note}, so this {args.max_age_hours:g}h press would "
                     "start it, and the success that start produces would stand in for that "
                     f"finding for the next {MAX_AGE_HOURS:g}h; nothing was dispatched: "
                     "press again at the default "
                     f"{MAX_AGE_HOURS:g}h bound, which repairs it",
-                    file=sys.stderr,
+                    problem=True,
                 )
-            print(
+            say(
                 f"refused: {len(overdue)} audit(s) already past the {MAX_AGE_HOURS:g}h "
                 f"bound, so the {args.max_age_hours:g}h press started nothing"
             )
+            press_step_summary(press, args.max_age_hours, args.ref)
             return 1
 
     for name in names:
@@ -1067,10 +1126,10 @@ def main(argv=None, request=None, send=None, now=None, pause=None):
             print(f"record {scheduled_note(name, counted, trouble)}")
         if state is None:
             unknown += 1
-            print(f"unknown {message}")
+            say(f"unknown {message}")
         elif state:
             fresh += 1
-            print(f"ok {message}")
+            say(f"ok {message}")
         elif not args.dispatch_stale:
             stale += 1
             print(f"FAIL: {message}", file=sys.stderr)
@@ -1095,7 +1154,7 @@ def main(argv=None, request=None, send=None, now=None, pause=None):
                 )
             if trouble:
                 unknown += 1
-                print(
+                say(
                     f"unknown {name}: {trouble}, so nothing was dispatched for it: it may "
                     "already have a run on its way"
                 )
@@ -1115,7 +1174,7 @@ def main(argv=None, request=None, send=None, now=None, pause=None):
                     if address
                     else "the run holding it carries no address"
                 )
-                print(
+                say(
                     f"queued {name}: it {note}, and a run is already "
                     f"{running.get('status') or 'open'}, so nothing was dispatched for it; "
                     f"{held}"
@@ -1124,17 +1183,17 @@ def main(argv=None, request=None, send=None, now=None, pause=None):
             trouble = (send or submit)(dispatch_url(args.repo, name), args.ref, token)
             if trouble:
                 stale += 1
-                print(
+                say(
                     f"FAIL: {message}; dispatching it on {args.ref} failed as well, so it "
                     f"will stay stale: {trouble}",
-                    file=sys.stderr,
+                    problem=True,
                 )
                 continue
             dispatched += 1
             started = started_note(
                 args.repo, name, args.ref, seen, token, request, pause
             )
-            print(f"dispatched {name} on {args.ref}: it {note}{started}")
+            say(f"dispatched {name} on {args.ref}: it {note}{started}")
 
     # One step further out: the nightly run itself. `ci.yml`'s `schedule` is the only run
     # that judges a tip of `main` nothing else touches, and nothing else here would notice
@@ -1405,10 +1464,11 @@ def main(argv=None, request=None, send=None, now=None, pause=None):
         # press that held an audit print `0 stale`, which reads as nothing stale on the
         # tree. What is left stale is what nothing is on its way for; what a run holds is
         # counted as held.
-        print(
+        say(
             f"{fresh} of {len(names)} audit(s) fresh, {stale} left stale, "
             f"{dispatched} dispatched, {queued} held by a run, {unknown} unknown"
         )
+        press_step_summary(press, args.max_age_hours, args.ref)
     else:
         print(
             f"{fresh} of {len(names)} audit(s) fresh, {stale} stale, {unknown} unknown; "

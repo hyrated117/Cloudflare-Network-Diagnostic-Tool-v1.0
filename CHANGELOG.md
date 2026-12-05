@@ -942,6 +942,13 @@ entries have been removed. The first version in this repository is `1.0.0`.
   `Validate` and the entries that described them are gone
 
 ### Changed
+- `Tools/check-audit-runs.py --dispatch-stale` states the ref on its `queued` line and in the
+  summary it ends with. Both were about one ref without naming it: the runs the lookup found
+  are on the ref the press judged, and every count in the summary is a count there, so a
+  press with `--ref release` read as one on `main` that had held an audit or found nothing
+  stale. The line now reads `a run is already queued on release`, and the summary leads with
+  `on release:` before its counts. `Tools/test_check_audit_runs.py` pins both on a press for
+  another ref.
 - `Tools/check-audit-runs.py --dispatch-stale` names every run that held a dispatch in its
   `queued` line. The lookup reads ten runs because one queued behind a working one is still
   on its way, but the line named only the first: `a run is already queued` and one address,

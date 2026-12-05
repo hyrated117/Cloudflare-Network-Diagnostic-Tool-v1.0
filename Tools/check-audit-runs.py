@@ -204,18 +204,19 @@ few times, because GitHub writes it a moment after the answer. A run still not n
 said so without failing the press: the dispatch succeeded, and this only reports where it
 went. The audit a press leaves alone, because one of its runs is already on its way to
 that ref, is printed with every such run's address too, read from the lookup that found
-them and by the same rule, and with the states they are in: which runs held the dispatch is
-what tells a reader whether the fault was already going to be reported or the repair was
-skipped, and a run queued behind a working one would otherwise go unmentioned. It carries
-the finding that made it stale as well — the age of its last success, the moment that is
-measured from and the bound it passed — since a press that leaves an audit alone is the
-only record of that fault until the next one, and the summary counts a held audit apart
-from what is left stale. Every line this mode prints is appended to the run's step summary
-as well, because a hand dispatch's log is read by whoever pressed it and the page of the run
-it created is what a reader finds afterwards, a press that refused to start anything
-included. The stale line itself names this workflow, so a reader who reaches it from the
-required check is handed the repair rather than an instruction to dispatch something by
-hand and work out which file that means.
+them and by the same rule, and with the states they are in on that ref: which runs held the
+dispatch is what tells a reader whether the fault was already going to be reported or the
+repair was skipped, and a run queued behind a working one would otherwise go unmentioned.
+It carries the finding that made it stale as well — the age of its last success, the moment
+that is measured from and the bound it passed — since a press that leaves an audit alone is
+the only record of that fault until the next one. The summary it ends with names the ref
+first, because everything counted after it is counted on that ref, and it counts a held
+audit apart from what is left stale. Every line this mode prints is appended to the run's
+step summary as well, because a hand dispatch's log is read by whoever pressed it and the
+page of the run it created is what a reader finds afterwards, a press that refused to
+start anything included. The stale line itself names this workflow, so a reader who
+reaches it from the required check is handed the repair rather than an instruction to
+dispatch something by hand and work out which file that means.
 
 Usage:
     python Tools/check-audit-runs.py [--repo owner/name] [--max-age-hours 36] [--grace-minutes 5]
@@ -1022,19 +1023,24 @@ def joined(parts):
     return f"{', '.join(parts[:-1])} and {parts[-1]}"
 
 
-def open_status_note(runs):
-    """What the runs holding a dispatch are doing, as the queued line states it.
+def open_status_note(runs, ref):
+    """What the runs holding a dispatch are doing on `ref`, as the queued line states it.
 
     The states are deduplicated and kept in the order the listing gave them, so two queued
     runs read `runs are already queued` rather than `queued and queued`, while a queued run
     behind a working one says both: every run named after this clause is still on its way.
+    The ref is stated because it is the one the lookup asked about and the one this press
+    would have dispatched on: a run on another branch held nothing here, so a line that
+    leaves the ref out reads as a run on whatever branch the reader has in mind.
     """
     states = []
     for run in runs:
         state = str(run.get("status") or "open")
         if state not in states:
             states.append(state)
-    return f"{'a run is' if len(runs) == 1 else 'runs are'} already {joined(states)}"
+    return (
+        f"{'a run is' if len(runs) == 1 else 'runs are'} already {joined(states)} on {ref}"
+    )
 
 
 def open_address_note(runs, repo):
@@ -1432,7 +1438,8 @@ def main(argv=None, request=None, send=None, now=None, pause=None):
                 # the repair was simply skipped, is the question a reader of this log has —
                 # and a run queued behind a working one answers it too.
                 say(
-                    f"queued {name}: it {note}, and {open_status_note(held)}, so nothing "
+                    f"queued {name}: it {note}, and {open_status_note(held, args.ref)}, "
+                    "so nothing "
                     f"was dispatched for it; {open_address_note(held, args.repo)}"
                 )
                 continue
@@ -1806,8 +1813,10 @@ def main(argv=None, request=None, send=None, now=None, pause=None):
         # press that held an audit print `0 stale`, which reads as nothing stale on the
         # tree. What is left stale is what nothing is on its way for; what a run holds is
         # counted as held.
+        # The ref leads, because every count after it is a count on that ref: the audits
+        # judged there, the runs held there and the dispatches sent there.
         say(
-            f"{fresh} of {len(names)} audit(s) fresh, {stale} left stale, "
+            f"on {args.ref}: {fresh} of {len(names)} audit(s) fresh, {stale} left stale, "
             f"{dispatched} dispatched, {queued} held by a run, {unknown} unknown"
         )
         press_step_summary(press, args.max_age_hours, args.ref)

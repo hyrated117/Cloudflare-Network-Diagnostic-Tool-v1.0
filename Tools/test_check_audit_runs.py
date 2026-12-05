@@ -97,14 +97,15 @@ and a listing that cannot be read leaves the press passing without an address ra
 failing a dispatch that succeeded. An audit left alone for a run already on its way is
 named with every such run's address by the same rule, so the log says which runs held it
 — a queued run behind a working one included — and a press where one stale audit is held
-while another is started shows both lines apart. The lookup for a run already on its way is
-tied to the ref the press dispatches on, so a run queued on another branch cannot suppress
-the one `main` needs. A bound below the script's own is the drill, and it is refused before
-anything is started when an audit is already past the default bound, since
-the success such a press would start would stand in for that finding for the next day and
-a half; the press on a tree the watchdog calls fresh still starts every audit, an
-unreadable lookup does not turn that refusal into a failure, and a success exactly as old
-as the bound does not trigger it. What the press printed is appended to
+while another is started shows both lines apart. Both that line and the summary name the ref
+they are about, so a press on a branch does not read as `main`'s. The lookup for a run
+already on its way is tied to the ref the press dispatches on, so a run queued on another
+branch cannot suppress the one `main` needs. A bound below the script's own is the drill,
+and it is refused before anything is started when an audit is already past the default
+bound, since the success such a press would start would stand in for that finding for the
+next day and a half; the press on a tree the watchdog calls fresh still starts every audit,
+an unreadable lookup does not turn that refusal into a failure, and a success exactly as
+old as the bound does not trigger it. What the press printed is appended to
 `$GITHUB_STEP_SUMMARY` too, so the record outlives the log: the line for each audit, the
 counts, and the refusal that started nothing — inside a fence one backtick longer than any
 the lines carry, with a summary that cannot be written warning rather than failing the
@@ -1583,7 +1584,8 @@ class Dispatching(unittest.TestCase):
         self.assertEqual(sent, [])
         self.assertIn(
             "queued pin-audit.yml: it last succeeded 40.0h ago (2026-12-01T20:00:00Z), "
-            "past the 36h bound, and a run is already queued, so nothing was dispatched",
+            "past the 36h bound, and a run is already queued on main, so nothing was "
+            "dispatched",
             out,
         )
         self.assertIn("; the run holding it carries no address", out)
@@ -1602,7 +1604,7 @@ class Dispatching(unittest.TestCase):
         self.assertEqual(sent, [])
         self.assertIn(
             "queued pin-audit.yml: it has no successful run at all, and a run is already "
-            "in_progress, so nothing was dispatched for it",
+            "in_progress on main, so nothing was dispatched for it",
             out,
         )
         self.assertIn("0 left stale, 0 dispatched, 1 held by a run, 0 unknown", out)
@@ -1631,8 +1633,9 @@ class Dispatching(unittest.TestCase):
         self.assertIn("/workflows/ruleset-audit.yml/dispatches", sent[0][0])
         self.assertIn(
             "queued pin-audit.yml: it last succeeded 40.0h ago (2026-12-01T20:00:00Z), "
-            "past the 36h bound, and a run is already queued, so nothing was dispatched for "
-            "it; the run holding it is https://github.com/owner/name/actions/runs/77",
+            "past the 36h bound, and a run is already queued on main, so nothing was "
+            "dispatched for it; the run holding it is "
+            "https://github.com/owner/name/actions/runs/77",
             out,
         )
         self.assertIn("dispatched ruleset-audit.yml on main", out)
@@ -1665,8 +1668,8 @@ class Dispatching(unittest.TestCase):
         self.assertEqual(sent, [])
         self.assertIn(
             "queued pin-audit.yml: it last succeeded 40.0h ago (2026-12-01T20:00:00Z), "
-            "past the 36h bound, and runs are already in_progress and queued, so nothing "
-            "was dispatched for it; the runs holding it are "
+            "past the 36h bound, and runs are already in_progress and queued on main, so "
+            "nothing was dispatched for it; the runs holding it are "
             "https://github.com/owner/name/actions/runs/78 and "
             "https://github.com/owner/name/actions/runs/77",
             out,
@@ -1693,12 +1696,33 @@ class Dispatching(unittest.TestCase):
             out,
         )
 
+    def test_the_queued_line_and_the_summary_state_the_ref(self):
+        # The lookup, the dispatch and every count are on one ref, so a line that leaves it
+        # out reads as `main`'s: a held audit on a branch, and the summary of a press on a
+        # branch, both read as the press that judged `main` instead.
+        status, out, _, sent = self.repair(
+            argv=("--ref", "release"),
+            open_body={"workflow_runs": [{"status": "queued"}]},
+        )
+        self.assertEqual(status, 0)
+        self.assertEqual(sent, [])
+        self.assertIn(
+            "past the 36h bound, and a run is already queued on release, so nothing was "
+            "dispatched for it",
+            out,
+        )
+        self.assertIn(
+            "on release: 3 of 4 audit(s) fresh, 0 left stale, 0 dispatched, 1 held by a "
+            "run, 0 unknown",
+            out,
+        )
+
     def test_two_runs_in_one_state_do_not_repeat_it(self):
         status, out, _, _ = self.repair(
             open_body={"workflow_runs": [{"status": "queued"}, {"status": "queued"}]}
         )
         self.assertEqual(status, 0)
-        self.assertIn("and runs are already queued, so nothing was dispatched", out)
+        self.assertIn("and runs are already queued on main, so nothing was dispatched", out)
         self.assertNotIn("queued and queued", out)
 
     def test_a_completed_run_beside_an_open_one_is_not_named(self):

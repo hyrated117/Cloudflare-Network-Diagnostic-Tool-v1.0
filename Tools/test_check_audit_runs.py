@@ -95,8 +95,9 @@ by its id being newer than any the lookup before the dispatch showed; a run GitH
 written yet is read for again, one the answer gives no address for is addressed by its id,
 and a listing that cannot be read leaves the press passing without an address rather than
 failing a dispatch that succeeded. An audit left alone for a run already on its way is
-named with that run's address by the same rule, so the log says which run held it, and a
-press where one stale audit is held while another is started shows both lines apart. The
+named with every such run's address by the same rule, so the log says which runs held it
+— a queued run behind a working one included — and a press where one stale audit is held
+while another is started shows both lines apart. The
 lookup for a run already on its way is tied to the ref the press dispatches on, so a run
 queued on another branch cannot suppress the one `main` needs. A bound below the script's
 own is the drill, and it is
@@ -1466,6 +1467,89 @@ class Dispatching(unittest.TestCase):
             out,
         )
 
+    def test_every_open_run_is_named_in_the_queued_line(self):
+        # The lookup reads ten runs, so a queued run behind a working one is read too; the
+        # line has to name both, or a reader sees one run where two are on their way.
+        status, out, err, sent = self.repair(
+            open_body={
+                "workflow_runs": [
+                    {
+                        "id": 78,
+                        "status": "in_progress",
+                        "html_url": "https://github.com/owner/name/actions/runs/78",
+                    },
+                    {
+                        "id": 77,
+                        "status": "queued",
+                        "html_url": "https://github.com/owner/name/actions/runs/77",
+                    },
+                ]
+            }
+        )
+        self.assertEqual(status, 0)
+        self.assertEqual(err, "")
+        self.assertEqual(sent, [])
+        self.assertIn(
+            "queued pin-audit.yml: it last succeeded 40.0h ago (2026-12-01T20:00:00Z), "
+            "past the 36h bound, and runs are already in_progress and queued, so nothing "
+            "was dispatched for it; the runs holding it are "
+            "https://github.com/owner/name/actions/runs/78 and "
+            "https://github.com/owner/name/actions/runs/77",
+            out,
+        )
+        self.assertIn("0 left stale, 0 dispatched, 1 held by a run", out)
+
+    def test_a_second_open_run_without_an_address_is_still_named(self):
+        status, out, _, _ = self.repair(
+            open_body={
+                "workflow_runs": [
+                    {
+                        "id": 78,
+                        "status": "queued",
+                        "html_url": "https://github.com/owner/name/actions/runs/78",
+                    },
+                    {"status": "queued"},
+                ]
+            }
+        )
+        self.assertEqual(status, 0)
+        self.assertIn(
+            "the runs holding it are https://github.com/owner/name/actions/runs/78 and "
+            "one the API gave no address for",
+            out,
+        )
+
+    def test_two_runs_in_one_state_do_not_repeat_it(self):
+        status, out, _, _ = self.repair(
+            open_body={"workflow_runs": [{"status": "queued"}, {"status": "queued"}]}
+        )
+        self.assertEqual(status, 0)
+        self.assertIn("and runs are already queued, so nothing was dispatched", out)
+        self.assertNotIn("queued and queued", out)
+
+    def test_a_completed_run_beside_an_open_one_is_not_named(self):
+        status, out, _, _ = self.repair(
+            open_body={
+                "workflow_runs": [
+                    {
+                        "id": 79,
+                        "status": "completed",
+                        "html_url": "https://github.com/owner/name/actions/runs/79",
+                    },
+                    {
+                        "id": 78,
+                        "status": "queued",
+                        "html_url": "https://github.com/owner/name/actions/runs/78",
+                    },
+                ]
+            }
+        )
+        self.assertEqual(status, 0)
+        self.assertIn(
+            "; the run holding it is https://github.com/owner/name/actions/runs/78", out
+        )
+        self.assertNotIn("actions/runs/79", out)
+
     def test_a_run_in_progress_behind_a_completed_one_still_holds_the_dispatch(self):
         # `per_page=10` is read rather than the first run alone: a run that queued behind one
         # that has since finished is still on its way and would conclude as well.
@@ -1627,13 +1711,21 @@ class Dispatching(unittest.TestCase):
         self.assertIn("3 of 4 audit(s) fresh, 1 stale, 0 unknown", out)
 
     def test_a_run_is_open_until_it_concludes(self):
-        self.assertIsNone(check_audit_runs.open_run({"workflow_runs": [{"status": "completed"}]}))
-        self.assertIsNone(check_audit_runs.open_run({"workflow_runs": []}))
-        self.assertIsNone(check_audit_runs.open_run({}))
-        self.assertIsNone(check_audit_runs.open_run(None))
         self.assertEqual(
-            check_audit_runs.open_run({"workflow_runs": [{"status": "waiting"}]})["status"],
-            "waiting",
+            check_audit_runs.open_runs({"workflow_runs": [{"status": "completed"}]}), []
+        )
+        self.assertEqual(check_audit_runs.open_runs({"workflow_runs": []}), [])
+        self.assertEqual(check_audit_runs.open_runs({}), [])
+        self.assertEqual(check_audit_runs.open_runs(None), [])
+        self.assertEqual(
+            [
+                run["status"]
+                for run in check_audit_runs.open_runs(
+                    {"workflow_runs": [{"status": "waiting"}, {"status": "queued"}]}
+                )
+            ],
+            ["waiting", "queued"],
+            "every open run is returned, in the order the listing gave them",
         )
     def test_a_press_writes_its_lines_to_the_step_summary(self):
         with tempfile.TemporaryDirectory() as folder:

@@ -190,10 +190,12 @@ the lookup before the dispatch showed, since GitHub numbers runs upwards — and
 few times, because GitHub writes it a moment after the answer. A run still not named is
 said so without failing the press: the dispatch succeeded, and this only reports where it
 went. The audit a press leaves alone, because one of its runs is already on its way to
-that ref, is printed with that run's address too, read from the lookup that found it and
-by the same rule: which run held the dispatch is what tells a reader whether the fault was
-already going to be reported or the repair was skipped. It carries the finding that made
-it stale as well — the age of its last success, the moment that is measured from and the
+that ref, is printed with every such run's address too, read from the lookup that found
+them and by the same rule, and with the states they are in: which runs held the dispatch is
+what tells a reader whether the fault was already going to be reported or the repair was
+skipped, and a run queued behind a working one would otherwise go unmentioned. It carries
+the finding that made it stale as well — the age of its last success, the moment that is
+measured from and the
 bound it passed — since a press that leaves an audit alone is the only record of that
 fault until the next one, and the summary counts a held audit apart from what is left
 stale. Every line this mode prints is appended to the run's step summary as well, because
@@ -781,23 +783,68 @@ def dispatch_url(repo, workflow):
     )
 
 
-def open_run(body):
-    """The run of a workflow that is waiting or working, or None when there is none.
+def open_runs(body):
+    """Every run of a workflow that is waiting or working, newest first as listed.
 
-    A dispatch beside one is a second run of the same audit: none of the three carries a
+    A dispatch beside one is another run of the same audit: none of the three carries a
     `concurrency:` group, so both conclude, and both report on the one issue — the record
     of how long a fault lasted, doubled. The newest few are read rather than only the
     first, because a run that queued behind one that has since finished will still
-    conclude. A body that carries no run list is read as no open run: whether the audit is
-    stale has already been answered, and this only decides whether to add another.
+    conclude, and every one of them is returned rather than the first: it is the whole set
+    a press leaves the audit to, which is what its line has to name. A body that carries no
+    run list is read as no open run: whether the audit is stale has already been answered,
+    and this only decides whether to add another.
     """
     runs = body.get("workflow_runs") if isinstance(body, dict) else None
     if not isinstance(runs, list):
-        return None
+        return []
+    return [
+        run
+        for run in runs
+        if isinstance(run, dict) and str(run.get("status") or "") != "completed"
+    ]
+
+
+def joined(parts):
+    """A list as one clause: `a`, `a and b`, `a, b and c`."""
+    if len(parts) == 1:
+        return parts[0]
+    return f"{', '.join(parts[:-1])} and {parts[-1]}"
+
+
+def open_status_note(runs):
+    """What the runs holding a dispatch are doing, as the queued line states it.
+
+    The states are deduplicated and kept in the order the listing gave them, so two queued
+    runs read `runs are already queued` rather than `queued and queued`, while a queued run
+    behind a working one says both: every run named after this clause is still on its way.
+    """
+    states = []
     for run in runs:
-        if isinstance(run, dict) and str(run.get("status") or "") != "completed":
-            return run
-    return None
+        state = str(run.get("status") or "open")
+        if state not in states:
+            states.append(state)
+    return f"{'a run is' if len(runs) == 1 else 'runs are'} already {joined(states)}"
+
+
+def open_address_note(runs, repo):
+    """Every run that held a dispatch, named by its address.
+
+    One run reads as it always has. More than one is every address the listing gave, joined
+    as one clause, and a run without one is said to carry none rather than dropped: it is
+    still a run this audit will conclude in, and a reader counting the runs that held the
+    press needs all of them.
+    """
+    addresses = [run_address(run, repo) for run in runs]
+    if len(addresses) == 1:
+        address = addresses[0]
+        return (
+            f"the run holding it is {address}"
+            if address
+            else "the run holding it carries no address"
+        )
+    named = [address or "one the API gave no address for" for address in addresses]
+    return f"the runs holding it are {joined(named)}"
 
 
 def highest_id(body):
@@ -1163,22 +1210,16 @@ def main(argv=None, request=None, send=None, now=None, pause=None):
             # What the lookup before this dispatch showed, so the run found afterwards can
             # be told apart from the ones already there: GitHub numbers runs upwards.
             seen = highest_id(waiting)
-            running = open_run(waiting)
-            if running is not None:
+            held = open_runs(waiting)
+            if held:
                 queued += 1
-                # The run that held the dispatch is named by its address, as the started one
-                # is: whether this audit's fault was already going to be reported, or the
-                # repair was simply skipped, is the question a reader of this log has.
-                address = run_address(running, args.repo)
-                held = (
-                    f"the run holding it is {address}"
-                    if address
-                    else "the run holding it carries no address"
-                )
+                # Every run that held the dispatch is named by its address, as the started
+                # one is: whether this audit's fault was already going to be reported, or
+                # the repair was simply skipped, is the question a reader of this log has —
+                # and a run queued behind a working one answers it too.
                 say(
-                    f"queued {name}: it {note}, and a run is already "
-                    f"{running.get('status') or 'open'}, so nothing was dispatched for it; "
-                    f"{held}"
+                    f"queued {name}: it {note}, and {open_status_note(held)}, so nothing "
+                    f"was dispatched for it; {open_address_note(held, args.repo)}"
                 )
                 continue
             trouble = (send or submit)(dispatch_url(args.repo, name), args.ref, token)

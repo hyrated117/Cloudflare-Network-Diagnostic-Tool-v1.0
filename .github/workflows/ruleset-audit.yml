@@ -111,6 +111,11 @@ jobs:
       # One title for both issue steps. Each finds the issue by it, so a second copy in a
       # step could drift by a character and leave the closer with nothing to find.
       AUDIT_ISSUE: 'Ruleset audit: the stored ruleset no longer requires the checks main pins'
+      # A drill exercises the issue steps, not the fault they report: with one title, any of
+      # the four drills on a ruleset that really drifted commented its canned body onto the
+      # issue that finding is reported in. So a drill files under a title of its own, chosen
+      # in the step below before it looks the issue up.
+      AUDIT_DRILL_ISSUE: 'Ruleset audit: a drill of the audit issue steps (nothing was judged)'
     # No concurrency group: a dispatch and a scheduled run are not two attempts at one
     # commit, and neither replaces the other while it waits.
     steps:
@@ -230,6 +235,13 @@ jobs:
               printf 'A drill this run asked for is not named here either. The failure is in a step ahead of the audit, so the run log names it: the checkout, or the workflow itself.\n'
             } > ruleset-audit-issue.md
           fi
+          # A drill is not a fault, and this step is the one a fault reaches: a drilled run
+          # looks the drill's issue up instead, so it never adds its canned body to the
+          # issue a real finding is reported in. All four inputs are empty on a scheduled or
+          # pushed run, so the real title is the only one those can choose.
+          if [ "${{ inputs.simulate_failure }}" = 'true' ] || [ "${{ inputs.simulate_drift }}" = 'true' ] || [ "${{ inputs.simulate_silence }}" = 'true' ] || [ "${{ inputs.simulate_traceback }}" = 'true' ]; then
+            AUDIT_ISSUE="$AUDIT_DRILL_ISSUE"
+          fi
           number=$(gh issue list --state open --limit 1000 --json number,title --jq ".[] | select(.title == \"$AUDIT_ISSUE\") | .number" | head -1)
           if [ -n "$number" ]; then
             gh issue comment "$number" --body-file ruleset-audit-issue.md
@@ -257,4 +269,12 @@ jobs:
           number=$(gh issue list --state open --limit 1000 --json number,title --jq ".[] | select(.title == \"$AUDIT_ISSUE\") | .number" | head -1)
           if [ -n "$number" ]; then
             gh issue close "$number" --comment "The ruleset audit passes again as of run ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}, so the stored ruleset still requires exactly the checks main pins. The next failure opens this again."
+          fi
+          # A drill's issue is closed by a later passing run: a failure drill that nothing
+          # followed would otherwise leave it open, and nothing would read it again. The
+          # same lookup by the drill title, which is this step's second.
+          AUDIT_ISSUE="$AUDIT_DRILL_ISSUE"
+          number=$(gh issue list --state open --limit 1000 --json number,title --jq ".[] | select(.title == \"$AUDIT_ISSUE\") | .number" | head -1)
+          if [ -n "$number" ]; then
+            gh issue close "$number" --comment "A drill's issue is closed by a later passing run: the ruleset audit passed on run ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}, and the drill that filed this asked for a failure rather than finding one."
           fi

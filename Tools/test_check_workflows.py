@@ -105,6 +105,7 @@ SPEC.loader.exec_module(check_workflows)
 # applies to what it quotes: both are pinned whole in `Tools/check-workflows.py`, so the
 # fixtures carry them word for word.
 LOOKUP = check_workflows.ISSUE_LOOKUP
+DRILL_ISSUE = "Audit drill: nothing was judged"
 CAP = (
     "if [ -f " + check_workflows.ISSUE_CAP + " ]; then\n"
     "  detail=$(printf '%s\\n' \"$detail\" | sh " + check_workflows.ISSUE_CAP + ")\n"
@@ -2092,6 +2093,52 @@ class ScheduledAuditRule:
                 }
         return {"inputs": inputs}
 
+    def drill_inputs(self):
+        """Every dispatch input that reaches the reporter: both drills and each shape."""
+        spec = self.AUDIT.get("drill") or {}
+        names = []
+        if spec.get("input"):
+            names.append(spec["input"])
+        if spec.get("drift"):
+            names.append(spec["drift"]["input"])
+        for shape in (spec.get("shapes") or {}).values():
+            names.append(shape["input"])
+        return names
+
+    def drilled_run(self, run):
+        """`run` with the drill-title choice the rule looks for in the reporter."""
+        if (
+            not self.AUDIT.get("drill_issue")
+            or LOOKUP not in run
+            or "$AUDIT_DRILL_ISSUE" in run
+        ):
+            return run
+        guard = " || ".join(
+            f'[ "{{{{ inputs.{name} }}}}" = \'true\' ]' for name in self.drill_inputs()
+        )
+        return run.replace(
+            LOOKUP,
+            f'if {guard}; then\n  AUDIT_ISSUE="$AUDIT_DRILL_ISSUE"\nfi\n' + LOOKUP,
+            1,
+        )
+
+    def cleaned_run(self, run):
+        """`run` with the drill cleanup a passing run needs after it closes the real issue."""
+        if (
+            not self.AUDIT.get("drill_issue")
+            or LOOKUP not in run
+            or "$AUDIT_DRILL_ISSUE" in run
+        ):
+            return run
+        return run + (
+            '\nAUDIT_ISSUE="$AUDIT_DRILL_ISSUE"\n'
+            + LOOKUP
+            + '\nif [ -n "$number" ]; then\n'
+            '  gh issue close "$number" --comment "A drill\'s issue is closed by a later '
+            'passing run."\n'
+            "fi"
+        )
+
     def closer(self, run=None, token=None, pipefail=True):
         step = {
             "name": "Close the audit issue",
@@ -2104,6 +2151,7 @@ class ScheduledAuditRule:
         }
         if token is not False:
             step["env"] = {"GH_TOKEN": token or "${{ secrets.GITHUB_TOKEN }}"}
+        step["run"] = self.cleaned_run(step["run"])
         return step
 
     def workflow(
@@ -2151,6 +2199,8 @@ class ScheduledAuditRule:
             title = self.ISSUE
         if title is not False:
             job["env"] = {"AUDIT_ISSUE": title}
+            if self.AUDIT.get("drill_issue"):
+                job["env"][self.AUDIT["drill_issue"]["title"]] = DRILL_ISSUE
         trigger = {
             "schedule": [{"cron": "43 6 * * *"}],
             "workflow_dispatch": (
@@ -2822,6 +2872,12 @@ class PinAuditRule(ScheduledAuditRule, unittest.TestCase):
             )
         if self.AUDIT.get("drill") and drill is not False:
             run = (self.report_chain() if drill is None else drill) + "\n" + run
+        # The choice goes in only where the step already reads its drill input: a chain a
+        # test supplies without one is the "never reads inputs" case, judged elsewhere.
+        if drill is None or any(
+            f"inputs.{name}" in run for name in self.drill_inputs()
+        ):
+            run = self.drilled_run(run)
         step = {"name": "Open or refresh the audit issue", "run": run}
         if guard is not None:
             step["if"] = guard
@@ -3019,6 +3075,7 @@ class RulesetReporter(ScheduledAuditRule):
                 'gh issue create --title "$AUDIT_ISSUE" --body-file ruleset-audit-issue.md\n'
                 "gh issue comment 7 --body-file ruleset-audit-issue.md"
             )
+        run = self.drilled_run(run)
         step = {"name": "Open or refresh the audit issue", "run": run}
         if guard is not None:
             step["if"] = guard
@@ -4325,7 +4382,7 @@ class DrillIssueRule(unittest.TestCase):
         )
         problems = self.failures(data)
         self.assertEqual(len(problems), 1, problems)
-        self.assertIn("outside the branch its drill input selects", problems[0])
+        self.assertIn("outside the branch inputs.simulate_failure selects", problems[0])
 
     @unittest.skipUnless(HAVE_YAML, "check-workflows.py imports PyYAML inside main()")
     def test_a_closer_that_drops_the_drill_title_fails(self):
@@ -4400,6 +4457,187 @@ class DrillIssueRule(unittest.TestCase):
         problems = self.failures(data)
         self.assertEqual(len(problems), 1, problems)
         self.assertIn("must find the issue through exactly one", problems[0])
+
+
+class CommentAuditDrillIssueRule:
+    """The same separation for the audits that comment onto the finding's issue.
+
+    A pin, ruleset or verify-release drill fails on purpose, so it reaches the reporter a
+    real fault reaches. With one title, a drill dispatch while a fault was really open
+    added its canned reading to the thread that finding is repaired from, and one that ran
+    with nothing open filed the finding's issue under drill text that a later real failure
+    then commented on. Each drill therefore has a title of its own; the closer closes one it
+    left behind on a later pass. These cases are the ways that wiring can go quiet.
+    """
+
+    INDEX = 0
+    LABEL = ".github/workflows/pin-audit.yml"
+    REAL = "Pin audit: a pin no longer matches its release"
+
+    @property
+    def AUDIT(self):
+        return check_workflows.SCHEDULED_AUDITS[self.INDEX]
+
+    TITLE = check_workflows.DRILL_TITLE
+
+    def setUp(self):
+        check_workflows.problems.clear()
+
+    def drill_inputs(self):
+        spec = self.AUDIT["drill"]
+        names = [spec["input"]]
+        if spec.get("drift"):
+            names.append(spec["drift"]["input"])
+        for shape in (spec.get("shapes") or {}).values():
+            names.append(shape["input"])
+        return names
+
+    def guard(self, names=None):
+        return " || ".join(
+            '[ "${{ inputs.' + name + ' }}" = \'true\' ]'
+            for name in (names if names is not None else self.drill_inputs())
+        )
+
+    def block(self, names=None):
+        return (
+            f"if {self.guard(names)}; then\n"
+            '  AUDIT_ISSUE="$AUDIT_DRILL_ISSUE"\n'
+            "fi\n"
+        )
+
+    def shipped(self):
+        import yaml
+
+        path = pathlib.Path(__file__).resolve().parent.parent / self.LABEL
+        data = yaml.safe_load(path.read_text(encoding="utf-8"))
+        if True in data:
+            data["on"] = data.pop(True)
+        return data
+
+    def failures(self, data):
+        quiet(check_workflows.check_scheduled_audit, self.LABEL, data, self.AUDIT)
+        return check_workflows.problems
+
+    def steps(self, data):
+        return next(iter(data["jobs"].values()))["steps"]
+
+    def reporter(self, data):
+        return next(
+            step
+            for step in self.steps(data)
+            if "gh issue" in str(step.get("run") or "")
+            and "failure" in str(step.get("if") or "")
+        )
+
+    def closer(self, data):
+        return next(
+            step
+            for step in self.steps(data)
+            if "issue close" in str(step.get("run") or "")
+            and "success" in str(step.get("if") or "")
+        )
+
+    def job_env(self, data):
+        return next(iter(data["jobs"].values()))["env"]
+
+    def test_the_shipped_drill_passes(self):
+        self.assertEqual(self.failures(self.shipped()), [])
+
+    def test_a_missing_drill_title_fails(self):
+        data = self.shipped()
+        del self.job_env(data)[self.TITLE]
+        problems = self.failures(data)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn(f"the job defines no {self.TITLE}", problems[0])
+
+    def test_a_drill_title_equal_to_the_real_one_fails(self):
+        data = self.shipped()
+        self.job_env(data)[self.TITLE] = self.REAL
+        problems = self.failures(data)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("the same title as AUDIT_ISSUE", problems[0])
+
+    def test_a_reporter_with_no_choice_fails(self):
+        data = self.shipped()
+        step = self.reporter(data)
+        block = self.block()
+        self.assertIn(block, step["run"])
+        step["run"] = step["run"].replace(block, "fi\n", 1)
+        problems = self.failures(data)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("the reporter chooses", problems[0])
+
+    def test_a_reporter_that_chooses_it_on_every_run_fails(self):
+        data = self.shipped()
+        step = self.reporter(data)
+        block = self.block()
+        self.assertIn(block, step["run"])
+        step["run"] = step["run"].replace(
+            block, 'AUDIT_ISSUE="$AUDIT_DRILL_ISSUE"\n', 1
+        )
+        problems = self.failures(data)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn(
+            f"outside the branch inputs.{self.drill_inputs()[0]} selects", problems[0]
+        )
+
+    def test_a_closer_that_leaves_the_drill_issue_fails(self):
+        data = self.shipped()
+        step = self.closer(data)
+        run = step["run"]
+        cut = run.rindex('AUDIT_ISSUE="$AUDIT_DRILL_ISSUE"')
+        step["run"] = run[:cut].rstrip("\n")
+        problems = self.failures(data)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("never chooses", problems[0])
+
+    def test_a_closer_that_chooses_it_before_the_real_close_fails(self):
+        data = self.shipped()
+        step = self.closer(data)
+        run = step["run"]
+        cut = run.index("# A drill's issue is closed")
+        cleanup = run[cut:]
+        head = run[:cut]
+        anchor = head.index(LOOKUP)
+        start = head.rindex("\n", 0, anchor) + 1
+        step["run"] = (
+            head[:start] + cleanup.rstrip("\n") + "\n" + head[start:].rstrip("\n")
+        )
+        problems = self.failures(data)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("before the first close", problems[0])
+
+
+class PinAuditDrillIssueRule(CommentAuditDrillIssueRule, unittest.TestCase):
+    INDEX = 0
+    LABEL = ".github/workflows/pin-audit.yml"
+    REAL = "Pin audit: a pin no longer matches its release"
+
+
+class RulesetAuditDrillIssueRule(CommentAuditDrillIssueRule, unittest.TestCase):
+    INDEX = 1
+    LABEL = ".github/workflows/ruleset-audit.yml"
+    REAL = "Ruleset audit: the stored ruleset no longer requires the checks main pins"
+
+    def test_a_guard_that_misses_one_drill_fails(self):
+        # The ruleset has four drills and one reporter: three guarded and the fourth not
+        # would leave that one commenting into a real drift's issue.
+        data = self.shipped()
+        step = self.reporter(data)
+        block = self.block()
+        self.assertIn(block, step["run"])
+        step["run"] = step["run"].replace(
+            block, self.block(["simulate_failure"]), 1
+        )
+        problems = self.failures(data)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("outside the branch inputs.simulate_drift selects", problems[0])
+
+
+class VerifyAuditDrillIssueRule(CommentAuditDrillIssueRule, unittest.TestCase):
+    INDEX = 3
+    LABEL = ".github/workflows/verify-release-audit.yml"
+    REAL = "Verify release audit: a published release has no green verification"
 
 
 class SharedChecksRule(unittest.TestCase):

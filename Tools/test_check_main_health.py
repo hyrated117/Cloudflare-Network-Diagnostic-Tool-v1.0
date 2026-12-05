@@ -93,14 +93,20 @@ def check_run(
     started=None,
     completed=None,
 ):
-    """One check run as the API lists it; timestamps and app only when given."""
+    """One check run as the API lists it; timestamps and app only when given.
+
+    `url` names the run's page and defaults to the shape GitHub writes; `url=""` is the
+    app that reported the run with no page at all, so the key is left out the way that
+    payload leaves it.
+    """
     run = {
         "name": context,
         "status": status,
         "conclusion": conclusion,
         "id": number,
-        "html_url": url or f"https://github.com/o/r/actions/runs/{number}",
     }
+    if url != "":
+        run["html_url"] = url or f"https://github.com/o/r/actions/runs/{number}"
     if started is not None:
         run["started_at"] = started
     if completed is not None:
@@ -680,6 +686,35 @@ class Report(unittest.TestCase):
         self.assertNotIn("~~", body)
         # The only link left in the summary is the run link the summary writes itself.
         self.assertEqual(1, body.count("](https://github.com/"))
+
+    def test_a_run_without_a_page_is_named_in_words_not_a_dead_link(self):
+        # An app can report a check run without a page for it. A link built from the
+        # empty string is `[build]()`, which GitHub renders as the bare word "build"
+        # pointing nowhere, so the Run cell has to say there is no page instead.
+        pageless = check_run(
+            WORKERS,
+            "failure",
+            number=706,
+            url="",
+            app={"name": "Quiet App"},
+            started=INSTANT,
+            completed=INSTANT,
+        )
+        with tempfile.TemporaryDirectory() as folder:
+            path = pathlib.Path(folder) / "summary.md"
+            with self.audit_with(green() + [pageless]):
+                status, out, err = self.invoke(["--repo", "o/r"], summary=str(path))
+            body = path.read_text(encoding="utf-8")
+        self.assertEqual(0, status, err)
+        self.assertIn("| no run link |", body)
+        self.assertNotIn("[build](", body)
+        # The rest of the row is still there, escaped the way every cell is.
+        self.assertIn("<code>Workers Builds&#58; cloudflare-network-diagnostic-tool-v1-0</code>", body)
+        self.assertIn("<code>Quiet App</code>", body)
+        self.assertIn("| failure |", body)
+        # The log still names the check it could not link.
+        self.assertIn(f"notice {WORKERS}", out)
+        self.assertEqual(0, body.count("]("))
 
     def test_a_required_red_still_fails_beside_a_cosmetic_one(self):
         runs = [run for run in green() if run["name"] != LINT]

@@ -1802,6 +1802,10 @@ entries have been removed. The first version in this repository is `1.0.0`.
   read that failed, a tip stamped in the future — beside the cosmetic notices and the
   run's counts, written in a single block before any of the failing returns; a passing
   run with nothing to notice still writes nothing
+- A non-required check run whose app reported no page for it made the step summary write
+  `[build]()`, a link to nowhere that GitHub renders as the bare word "build", so the
+  Run column silently lost the run. The cell is a link only when the API supplied a page
+  and says `no run link` otherwise
 
 ## [1.0.1] - 2026-11-25
 

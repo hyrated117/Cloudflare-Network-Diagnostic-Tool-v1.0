@@ -840,6 +840,10 @@ entries have been removed. The first version in this repository is `1.0.0`.
   `Validate` and the entries that described them are gone
 
 ### Changed
+- `CHANGELOG.md`'s `[Unreleased]` section held two `### Changed` groups and two `### Fixed`
+  groups, so the same kind of change sat in two places and a reader could not see them
+  together. They are folded into one of each, and `Tools/check-version.py` now fails when a
+  release section repeats a `###` heading, which is how the split went unnoticed
 - `main-health-audit.yml`'s header no longer claims `CONTRIBUTING.md` says only what a merge
   does, because its dispatcher trial records this workflow's first run arriving thirteen
   hours after the file landed. The claim covers that reading now: the trial is a dated
@@ -1277,6 +1281,15 @@ entries have been removed. The first version in this repository is `1.0.0`.
   `Tools/test_check_runbook_copies.py` pins the annotated line, an extra doc line, the
   early-ending doc, the escaping and the quiet passing tree.
 
+- `initialize` negotiates the protocol version instead of answering `2024-11-05`
+  regardless of what the client asked for. Both servers echo `2024-11-05` when it is
+  requested and answer `2024-11-05` for any other value — a newer or older MCP version,
+  or one that is not a string — so a client is never told a version the server does not
+  speak. `Tools/test_parity.py` pins the supported, newer, older and malformed cases on
+  both servers; with a single supported version the echoed and the fallback answers are
+  the same string, so the unsupported rows are what catch a version being echoed that
+  the server does not speak
+
 ### Fixed
 - `Tools/test_check_runbook_copies.py` no longer prints the copy guard's failure when the
   shipped pair parts: the repository case runs the guard with its output captured and puts
@@ -1469,17 +1482,6 @@ entries have been removed. The first version in this repository is `1.0.0`.
   stdout, so the `::error` lines that annotate a real failure are still written by a real
   run and by nothing else
 
-### Changed
-- `initialize` negotiates the protocol version instead of answering `2024-11-05`
-  regardless of what the client asked for. Both servers echo `2024-11-05` when it is
-  requested and answer `2024-11-05` for any other value — a newer or older MCP version,
-  or one that is not a string — so a client is never told a version the server does not
-  speak. `Tools/test_parity.py` pins the supported, newer, older and malformed cases on
-  both servers; with a single supported version the echoed and the fallback answers are
-  the same string, so the unsupported rows are what catch a version being echoed that
-  the server does not speak
-
-### Fixed
 - The Python server's `export_results` CSV depended on the runtime: `csv.writer` quotes a
   bare carriage return on 3.10+ and leaves it bare on 3.8, where Node always quotes it, so
   the same result object produced two different documents. Cells are now quoted by the

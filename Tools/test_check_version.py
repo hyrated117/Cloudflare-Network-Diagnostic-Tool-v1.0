@@ -3,7 +3,8 @@
 
 The checker is what keeps a version bump to one edit: it fails when `VERSION` is not
 MAJOR.MINOR.PATCH, when any of the twelve sites drifts from it, and when the newest
-CHANGELOG section or its release notes disagree. Each of those failures is pinned here
+CHANGELOG section or its release notes disagree, or when one section repeats a `###`
+heading while the same heading in two sections stays quiet. Each of those failures is pinned here
 against a throwaway copy of the tree, so a later simplification that turns a failure
 into a warning, or compares the wrong CHANGELOG section, fails this test.
 
@@ -140,6 +141,24 @@ class CheckVersion(unittest.TestCase):
         path.write_text(text + "\n## [0.9.0] - 2025-01-01\n", encoding="utf-8")
         code, _, err = self.check()
         self.assertEqual(code, 0, err)
+
+    def test_repeated_heading_inside_one_section_fails(self):
+        path = self.root / "CHANGELOG.md"
+        text = path.read_text(encoding="utf-8")
+        marker = "\n## [1.0.1]"
+        self.assertIn(marker, text)
+        path.write_text(
+            text.replace(marker, "\n### Fixed\n- a second fixed group\n" + marker, 1),
+            encoding="utf-8",
+        )
+        code, _, err = self.check()
+        self.assertEqual(code, 1)
+        self.assertIn("fold the two into one", err)
+
+    def test_the_same_heading_in_two_sections_passes(self):
+        code, out, err = self.check()
+        self.assertEqual(code, 0, err)
+        self.assertIn("no section repeats a heading", out)
 
     def test_arguments_are_rejected(self):
         code, _, err = self.check(["--strict"])

@@ -8,7 +8,10 @@ servers are launched directly, so each of the twelve sites listed in
 fails when any of those sites drifts from `VERSION`, when the sites disagree with each
 other, when `CHANGELOG.md`'s newest dated release section names a different version, or
 when `release/v<version>/release-notes.md` is missing or its title does not name that
-version — that file is the release body `release.yml` publishes.
+version — that file is the release body `release.yml` publishes. It also fails when one
+CHANGELOG section repeats a `###` heading: every release section carries the same
+`### Added`/`### Changed` set, so a second copy inside one section splits that group in two
+and hides the first half from a reader walking the section.
 """
 
 import re
@@ -18,6 +21,34 @@ import version_sites as sites
 
 CHANGELOG = sites.REPO_ROOT / "CHANGELOG.md"
 RELEASE_HEADING = re.compile(r"^## \[(\d+\.\d+\.\d+)\] - (\d{4}-\d{2}-\d{2})$", re.MULTILINE)
+
+
+def repeated_heading_problems(changelog):
+    """One problem per `###` heading that appears twice inside the same `##` section.
+
+    Every release section repeats `### Added`, `### Changed` and the rest, so the same
+    heading in two different sections is normal and is not reported. A repeat inside one
+    section is not: it splits that group in two, so the same kind of entry sits in two
+    places and a reader walking the section cannot see them together. That is what a merge
+    or a hand edit leaves behind, and nothing else here looks at the shape of a section.
+    """
+    problems = []
+    section = "before the first section"
+    first_seen = {}
+    for number, line in enumerate(changelog.splitlines(), 1):
+        if line.startswith("## "):
+            section = line.strip()
+            first_seen = {}
+        elif line.startswith("### "):
+            heading = line[4:].strip()
+            if heading in first_seen:
+                problems.append(
+                    f"CHANGELOG.md line {number}: {section} has a second \"### {heading}\" "
+                    f"(the first is line {first_seen[heading]}); fold the two into one"
+                )
+            else:
+                first_seen[heading] = number
+    return problems
 
 
 def main(argv):
@@ -52,6 +83,7 @@ def main(argv):
         problems.append("CHANGELOG.md is missing")
     else:
         changelog = CHANGELOG.read_text(encoding="utf-8")
+        problems += repeated_heading_problems(changelog)
         headings = RELEASE_HEADING.findall(changelog)
         if "## [Unreleased]" not in changelog:
             problems.append('CHANGELOG.md has no "## [Unreleased]" section')
@@ -76,7 +108,10 @@ def main(argv):
             print(f"FAIL: {problem}", file=sys.stderr)
         return 1
     total = sum(len(values) for values in found.values())
-    print(f"ok {total} version strings, VERSION and CHANGELOG.md [{version}] agree")
+    print(
+        f"ok {total} version strings, VERSION and CHANGELOG.md [{version}] agree; "
+        "no section repeats a heading"
+    )
     return 0
 
 

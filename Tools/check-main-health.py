@@ -56,8 +56,9 @@ and the run's own log is where the reason is. The report does not fail the audit
 push to this repository can repair a build that fails before the checkout, so failing
 would leave `main` health permanently red over the exact condition this paragraph exists
 to tell apart from a real red. The same notices are appended to the run's step summary
-when GitHub provides one, because a green run's log is read by nobody and the summary sits
-on the run's own page; a summary that cannot be written is a warning, not a failure.
+when GitHub provides one, and so is every finding that fails the audit, because a run's
+log is read by nobody who was not already looking for a failure and the summary sits on
+the run's own page; a summary that cannot be written is a warning, not a failure.
 
 A read that fails fails the audit. A run that cannot say whether `main` is green has not
 judged it, and exiting zero would claim something it never saw. The retry, the rate-limit
@@ -309,35 +310,51 @@ def cell(text):
     )
 
 
-def step_summary(cosmetic):
-    """Append the cosmetic notices to the run's step summary, when it has one.
+def step_summary(cosmetic, findings, counts=""):
+    """Append the run's verdict and notices to the step summary, when it has one.
 
-    A green run's log is read by nobody, so a red check nobody requires would stay
-    unseen however loudly the log said so; the summary is the one surface a green run
-    shows on its own page. Writing it is best effort: a summary that cannot be written
-    must not fail an audit whose verdict was green, so the failure is a warning line
-    and a `False` the caller can ignore, never a `FAIL`.
+    A run's log is read by nobody who was not already looking for a failure, so the
+    summary is the one surface a run shows on its own page. A green run's cosmetic reds
+    go there, and so does every finding that failed the audit: the run an issue is filed
+    about is the one whose page should say why without a log. Writing it is best effort:
+    a summary that cannot be written must not change the audit's verdict, so the failure
+    is a warning line and a `False` the caller can ignore, never a `FAIL`. A green run
+    with nothing to notice writes nothing at all, so the file's presence keeps meaning
+    the page said something.
     """
     path = os.environ.get(STEP_SUMMARY)
-    if not path or not cosmetic:
+    if not path or not (cosmetic or findings):
         return False
-    rows = [
-        "## Non-required checks with a zero-second duration",
-        "",
-        f"{len(cosmetic)} check(s) reported a red conclusion and a zero-second "
-        "duration, so the timestamps say the run did not last a second. None is a "
-        "required context, so none can block a merge, but each one is a red mark on "
-        "every pull request.",
-        "",
-        "| Check | App | Conclusion | Run |",
-        "| --- | --- | --- | --- |",
-    ]
-    for item in cosmetic:
-        rows.append(
-            f"| <code>{cell(item.context)}</code> | <code>{cell(item.app)}</code> "
-            f"| {cell(item.conclusion)} | [build]({item.url}) |"
-        )
-    rows.append("")
+    rows = []
+    if findings:
+        rows += [
+            "## Main health: findings",
+            "",
+            "The audit failed; each finding below is why.",
+            "",
+        ]
+        rows += [f"- {cell(finding)}" for finding in findings]
+        rows.append("")
+        if counts:
+            rows += [f"Totals: {counts}", ""]
+    if cosmetic:
+        rows += [
+            "## Non-required checks with a zero-second duration",
+            "",
+            f"{len(cosmetic)} check(s) reported a red conclusion and a zero-second "
+            "duration, so the timestamps say the run did not last a second. None is a "
+            "required context, so none can block a merge, but each one is a red mark on "
+            "every pull request.",
+            "",
+            "| Check | App | Conclusion | Run |",
+            "| --- | --- | --- | --- |",
+        ]
+        for item in cosmetic:
+            rows.append(
+                f"| <code>{cell(item.context)}</code> | <code>{cell(item.app)}</code> "
+                f"| {cell(item.conclusion)} | [build]({item.url}) |"
+            )
+        rows.append("")
     try:
         with open(path, "a", encoding="utf-8") as handle:
             handle.write("\n".join(rows) + "\n")
@@ -513,19 +530,25 @@ def minutes_on(tip, at=None):
 
 
 def report(repo, tip, outcomes, cosmetic, problems, at=None, grace=GRACE_MINUTES):
-    """Print every verdict and the summary; return the exit status.
+    """Print every verdict, write the summary, and return the exit status.
 
-    A `FAIL: ` line goes to stderr for each red context, which is what the workflow's
-    issue carries; the passes, the counts and the cosmetic notices go to stdout, so a
-    green run still shows which contexts were judged and which non-required checks are
-    red without a merge at stake, rather than only that nothing failed. A context that
-    has not reported or not concluded is failed too, once the tip is older than `grace`:
-    a push judges the tip before its own checks exist, so the first minutes say what is
-    still early rather than what is broken.
+    A `FAIL: ` line goes to stderr for each finding, which is what the workflow's issue
+    carries; the passes, the counts and the cosmetic notices go to stdout, so a green run
+    still shows which contexts were judged and which non-required checks are red without
+    a merge at stake, rather than only that nothing failed. A context that has not
+    reported or not concluded is failed too, once the tip is older than `grace`: a push
+    judges the tip before its own checks exist, so the first minutes say what is still
+    early rather than what is broken. Every finding is also written to the step summary,
+    with the cosmetic notices, in one block after the verdict is known, so a run that
+    fails says why on its own page and not only in a log the issue links to.
     """
+    findings = []
     for problem in problems:
         print(f"FAIL: {problem}", file=sys.stderr)
+        findings.append(problem)
     if problems:
+        # Nothing was judged, so there are no counts: the reason is the finding.
+        step_summary(cosmetic, findings)
         return 1
 
     shown = tip.sha[:7]
@@ -547,23 +570,25 @@ def report(repo, tip, outcomes, cosmetic, problems, at=None, grace=GRACE_MINUTES
             print(f"ok {outcome.context}: {outcome.conclusion}")
         elif outcome.state == "failed":
             red += 1
-            print(
-                f"FAIL: {outcome.context} concluded {outcome.conclusion} on the tip of "
-                f"`{DEFAULT_BRANCH}` ({shown}): {outcome.url}",
-                file=sys.stderr,
+            message = (
+                f"{outcome.context} concluded {outcome.conclusion} on the tip of "
+                f"`{DEFAULT_BRANCH}` ({shown}): {outcome.url}"
             )
+            print(f"FAIL: {message}", file=sys.stderr)
+            findings.append(message)
         elif outcome.state == "pending":
             pending += 1
             if overdue:
                 late += 1
-                print(
-                    f"FAIL: {outcome.context} was still "
+                message = (
+                    f"{outcome.context} was still "
                     f"{outcome.conclusion or 'not started'} {minutes} minutes after the "
                     f"tip of `{DEFAULT_BRANCH}` ({shown}) landed: a required check that "
                     f"never concludes leaves every merge waiting on a status that never "
-                    f"comes {outcome.url}",
-                    file=sys.stderr,
+                    f"comes {outcome.url}"
                 )
+                print(f"FAIL: {message}", file=sys.stderr)
+                findings.append(message)
             else:
                 print(
                     f"pending {outcome.context}: "
@@ -574,13 +599,14 @@ def report(repo, tip, outcomes, cosmetic, problems, at=None, grace=GRACE_MINUTES
             missing += 1
             if overdue:
                 late += 1
-                print(
-                    f"FAIL: {outcome.context} has no check run on the tip of "
+                message = (
+                    f"{outcome.context} has no check run on the tip of "
                     f"`{DEFAULT_BRANCH}` ({shown}) {minutes} minutes after it landed: a "
                     "required context that nothing reports leaves every merge waiting "
-                    "on a status that never comes",
-                    file=sys.stderr,
+                    "on a status that never comes"
                 )
+                print(f"FAIL: {message}", file=sys.stderr)
+                findings.append(message)
             else:
                 print(
                     f"missing {outcome.context}: no check run on the tip of "
@@ -592,7 +618,6 @@ def report(repo, tip, outcomes, cosmetic, problems, at=None, grace=GRACE_MINUTES
             f"zero-second duration, so the check did not run a measurable second; it is "
             f"not required, so it cannot block a merge: {item.url}"
         )
-    step_summary(cosmetic)
     counts = f"{passed} passed, {red} red, {pending} pending, {missing} missing"
     if cosmetic:
         counts = f"{counts}, {len(cosmetic)} non-required red in zero seconds"
@@ -603,15 +628,18 @@ def report(repo, tip, outcomes, cosmetic, problems, at=None, grace=GRACE_MINUTES
             f"or conclude within {grace:g} minutes; {counts}",
             file=sys.stderr,
         )
+        step_summary(cosmetic, findings, counts)
         return 1
     if raw < -grace and (pending or missing):
-        print(
-            f"FAIL: the tip of `{DEFAULT_BRANCH}` ({shown}) is stamped {int(-raw)} "
+        message = (
+            f"the tip of `{DEFAULT_BRANCH}` ({shown}) is stamped {int(-raw)} "
             f"minutes in the future, so how long it has been the tip cannot be measured "
             f"and {pending + missing} required check(s) that have not concluded cannot be "
-            f"told from ones whose run has not started; {counts}",
-            file=sys.stderr,
+            f"told from ones whose run has not started; {counts}"
         )
+        print(f"FAIL: {message}", file=sys.stderr)
+        findings.append(message)
+        step_summary(cosmetic, findings, counts)
         return 1
     print(
         f"ok {len(outcomes)} required check(s) on the tip of `{DEFAULT_BRANCH}` ({shown}): "
@@ -622,6 +650,7 @@ def report(repo, tip, outcomes, cosmetic, problems, at=None, grace=GRACE_MINUTES
     # say otherwise. Printed for every passing run, so the closer never has to guess from
     # the lines above.
     print(f"state: {'complete' if not (pending or missing) else 'partial'} ({counts})")
+    step_summary(cosmetic, findings, counts)
     return 0
 
 

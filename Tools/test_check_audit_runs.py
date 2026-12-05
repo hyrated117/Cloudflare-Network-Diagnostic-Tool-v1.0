@@ -98,8 +98,14 @@ failing a dispatch that succeeded. An audit left alone for a run already on its 
 named with every such run's address by the same rule, so the log says which runs held it
 — a queued run behind a working one included — and a press where one stale audit is held
 while another is started shows both lines apart. Both that line and the summary name the ref
-they are about, so a press on a branch does not read as `main`'s. The lookup for a run
-already on its way is tied to the ref the press dispatches on, so a run queued on another
+they are about, so a press on a branch does not read as `main`'s. What a press spends on the
+API is pinned exactly as well: one last-success lookup per audit, then, for each audit it
+starts, a dedupe lookup, the dispatch and the listing the new run is read from — read
+again, as `started_note` does, while GitHub has not written that run — beside one lookup of
+each scheduled workflow's newest `schedule` run, `codeql.yml` and every other one the tree
+schedules, since those are what the press decides whether to start; a press with nothing
+stale beyond them spends nothing else. The lookup for a run already on its way is
+tied to the ref the press dispatches on, so a run queued on another
 branch cannot suppress the one `main` needs. A bound below the script's own is the drill,
 and it is refused before anything is started when an audit is already past the default
 bound, since the success such a press would start would stand in for that finding for the
@@ -1436,7 +1442,9 @@ class Dispatching(unittest.TestCase):
         each workflow the press judges beside the audits, in hours (`None` for one that has
         never fired), `schedule_bodies` answers one of them with a body of the case's own,
         `schedule_trouble` fails all of them, and the URLs read are left on the test as
-        `schedule_urls` so a case can pin which workflows the press looks at.
+        `schedule_urls` so a case can pin which workflows the press looks at. `asked` is
+        every lookup the press made, in order, so a case can pin what a press spends on the
+        API; the dispatch itself is in `sent`.
         """
         ages = dict(self.AGES if ages is None else ages)
         for name in check_audit_runs.audits():
@@ -1446,8 +1454,10 @@ class Dispatching(unittest.TestCase):
         sched_bodies = dict(schedule_bodies or {})
         sent, listings, pauses, looked, urls, opens = [], [], [], [], [], []
         schedules = []
+        asked = []
         early = list(started_reads)
         def request(url, token=None):
+            asked.append(url)
             parsed = urllib.parse.urlsplit(url)
             query = urllib.parse.parse_qs(parsed.query)
             if query.get("event") == ["workflow_dispatch"]:
@@ -1513,6 +1523,7 @@ class Dispatching(unittest.TestCase):
         self.looked = looked
         self.urls = urls
         self.open_urls = opens
+        self.asked = asked
         return status, out, err, sent
 
     def test_the_repair_reads_the_last_success_on_main(self):
@@ -1539,6 +1550,55 @@ class Dispatching(unittest.TestCase):
             "3 of 4 audit(s) fresh, 0 left stale, 1 dispatched, 0 held by a run, 0 unknown",
             out,
         )
+
+    def test_a_press_spends_one_lookup_per_audit_and_three_on_the_run_it_starts(self):
+        # Every request is a call against the Actions API on a live repository, so what a
+        # press costs is pinned rather than left to whichever lookup is added next: one
+        # last-success read per audit, one `schedule` read per workflow it judges beside
+        # them, and for the one audit it starts a dedupe lookup, the dispatch and the one
+        # listing the run it created is read from.
+        names = check_audit_runs.audits()
+        schedules = self.SCHEDULES
+        status, _, _, sent = self.repair()
+        self.assertEqual(status, 0)
+        self.assertEqual(len(sent), 1)
+        self.assertEqual(
+            len(self.asked) + len(sent),
+            len(names) + len(schedules) + 3,
+            "ten requests for four audits and three schedules",
+        )
+        self.assertEqual(
+            sum("status=success" in url for url in self.asked),
+            len(names),
+            "one last-success lookup per audit and no more",
+        )
+        self.assertEqual(
+            sum("per_page=10" in url and "event=" not in url for url in self.asked),
+            1,
+            "one dedupe lookup, for the audit that turned out to be stale",
+        )
+        self.assertEqual(
+            sum("event=workflow_dispatch" in url for url in self.asked),
+            1,
+            "one listing for the run the dispatch created",
+        )
+        self.assertEqual(
+            sum("event=schedule" in url for url in self.asked),
+            len(schedules),
+            "one `schedule` read per workflow judged beside the audits",
+        )
+
+    def test_a_press_that_repairs_nothing_spends_only_its_last_success_lookups(self):
+        # Nothing is stale, so there is nothing to ask about in flight and nothing to
+        # dispatch: a press that read a listing or a dedupe lookup here would be paying for
+        # a question it never had.
+        ages = {name: 1.0 for name in check_audit_runs.audits()}
+        status, _, _, sent = self.repair(ages=ages)
+        self.assertEqual(status, 0)
+        self.assertEqual(sent, [])
+        self.assertEqual(len(self.asked), len(ages) + len(self.SCHEDULES))
+        self.assertEqual(self.open_urls, [])
+        self.assertEqual(self.listings, [])
 
     def test_a_fresh_audit_is_never_dispatched(self):
         status, out, _, sent = self.repair(

@@ -708,7 +708,11 @@ Cloudflare app report on every commit, and neither can block a merge (neither is
 context) nor be repaired by any push. Those notices are printed and counted but do not fail
 the run, since a red audit would then never go green over a condition no merge could fix,
 and they are appended to the step summary, the one surface a green run shows on its own
-page; a summary that cannot be written warns without failing the audit. The tip moves, and
+page. A run that fails writes that summary too: every finding — a red required check, a
+context that did not report within the grace, a read that never answered, a tip stamped
+in the future — is listed there with the run's counts, since the page the issue links to
+is where a reader arrives first. A run with nothing to notice writes nothing, and a
+summary that cannot be written warns without failing the audit. The tip moves, and
 both of those reds cleared within the hour, one by the next merge and one by a re-run, so
 the run that matters is the one a merge starts rather than any interval: a tip that a merge
 makes red is judged within seconds of that merge, while a tip that goes red without one — a

@@ -81,7 +81,7 @@ pointing at the runner, where a check added tomorrow would be the one missing. E
 child that exits non-zero also emits an `::error` annotation naming it and its exit status,
 so the failing file is visible where the step's red X is rather than only inside the group.
 
-One check has a mode CI cannot run. `Tools/check-runbook-copies.py --live <file>
+One check has modes CI cannot run. `Tools/check-runbook-copies.py --live <file>
 --revision <n>` holds the pinned revision and the recorded text to a read of the Freebuff
 doc itself, which is the one comparison the tree cannot make: the record and the pin agree
 with each other whatever the doc says, so a doc edited after it was recorded leaves every
@@ -90,6 +90,15 @@ seals and all — plus the revision the app shows; with no app session there is 
 read, so `ci.yml` runs the check without the flags and a maintainer or an agent with the
 doc open runs it with them. Its docstring says what a pass, a moved doc and an older read
 each mean.
+
+A text that agrees is not the whole doc. Every block the app shows carries an id and a
+hash, and the doc's trailing seal lines record both; a block the app re-seals or renumbers
+keeps every word, so a live read of the text still passes while the seals name blocks the
+doc no longer has. `Tools/check-runbook-copies.py --outline <file>` takes the block list
+the app serves beside the text — one `index kind hash: text` line per block, with the id a
+block was given where it has one — and holds every seal to it: the id must still be a
+block, carrying the hash the seal recorded. It reads no text, so it is run beside `--live`,
+not instead of it.
 
 That read is asked for rather than remembered. `docs/Workers-Builds.state` also records the
 date the pin was last held to one, and past 30 days the check posts a `::warning` on that

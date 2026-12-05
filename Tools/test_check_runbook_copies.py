@@ -27,6 +27,13 @@ read, a newer revision says whether the text moved with it, an older one says to
 doc, a read that is missing or whose revision is not a number is named, and a failing live
 run leaves the record and the state byte for byte as they were.
 
+The outline mode is pinned against the same tree: the record's seals resolve to a matching
+outline, a block the app re-sealed is refused at its seal line while the text still agrees,
+a block whose hash moved is refused, a block with no id of its own is named by `b-<hash>`,
+an outline that does not say how many blocks it lists, lists a line that is not a block,
+gives one block twice, or counts its blocks wrongly is refused, and a run that takes both
+reads checks both and writes nothing.
+
 The state's recorded date is pinned against a held clock: a date inside the interval is
 quiet, one exactly at it is still quiet, one day past it warns on the state's line and still
 passes the run, a live read that passes asks for today's date instead, and a date that is
@@ -78,6 +85,27 @@ def record(body, *seals):
 
 
 SOUND = record(DOC_TEXT, seal("b-1", "aaa"), seal("b-2", "bbb"))
+
+
+def block(index, kind, digest, text, named=None):
+    """One outline line: its position, kind, hash, the id the app gave it and its text."""
+    name = f" id={named}" if named else ""
+    return f"  {index} {kind} {digest}{name}: {text}"
+
+
+def outline(*lines, declared=None):
+    """The block outline `read_artifact` serves: its count, then a line for each block."""
+    count = len(lines) if declared is None else declared
+    return "\n".join(
+        [f"{count} blocks. Each line: index kind hash: text."] + list(lines)
+    ) + "\n"
+
+
+SOUND_OUTLINE = outline(
+    block(0, "h1", "ccc", "# Runbook"),
+    block(1, "paragraph", "aaa", "A step.", named="b-1"),
+    block(2, "paragraph", "bbb", "Another step.", named="b-2"),
+)
 
 
 def state(record_text, artifact=ARTIFACT_ID, revision="28", digest=None, recorded=None):
@@ -648,6 +676,116 @@ class Live(unittest.TestCase):
             ),
             before,
         )
+
+
+class Outline(unittest.TestCase):
+    """The mode that holds the record's seals to the live artifact's block outline."""
+
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temporary.cleanup)
+        self.root = pathlib.Path(self.temporary.name)
+        self.write(check.DOC, DOC_TEXT)
+        self.write(check.RECORD, SOUND)
+        self.write(check.STATE, state(SOUND))
+
+    def write(self, name, text):
+        path = self.root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(text.encode("utf-8"))
+        return path
+
+    def run_outline(self, text):
+        """What an outline read writes to each stream, and what it returns."""
+        path = str(self.write("outline.txt", text))
+        stdout, stderr = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+            result = check.main(self.root, outline=path)
+        return stdout.getvalue(), stderr.getvalue(), result
+
+    def test_the_seals_resolve_to_the_outlines_blocks(self):
+        stdout, stderr, result = self.run_outline(SOUND_OUTLINE)
+        self.assertEqual(result, 0, stderr)
+        self.assertIn("2 seal(s) resolve", stdout)
+
+    def test_a_block_the_app_resealed_is_refused(self):
+        """The text still agrees; only the seal's id names a block the outline has not."""
+        self.assertEqual(check.compare(DOC_TEXT, SOUND).problems, [])
+        stdout, stderr, result = self.run_outline(
+            SOUND_OUTLINE.replace("id=b-2", "id=b-9")
+        )
+        self.assertIsInstance(result, str, result)
+        self.assertIn("block 'b-2' is sealed in the record", stderr)
+        self.assertIn(f"::error file={check.RECORD},line=8,col=1::", stdout)
+
+    def test_a_block_the_app_renumbered_is_refused(self):
+        _, stderr, result = self.run_outline(SOUND_OUTLINE.replace("bbb", "ddd"))
+        self.assertIsInstance(result, str, result)
+        self.assertIn("is sealed as 'bbb' but the live outline has 'ddd'", stderr)
+
+    def test_a_block_with_no_id_of_its_own_is_named_by_its_hash(self):
+        text = record(DOC_TEXT, seal("b-aaa", "aaa"))
+        self.write(check.RECORD, text)
+        self.write(check.STATE, state(text))
+        stdout, stderr, result = self.run_outline(
+            outline(
+                block(0, "h1", "ccc", "# Runbook"),
+                block(1, "paragraph", "aaa", "A step."),
+            )
+        )
+        self.assertEqual(result, 0, stderr)
+        self.assertIn("1 seal(s) resolve", stdout)
+
+    def test_an_outline_without_its_count_is_refused(self):
+        _, stderr, result = self.run_outline("  0 h1 ccc: # Runbook\n")
+        self.assertIsInstance(result, str, result)
+        self.assertIn("does not start with the number of blocks", stderr)
+
+    def test_an_outline_that_counts_its_blocks_wrongly_is_refused(self):
+        _, stderr, result = self.run_outline(
+            outline(block(0, "h1", "ccc", "# Runbook"), declared=2)
+        )
+        self.assertIsInstance(result, str, result)
+        self.assertIn("says 2 blocks and lists 1", stderr)
+
+    def test_an_outline_line_that_is_not_a_block_is_refused(self):
+        _, stderr, result = self.run_outline(SOUND_OUTLINE + "not a block\n")
+        self.assertIsInstance(result, str, result)
+        self.assertIn("is not one block", stderr)
+
+    def test_an_outline_that_lists_a_block_twice_is_refused(self):
+        repeated = outline(
+            block(0, "h1", "ccc", "# Runbook"),
+            block(1, "paragraph", "aaa", "A step.", named="b-1"),
+            block(2, "paragraph", "bbb", "Another step.", named="b-1"),
+        )
+        _, stderr, result = self.run_outline(repeated)
+        self.assertIsInstance(result, str, result)
+        self.assertIn("gives block 'b-1' a second time", stderr)
+
+    def test_the_outline_run_writes_nothing(self):
+        before = (
+            (self.root / check.RECORD).read_bytes(),
+            (self.root / check.STATE).read_bytes(),
+        )
+        self.run_outline(SOUND_OUTLINE.replace("id=b-2", "id=b-9"))
+        self.assertEqual(
+            (
+                (self.root / check.RECORD).read_bytes(),
+                (self.root / check.STATE).read_bytes(),
+            ),
+            before,
+        )
+
+    def test_the_text_and_the_seals_are_read_together(self):
+        live = str(self.write("live.md", SOUND))
+        path = str(self.write("outline.txt", SOUND_OUTLINE))
+        stdout, stderr = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+            result = check.main(self.root, live=live, revision="28", outline=path)
+        self.assertEqual(result, 0, stderr.getvalue())
+        self.assertIn("the doc's text is the record's", stdout.getvalue())
+        self.assertIn("2 seal(s) resolve", stdout.getvalue())
 
 
 class Repository(unittest.TestCase):

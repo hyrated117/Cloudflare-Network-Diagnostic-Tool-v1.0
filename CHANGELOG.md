@@ -13,6 +13,16 @@ entries have been removed. The first version in this repository is `1.0.0`.
 ## [Unreleased]
 
 ### Added
+- `Tools/check-runbook-copies.py --outline <file>` holds the record's trailing seal ids and
+  hashes to the block outline the artifact serves. A text comparison cannot see a block the
+  app re-sealed or renumbered: every word can still match while the record's seals name ids
+  the doc no longer has, so the new mode requires each seal to resolve to a block with the
+  hash it recorded, annotates a seal that does not on its own line, and also refuses an
+  outline that does not say how many blocks it lists, lists a line that is not a block,
+  gives one block twice, or counts them wrongly. It reads no text and writes nothing, so it
+  is run beside `--live`, not instead of it. `Tools/test_check_runbook_copies.py` pins a
+  matching outline, a re-sealed id, a renumbered hash, a block named by its default
+  `b-<hash>`, the malformed outlines, and a run that checks both reads at once.
 - `verify-release.yml`'s report steps are guarded on the verifications' conclusions rather
   than on `failure()` and `success()`. Those report the report job's own status, and a job
   that `if: always()` let start is green whatever its needs concluded, so a red

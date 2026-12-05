@@ -867,6 +867,17 @@ entries have been removed. The first version in this repository is `1.0.0`.
   `Validate` and the entries that described them are gone
 
 ### Changed
+- `CONTRIBUTING.md`'s dispatcher trial now records what the crons have actually done:
+  the ruleset audit's first slot at 06:27Z was still empty when the trial was written up,
+  but its run came at 15:05:49Z on 2026-12-04, 22h49m after its file landed, so that
+  sentence no longer leaves it reading as a cron that never fired. The first-run list
+  carries the ruleset audit's 23 hours, and the macOS figure is 28 rather than 39,
+  measured the way the others are — from the commit that added the workflow to the first
+  `schedule` run the Actions API returned for it — which makes the range ten to thirty
+  hours rather than ten to forty. `verify-release-audit.yml` is named as the one audit
+  with no first run yet: it landed at 15:27:19Z on 2026-12-04 and its first slot, 07:26Z
+  the next morning, had not come round when the paragraph was last read, on 2026-12-05.
+  No rule, test or count in the tree changes with it.
 - `main-health-audit.yml`'s header now records both runs its cron has produced rather than
   one: the Actions API shows a `schedule` run at 2026-12-04T13:28Z and a second at 21:36Z,
   with the thirty-two quarter-hour slots between them empty, so the dated paragraph no

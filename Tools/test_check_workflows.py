@@ -1313,12 +1313,45 @@ class VerifyReportRule(unittest.TestCase):
         quiet(check_workflows.check_verify_report, "verify-release.yml", data)
         return check_workflows.problems
 
+    def drill(self):
+        """What the verification's drill step must carry: its canned line, and a failure."""
+        return (
+            "printf 'FAIL: canned verify-release drill: this failure was asked for with "
+            "workflow_dispatch (simulate_failure), not found by the verification\\n'\n"
+            "exit 1"
+        )
+
+    def dispatch(self, **inputs):
+        declared = {
+            "tag": {
+                "description": "Published tag to verify",
+                "required": True,
+                "type": "string",
+            },
+            "simulate_failure": {
+                "description": "Drill the report steps",
+                "type": "boolean",
+                "default": False,
+            },
+        }
+        declared.update(inputs)
+        return declared
+
     def filing(self):
-        """What the filing step must carry: the assets, the digest, the lookup, the cap."""
+        """What the filing step must carry: the drill, the assets, the digest, the lookup."""
         return "\n".join(
             [
                 "set -o errexit",
                 "set -o pipefail",
+                'if [ "${{ inputs.simulate_failure }}" = \'true\' ]; then',
+                "  drilled='true'",
+                "  opening=$(printf 'Verifying %s was drilled on run %s by workflow_dispatch "
+                "(simulate_failure). No release was verified.' \"$RELEASE_TAG\" \"$run_url\")",
+                "else",
+                "  drilled='false'",
+                "  opening=$(printf 'Verifying %s failed on run %s: %s.' \"$RELEASE_TAG\" "
+                "\"$run_url\" \"$outcomes\")",
+                "fi",
                 'gh release download "$RELEASE_TAG" \\',
                 "  --pattern mcp-installer-pack.tar.gz --pattern SHA256SUMS --dir dist/report",
                 'actual=$(sha256sum dist/report/mcp-installer-pack.tar.gz | cut -d " " -f 1)',
@@ -1373,15 +1406,23 @@ class VerifyReportRule(unittest.TestCase):
             ],
         }
 
-    def workflow(self, filing=None, closing=None, **fields):
+    def workflow(self, filing=None, closing=None, drill=None, inputs=None, **fields):
         report = self.reporter(filing, closing)
         report.update(fields)
+        if inputs is None:
+            inputs = self.dispatch()
+        drill_step = {
+            "name": "Simulate a failed verification",
+            "if": "${{ inputs.simulate_failure }}",
+            "run": self.drill() if drill is None else drill,
+        }
         return {
+            "on": {"workflow_dispatch": {"inputs": inputs}},
             "jobs": {
-                "verify": {"steps": []},
+                "verify": {"steps": [drill_step]},
                 "verify-windows": {"steps": []},
                 "report": report,
-            }
+            },
         }
 
     def assert_fails(self, data, expected):
@@ -1508,6 +1549,94 @@ class VerifyReportRule(unittest.TestCase):
         script = self.closing().replace("set -o pipefail\n", "")
         self.assert_fails(
             self.workflow(closing=script), "does not run under `set -o pipefail`"
+        )
+
+    def test_a_missing_drill_input_fails(self):
+        inputs = self.dispatch()
+        del inputs["simulate_failure"]
+        self.assert_fails(
+            self.workflow(inputs=inputs), "declares no 'simulate_failure' input"
+        )
+
+    def test_a_non_boolean_drill_input_fails(self):
+        # A string input from a plain dispatch reads as 'false' but is truthy wherever the
+        # workflow tests it, so the drill would run on every dispatch.
+        inputs = self.dispatch(
+            simulate_failure={"description": "Drill", "type": "string", "default": ""}
+        )
+        self.assert_fails(self.workflow(inputs=inputs), "not 'boolean'")
+
+    def test_a_drill_input_defaulting_true_fails(self):
+        inputs = self.dispatch(
+            simulate_failure={
+                "description": "Drill",
+                "type": "boolean",
+                "default": True,
+            }
+        )
+        self.assert_fails(
+            self.workflow(inputs=inputs), "defaults to True instead of false"
+        )
+
+    def test_a_workflow_with_no_drill_fails(self):
+        self.assert_fails(
+            self.workflow(drill="echo no canned failure here"),
+            "no step writes the canned",
+        )
+
+    def test_a_drill_step_without_the_input_guard_fails(self):
+        data = self.workflow()
+        data["jobs"]["verify"]["steps"][0].pop("if")
+        self.assert_fails(data, "is not gated on inputs.simulate_failure")
+
+    def test_a_drill_step_that_succeeds_fails(self):
+        self.assert_fails(
+            self.workflow(drill="printf 'FAIL: canned verify-release drill\\n'"),
+            "never exits non-zero",
+        )
+
+    def test_a_drill_in_the_report_job_fails(self):
+        # The job that would run the drill is the job whose failure the drill reports, so a
+        # drill placed there is a step nothing runs.
+        data = self.workflow()
+        data["jobs"]["report"]["steps"].append(data["jobs"]["verify"]["steps"].pop(0))
+        self.assert_fails(data, "which the report does not wait on")
+
+    def test_a_report_that_never_reads_the_drill_input_fails(self):
+        script = self.filing().replace("inputs.simulate_failure", "inputs.other")
+        self.assert_fails(
+            self.workflow(filing=script), "never reads inputs.simulate_failure"
+        )
+
+    def test_a_report_without_the_drilled_sentence_fails(self):
+        script = self.filing().replace("was drilled on run", "was run")
+        self.assert_fails(
+            self.workflow(filing=script), "no longer prints 'was drilled on run'"
+        )
+
+    def test_a_drilled_sentence_outside_the_drill_branch_fails(self):
+        # Printed for every run, the sentence would say a real failure was drilled.
+        script = self.filing().replace(
+            "was drilled on run", "was run"
+        ).replace(
+            "fi\ngh release download",
+            "fi\nprintf 'Verifying %s was drilled on run %s\\n' "
+            "\"$RELEASE_TAG\" \"$run_url\"\ngh release download",
+            1,
+        )
+        self.assert_fails(
+            self.workflow(filing=script),
+            "inside the branch inputs.simulate_failure selects",
+        )
+
+    def test_a_report_that_claims_a_failure_before_the_drill_fails(self):
+        script = self.filing().replace(
+            'if [ "${{ inputs.simulate_failure }}" = \'true\' ]; then',
+            "printf 'Verifying %s failed on run %s.\\n' \"$RELEASE_TAG\" \"$run_url\"\n"
+            'if [ "${{ inputs.simulate_failure }}" = \'true\' ]; then',
+        )
+        self.assert_fails(
+            self.workflow(filing=script), "before it reads inputs.simulate_failure"
         )
 
     @unittest.skipUnless(HAVE_YAML, "reading the shipped workflows needs PyYAML")

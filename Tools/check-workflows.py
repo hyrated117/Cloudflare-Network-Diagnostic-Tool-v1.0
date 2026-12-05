@@ -358,6 +358,17 @@ DEFAULT_BRANCH = "github.event.repository.default_branch"
 REPORT_ASSETS = ("mcp-installer-pack.tar.gz", "SHA256SUMS")
 REPORT_HASH = "sha256sum"
 REPO_CONTEXT = "${{ github.repository }}"
+# The report steps' dispatch-only drill, for the half of `verify-release.yml` a passing run
+# never reaches. A real failed verification is the wrong way to try them: staging one on a
+# published tag means replacing its assets with bytes that do not match their checksum,
+# which is the fault the verifier exists to catch. `marker` identifies the step that fails a
+# verification on request, `honest` is the sentence the issue opens with when a dispatch
+# asked for it, and `claim` is the wording a real failure prints, which a drilled issue must
+# never open with: the false accusation is the part people read and act on.
+REPORT_DRILL_INPUT = "simulate_failure"
+REPORT_DRILL_MARKER = "canned verify-release drill"
+REPORT_DRILL_HONEST = "was drilled on run"
+REPORT_CLAIM = "failed on run"
 # The audit that reads back what that dispatch started. `gh workflow run` only asks for a
 # run: it cannot report whether one was created, and a refused dispatch, a verifier that
 # concluded red, or a release published by hand with no dispatch at all leaves a live
@@ -1727,9 +1738,22 @@ def check_verify_report(label, data):
     lands in a log nobody reads; a step without `GH_TOKEN` or `GH_REPO`, the second being
     what files the failure of a checkout, the very case that has no `origin`; a body
     naming the tag but neither asset; one that hashes nothing, so it cannot say where the
-    digest diverged; a lookup through `gh issue list | head -1` without pipefail, which
+    digest diverged;     a lookup through `gh issue list | head -1` without pipefail, which
     files a second issue; an uncapped body GitHub refuses with a 422; and no closer, which
     leaves the issue open over a release that verifies again.
+
+    Those two steps are also the half a passing verification never reaches, and the only
+    other way to reach them is the fault they report — a release whose served bytes are
+    wrong — which is not something to stage on a published tag: the staged bytes are the
+    fault nobody checked. A dispatch can therefore ask for a canned failure instead,
+    `simulate_failure`, a boolean defaulting to false that fails a verification on request.
+    Every way that can go wrong is silent: no drill leaves the two steps exercised by
+    nothing; one the report job carries is never reached, since the reporter that would run
+    it is the failure it exists to report; one gated on something a release event can
+    satisfy files and closes an issue over nothing; one that succeeds leaves the reporter
+    on its `success()` branch, closing an issue instead of filing one; and a reporter that
+    never asks the input — or asks it after the wording it prints for a real failure —
+    files a drilled run as a failed verification, a false accusation where people read it.
     """
     if not isinstance(data, dict):
         return fail(f"{label} is missing")
@@ -1894,9 +1918,98 @@ def check_verify_report(label, data):
             "one lookup pinned as `ISSUE_LOOKUP` (--limit 1000), so a full issue list "
             "leaves the report open"
         )
+
+    # The drill is what makes the two steps above reachable on GitHub at all, since the
+    # other way is a real broken release on a published tag. It is held to the shape that
+    # reaches them: an input a schedule or a release event cannot set, a step in a job the
+    # report waits on that actually fails it, and a reporter that says on its first line
+    # that the run was a drill rather than a verification that found something.
+    spec = data.get("on", data.get(True, MISSING))
+    events = event_map(spec) if spec is not MISSING else None
+    dispatch = events.get("workflow_dispatch") if isinstance(events, dict) else None
+    declared = dispatch.get("inputs") if isinstance(dispatch, dict) else None
+    asked = declared.get(REPORT_DRILL_INPUT) if isinstance(declared, dict) else None
+    if not isinstance(asked, dict):
+        return fail(
+            f"{label}: workflow_dispatch declares no {REPORT_DRILL_INPUT!r} input, so "
+            "nothing can ask for the drill and the report steps can only be exercised by "
+            "a real broken release"
+        )
+    if str(asked.get("type") or "") != "boolean":
+        return fail(
+            f"{label}: the {REPORT_DRILL_INPUT!r} input is {asked.get('type')!r}, not "
+            "'boolean', so the string 'false' from a plain dispatch reads as true and "
+            "drills the reporter instead of verifying the release"
+        )
+    if asked.get("default") is not False:
+        return fail(
+            f"{label}: the {REPORT_DRILL_INPUT!r} input defaults to "
+            f"{asked.get('default')!r} instead of false, so a dispatch that asks for "
+            "nothing files a drilled issue instead of verifying the release"
+        )
+    guard = re.compile(r"\binputs\." + re.escape(REPORT_DRILL_INPUT) + r"\b")
+    drills = [
+        (job_name, step)
+        for job_name, job in jobs.items()
+        if isinstance(job, dict)
+        for step in job.get("steps") or ()
+        if isinstance(step, dict) and REPORT_DRILL_MARKER in str(step.get("run") or "")
+    ]
+    if not drills:
+        return fail(
+            f"{label}: no step writes the canned {REPORT_DRILL_MARKER!r} failure, so the "
+            "report steps can only be exercised by a real broken release"
+        )
+    for job_name, drill in drills:
+        run = str(drill.get("run") or "")
+        who = drill.get("name")
+        where = "the drill step" + (f" {who!r}" if who else "")
+        if job_name not in waited:
+            return fail(
+                f"{label}: {where} fails job '{job_name}', which the report does not "
+                "wait on, so the reporter never runs for it and the drill proves nothing"
+            )
+        if not guard.search(str(drill.get("if") or "")):
+            return fail(
+                f"{label}: {where} is not gated on inputs.{REPORT_DRILL_INPUT}, so every "
+                "release event would fail on the canned output and file an issue over a "
+                "release nobody verified"
+            )
+        if not re.search(r"^\s*exit\s+[1-9][0-9]*\s*$", run, re.MULTILINE):
+            return fail(
+                f"{label}: {where} never exits non-zero, so the verification passes and "
+                "the reporter takes its `success()` branch, closing an issue instead of "
+                "filing one"
+            )
+    asked_at = guard.search(script)
+    if asked_at is None:
+        return fail(
+            f"{label}: the reporter never reads inputs.{REPORT_DRILL_INPUT}, so a "
+            f"drilled run files an issue opening with {REPORT_CLAIM!r}, which claims a "
+            "verification that found a broken release when none ran"
+        )
+    drilled = branch_body(script, "inputs." + REPORT_DRILL_INPUT) or ""
+    if REPORT_DRILL_HONEST not in script:
+        return fail(
+            f"{label}: the report no longer prints {REPORT_DRILL_HONEST!r}, the sentence "
+            "a drilled issue opens with, so nothing tells its reader the run was asked for"
+        )
+    if REPORT_DRILL_HONEST not in drilled:
+        return fail(
+            f"{label}: the report does not print {REPORT_DRILL_HONEST!r} inside the "
+            f"branch inputs.{REPORT_DRILL_INPUT} selects, so a drilled issue reads as a "
+            "verification that failed"
+        )
+    if REPORT_CLAIM in script and script.index(REPORT_CLAIM) < asked_at.start():
+        return fail(
+            f"{label}: the report prints {REPORT_CLAIM!r}, the wording a real failure "
+            f"uses, before it reads inputs.{REPORT_DRILL_INPUT}, so a drilled run's issue "
+            "still opens by claiming a verification failed"
+        )
     print(
         f"ok {label}: reports a failed verification in one issue naming the tag, both "
-        "assets and the digest the served archive diverges at"
+        "assets and the digest the served archive diverges at, and drills both report "
+        "steps on demand"
     )
 
 

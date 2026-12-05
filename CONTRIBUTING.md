@@ -890,6 +890,17 @@ so the report is not left open over a release that is fine again.
 title, the tag, a token or repository, pipefail, either asset, the digest comparison, the
 pinned lookup, the cap or the closer, and `Tools/test_check_workflows.py` pins each half.
 
+Those two steps are also the half a passing verification never reaches, and the only other
+way to reach them is a release whose served bytes are wrong — the fault the verifier exists
+to catch — so a dispatch can ask for a canned failure instead: `simulate_failure`, a
+boolean that defaults to false and that a `release: published` event cannot set at all.
+The drill fails the Linux job with one `FAIL: ` line before anything is downloaded, and the
+reporter asks that input before it prints the wording a real failure uses, so a drilled
+issue says on its first line that no release was verified rather than accusing one, and
+the next run without the input closes it. `Tools/check-workflows.py` holds the input, the
+step and that ordering in place, and `Tools/test_check_workflows.py` pins each way either
+can be lost.
+
 `Tools/dry-run-verify-release.sh` replays the steps after the download against a
 locally built archive: it stages the committed tree the way a tag checkout would,
 builds `v<VERSION>` from it into a scratch directory, runs the same

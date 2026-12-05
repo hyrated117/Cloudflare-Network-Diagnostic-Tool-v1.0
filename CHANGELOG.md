@@ -13,6 +13,20 @@ entries have been removed. The first version in this repository is `1.0.0`.
 ## [Unreleased]
 
 ### Added
+- `Tools/check-runbook-copies.py` stops three annotations short of GitHub's ten per step,
+  so a large divergence no longer pushes the runner's own lines off the step. Ten was the
+  whole budget and the step writes three of its own — `Tools/run-tests.py` names the guard
+  and the self-test that re-runs it, one line each, and GitHub adds the step's own failure
+  line — so ten changed doc lines filled the list and dropped all three, leaving a reader
+  with diff lines and no script to open. The guard now annotates seven, one fewer when the
+  pin's warning takes a slot of its own, and counts the rest in the log as before. The
+  divergence is also appended to `$GITHUB_STEP_SUMMARY` when the step has one: the count of
+  differing lines, faults annotated and faults left to the log, then the whole unified diff
+  in a fence taller than any backtick run inside it, so every line past the cap stays
+  readable without opening the log; a summary that cannot be written is a warning, not a
+  second failure. `Tools/test_check_runbook_copies.py` (82 → 86 tests) pins the seven of
+  ten, the warning's extra slot, the summary's count and all fifteen lines, a green run that
+  writes no summary, and an unwritable summary.
 - `Tools/check-workflows.py` holds `verify-release.yml`'s `tag` input to `required: true`.
   The report names the tag, and a dispatch sends only the inputs it is given, so an
   optional input lets a run start with none, verify nothing and file an issue naming no

@@ -17,9 +17,13 @@ runbook below it stays quiet. Every line that does differ is named with both tex
 is also written as a GitHub `::error` annotation on `docs/Workers-Builds.md` itself, quoting
 the record's line as the text to copy onto it and marking the whitespace a reader cannot
 see, so a pull request's annotations point at the runbook text rather than only at this
-script; GitHub keeps ten annotations per step, so at most ten are written and the log counts
-the rest. The log also carries the whole divergence as a unified diff, which the annotation
-cap does not touch, so a doc with more changes than ten is still all readable in one run.
+script; GitHub keeps ten annotations per step, and this guard stops three short of them, so
+the runner's lines naming the guard and the self-test that re-runs it, and the step's own
+failure line, are not the ones dropped, and the log counts the rest. The log also carries
+the whole divergence as a unified diff, and the same count and diff are appended to
+`$GITHUB_STEP_SUMMARY` when GitHub gives the step one, neither of which the annotation cap
+touches, so a doc with more changes than the annotations can name is still all readable in
+one run.
 A refused seal, a state line and a
 record that moved since it was pinned are annotated on the line that holds them, in
 `docs/Workers-Builds.artifact.md` and `docs/Workers-Builds.state`, so those failures point
@@ -79,6 +83,7 @@ import binascii
 import difflib
 import hashlib
 import json
+import os
 import re
 import sys
 import unicodedata
@@ -111,10 +116,18 @@ STATE_KEYS = ("artifact", "revision", "record", "recorded")
 # about a doc this repository cannot open, and the state says when that claim was last held
 # to one: this warning is what asks for the read, since a maintainer's memory is not a check.
 PIN_AGE_DAYS = 30
-# GitHub keeps ten annotations per step and drops the rest, so a tree with more than ten
-# faults counts the ones it could not annotate in the log: the runner's own line for the
-# failed child is the annotation GitHub may drop when all ten are used.
+# GitHub keeps ten annotations per step and drops the rest, so a tree with more than that
+# many faults counts the ones it could not annotate in the log. The step writes annotations
+# of its own — the runner names this guard and the self-test that re-runs it, one line each,
+# and the step adds its own failure line — so the guard stops three short of the ten rather
+# than pushing those pointers off the step: they are what a reader follows to the scripts
+# and the exit status, and a doc line nobody can reach is worse than one counted.
 STEP_LIMIT = 10
+HEADROOM = 3
+# What is left for this guard's own faults, one fewer again when the pin's warning is written.
+ANNOTATION_BUDGET = STEP_LIMIT - HEADROOM
+# Where GitHub hands a step a file whose Markdown it shows on the run's own page.
+STEP_SUMMARY = "GITHUB_STEP_SUMMARY"
 # One fault on one line of the runbook's copies: the file it sits in, its line, and what is
 # wrong there, carried as that line's annotation.
 Fault = namedtuple("Fault", "path line message")
@@ -577,15 +590,54 @@ def annotate(path, line, message, level="error"):
     print(f"::{level} {where}::{escaped(message)}", flush=True)
 
 
+def step_summary(comparison, faults, annotated):
+    """Append the divergence to the run's step summary, when GitHub gives the step one.
+
+    A pull request shows the annotations, and GitHub keeps ten of them a step; the summary
+    is Markdown on the run's own page and holds no such cap. The count says how many doc
+    lines differ and how many of the run's faults went unannotated, and the whole diff
+    follows in a fence taller than any backtick run inside it, so the lines the cap left out
+    are still readable in one place. Writing it is best effort: a summary that cannot be
+    written is a warning in the log, not a second failure of a check that already failed.
+    """
+    path = os.environ.get(STEP_SUMMARY)
+    if not path or not comparison.problems:
+        return
+    diff = "\n".join(comparison.diff)
+    ticks = max((len(run) for run in re.findall(r"`+", diff)), default=0) + 1
+    fence = "`" * max(3, ticks)
+    body = [
+        f"## {DOC} against {RECORD}",
+        "",
+        f"{len(comparison.doc_faults)} line(s) of {DOC} differ from {RECORD}, and "
+        f"{len(faults)} fault(s) were found in all: {annotated} annotated, "
+        f"{len(faults) - annotated} left to the log.",
+        "",
+    ]
+    if comparison.diff:
+        body += [f"{fence}diff", diff, fence, ""]
+    try:
+        with open(path, "a", encoding="utf-8") as summary:
+            summary.write("\n".join(body) + "\n")
+    except OSError as error:
+        print(
+            f"WARN: cannot write the step summary at {path}: "
+            f"{error.strerror or error}",
+            file=sys.stderr,
+        )
+
+
 def main(root=ROOT, live=None, revision=None, outline=None, today=None):
     """Compare the doc with the record and the record with its pin; 0 or a message.
 
     Every fault that sits on one line is annotated there, in the file that holds it: each
     doc line that differs, a refused seal in the record, a state line, and the record pin
-    that moved. GitHub keeps ten annotations per step, so the rest are counted in the log,
-    and the whole divergence is also printed there as a unified diff: the annotations are a
-    summary a pull request shows, and a doc changed on more lines than ten would otherwise
-    say nothing about the rest in one run.
+    that moved. GitHub keeps ten annotations per step and the runner writes three of them,
+    so this guard stops short of the cap, counts the rest in the log, and prints the whole
+    divergence there as a unified diff: the annotations are a summary a pull request shows,
+    and a doc changed on more lines than ten would otherwise say nothing about the rest in
+    one run. The same count and diff are appended to `$GITHUB_STEP_SUMMARY` when the step
+    has one, since the summary is not capped.
 
     With `live` and `revision`, the record and the pin are also held to a read of the doc
     itself — the one thing this tree cannot do for itself — and the command fails when the
@@ -682,15 +734,20 @@ def main(root=ROOT, live=None, revision=None, outline=None, today=None):
                 "<doc> --revision <n>` and record today's date there"
             )
 
-    for fault in faults[:STEP_LIMIT]:
+    # The warning is an annotation too, so a run that writes one leaves a slot more for it.
+    reserved = HEADROOM + (1 if warning else 0)
+    annotated = faults[: STEP_LIMIT - reserved]
+    for fault in annotated:
         annotate(fault.path, fault.line, fault.message)
-    left_out = len(faults) - STEP_LIMIT
+    left_out = len(faults) - len(annotated)
     if left_out > 0:
         print(
             f"{left_out} refusal(s) left out of the annotations: GitHub keeps "
-            f"{STEP_LIMIT} per step",
+            f"{STEP_LIMIT} per step, and this guard leaves {reserved} for the runner's "
+            "own lines",
             file=sys.stderr,
         )
+    step_summary(comparison, faults, len(annotated))
 
     if warning:
         annotate(STATE, places.get("recorded"), warning, level="warning")

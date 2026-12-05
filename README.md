@@ -162,13 +162,13 @@ dispatches on the same ref, `main` unless `--ref` says otherwise): GitHub disabl
 last green row either way. `--dispatch-stale`, run by
 `.github/workflows/dispatch-stale-audits.yml` on a hand dispatch, starts a run for an audit
 that is stale or that has never succeeded and skips one that already has a run queued or
-working on the ref it would start it on, naming that run's address — or saying it carries
-none, when the answer gives no usable one — so the log says which run held the dispatch
-(each run it does start is named the same way), and both lines carry the finding that made
-the audit stale: how old its last success is, the moment that is measured from and the
-bound it passed, so a press that leaves an audit alone still records why, and every line it
-prints is appended to the run's step summary, because a hand dispatch's log is read by
-whoever finds that run afterwards and the summary is what its page keeps. The press's
+working on the ref it would start it on, naming every such run's address — or saying one
+carries none, when the answer gives no usable one — so the log says which runs held the
+dispatch (each run it does start is named the same way), and both lines carry the finding
+that made the audit stale: how old its last success is, the moment that is measured from
+and the bound it passed, so a press that leaves an audit alone still records why, and every
+line it prints is appended to the run's step summary, because a hand dispatch's log is read
+by whoever finds that run afterwards and the summary is what its page keeps. The press's
 summary counts what it left stale apart from what a run is already holding, so a held audit
 does not read as nothing stale; starting a run is `actions: write`, which
 is why

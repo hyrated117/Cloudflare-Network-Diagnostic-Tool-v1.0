@@ -942,6 +942,16 @@ entries have been removed. The first version in this repository is `1.0.0`.
   `Validate` and the entries that described them are gone
 
 ### Changed
+- `Tools/check-audit-runs.py --dispatch-stale` names every run that held a dispatch in its
+  `queued` line. The lookup reads ten runs because one queued behind a working one is still
+  on its way, but the line named only the first: `a run is already queued` and one address,
+  as if the second were not there. It now reads `runs are already in_progress and queued`
+  with each run's address, or `one the API gave no address for` in place of one the answer
+  cannot address, so a reader asking whether this audit's fault was already going to be
+  reported sees every run that says yes. States are deduplicated and kept in listing order,
+  so two queued runs read `runs are already queued` and not `queued and queued`, and a
+  completed run beside an open one is not named. `Tools/test_check_audit_runs.py` pins two
+  open runs, two where one carries no address, two in one state, and the completed one.
 - `Tools/check-audit-runs.py --dispatch-stale` appends what it printed to
   `$GITHUB_STEP_SUMMARY`, so a press's record outlives the log it was read in: the line for
   each audit, the summary counts, and the refusal a lowered bound prints with the finding

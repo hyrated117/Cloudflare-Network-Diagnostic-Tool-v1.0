@@ -162,7 +162,10 @@ dispatches on the same ref, `main` unless `--ref` says otherwise): GitHub disabl
 last green row either way. `--dispatch-stale`, run by
 `.github/workflows/dispatch-stale-audits.yml` on a hand dispatch, starts a run for an audit
 that is stale or that has never succeeded and skips one that already has a run queued or
-working on the ref it would start it on; starting a run is `actions: write`, which is why
+working on the ref it would start it on, naming that run's address — or saying it carries
+none, when the answer gives no usable one — so the log says which run held the dispatch
+(each run it does start is named the same way); starting a run is `actions: write`, which
+is why
 it is a workflow of its own and
 the required `Validate` job keeps `actions: read`. The dispatch takes a `max_age_hours`
 input, defaulting to the script's own 36 hours, so a press with `0` judges every audit

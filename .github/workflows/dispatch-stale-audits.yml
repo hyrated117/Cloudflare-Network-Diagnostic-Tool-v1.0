@@ -79,7 +79,11 @@ jobs:
       # audit it does start is printed with the address of the run it created, so this log
       # is the record of what the press actually started rather than a count to match by
       # hand in the Actions tab; the dispatch answer carries no run, so that address is
-      # read from the listing just after it. The step fails only on a dispatch GitHub
+      # read from the listing just after it. An audit it leaves alone for a run already on
+      # its way to that ref is named that way too, by that run's address or, when the answer
+      # gives none it can read, as carrying no address, so a reader can tell a fault already
+      # being reported from a repair that was skipped. The step fails only on a dispatch
+      # GitHub
       # refused (a 403 here means the token is missing `actions: write`) or on an audit it
       # could not dispatch, not on one it started.
       - name: Dispatch each stale audit

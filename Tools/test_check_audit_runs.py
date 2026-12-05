@@ -94,9 +94,12 @@ address, read from the listing after the answer and told apart from the runs alr
 by its id being newer than any the lookup before the dispatch showed; a run GitHub has not
 written yet is read for again, one the answer gives no address for is addressed by its id,
 and a listing that cannot be read leaves the press passing without an address rather than
-failing a dispatch that succeeded. The lookup for a run already on its way is tied to the
-ref the press dispatches on, so a run queued on another branch cannot suppress the one
-`main` needs. A bound below the script's own is the drill, and it is
+failing a dispatch that succeeded. An audit left alone for a run already on its way is
+named with that run's address by the same rule, so the log says which run held it, and a
+press where one stale audit is held while another is started shows both lines apart. The
+lookup for a run already on its way is tied to the ref the press dispatches on, so a run
+queued on another branch cannot suppress the one `main` needs. A bound below the script's
+own is the drill, and it is
 refused before anything is started when an audit is already past the default bound, since
 the success such a press would start would stand in for that finding for the next day and
 a half; the press on a tree the watchdog calls fresh still starts every audit, an
@@ -1125,6 +1128,7 @@ class Dispatching(unittest.TestCase):
         started=({"workflow_runs": [STARTED]}, None),
         started_reads=(),
         open_by_ref=None,
+        open_by_name=None,
         argv=(),
     ):
         """Run the repair over the tree's audits: (status, stdout, stderr, sends).
@@ -1137,7 +1141,9 @@ class Dispatching(unittest.TestCase):
         last-success read, and `looked` is those reads in the order they were asked. The
         listings read, the dedupe lookups and the waits taken are left on the test as
         `listings`, `open_urls` and `pauses`; `open_by_ref` answers the dedupe lookup per
-        ref, so a run open on one branch can be told apart from the ref being pressed.
+        ref, so a run open on one branch can be told apart from the ref being pressed, and
+        `open_by_name` answers it per audit instead, so one stale audit can be held by a
+        run while another is started.
         """
         ages = dict(self.AGES if ages is None else ages)
         for name in check_audit_runs.audits():
@@ -1165,7 +1171,10 @@ class Dispatching(unittest.TestCase):
                 opens.append(url)
                 if open_trouble:
                     return None, open_trouble
+                name = parsed.path.split("/workflows/")[-1].split("/")[0]
                 ref = (query.get("branch") or [""])[0]
+                if open_by_name and name in open_by_name:
+                    return open_by_name[name], None
                 if open_by_ref and ref in open_by_ref:
                     return open_by_ref[ref], None
                 if open_body is not None:
@@ -1379,7 +1388,40 @@ class Dispatching(unittest.TestCase):
         self.assertIn(
             "queued pin-audit.yml: a run is already queued, so nothing was dispatched", out
         )
+        self.assertIn("; the run holding it carries no address", out)
         self.assertIn("0 stale, 0 dispatched, 1 already running", out)
+
+    def test_one_stale_audit_held_while_another_is_dispatched(self):
+        # Both are stale, so the press has to tell them apart rather than treat the press as
+        # a whole: the one whose ref already has a run on it is named with that run's
+        # address, and the other is started.
+        status, out, err, sent = self.repair(
+            ages={**self.AGES, "ruleset-audit.yml": 40.0},
+            open_by_name={
+                "pin-audit.yml": {
+                    "workflow_runs": [
+                        {
+                            "id": 77,
+                            "status": "queued",
+                            "html_url": "https://github.com/owner/name/actions/runs/77",
+                        }
+                    ]
+                }
+            },
+        )
+        self.assertEqual(status, 0)
+        self.assertEqual(err, "")
+        self.assertEqual(len(sent), 1)
+        self.assertIn("/workflows/ruleset-audit.yml/dispatches", sent[0][0])
+        self.assertIn(
+            "queued pin-audit.yml: a run is already queued, so nothing was dispatched for "
+            "it; the run holding it is https://github.com/owner/name/actions/runs/77",
+            out,
+        )
+        self.assertIn("dispatched ruleset-audit.yml on main", out)
+        self.assertIn(
+            "2 of 4 audit(s) fresh, 0 stale, 1 dispatched, 1 already running, 0 unknown", out
+        )
 
     def test_a_run_in_progress_behind_a_completed_one_still_holds_the_dispatch(self):
         # `per_page=10` is read rather than the first run alone: a run that queued behind one

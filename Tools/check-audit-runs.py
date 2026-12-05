@@ -189,7 +189,11 @@ after it — the newest of the workflow's dispatch runs on the ref whose id is p
 the lookup before the dispatch showed, since GitHub numbers runs upwards — and read for a
 few times, because GitHub writes it a moment after the answer. A run still not named is
 said so without failing the press: the dispatch succeeded, and this only reports where it
-went. The stale line itself names this workflow, so a reader who reaches it from the
+went. The audit a press leaves alone, because one of its runs is already on its way to
+that ref, is printed with that run's address too, read from the lookup that found it and
+by the same rule: which run held the dispatch is what tells a reader whether the fault was
+already going to be reported or the repair was skipped. The stale line itself names this
+workflow, so a reader who reaches it from the
 required check is handed the repair rather than an instruction to dispatch something by
 hand and work out which file that means.
 
@@ -1084,9 +1088,18 @@ def main(argv=None, request=None, send=None, now=None, pause=None):
             running = open_run(waiting)
             if running is not None:
                 queued += 1
+                # The run that held the dispatch is named by its address, as the started one
+                # is: whether this audit's fault was already going to be reported, or the
+                # repair was simply skipped, is the question a reader of this log has.
+                address = run_address(running, args.repo)
+                held = (
+                    f"the run holding it is {address}"
+                    if address
+                    else "the run holding it carries no address"
+                )
                 print(
                     f"queued {name}: a run is already {running.get('status') or 'open'}, "
-                    "so nothing was dispatched for it"
+                    f"so nothing was dispatched for it; {held}"
                 )
                 continue
             trouble = (send or submit)(dispatch_url(args.repo, name), args.ref, token)

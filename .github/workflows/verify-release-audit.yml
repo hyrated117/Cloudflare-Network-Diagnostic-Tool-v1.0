@@ -46,12 +46,12 @@ name: Verify release audit
 # the next clean run closes it.
 on:
   # A merge to `main` refreshes the audit as well as the daily cron does. A scheduled run
-  # can be dropped when its minute is busy, and the run that reads this audit's last
-  # success (`Tools/check-audit-runs.py`, in the required `Validate` job) goes red when that
-  # success is more than a day and a half old, so a slot GitHub dropped must not be the only
-  # thing that keeps it fresh. A merge is also when a release fix lands, and the audit is
-  # what tells a reader the fix reached the releases already published. The same trigger is
-  # on the pin, ruleset and main-health audits.
+  # is dropped whenever the dispatcher skips its slot, most of them here, and the run that
+  # reads this audit's last success (`Tools/check-audit-runs.py`, in the required `Validate`
+  # job) goes red when that success is more than a day and a half old, so a skipped slot
+  # must not be the only thing that keeps it fresh. A merge is also when a release fix lands,
+  # and the audit is what tells a reader the fix reached the releases already published. The
+  # same trigger is on the pin, ruleset and main-health audits.
   push:
     branches: [ main ]
   # 07:26 UTC daily, off the hour and clear of the 06:43 pin audit: GitHub starts scheduled

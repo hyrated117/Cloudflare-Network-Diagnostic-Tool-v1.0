@@ -140,8 +140,9 @@ jobs:
       # Nothing gates on the two scheduled audits: their runs are rows in the Actions tab,
       # and the one failure they cannot report is their own schedule stopping. GitHub
       # disables a `schedule` in a public repository after sixty days without activity and
-      # drops scheduled runs when their minute is busy, and either way the tab keeps the
-      # last green row, which looks exactly like an audit that ran this morning. So each
+      # drops scheduled runs whenever it skips their slot, which here is most of them, and
+      # either way the tab keeps the last green row, which looks exactly like an audit that
+      # ran this morning. So each
       # audit's own last success is checked here, in a required check, and a run older than
       # a day and a half fails it. So is the run a merge creates: the same script reads the
       # tip of `main` and fails when one of the three has no run there, which is what a

@@ -901,6 +901,21 @@ entries have been removed. The first version in this repository is `1.0.0`.
   `Validate` and the entries that described them are gone
 
 ### Changed
+- The three workflow headers that explain their own `schedule` triggers — `pin-audit.yml`,
+  `verify-release-audit.yml` and `ci.yml` — said GitHub drops a scheduled run when its minute
+  is busy, which the measured cadence contradicts; they now say the dispatcher skips their
+  slot, "most of them here", matching `CONTRIBUTING.md`
+- `Tools/check-audit-runs.py` watches the weekly `codeql.yml` scan: the newest run its
+  `schedule` created is aged against 192 hours, whatever conclusion it reached, and the run
+  fails when it is past that. The cron is not that workflow's only run — every push and pull
+  request scans — so nothing goes unjudged when it stops, but it is the only run that
+  re-reads unchanged code against CodeQL's current queries and advisory data, and a red
+  weekly scan opens no issue, so the silence was reported nowhere at all. `--max-age-hours`
+  stays the daily bound and does not move this one, and a `schedule` that has never produced
+  a run is `waiting` rather than red, since its first Friday may not have come round.
+  `Tools/test_check_audit_runs.py` (100 → 112 tests) pins each state, both sides of the
+  eight-day bound, that the flag leaves it alone, and that the watched name is the file
+  `Tools/check-runtimes.py` pins
 - `CONTRIBUTING.md` and `Tools/check-audit-runs.py` described the scheduled dispatcher as
   slow to start and as dropping a run when its minute was busy, and read the 36-hour bound
   as one late daily run being survivable while two in a row were not. The measured cadence

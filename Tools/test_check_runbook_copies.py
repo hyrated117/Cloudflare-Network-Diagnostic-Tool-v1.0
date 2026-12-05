@@ -11,10 +11,12 @@ line's annotation quotes the record's line to copy, with the whitespace a reader
 marked. The line a failure points at is written as a GitHub
 `::error` annotation on that line — every divergent doc line, a refused seal in the record,
 a state line, and the line that pins the record that moved — escaped for the workflow parser
-and left out where no line holds the fault; GitHub keeps ten per step, so a tree with more
-is counted in the log, the whole divergence is printed there as a unified diff, which the cap
-does not touch, and the shipped pair's own run captures the output, so the suite posts the
-guard's annotation once rather than twice. The pin is pinned too, on a
+and left out where no line holds the fault; GitHub keeps ten per step, so the guard stops
+three short of them and a tree with more is counted in the log, the whole divergence is
+printed there as a unified diff, which the cap does not touch, and written to
+`$GITHUB_STEP_SUMMARY` when the step has one, so the lines past the cap still survive. The
+shipped pair's own run captures the output and holds the summary still, so the suite posts
+the guard's annotation and writes the run's summary once rather than twice. The pin is pinned too, on a
 temporary tree: a record whose digest moved is refused, a state that pins no key, a
 revision that is not a number and a record that is not a digest each fail, and a sound
 tree passes end to end.
@@ -50,6 +52,7 @@ import hashlib
 import importlib.util
 import io
 import json
+import os
 import pathlib
 import tempfile
 import unittest
@@ -116,10 +119,20 @@ def state(record_text, artifact=ARTIFACT_ID, revision="28", digest=None, recorde
 
 
 def agreed(root):
-    """What `check.main` returns, with its output captured: the suite posts one annotation."""
+    """What `check.main` returns, with its output captured: the suite posts one annotation.
+
+    `$GITHUB_STEP_SUMMARY` is held still for the same reason: the shipped tree's run of the
+    guard is the one that writes the run's summary, and this second run would append the
+    same divergence to it again.
+    """
+    held = os.environ.pop(check.STEP_SUMMARY, None)
     output = io.StringIO()
-    with contextlib.redirect_stdout(output), contextlib.redirect_stderr(output):
-        return check.main(root), output.getvalue()
+    try:
+        with contextlib.redirect_stdout(output), contextlib.redirect_stderr(output):
+            return check.main(root), output.getvalue()
+    finally:
+        if held is not None:
+            os.environ[check.STEP_SUMMARY] = held
 
 
 class Copies(unittest.TestCase):
@@ -231,8 +244,22 @@ class Copies(unittest.TestCase):
         )
 
 
-class Pin(unittest.TestCase):
+class NoSummary(unittest.TestCase):
+    """A fixture tree whose failing runs write no step summary unless the case sets one.
+
+    `Validate` sets `$GITHUB_STEP_SUMMARY` for the step, so without this every case that
+    makes the guard fail would append its fixture's diff to the real run's summary.
+    """
+
     def setUp(self):
+        held = os.environ.pop(check.STEP_SUMMARY, None)
+        if held is not None:
+            self.addCleanup(os.environ.__setitem__, check.STEP_SUMMARY, held)
+
+
+class Pin(NoSummary):
+    def setUp(self):
+        super().setUp()
         self.temporary = tempfile.TemporaryDirectory()
         self.addCleanup(self.temporary.cleanup)
         self.root = pathlib.Path(self.temporary.name)
@@ -393,7 +420,7 @@ class Pin(unittest.TestCase):
         self.write(check.RECORD, sound)
         self.write(check.DOC, "".join(f"Changed {number}.\n" for number in range(1, 16)))
         stdout, stderr, _ = self.run_main()
-        self.assertEqual(stdout.count("::error"), check.STEP_LIMIT)
+        self.assertEqual(stdout.count("::error"), check.ANNOTATION_BUDGET)
         self.assertIn("-Changed 15.", stderr)
         self.assertIn("+Step 15.", stderr)
 
@@ -510,15 +537,79 @@ class Pin(unittest.TestCase):
         self.assertIn("only in whitespace", stderr)
         self.assertIn("'A\\tstep.'", stderr)
 
-    def test_the_annotations_stop_at_the_step_limit(self):
+    def fifteen_changed_lines(self, recorded=None):
+        """A record of fifteen lines and a doc whose fifteen lines all changed."""
         body = "".join(f"Step {number}.\n" for number in range(1, 16))
         sound = record(body, seal("b-1", "aaa"))
-        self.write(check.STATE, state(sound))
+        self.write(check.STATE, state(sound, recorded=recorded))
         self.write(check.RECORD, sound)
         self.write(check.DOC, "".join(f"Changed {number}.\n" for number in range(1, 16)))
+
+    def test_the_annotations_stop_short_of_the_step_limit(self):
+        """Three of GitHub's ten are the runner's: this guard and the self-test, and the step."""
+        self.assertGreaterEqual(check.HEADROOM, 3)
+        self.assertEqual(check.ANNOTATION_BUDGET, check.STEP_LIMIT - check.HEADROOM)
+        self.fifteen_changed_lines()
         stdout, stderr, _ = self.run_main()
-        self.assertEqual(stdout.count("::error"), check.STEP_LIMIT)
-        self.assertIn(f"{15 - check.STEP_LIMIT} refusal(s) left out", stderr)
+        self.assertEqual(stdout.count("::error"), check.STEP_LIMIT - check.HEADROOM)
+        self.assertIn(f"{15 - check.ANNOTATION_BUDGET} refusal(s) left out", stderr)
+        self.assertIn(f"leaves {check.HEADROOM} for the runner's own lines", stderr)
+
+    def test_a_pin_warning_leaves_a_slot_of_its_own(self):
+        self.fifteen_changed_lines(recorded="2026-11-01")
+        stdout, stderr, _ = self.run_main(today=datetime.date(2026, 12, 5))
+        self.assertIn("::warning", stdout)
+        self.assertEqual(stdout.count("::error"), check.ANNOTATION_BUDGET - 1)
+        self.assertIn(
+            f"leaves {check.HEADROOM + 1} for the runner's own lines", stderr
+        )
+
+    @contextlib.contextmanager
+    def step_summary(self, path):
+        """Run with `$GITHUB_STEP_SUMMARY` set to `path`, and put the environment back."""
+        held = os.environ.get(check.STEP_SUMMARY)
+        os.environ[check.STEP_SUMMARY] = str(path)
+        try:
+            yield
+        finally:
+            if held is None:
+                os.environ.pop(check.STEP_SUMMARY, None)
+            else:
+                os.environ[check.STEP_SUMMARY] = held
+
+    def test_the_divergence_is_written_to_the_step_summary(self):
+        """The count and the whole diff outlive the cap, the fifteenth line included."""
+        self.fifteen_changed_lines()
+        path = self.root / "summary.md"
+        with self.step_summary(path):
+            self.run_main()
+        written = path.read_text(encoding="utf-8")
+        self.assertIn(f"15 line(s) of {check.DOC} differ", written)
+        self.assertIn(
+            f"{check.ANNOTATION_BUDGET} annotated, "
+            f"{15 - check.ANNOTATION_BUDGET} left to the log",
+            written,
+        )
+        self.assertIn("```diff", written)
+        self.assertEqual(written.count("-Changed "), 15)
+        self.assertIn("+Step 15.", written)
+
+    def test_an_agreeing_run_writes_no_step_summary(self):
+        self.write(check.STATE, state(SOUND))
+        path = self.root / "summary.md"
+        with self.step_summary(path):
+            self.run_main()
+        self.assertFalse(path.exists())
+
+    def test_a_step_summary_that_cannot_be_written_is_only_a_warning(self):
+        self.write(check.STATE, state(SOUND))
+        self.write(check.DOC, DOC_TEXT.replace("Another", "A second"))
+        path = self.root / "summary"
+        path.mkdir()
+        with self.step_summary(path):
+            stdout, stderr, result = self.run_main()
+        self.assertIsInstance(result, str, result)
+        self.assertIn("cannot write the step summary", stderr)
 
     def test_a_pin_inside_the_interval_is_quiet(self):
         self.write(check.STATE, state(SOUND, recorded="2026-11-01"))
@@ -577,10 +668,11 @@ class Pin(unittest.TestCase):
         self.assert_refused("pins no recorded")
 
 
-class Live(unittest.TestCase):
+class Live(NoSummary):
     """The mode that holds the record and the pin to a read of the doc itself."""
 
     def setUp(self):
+        super().setUp()
         self.temporary = tempfile.TemporaryDirectory()
         self.addCleanup(self.temporary.cleanup)
         self.root = pathlib.Path(self.temporary.name)
@@ -678,10 +770,11 @@ class Live(unittest.TestCase):
         )
 
 
-class Outline(unittest.TestCase):
+class Outline(NoSummary):
     """The mode that holds the record's seals to the live artifact's block outline."""
 
     def setUp(self):
+        super().setUp()
         self.temporary = tempfile.TemporaryDirectory()
         self.addCleanup(self.temporary.cleanup)
         self.root = pathlib.Path(self.temporary.name)

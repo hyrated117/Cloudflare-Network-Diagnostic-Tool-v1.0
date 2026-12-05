@@ -1762,6 +1762,13 @@ entries have been removed. The first version in this repository is `1.0.0`.
   negative number, so a required context that never reported was never overdue and the
   audit passed a gate it had not judged. The age is clamped at zero, and a stamp that far
   ahead is named as a finding while a required context has not concluded
+- The main-health audit wrote its step summary only on a passing run, and only for the
+  non-required checks that reported red in zero seconds, so the run the workflow files an
+  issue about left its own page empty and a reader had to open the log to learn why. The
+  summary now carries every finding — a red required context, one that never reported, a
+  read that failed, a tip stamped in the future — beside the cosmetic notices and the
+  run's counts, written in a single block before any of the failing returns; a passing
+  run with nothing to notice still writes nothing
 
 ## [1.0.1] - 2026-11-25
 

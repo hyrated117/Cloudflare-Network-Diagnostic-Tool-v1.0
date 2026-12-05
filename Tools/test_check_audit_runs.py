@@ -97,9 +97,11 @@ and a listing that cannot be read leaves the press passing without an address ra
 failing a dispatch that succeeded. An audit left alone for a run already on its way is
 named with every such run's address by the same rule, so the log says which runs held it
 — a queued run behind a working one included — and a press where one stale audit is held
-while another is started shows both lines apart. Both that line and the summary name the ref
-they are about, so a press on a branch does not read as `main`'s. What a press spends on the
-API is pinned exactly as well: one last-success lookup per audit, then, for each audit it
+while another is started shows both lines apart. That address is the id where the answer
+leaves `html_url` out or empty, and a run the answer names without a status reads as `open`,
+since it held the dispatch either way. Both that line and the summary name the ref they are
+about, so a press on a branch does not read as `main`'s. What a press spends on the API is
+pinned exactly as well: one last-success lookup per audit, then, for each audit it
 starts, a dedupe lookup, the dispatch and the listing the new run is read from — read
 again, as `started_note` does, while GitHub has not written that run — and a press with
 nothing stale beyond them spends nothing else. The lookup for a run already on its way is
@@ -1639,6 +1641,45 @@ class Dispatching(unittest.TestCase):
         self.assertIn("; the run holding it carries no address", out)
         self.assertIn("0 left stale, 0 dispatched, 1 held by a run", out)
         self.assertNotIn(" 0 stale,", out)
+
+    def test_a_held_run_without_a_web_address_is_addressed_by_its_id(self):
+        # The listing can leave `html_url` out; the id still says where the run is, and a
+        # reader asking whether the fault is already being reported needs to get there.
+        status, out, _, sent = self.repair(
+            open_body={"workflow_runs": [{"id": 78, "status": "queued"}]}
+        )
+        self.assertEqual(status, 0)
+        self.assertEqual(sent, [])
+        self.assertIn(
+            "dispatched for it; the run holding it is "
+            "https://github.com/owner/name/actions/runs/78",
+            out,
+        )
+
+    def test_an_empty_web_address_on_a_held_run_is_not_printed_as_one(self):
+        # An empty string is not an address: printing it would leave the line ending in
+        # `the run holding it is` with nothing after it, where the id still points there.
+        status, out, _, _ = self.repair(
+            open_body={"workflow_runs": [{"id": 78, "status": "queued", "html_url": ""}]}
+        )
+        self.assertEqual(status, 0)
+        self.assertIn(
+            "; the run holding it is https://github.com/owner/name/actions/runs/78", out
+        )
+        self.assertNotIn("holding it is ;", out)
+
+    def test_a_held_run_with_no_status_reads_as_open(self):
+        # An answer that names a run but not what it is doing still held the dispatch, so the
+        # line says `open` rather than a blank or a `None` the reader has to decode.
+        status, out, _, sent = self.repair(open_body={"workflow_runs": [{}]})
+        self.assertEqual(status, 0)
+        self.assertEqual(sent, [])
+        self.assertIn(
+            "past the 36h bound, and a run is already open on main, so nothing was "
+            "dispatched for it; the run holding it carries no address",
+            out,
+        )
+        self.assertNotIn("already None", out)
 
     def test_a_held_audit_that_never_succeeded_carries_that_finding_too(self):
         # The line says why the audit was stale even when there is no success to age: the

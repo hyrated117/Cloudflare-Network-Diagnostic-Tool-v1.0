@@ -97,19 +97,20 @@ and a listing that cannot be read leaves the press passing without an address ra
 failing a dispatch that succeeded. An audit left alone for a run already on its way is
 named with every such run's address by the same rule, so the log says which runs held it
 — a queued run behind a working one included — and a press where one stale audit is held
-while another is started shows both lines apart. That address is the id where the answer
-leaves `html_url` out or empty, and a run the answer names without a status reads as `open`,
-since it held the dispatch either way. Both that line and the summary name the ref they are
-about, so a press on a branch does not read as `main`'s. What a press spends on the API is
-pinned exactly as well: one last-success lookup per audit, then, for each audit it
-starts, a dedupe lookup, the dispatch and the listing the new run is read from — read
-again, as `started_note` does, while GitHub has not written that run — beside one lookup of
-each scheduled workflow's newest `schedule` run, `codeql.yml` and every other one the tree
-schedules, since those are what the press decides whether to start; a press with nothing
-stale beyond them spends nothing else. The lookup for a run already on its way is
-tied to the ref the press dispatches on, so a run queued on another
-branch cannot suppress the one `main` needs. A bound below the script's own is the drill,
-and it is refused before anything is started when an audit is already past the default
+while another is started shows both lines apart. A press that starts an audit and a
+scheduled workflow in one run shows both lines too, each naming the run its own dispatch
+created. That address is the id where the answer leaves `html_url` out or empty, and a run
+the answer names without a status reads as `open`, since it held the dispatch either way.
+Both that line and the summary name the ref they are about, so a press on a branch does not
+read as `main`'s. What a press spends on the API is pinned exactly as well: one last-success
+lookup per audit, then, for each audit it starts, a dedupe lookup, the dispatch and the
+listing the new run is read from — read again, as `started_note` does, while GitHub has not
+written that run — beside one lookup of each scheduled workflow's newest `schedule` run,
+`codeql.yml` and every other one the tree schedules, since those are what the press decides
+whether to start; a press with nothing stale beyond them spends nothing else. The lookup for
+a run already on its way is tied to the ref the press dispatches on, so a run queued on
+another branch cannot suppress the one `main` needs. A bound below the script's own is the
+drill, and it is refused before anything is started when an audit is already past the
 bound, since the success such a press would start would stand in for that finding for the
 next day and a half; the press on a tree the watchdog calls fresh still starts every audit,
 an unreadable lookup does not turn that refusal into a failure, and a success exactly as
@@ -1423,6 +1424,7 @@ class Dispatching(unittest.TestCase):
         success_trouble=None,
         started=({"workflow_runs": [STARTED]}, None),
         started_reads=(),
+        started_by_name=None,
         open_by_ref=None,
         open_by_name=None,
         argv=(),
@@ -1445,9 +1447,11 @@ class Dispatching(unittest.TestCase):
         the press judges beside the audits, in hours (`None` for one that has never fired),
         `schedule_bodies` answers one of them with a body of the case's own,
         `schedule_trouble` fails all of them, and the URLs read are left on the test as
-        `schedule_urls` so a case can pin which workflows the press looks at. `asked` is
-        every lookup the press made, in order, so a case can pin what a press spends on the
-        API; the dispatch itself is in `sent`.
+        `schedule_urls` so a case can pin which workflows the press looks at. `started`
+        answers every listing read for the run a dispatch created, and `started_by_name`
+        answers it per `(name, ref)` instead, so a run that starts two things can name each
+        of the runs it created. `asked` is every lookup the press made, in order, so a case
+        can pin what a press spends on the API; the dispatch itself is in `sent`.
         """
         ages = dict(self.AGES if ages is None else ages)
         for name in check_audit_runs.audits():
@@ -1465,6 +1469,10 @@ class Dispatching(unittest.TestCase):
             query = urllib.parse.parse_qs(parsed.query)
             if query.get("event") == ["workflow_dispatch"]:
                 listings.append(url)
+                name = parsed.path.split("/workflows/")[-1].split("/")[0]
+                ref = (query.get("branch") or [""])[0]
+                if started_by_name and (name, ref) in started_by_name:
+                    return started_by_name[(name, ref)]
                 return early.pop(0) if early else started
             if query.get("status") == ["success"]:
                 name = parsed.path.split("/workflows/")[-1].split("/")[0]
@@ -2025,6 +2033,36 @@ class Dispatching(unittest.TestCase):
         # reading as a repair of the schedule that failed.
         self.assertIn("no dispatch creates a `schedule` run", out)
         self.assertIn("1 of 3 scheduled workflow(s) started", out)
+
+    def test_a_press_starts_a_stale_audit_and_a_stale_schedule_in_one_run(self):
+        # The mode repairs both kinds in one run now, and each dispatch's line names the run
+        # it created — which needs the listing answered per workflow, or both lines would
+        # carry the same run and a press that started two things would read as one run
+        # started twice.
+        audit_run = {"id": 101, "html_url": "https://github.com/owner/name/actions/runs/101"}
+        cron_run = {"id": 102, "html_url": "https://github.com/owner/name/actions/runs/102"}
+        status, out, err, sent = self.repair(
+            schedule_ages={"macos.yml": 60.0},
+            started_by_name={
+                ("pin-audit.yml", "main"): ({"workflow_runs": [audit_run]}, None),
+                ("macos.yml", "main"): ({"workflow_runs": [cron_run]}, None),
+            },
+        )
+        self.assertEqual(status, 0)
+        self.assertEqual(err, "")
+        self.assertEqual(len(sent), 2)
+        self.assertIn("/workflows/pin-audit.yml/dispatches", sent[0][0])
+        self.assertIn("/workflows/macos.yml/dispatches", sent[1][0])
+        lines = {line.split(":")[0]: line for line in out.splitlines()}
+        audit_line = lines["dispatched pin-audit.yml on main"]
+        cron_line = lines["dispatched macos.yml on main"]
+        self.assertIn("/actions/runs/101", audit_line)
+        self.assertNotIn("/actions/runs/102", audit_line)
+        self.assertIn("/actions/runs/102", cron_line)
+        self.assertNotIn("/actions/runs/101", cron_line)
+        # Both counts lines are printed, each on the ref the press worked on.
+        self.assertIn("on main: 1 of 3 scheduled workflow(s) started, 0 left stale", out)
+        self.assertIn("on main: 3 of 4 audit(s) fresh, 0 left stale, 1 dispatched", out)
 
     def test_the_stale_weekly_scan_is_started_against_its_own_cron(self):
         status, out, _, sent = self.repair(

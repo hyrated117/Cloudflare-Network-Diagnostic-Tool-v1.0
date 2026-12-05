@@ -520,6 +520,8 @@ class Report(unittest.TestCase):
         self.assertEqual("build &amp; test", main_health.cell("build & test"))
         self.assertEqual("&lt;b&gt;x&lt;/b&gt;", main_health.cell("<b>x</b>"))
         self.assertEqual("a b c d", main_health.cell("a\nb\r\nc\t d"))
+        self.assertEqual("a &#96;b&#96; c", main_health.cell("a `b` c"))
+        self.assertEqual("&amp;&#96;", main_health.cell("&`"))
 
     def test_a_hostile_check_name_cannot_break_the_summary_table(self):
         hostile = "Build | <b>x</b>\n| --- | --- |"
@@ -546,6 +548,31 @@ class Report(unittest.TestCase):
         )
         self.assertNotIn("<b>", body)
         self.assertEqual(1, len([line for line in body.splitlines() if hostile[0] in line and "&#124;" in line]))
+
+    def test_a_check_name_with_a_backtick_pair_cannot_open_a_code_span(self):
+        # A raw backtick inside <code>…</code> opens a second span, and GitHub then reads
+        # the name's own backticks as markup and drops both characters.
+        hostile = "Build `x` & <b>y</b>"
+        runs = green() + [
+            check_run(
+                hostile,
+                "failure",
+                number=705,
+                app={"name": "Tick App"},
+                started=INSTANT,
+                completed=INSTANT,
+            )
+        ]
+        with tempfile.TemporaryDirectory() as folder:
+            path = pathlib.Path(folder) / "summary.md"
+            with self.audit_with(runs):
+                status, _out, err = self.invoke(["--repo", "o/r"], summary=str(path))
+            body = path.read_text(encoding="utf-8")
+        self.assertEqual(0, status, err)
+        self.assertIn("<code>Build &#96;x&#96; &amp; &lt;b&gt;y&lt;/b&gt;</code>", body)
+        # No raw backtick survives to open a span inside the name.
+        self.assertNotIn("`", body)
+        self.assertEqual(1, body.count("<code>"))
 
     def test_a_required_red_still_fails_beside_a_cosmetic_one(self):
         runs = [run for run in green() if run["name"] != LINT]

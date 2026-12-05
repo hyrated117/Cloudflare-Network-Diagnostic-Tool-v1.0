@@ -1684,6 +1684,11 @@ entries have been removed. The first version in this repository is `1.0.0`.
   and exponent forms — so the two CSV documents match. `Tools/check-conformance.py`
   exports a result holding floats and a lone surrogate and asserts no numeric row
   keeps a `.0`
+- The step summary escaped everything a table cell reads as markup except the backtick,
+  so a non-required check whose name held a backtick pair opened a code span inside the
+  one wrapping the name and GitHub rendered the pair as markup, dropping both characters.
+  `cell()` maps the backtick to its entity after the ampersand, which would otherwise
+  escape the entity itself
 
 ## [1.0.1] - 2026-11-25
 

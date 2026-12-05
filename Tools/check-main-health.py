@@ -291,6 +291,7 @@ def cell(text):
         .replace("<", "&lt;")
         .replace(">", "&gt;")
         .replace("|", "&#124;")
+        .replace("`", "&#96;")
     )
 
 

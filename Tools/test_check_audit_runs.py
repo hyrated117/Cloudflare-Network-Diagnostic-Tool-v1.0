@@ -1439,10 +1439,11 @@ class Dispatching(unittest.TestCase):
         listings read, the dedupe lookups and the waits taken are left on the test as
         `listings`, `open_urls` and `pauses`; `open_by_ref` answers the dedupe lookup per
         ref, so a run open on one branch can be told apart from the ref being pressed, and
-        `open_by_name` answers it per audit instead, so one stale audit can be held by a
-        run while another is started. `schedule_ages` answers the newest `schedule` run of
-        each workflow the press judges beside the audits, in hours (`None` for one that has
-        never fired), `schedule_bodies` answers one of them with a body of the case's own,
+        `open_by_name` answers it per `(name, ref)` instead, so one stale audit can be
+        held by a run while another is started, and a run held on one ref cannot be read
+        back on another. `schedule_ages` answers the newest `schedule` run of each workflow
+        the press judges beside the audits, in hours (`None` for one that has never fired),
+        `schedule_bodies` answers one of them with a body of the case's own,
         `schedule_trouble` fails all of them, and the URLs read are left on the test as
         `schedule_urls` so a case can pin which workflows the press looks at. `asked` is
         every lookup the press made, in order, so a case can pin what a press spends on the
@@ -1495,8 +1496,8 @@ class Dispatching(unittest.TestCase):
                     return None, open_trouble
                 name = parsed.path.split("/workflows/")[-1].split("/")[0]
                 ref = (query.get("branch") or [""])[0]
-                if open_by_name and name in open_by_name:
-                    return open_by_name[name], None
+                if open_by_name and (name, ref) in open_by_name:
+                    return open_by_name[(name, ref)], None
                 if open_by_ref and ref in open_by_ref:
                     return open_by_ref[ref], None
                 if open_body is not None:
@@ -1756,6 +1757,25 @@ class Dispatching(unittest.TestCase):
         self.assertEqual(sent, [])
         self.assertIn("1 held by a run", out)
 
+    def test_open_by_name_is_keyed_by_the_ref_as_well(self):
+        # A run held on one ref is not held on another, and a per-audit answer keyed by the
+        # name alone would let a case hold `pin-audit.yml` on `release` and then read that
+        # run back from a press on `main` — green for a reason the fake invented.
+        held = {"workflow_runs": [{"id": 77, "status": "queued"}]}
+        status, out, _, sent = self.repair(
+            open_by_name={("pin-audit.yml", "release"): held}
+        )
+        self.assertEqual(status, 0)
+        self.assertEqual(len(sent), 1, "a run held on release is not main's")
+        self.assertIn("1 dispatched, 0 held by a run", out)
+        status, out, _, sent = self.repair(
+            argv=("--ref", "release"),
+            open_by_name={("pin-audit.yml", "release"): held},
+        )
+        self.assertEqual(status, 0)
+        self.assertEqual(sent, [])
+        self.assertIn("1 held by a run", out)
+
     def test_an_audit_with_a_run_already_queued_is_not_dispatched(self):
         status, out, err, sent = self.repair(
             open_body={"workflow_runs": [{"status": "queued"}]}
@@ -1836,7 +1856,7 @@ class Dispatching(unittest.TestCase):
         status, out, err, sent = self.repair(
             ages={**self.AGES, "ruleset-audit.yml": 40.0},
             open_by_name={
-                "pin-audit.yml": {
+                ("pin-audit.yml", "main"): {
                     "workflow_runs": [
                         {
                             "id": 77,
@@ -2029,7 +2049,7 @@ class Dispatching(unittest.TestCase):
             ages=self.fresh_audits(),
             schedule_ages={"macos.yml": 60.0},
             open_by_name={
-                "macos.yml": {
+                ("macos.yml", "main"): {
                     "workflow_runs": [
                         {
                             "id": 77,

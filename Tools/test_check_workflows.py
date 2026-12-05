@@ -1393,13 +1393,15 @@ class VerifyReportRule(unittest.TestCase):
             "steps": [
                 {
                     "name": "File the failure against the tag",
-                    "if": "failure()",
+                    "if": "${{ needs.verify.result == 'failure' || "
+                    "needs.verify-windows.result == 'failure' }}",
                     "env": dict(step_env),
                     "run": self.filing() if filing is None else filing,
                 },
                 {
                     "name": "Close the issue when the release verifies",
-                    "if": "success()",
+                    "if": "${{ needs.verify.result == 'success' && "
+                    "needs.verify-windows.result == 'success' }}",
                     "env": dict(step_env),
                     "run": self.closing() if closing is None else closing,
                 },
@@ -1450,10 +1452,24 @@ class VerifyReportRule(unittest.TestCase):
         steps.append(dict(steps[0]))
         self.assert_fails(data, "2 steps run `gh issue create`")
 
-    def test_a_filing_step_without_a_failure_guard_fails(self):
+    def test_a_filing_step_without_a_result_guard_fails(self):
         data = self.workflow()
         data["jobs"]["report"]["steps"][0].pop("if")
-        self.assert_fails(data, "not guarded by `if: failure()`")
+        self.assert_fails(
+            data,
+            "never reads 'needs.verify.result', 'needs.verify-windows.result'",
+        )
+
+    def test_a_filing_step_guarded_by_failure_fails(self):
+        # `failure()` reports the report job's own status, which `if: always()` leaves
+        # green: a drill against a published tag ran it as skipped while the Linux job had
+        # failed, and the closer ran instead.
+        data = self.workflow()
+        data["jobs"]["report"]["steps"][0]["if"] = "failure()"
+        self.assert_fails(
+            data,
+            "never reads 'needs.verify.result', 'needs.verify-windows.result'",
+        )
 
     def test_a_report_job_without_always_fails(self):
         # `needs` with no `if` runs the job only when both verifications pass, so the
@@ -1540,10 +1556,23 @@ class VerifyReportRule(unittest.TestCase):
         del data["jobs"]["report"]["steps"][1]
         self.assert_fails(data, "never closes the report issue")
 
-    def test_a_closer_without_a_success_guard_fails(self):
+    def test_a_closer_without_a_result_guard_fails(self):
         data = self.workflow()
         data["jobs"]["report"]["steps"][1].pop("if")
-        self.assert_fails(data, "not guarded by `if: success()`")
+        self.assert_fails(
+            data,
+            "never reads 'needs.verify.result', 'needs.verify-windows.result'",
+        )
+
+    def test_a_closer_guarded_by_success_fails(self):
+        # The same mistake from the other side: `success()` is green under `always()`, so
+        # the closer closes the report of a verification that just failed.
+        data = self.workflow()
+        data["jobs"]["report"]["steps"][1]["if"] = "success()"
+        self.assert_fails(
+            data,
+            "never reads 'needs.verify.result', 'needs.verify-windows.result'",
+        )
 
     def test_a_closer_without_pipefail_fails(self):
         script = self.closing().replace("set -o pipefail\n", "")

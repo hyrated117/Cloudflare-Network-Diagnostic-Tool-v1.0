@@ -1734,8 +1734,12 @@ def check_verify_report(label, data):
     and the digest the served archive actually hashes to against the one `SHA256SUMS`
     records: where the bytes diverged. Every way of losing that is silent — no reporter at
     all; one a job with `needs` never reaches, since it runs only when the verifications
-    pass; one that starts before they finish; a job without `issues: write`, whose 403
-    lands in a log nobody reads; a step without `GH_TOKEN` or `GH_REPO`, the second being
+    pass;     one that starts before they finish; one whose guards read `failure()` and `success()`,
+    which report the report job's own status and so stay green under `if: always()` — the
+    filing step is skipped on the run it exists for and the closer runs instead, which the
+    first drill against a published tag showed, so each step is held to reading the
+    conclusions in `needs.<job>.result`; a job without `issues: write`, whose 403 lands in
+    a log nobody reads; a step without `GH_TOKEN` or `GH_REPO`, the second being
     what files the failure of a checkout, the very case that has no `origin`; a body
     naming the tag but neither asset; one that hashes nothing, so it cannot say where the
     digest diverged;     a lookup through `gh issue list | head -1` without pipefail, which
@@ -1789,16 +1793,11 @@ def check_verify_report(label, data):
 
     name, job, step = filers[0]
     script = step["run"]
-    if "failure()" not in str(step.get("if") or ""):
-        return fail(
-            f"{label}: the step that files the issue is not guarded by `if: failure()`, "
-            "so it runs on a verification that passed"
-        )
     if "always()" not in str(job.get("if") or ""):
         return fail(
             f"{label}: job '{name}' runs only when the verifications pass, so the failure "
-            "report is never reached; guard the job with `if: always()` and the two steps "
-            "with `failure()` and `success()`"
+            "report is never reached; guard the job with `if: always()` and gate the two "
+            "steps on the results of the jobs it waits on"
         )
     needs = job.get("needs")
     if isinstance(needs, str):
@@ -1813,6 +1812,26 @@ def check_verify_report(label, data):
             f"{label}: job '{name}' does not wait on {', '.join(missing)}: a report that "
             "starts before a verification finishes files a body about a job still "
             "running, so `needs` must name every job it reports on"
+        )
+    # The two steps read the conclusions themselves rather than `failure()` and
+    # `success()`. Those report the report job's own status, and a job that
+    # `if: always()` started has no failed needs inside it: the `failure()` guard was
+    # skipped on a run whose Linux job had failed, and the `success()` guard then closed an
+    # open report instead of filing one. The drill against a published tag is what showed
+    # it, so the rule reads the guards the way GitHub does.
+    filing_guard = str(step.get("if") or "")
+    unread = [
+        other
+        for other in waited
+        if f"needs.{other}.result == 'failure'" not in filing_guard
+    ]
+    if unread:
+        names = ", ".join(f"'needs.{other}.result'" for other in unread)
+        return fail(
+            f"{label}: the step that files the issue is guarded by "
+            f"{filing_guard.strip()!r} and never reads {names}: `failure()` reports the "
+            "report job's own status, which `if: always()` leaves green, so the step is "
+            "skipped on the run it exists for while the closer runs instead"
         )
     permissions = job.get("permissions")
     if not isinstance(permissions, dict) or permissions.get("issues") != "write":
@@ -1890,10 +1909,19 @@ def check_verify_report(label, data):
         )
     closed_step = closers[0][2]
     closed = closed_step["run"]
-    if "success()" not in str(closed_step.get("if") or ""):
+    close_guard = str(closed_step.get("if") or "")
+    unclosed = [
+        other
+        for other in waited
+        if f"needs.{other}.result == 'success'" not in close_guard
+    ]
+    if unclosed:
+        names = ", ".join(f"'needs.{other}.result'" for other in unclosed)
         return fail(
-            f"{label}: the step that closes the issue is not guarded by `if: success()`, "
-            "so it closes the report of a verification that just failed"
+            f"{label}: the step that closes the issue is guarded by "
+            f"{close_guard.strip()!r} and never reads {names}: `success()` reports the "
+            "report job's own status, which `if: always()` leaves green, so the closer runs "
+            "on a failed verification and closes the report of the fault it describes"
         )
     if not AUDIT_TITLE_USE.search(closed):
         return fail(

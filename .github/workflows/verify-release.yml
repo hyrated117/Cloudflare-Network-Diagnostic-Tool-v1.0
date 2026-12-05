@@ -174,8 +174,12 @@ jobs:
     needs: [verify, verify-windows]
     # `always()`, because a job that needs the verifications runs only when both pass
     # without it: the failure report would never be reached, and the issue would be filed
-    # by nothing. The two steps carry the real guards, `failure()` and `success()`, so a
-    # cancelled run files nothing about a verification nobody concluded.
+    # by nothing. The job-level condition is also why the two steps read the conclusions
+    # themselves rather than `failure()` and `success()`: those report the job's own
+    # status, and a job `always()` let start is green whatever its needs concluded, so a
+    # `failure()` guard was skipped on a run whose Linux job had failed and the closer ran
+    # instead — filing nothing and closing any open report. The drill against a published
+    # tag is what showed it.
     #
     # These two steps are also the half of this workflow a passing run never reaches, and
     # the only other way to reach them is the fault they report, which is not something to
@@ -203,7 +207,7 @@ jobs:
           persist-credentials: false
 
       - name: File the failure against the tag
-        if: failure()
+        if: ${{ needs.verify.result == 'failure' || needs.verify-windows.result == 'failure' }}
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           # A failed checkout leaves no `origin`, so `gh` has no repository to infer: name
@@ -312,7 +316,7 @@ jobs:
       # passes closes it. The title is the one the failure step searches for, so the next
       # failure opens the issue again instead of commenting on a closed one.
       - name: Close the issue when the release verifies
-        if: success()
+        if: ${{ needs.verify.result == 'success' && needs.verify-windows.result == 'success' }}
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}

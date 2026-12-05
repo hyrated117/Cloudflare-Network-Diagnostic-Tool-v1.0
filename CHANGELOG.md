@@ -13,6 +13,17 @@ entries have been removed. The first version in this repository is `1.0.0`.
 ## [Unreleased]
 
 ### Added
+- `verify-release.yml`'s report steps are guarded on the verifications' conclusions rather
+  than on `failure()` and `success()`. Those report the report job's own status, and a job
+  that `if: always()` let start is green whatever its needs concluded, so a red
+  verification skipped the filing step and ran the closer instead: the first
+  `simulate_failure` drill against a published tag filed nothing and would have closed an
+  open report. The filing step now runs when either verification concluded `failure` and
+  the closer when both concluded `success`, and `Tools/check-workflows.py`'s
+  `check_verify_report` reads each guard for both jobs' results in `needs.<job>.result` in
+  place of the two functions, so a guard that cannot see the failure fails `Validate`.
+  `Tools/test_check_workflows.py` adds two cases, one per step, that pin the old spelling
+  failing.
 - `Tools/check-audit-runs.py`'s dedupe lookup asks for runs on the ref the press dispatches
   on, beside the newest-run list it already read. The listing carried no branch, so a run
   queued or working on another ref counted as the audit's own and suppressed the dispatch

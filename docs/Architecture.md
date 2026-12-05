@@ -346,8 +346,11 @@ say here still runs, and a check added tomorrow needs no entry here to run.
   red is filed as one issue from the `report` job, which waits on both with `if:
   always()`: the tag, both assets with their sizes, the digest the served archive hashes
   to against the one `SHA256SUMS` records, and which job was red, so the finding is in the
-  issue rather than in a log. A later verification of the same tag closes it. Both report
-  steps are also the half a passing run never reaches, so the workflow carries a
+  issue rather than in a log. A later verification of the same tag closes it. Each step
+  reads the conclusions in `needs.<job>.result` rather than `failure()` and `success()`,
+  which report the report job's own status and are green under `always()` — a drill
+  against a published tag found the filing step skipped on the run it exists for. Both
+  report steps are also the half a passing run never reaches, so the workflow carries a
   `simulate_failure` drill: a dispatch that sets the boolean — false by default, and one a
   release event cannot set at all — fails the Linux job with one canned `FAIL: ` line, and
   the issue it files opens by saying it was a drill rather than a verification that found

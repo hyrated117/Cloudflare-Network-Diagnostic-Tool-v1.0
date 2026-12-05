@@ -349,7 +349,9 @@ say here still runs, and a check added tomorrow needs no entry here to run.
   issue rather than in a log. A later verification of the same tag closes it. Each step
   reads the conclusions in `needs.<job>.result` rather than `failure()` and `success()`,
   which report the report job's own status and are green under `always()` — a drill
-  against a published tag found the filing step skipped on the run it exists for. Both
+  against a published tag found the filing step skipped on the run it exists for.
+  `Tools/check-workflows.py` holds every step in a job with `needs` and `always()` to that
+  reading, so another reporter cannot repeat it. Both
   report steps are also the half a passing run never reaches, so the workflow carries a
   `simulate_failure` drill: a dispatch that sets the boolean — false by default, and one a
   release event cannot set at all — fails the Linux job with one canned `FAIL: ` line, and

@@ -3,7 +3,7 @@
 unpinned code, drop half of a command without saying so, discard a command's failure, or
 cancel a run that is waiting for a runner.
 
-All 21 checks are about failures GitHub reports as nothing at all.
+All 22 checks are about failures GitHub reports as nothing at all.
 Triggers: a `branches:` filter on `pull_request` only matches a pull request whose base
 branch is listed. `main` is the only long-lived branch, so the filter looks harmless,
 but a pull request from a fork targets the fork's own branch, and the filter skips
@@ -45,6 +45,16 @@ Timeouts: a job without `timeout-minutes` inherits GitHub's six-hour default, so
 download, trace or upload holds a runner until then. Every job that can set one must
 set one. A job that calls a reusable workflow is skipped: its timeout belongs to the
 callee.
+
+Needs guards: `failure()` and `success()` describe the job the step runs in, not the
+jobs it waited on. A job with `needs` and no `always()` starts only after those jobs
+pass, so the two functions agree with them there. One whose `if:` holds `always()` starts
+whatever they concluded and is green when it does, so a step guarded on `failure()` is
+skipped on the run it exists for and one guarded on `success()` runs when it should not.
+The conclusions are in `needs.<job>.result`, so no step in a job with `needs` and
+`always()` may guard on either function. `verify-release.yml`'s reporter is where a drill
+against a published tag showed it, which is why the rule reads every workflow rather than
+that one file.
 
 Pins: an action referenced by tag, branch or nothing can change under a commit that
 already passed. Every `uses:` must name a commit SHA, a docker image digest, or a local
@@ -410,6 +420,9 @@ REQUIRED_JOBS = ("validate", "core-checks", "package", "windows", "lint")
 REQUIRED_FILTERS = ("paths", "paths-ignore", "types")
 # `${{ matrix.name }}`, `${{ inputs.runner }}` and the like inside a job's `name:`.
 NAME_REFERENCE = re.compile(r"\$\{\{\s*([^}]+?)\s*\}\}")
+# A step guard's status function: it reports the job the step runs in, not the jobs that
+# job waits on, so it cannot see their conclusions.
+STATUS_FUNCTION = re.compile(r"\b(?:failure|success)\s*\(\s*\)")
 AUDIT_WORKFLOW = "pin-audit.yml"
 AUDIT_SCRIPT = "Tools/check-pins.py"
 # The other scheduled audit, held to the same triggers, token and issue as the pin one.
@@ -1304,6 +1317,61 @@ def check_timeouts(label, data):
                 "expected a positive whole number of minutes"
             )
     print(f"ok {label}: {checked} job(s) set timeout-minutes")
+
+
+def check_needs_guards(label, data):
+    """A step in a job with `needs` and `if: always()` must read the needs' results.
+
+    `failure()` and `success()` describe the job the step runs in. Without `always()` that
+    job starts only after the jobs it waits on pass, so the two functions agree with them;
+    with `always()` it starts whatever they concluded and is green, so a step guarded on
+    `failure()` is skipped on the run it exists for and one guarded on `success()` runs
+    when it should not. The conclusions are in `needs.<job>.result`, so no step in such a
+    job may guard on either function — `verify-release.yml`'s reporter is where a drill
+    against a published tag showed it.
+    """
+    if not isinstance(data, dict):
+        return fail(f"{label} is missing")
+    jobs = data.get("jobs")
+    if not isinstance(jobs, dict) or not jobs:
+        return fail(f"{label} has no jobs mapping")
+
+    before = len(problems)
+    checked = 0
+    for name, job in jobs.items():
+        if not isinstance(job, dict):
+            continue
+        needs = job.get("needs")
+        if isinstance(needs, str):
+            waited = [needs]
+        elif isinstance(needs, (list, tuple)):
+            waited = [other for other in needs if isinstance(other, str)]
+        else:
+            continue
+        if not waited or "always()" not in str(job.get("if") or ""):
+            continue
+        checked += 1
+        for number, step in enumerate(job.get("steps") or [], 1):
+            if not isinstance(step, dict):
+                continue
+            guard = step.get("if")
+            if not isinstance(guard, str) or not STATUS_FUNCTION.search(guard):
+                continue
+            where = f"job {name!r} step {number}"
+            if step.get("name"):
+                where += f" ({step['name']!r})"
+            fail(
+                f"{label}: {where} is guarded by {guard.strip()!r} but job {name!r} "
+                f"waits on {', '.join(waited)} under `always()`: `failure()` and "
+                "`success()` report the job's own status, which `always()` leaves "
+                "green, so the guard is skipped on the run it exists for or runs when "
+                "it should not; read the conclusions in `needs.<job>.result` instead"
+            )
+    if len(problems) == before:
+        print(
+            f"ok {label}: {checked} job(s) waiting under `always()` guard their steps "
+            "with `needs.<job>.result`"
+        )
 
 
 def shell_keyword(step, job, data):
@@ -4681,6 +4749,7 @@ def main():
             continue
         loaded[path.name] = data
         check_timeouts(label, data)
+        check_needs_guards(label, data)
         check_pins(label, data)
         check_allowed_actions(label, data)
         check_piped_status(label, data)
@@ -4782,7 +4851,8 @@ def main():
         for message in problems:
             print(f"FAIL: {message}", file=sys.stderr)
         return (
-            f"{len(problems)} problem(s) in the workflows' triggers, timeouts, pins, an "
+            f"{len(problems)} problem(s) in the workflows' triggers, timeouts, step "
+            "guards in a job that waits under `always()`, pins, an "
             "action the allow-list refuses, continuations, piped statuses, concurrency, "
             "Copilot setup steps, scheduled "
             "macOS checks, macOS calls in a gate, the release's dispatch of the "

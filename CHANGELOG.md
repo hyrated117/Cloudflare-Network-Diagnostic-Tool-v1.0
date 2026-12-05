@@ -13,6 +13,15 @@ entries have been removed. The first version in this repository is `1.0.0`.
 ## [Unreleased]
 
 ### Added
+- `Tools/check-audit-runs.py`'s dedupe lookup asks for runs on the ref the press dispatches
+  on, beside the newest-run list it already read. The listing carried no branch, so a run
+  queued or working on another ref counted as the audit's own and suppressed the dispatch
+  `main` needed: the audit stayed stale while nothing was on its way there.
+  `--dispatch-stale` dispatches on `--ref` (`main` by default), so the lookup now carries
+  the same ref, and
+  `open_runs_url` says why. `Tools/test_check_audit_runs.py` pins the URL the lookup builds
+  for the default ref, records and checks the one the repair actually asks for, and pins
+  that `--ref release` reads `release`'s runs rather than `main`'s.
 - `Tools/check-audit-runs.py` reads each audit's last success on `main` rather than
   anywhere in the repository. The push and `schedule` triggers fire on `main` only, so a
   success on another ref — a pull request's branch, or a dispatch someone pointed

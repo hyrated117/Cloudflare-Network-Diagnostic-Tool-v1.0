@@ -3568,9 +3568,9 @@ def check_dispatch_stale(label, data, loaded):
     knows both what the press buys and what it spends.
 
     The concurrency group is the other half of the same problem: the lookup is a read and
-    the dispatch is a write, so two presses that overlap both see no run queued and both
-    post. One group every press shares makes the second wait, and by then the runs the
-    first started answer its lookup. It is the one group here that is not keyed on
+    the dispatch is a write, so two presses that overlap both see no run queued on that ref
+    and both post. One group every press shares makes the second wait, and by then the runs
+    the first started answer its lookup. It is the one group here that is not keyed on
     `github.run_id`, so the rule checks for that key's absence and for
     `cancel-in-progress` staying false; a cancelled press would leave some of the three
     audits started and the rest stale.

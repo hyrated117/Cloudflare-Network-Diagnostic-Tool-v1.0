@@ -28,11 +28,13 @@ a `Validate` run saying so:
   merge, and a non-required run that took time, passed, was still running, carried no
   timestamps or carried timestamps that put it before it started is not called
   zero-second;
-- those notices are also appended to `$GITHUB_STEP_SUMMARY` when the variable is set, so
-  a green run shows them on its own page rather than only in a log nobody reads; a run
-  without cosmetic reds writes nothing, a summary that cannot be written warns without
-  failing the audit, and the report cases isolate the variable so a runner's own summary
-  file is never appended to;
+- the run's step summary is written to `$GITHUB_STEP_SUMMARY` when the variable is set:
+  a green run shows its cosmetic notices on its own page rather than only in a log nobody
+  reads, and a run that fails writes every finding it printed — a red required context, a
+  context that never reported, a read that failed, the future-stamped tip — with the run's
+  counts, so the page an issue links to says why; a run with nothing to notice writes
+  nothing, a summary that cannot be written warns without failing the audit, and the
+  report cases isolate the variable so a runner's own summary file is never appended to;
 - the newest run of a name decides, including one reported by a second app, so a re-run
   that went green is not held against a failure it replaced — and a re-run that went red
   is not hidden by the success before it;
@@ -518,6 +520,8 @@ class Report(unittest.TestCase):
         self.assertIn(WORKERS_APP, body)
         self.assertIn("/runs/700", body)
         self.assertIn("1 non-required red in zero seconds", out)
+        # Nothing failed, so there are no findings to carry as well.
+        self.assertNotIn("## Main health", body)
 
     def test_a_green_run_without_cosmetic_reds_writes_no_summary(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -526,6 +530,55 @@ class Report(unittest.TestCase):
                 status, _out, _err = self.invoke(["--repo", "o/r"], summary=str(path))
         self.assertEqual(0, status)
         self.assertFalse(path.exists())
+
+    def test_a_red_tip_puts_its_findings_in_the_step_summary(self):
+        # The run an issue is filed about is the one whose page should say why, and the
+        # cosmetic notices that were the only thing written before belong beside them.
+        with tempfile.TemporaryDirectory() as folder:
+            path = pathlib.Path(folder) / "summary.md"
+            with self.audit_with(with_lint("failure") + [workers()]):
+                status, _out, err = self.invoke(["--repo", "o/r"], summary=str(path))
+            body = path.read_text(encoding="utf-8")
+        self.assertEqual(1, status, err)
+        self.assertIn("## Main health: findings", body)
+        self.assertIn("concluded failure on the tip of", body)
+        self.assertIn("/runs/99", body)
+        self.assertIn("7 passed, 1 red", body)
+        self.assertIn("1 non-required red in zero seconds", body)
+        self.assertIn("## Non-required checks with a zero-second duration", body)
+        # One verdict, one block: both sections were written by the same call.
+        self.assertEqual(1, body.count("## Main health: findings"))
+
+    def test_a_read_that_fails_still_writes_the_step_summary(self):
+        # The run that judged nothing is the one with no log line a reader would look
+        # for, so its page has to carry the reason.
+        with tempfile.TemporaryDirectory() as folder:
+            path = pathlib.Path(folder) / "summary.md"
+            with self.audit_with(
+                failure="HTTP 503 reading https://api.github.com: no answer"
+            ):
+                status, _out, err = self.invoke(["--repo", "o/r"], summary=str(path))
+            body = path.read_text(encoding="utf-8")
+        self.assertEqual(1, status)
+        self.assertIn("## Main health: findings", body)
+        self.assertIn("HTTP 503 reading", body)
+        # Nothing was judged, so no counts are claimed.
+        self.assertNotIn("Totals:", body)
+
+    def test_a_future_stamped_tip_puts_its_finding_in_the_step_summary(self):
+        # This finding is decided after the outcomes are printed, beside the other two
+        # returns; it goes in the same block rather than being left to the log.
+        with tempfile.TemporaryDirectory() as folder:
+            path = pathlib.Path(folder) / "summary.md"
+            runs = [run for run in green() if run["name"] != LINT]
+            with self.audit_with(runs, age_minutes=-90):
+                status, _out, _err = self.invoke(
+                    ["--repo", "o/r"], summary=str(path)
+                )
+            body = path.read_text(encoding="utf-8")
+        self.assertEqual(1, status)
+        self.assertIn("stamped 90 minutes in the future", body)
+        self.assertIn("Totals: 7 passed, 0 red, 0 pending, 1 missing", body)
 
     def test_a_step_summary_that_cannot_be_written_does_not_fail_the_audit(self):
         with tempfile.TemporaryDirectory() as folder:

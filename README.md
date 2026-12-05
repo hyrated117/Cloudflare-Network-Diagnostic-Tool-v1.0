@@ -164,7 +164,11 @@ last green row either way. `--dispatch-stale`, run by
 that is stale or that has never succeeded and skips one that already has a run queued or
 working on the ref it would start it on, naming that run's address — or saying it carries
 none, when the answer gives no usable one — so the log says which run held the dispatch
-(each run it does start is named the same way); starting a run is `actions: write`, which
+(each run it does start is named the same way), and both lines carry the finding that made
+the audit stale: how old its last success is, the moment that is measured from and the
+bound it passed, so a press that leaves an audit alone still records why. The press's
+summary counts what it left stale apart from what a run is already holding, so a held audit
+does not read as nothing stale; starting a run is `actions: write`, which
 is why
 it is a workflow of its own and
 the required `Validate` job keeps `actions: read`. The dispatch takes a `max_age_hours`

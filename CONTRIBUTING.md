@@ -569,7 +569,11 @@ first asks whether the audit already has a run
 queued or working on the ref it would start it on, and leaves that one alone, naming that
 run's address too, or saying it carries none, so the log says which run held it: no audit
 carries a `concurrency:` group, so a second run would conclude as well and both would
-comment on the one issue that records how long a fault lasted. The lookup carries that ref
+comment on the one issue that records how long a fault lasted. That line carries the
+finding that made the audit stale as well — the age of its last success with the moment it
+is measured from, and the bound it passed — and the summary counts what the press left
+stale apart from the audits a run is holding, so one a run already holds does not read as
+nothing stale. The lookup carries that ref
 because a run queued on another branch is not this ref's, and reading it as taken would
 leave `main` stale with nothing dispatched and nothing on its way there. A dispatch GitHub
 refuses fails the mode, since that leaves the audit stale; a lookup it cannot answer is

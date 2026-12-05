@@ -192,8 +192,11 @@ said so without failing the press: the dispatch succeeded, and this only reports
 went. The audit a press leaves alone, because one of its runs is already on its way to
 that ref, is printed with that run's address too, read from the lookup that found it and
 by the same rule: which run held the dispatch is what tells a reader whether the fault was
-already going to be reported or the repair was skipped. The stale line itself names this
-workflow, so a reader who reaches it from the
+already going to be reported or the repair was skipped. It carries the finding that made
+it stale as well — the age of its last success, the moment that is measured from and the
+bound it passed — since a press that leaves an audit alone is the only record of that
+fault until the next one, and the summary counts a held audit apart from what is left
+stale. The stale line itself names this workflow, so a reader who reaches it from the
 required check is handed the repair rather than an instruction to dispatch something by
 hand and work out which file that means.
 
@@ -903,14 +906,23 @@ def submit(url, ref, token=None):
 
 
 def dispatch_note(run, now, bound):
-    """Why an audit was dispatched, in the line the repair prints for it."""
+    """Why an audit was dispatched, in the line the repair prints for it.
+
+    The moment the age is measured from is printed with it, as `verdict` prints it: the line
+    for an audit a press left alone carries the same finding as the one for an audit it
+    started, and a log read beside the audits' own rows has to say which success it counts
+    from. The refusal a lowered bound prints reads it too.
+    """
     if run is None:
         return "has no successful run at all"
     moment = moment_of(run)
     if moment is None:
         return "last succeeded at a date the API did not make readable"
     age = (now - moment).total_seconds() / 3600.0
-    return f"last succeeded {age:.1f}h ago, past the {bound:g}h bound"
+    return (
+        f"last succeeded {age:.1f}h ago ({moment.strftime(STAMP)}), past the "
+        f"{bound:g}h bound"
+    )
 
 
 def main(argv=None, request=None, send=None, now=None, pause=None):
@@ -1063,6 +1075,12 @@ def main(argv=None, request=None, send=None, now=None, pause=None):
             stale += 1
             print(f"FAIL: {message}", file=sys.stderr)
         else:
+            # The finding that made the audit stale is printed on either line this mode can
+            # reach, because a press that leaves the audit alone is all its log says about
+            # that fault until the next press: the summary counts what the press left stale,
+            # and a held audit is not in that count, so the finding cannot be read off it.
+            # `dispatch_note` is what the two lines share, so they quote one date.
+            note = dispatch_note(newest_success(body), moment_now, args.max_age_hours)
             # The audit is stale, which is what this mode exists to repair, so the one
             # question left is whether something is already on its way to the ref this press
             # would start it on: a dispatch beside a run that has not concluded doubles the
@@ -1098,8 +1116,9 @@ def main(argv=None, request=None, send=None, now=None, pause=None):
                     else "the run holding it carries no address"
                 )
                 print(
-                    f"queued {name}: a run is already {running.get('status') or 'open'}, "
-                    f"so nothing was dispatched for it; {held}"
+                    f"queued {name}: it {note}, and a run is already "
+                    f"{running.get('status') or 'open'}, so nothing was dispatched for it; "
+                    f"{held}"
                 )
                 continue
             trouble = (send or submit)(dispatch_url(args.repo, name), args.ref, token)
@@ -1112,7 +1131,6 @@ def main(argv=None, request=None, send=None, now=None, pause=None):
                 )
                 continue
             dispatched += 1
-            note = dispatch_note(newest_success(body), moment_now, args.max_age_hours)
             started = started_note(
                 args.repo, name, args.ref, seen, token, request, pause
             )
@@ -1381,9 +1399,15 @@ def main(argv=None, request=None, send=None, now=None, pause=None):
             pushes = f"every audit ran for the tip of {MAIN}"
 
     if args.dispatch_stale:
+        # `left stale` and `held`, not `stale` and `already running`: an audit whose run is
+        # already on its way is stale as well — the repair this mode exists for still has
+        # not happened — so counting it as `stale` only when the dispatch failed made a
+        # press that held an audit print `0 stale`, which reads as nothing stale on the
+        # tree. What is left stale is what nothing is on its way for; what a run holds is
+        # counted as held.
         print(
-            f"{fresh} of {len(names)} audit(s) fresh, {stale} stale, {dispatched} "
-            f"dispatched, {queued} already running, {unknown} unknown"
+            f"{fresh} of {len(names)} audit(s) fresh, {stale} left stale, "
+            f"{dispatched} dispatched, {queued} held by a run, {unknown} unknown"
         )
     else:
         print(

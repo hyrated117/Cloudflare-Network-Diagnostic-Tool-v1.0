@@ -1216,12 +1216,13 @@ class Dispatching(unittest.TestCase):
         self.assertIn("/repos/owner/name/actions/workflows/pin-audit.yml/dispatches", url)
         self.assertEqual((ref, token), ("main", "a-token"))
         self.assertIn(
-            "dispatched pin-audit.yml on main: it last succeeded 40.0h ago, past the 36h "
-            "bound",
+            "dispatched pin-audit.yml on main: it last succeeded 40.0h ago "
+            "(2026-12-01T20:00:00Z), past the 36h bound",
             out,
         )
         self.assertIn(
-            "3 of 4 audit(s) fresh, 0 stale, 1 dispatched, 0 already running, 0 unknown", out
+            "3 of 4 audit(s) fresh, 0 left stale, 1 dispatched, 0 held by a run, 0 unknown",
+            out,
         )
 
     def test_a_fresh_audit_is_never_dispatched(self):
@@ -1230,7 +1231,7 @@ class Dispatching(unittest.TestCase):
         )
         self.assertEqual(status, 0)
         self.assertEqual(sent, [])
-        self.assertIn("4 of 4 audit(s) fresh, 0 stale, 0 dispatched", out)
+        self.assertIn("4 of 4 audit(s) fresh, 0 left stale, 0 dispatched", out)
 
     def test_a_never_successful_audit_is_dispatched_too(self):
         status, out, _, sent = self.repair(ages={**self.AGES, "pin-audit.yml": None})
@@ -1246,8 +1247,8 @@ class Dispatching(unittest.TestCase):
         self.assertEqual(sent, [])
         self.assertEqual(self.listings, [])
         self.assertIn(
-            "FAIL: pin-audit.yml last succeeded 40.0h ago, past the 36h bound, so this 0h "
-            "press would start it",
+            "FAIL: pin-audit.yml last succeeded 40.0h ago (2026-12-01T20:00:00Z), past "
+            "the 36h bound, so this 0h press would start it",
             err,
         )
         self.assertIn("nothing was dispatched", err)
@@ -1367,7 +1368,7 @@ class Dispatching(unittest.TestCase):
         self.assertEqual(err, "")
         self.assertEqual(len(sent), 1, "a run queued on release is not main's")
         self.assertIn("branch=main&per_page=10", self.open_urls[0])
-        self.assertIn("1 dispatched, 0 already running", out)
+        self.assertIn("1 dispatched, 0 held by a run", out)
 
     def test_a_run_open_on_the_ref_being_pressed_still_holds_it(self):
         status, out, _, sent = self.repair(
@@ -1376,7 +1377,7 @@ class Dispatching(unittest.TestCase):
         )
         self.assertEqual(status, 0)
         self.assertEqual(sent, [])
-        self.assertIn("1 already running", out)
+        self.assertIn("1 held by a run", out)
 
     def test_an_audit_with_a_run_already_queued_is_not_dispatched(self):
         status, out, err, sent = self.repair(
@@ -1386,10 +1387,30 @@ class Dispatching(unittest.TestCase):
         self.assertEqual(err, "")
         self.assertEqual(sent, [])
         self.assertIn(
-            "queued pin-audit.yml: a run is already queued, so nothing was dispatched", out
+            "queued pin-audit.yml: it last succeeded 40.0h ago (2026-12-01T20:00:00Z), "
+            "past the 36h bound, and a run is already queued, so nothing was dispatched",
+            out,
         )
         self.assertIn("; the run holding it carries no address", out)
-        self.assertIn("0 stale, 0 dispatched, 1 already running", out)
+        self.assertIn("0 left stale, 0 dispatched, 1 held by a run", out)
+        self.assertNotIn(" 0 stale,", out)
+
+    def test_a_held_audit_that_never_succeeded_carries_that_finding_too(self):
+        # The line says why the audit was stale even when there is no success to age: the
+        # press left it alone, so nothing else in this log mentions that it has never run.
+        status, out, err, sent = self.repair(
+            ages={**self.AGES, "pin-audit.yml": None},
+            open_body={"workflow_runs": [{"status": "in_progress"}]},
+        )
+        self.assertEqual(status, 0)
+        self.assertEqual(err, "")
+        self.assertEqual(sent, [])
+        self.assertIn(
+            "queued pin-audit.yml: it has no successful run at all, and a run is already "
+            "in_progress, so nothing was dispatched for it",
+            out,
+        )
+        self.assertIn("0 left stale, 0 dispatched, 1 held by a run, 0 unknown", out)
 
     def test_one_stale_audit_held_while_another_is_dispatched(self):
         # Both are stale, so the press has to tell them apart rather than treat the press as
@@ -1414,13 +1435,15 @@ class Dispatching(unittest.TestCase):
         self.assertEqual(len(sent), 1)
         self.assertIn("/workflows/ruleset-audit.yml/dispatches", sent[0][0])
         self.assertIn(
-            "queued pin-audit.yml: a run is already queued, so nothing was dispatched for "
+            "queued pin-audit.yml: it last succeeded 40.0h ago (2026-12-01T20:00:00Z), "
+            "past the 36h bound, and a run is already queued, so nothing was dispatched for "
             "it; the run holding it is https://github.com/owner/name/actions/runs/77",
             out,
         )
         self.assertIn("dispatched ruleset-audit.yml on main", out)
         self.assertIn(
-            "2 of 4 audit(s) fresh, 0 stale, 1 dispatched, 1 already running, 0 unknown", out
+            "2 of 4 audit(s) fresh, 0 left stale, 1 dispatched, 1 held by a run, 0 unknown",
+            out,
         )
 
     def test_a_run_in_progress_behind_a_completed_one_still_holds_the_dispatch(self):
@@ -1446,7 +1469,7 @@ class Dispatching(unittest.TestCase):
         self.assertIn("FAIL: pin-audit.yml last succeeded 40.0h ago", err)
         self.assertIn("dispatching it on main failed as well", err)
         self.assertIn("api.github.com answered HTTP 403", err)
-        self.assertIn("3 of 4 audit(s) fresh, 1 stale, 0 dispatched", out)
+        self.assertIn("3 of 4 audit(s) fresh, 1 left stale, 0 dispatched", out)
 
     def test_an_unanswerable_lookup_stops_the_dispatch_without_failing(self):
         # Nothing is known about whether a run is already on its way, and dispatching on a
@@ -1459,7 +1482,7 @@ class Dispatching(unittest.TestCase):
         self.assertEqual(sent, [])
         self.assertIn("unknown pin-audit.yml: api.github.com answered HTTP 500", out)
         self.assertIn("so nothing was dispatched for it", out)
-        self.assertIn("0 stale, 0 dispatched, 0 already running, 1 unknown", out)
+        self.assertIn("0 left stale, 0 dispatched, 0 held by a run, 1 unknown", out)
 
     def test_the_lookup_in_flight_body_that_is_not_an_object_is_unknown(self):
         status, out, _, sent = self.repair(open_body="not a dict")
@@ -1479,8 +1502,9 @@ class Dispatching(unittest.TestCase):
         self.assertEqual(status, 0)
         self.assertEqual(err, "")
         self.assertIn(
-            "dispatched pin-audit.yml on main: it last succeeded 40.0h ago, past the 36h "
-            "bound; the run it started is https://github.com/owner/name/actions/runs/99",
+            "dispatched pin-audit.yml on main: it last succeeded 40.0h ago "
+            "(2026-12-01T20:00:00Z), past the 36h bound; the run it started is "
+            "https://github.com/owner/name/actions/runs/99",
             out,
         )
         self.assertEqual(

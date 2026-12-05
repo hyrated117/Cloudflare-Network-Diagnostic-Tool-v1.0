@@ -472,11 +472,19 @@ measured over. What the rest of the probe's day showed is that the dispatcher he
 rather than absent: the probe's first `schedule` run was created at 13:51:30Z, ten hours
 after its file landed, and `main-health-audit.yml`'s quarter-hourly cron, which had produced
 nothing since its file landed at 00:14:41Z, produced its first run at 13:28:05Z that same
-afternoon. Every cron added to this repository has behaved the same way — its first slot
-skipped, and its first run ten to forty hours after the file landed (the probe 10 hours,
-main-health 13, the pin audit 28, the macOS cron 39), while the ruleset audit's first slot
-at 06:27Z is still empty — which is what GitHub documents: a `schedule` is best effort, the
-delay has no upper bound, and a dropped occurrence leaves no run behind to say it happened.
+afternoon. Every cron added to this repository has been slow to start — the probe's seven
+slots produced nothing while it sat on `main` — and its first run came ten to thirty hours
+after the file landed (the probe 10 hours, main-health 13, the ruleset audit 23, the pin
+audit 28, the macOS cron 28), which is what GitHub documents: a `schedule` is best effort,
+the delay has no upper bound, and a dropped occurrence leaves no run behind to say it
+happened. Each figure is the gap between the commit that added the workflow and the first
+`schedule` run the Actions API returned for it; the ruleset audit's first slot at 06:27Z was
+still empty when the trial was written up, and its run came at 15:05:49Z on 2026-12-04,
+22h49m after its file landed, so its delay is read from the file rather than from the slot.
+The newest audit is the one the rule has not reached yet: `verify-release-audit.yml` landed
+at 15:27:19Z on 2026-12-04 and its first slot, 07:26Z the next morning, had not come round
+when this was last read, on 2026-12-05, so it has no first-run figure to state and nothing
+here says what it will do.
 So the requirement stays as it is, each audit keeping a `schedule` whose cron fires every
 day: a cron is free to declare and is the only route back to a daily run if the dispatcher
 recovers, while deleting it would make the gap permanent and invisible — the rule exists to

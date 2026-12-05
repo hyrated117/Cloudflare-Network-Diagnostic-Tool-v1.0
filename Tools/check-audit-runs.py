@@ -195,13 +195,12 @@ them and by the same rule, and with the states they are in: which runs held the 
 what tells a reader whether the fault was already going to be reported or the repair was
 skipped, and a run queued behind a working one would otherwise go unmentioned. It carries
 the finding that made it stale as well — the age of its last success, the moment that is
-measured from and the
-bound it passed — since a press that leaves an audit alone is the only record of that
-fault until the next one, and the summary counts a held audit apart from what is left
-stale. Every line this mode prints is appended to the run's step summary as well, because
-a hand dispatch's log is read by whoever pressed it and the page of the run it created is
-what a reader finds afterwards, a press that refused to start anything included. The stale
-line itself names this workflow, so a reader who reaches it from the
+measured from and the bound it passed — since a press that leaves an audit alone is the
+only record of that fault until the next one, and the summary counts a held audit apart
+from what is left stale. Every line this mode prints is appended to the run's step summary
+as well, because a hand dispatch's log is read by whoever pressed it and the page of the run
+it created is what a reader finds afterwards, a press that refused to start anything
+included. The stale line itself names this workflow, so a reader who reaches it from the
 required check is handed the repair rather than an instruction to dispatch something by
 hand and work out which file that means.
 

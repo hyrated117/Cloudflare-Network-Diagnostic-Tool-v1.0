@@ -97,11 +97,10 @@ and a listing that cannot be read leaves the press passing without an address ra
 failing a dispatch that succeeded. An audit left alone for a run already on its way is
 named with every such run's address by the same rule, so the log says which runs held it
 — a queued run behind a working one included — and a press where one stale audit is held
-while another is started shows both lines apart. The
-lookup for a run already on its way is tied to the ref the press dispatches on, so a run
-queued on another branch cannot suppress the one `main` needs. A bound below the script's
-own is the drill, and it is
-refused before anything is started when an audit is already past the default bound, since
+while another is started shows both lines apart. The lookup for a run already on its way is
+tied to the ref the press dispatches on, so a run queued on another branch cannot suppress
+the one `main` needs. A bound below the script's own is the drill, and it is refused before
+anything is started when an audit is already past the default bound, since
 the success such a press would start would stand in for that finding for the next day and
 a half; the press on a tree the watchdog calls fresh still starts every audit, an
 unreadable lookup does not turn that refusal into a failure, and a success exactly as old

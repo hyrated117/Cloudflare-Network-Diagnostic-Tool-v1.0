@@ -3,7 +3,7 @@
 unpinned code, drop half of a command without saying so, discard a command's failure, or
 cancel a run that is waiting for a runner.
 
-All 22 checks are about failures GitHub reports as nothing at all.
+All 23 checks are about failures GitHub reports as nothing at all.
 Triggers: a `branches:` filter on `pull_request` only matches a pull request whose base
 branch is listed. `main` is the only long-lived branch, so the filter looks harmless,
 but a pull request from a fork targets the fork's own branch, and the filter skips
@@ -40,6 +40,17 @@ slower cron could not judge a quiet tip before the staleness it reports on. A sc
 run's failure is not a red row nobody reads either: `main-health-audit.yml` judges the
 required checks on the tip on every merge to `main` and files an issue for one that
 concluded red, on the merge's push, which arrives whether or not a cron fires.
+
+Weekly scan: `codeql.yml` is the one schedule a check ages, and the only one whose absence
+leaves that check passing rather than failing. `Tools/check-audit-runs.py` ages the
+workflow's newest `schedule` run against eight days, whatever it concluded: the weekly scan
+is the only run that re-reads unchanged code against CodeQL's current queries, and a red one
+opens no issue. But a watch can only report a cron that stopped firing — with the
+`schedule` removed there is no run to age, and the watch sits in `waiting` forever, saying
+the scan has not come round yet about a scan that no longer exists. So the file must keep a
+`schedule` whose cron fires at least weekly. Slower than that would be due less often than
+the eight-day bound, so every slot the scheduler skipped would report the scan as stopped
+while it was keeping to its own schedule.
 
 Timeouts: a job without `timeout-minutes` inherits GitHub's six-hour default, so a hung
 download, trace or upload holds a runner until then. Every job that can set one must
@@ -418,6 +429,10 @@ REQUIRED_CONTEXTS = (
 # red required check. A job-level `if:` would skip without that, which is why it fails.
 REQUIRED_JOBS = ("validate", "core-checks", "package", "windows", "lint")
 REQUIRED_FILTERS = ("paths", "paths-ignore", "types")
+# The weekly scan, whose cron `Tools/check-audit-runs.py` ages against eight days. That
+# watch can only report a cron that stopped firing, so this file is where a removed
+# `schedule` fails instead of leaving the watch waiting forever.
+CODEQL_WORKFLOW = "codeql.yml"
 # `${{ matrix.name }}`, `${{ inputs.runner }}` and the like inside a job's `name:`.
 NAME_REFERENCE = re.compile(r"\$\{\{\s*([^}]+?)\s*\}\}")
 # A step guard's status function: it reports the job the step runs in, not the jobs that
@@ -1256,6 +1271,56 @@ def check_tip_schedule(label, data):
         print(
             f"ok {label}: a daily schedule judges the tip of main on a repository that "
             "sees no other activity"
+        )
+
+
+def check_codeql_schedule(label, data):
+    """`codeql.yml` must keep a schedule whose cron fires at least weekly.
+
+    `Tools/check-audit-runs.py` ages the newest `schedule` run of this workflow against
+    eight days, whatever it concluded: every push and pull request scans too, but the cron
+    is the only run that re-reads unchanged code against CodeQL's current queries and
+    advisory data, and a red scan opens no issue. A watch can only report a cron that
+    stopped firing, though — with the `schedule` removed there is no run to age, and it
+    prints `waiting` forever rather than failing — so the schedule is held here. Weekly or
+    more often, because the bound is eight days: a slower cron would be due less often than
+    that, and each slot the scheduler skipped would report a working cron as a stopped one.
+    """
+    if data is None:
+        return fail(
+            f"{label} is missing, so the weekly scan of unchanged code against CodeQL's "
+            "current queries is gone, and the watch that ages it has nothing to read"
+        )
+
+    before = len(problems)
+    # PyYAML resolves the bare key `on` as the boolean True under YAML 1.1.
+    spec = data.get("on", data.get(True, MISSING))
+    mapping = event_map(spec) if spec is not MISSING else None
+    if not isinstance(mapping, dict):
+        return fail(
+            f"{label} has no on: mapping, so it cannot carry the weekly run the watch ages"
+        )
+    crons = [
+        str(entry["cron"])
+        for entry in mapping.get("schedule") or []
+        if isinstance(entry, dict) and entry.get("cron")
+    ]
+    if "schedule" not in mapping or not crons:
+        fail(
+            f"{label} has no schedule cron, so nothing re-reads unchanged code against "
+            "CodeQL's current queries, and the watch in `Tools/check-audit-runs.py` would "
+            "sit in `waiting` forever rather than fail: it can only age a run that exists"
+        )
+    elif not any(is_weekly(cron) for cron in crons):
+        fail(
+            f"{label}: schedule cron {crons[0]!r} does not fire every week, so it is due "
+            "less often than the eight-day bound the watch uses, and every slot the "
+            "scheduler skips would report a working cron as a stopped one"
+        )
+    if len(problems) == before:
+        print(
+            f"ok {label}: a weekly schedule re-reads unchanged code against CodeQL's "
+            "current queries"
         )
 
 
@@ -2588,6 +2653,17 @@ def is_daily(cron):
     """True when a cron expression fires on some time of every single day."""
     fields = cron.split()
     return len(fields) == 5 and all(field == "*" for field in fields[2:])
+
+
+def is_weekly(cron):
+    """True when a cron expression fires at least once in every week.
+
+    Any day of the week comes round within seven days, `*` included, so only a day of the
+    month or a month can make a slot rarer than that: `37 21 1 * *` is due once in thirty
+    days and `37 21 * 12 *` once a year.
+    """
+    fields = cron.split()
+    return len(fields) == 5 and fields[2] == "*" and fields[3] == "*"
 
 
 def branch_pattern(pattern):
@@ -4761,6 +4837,13 @@ def main():
     elif CI_WORKFLOW in loaded:
         check_tip_schedule(f".github/workflows/{CI_WORKFLOW}", loaded[CI_WORKFLOW])
 
+    if CODEQL_WORKFLOW not in present:
+        check_codeql_schedule(f".github/workflows/{CODEQL_WORKFLOW}", None)
+    elif CODEQL_WORKFLOW in loaded:
+        check_codeql_schedule(
+            f".github/workflows/{CODEQL_WORKFLOW}", loaded[CODEQL_WORKFLOW]
+        )
+
     for name in PR_WORKFLOWS:
         if name not in present:
             fail(f".github/workflows/{name} is missing")
@@ -4858,7 +4941,8 @@ def main():
             "macOS checks, macOS calls in a gate, the release's dispatch of the "
             "verifier, the report a failed verification files, the shared checks "
             "workflow, the scheduled audits, the daily run "
-            "that judges a quiet tip of main, the suite "
+            "that judges a quiet tip of main, the weekly CodeQL cron the watch ages, "
+            "the suite "
             "runner, a skip no named workflow backs or a tool nothing runs"
         )
 

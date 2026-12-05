@@ -65,7 +65,10 @@ check — passes, and the checks `main` requires from `ci.yml`: a `paths`,
 required job renamed or removed, a job that gained an `if:` and a renamed job in
 `core-checks.yml` each fail, while the five jobs and their two legs pass, and the daily
 schedule on `ci.yml` that judges a tip nothing else touches: a dropped cron and a cron that
-does not fire every day each fail, while the shipped one passes.
+does not fire every day each fail, while the shipped one passes, and `codeql.yml`'s weekly
+schedule, which the audit watch can only report once it has fired: a dropped cron, one due
+monthly and one restricted to a single month each fail, while the shipped weekly cron and a
+daily one pass.
 and the hand-only repair that starts a stale audit: a `schedule` or `push` trigger fails
 because it would dispatch without being asked, a missing `actions: write` or a command
 without its flag fails because a hand dispatch would then repair nothing, and the write
@@ -5885,6 +5888,90 @@ class TipSchedule(unittest.TestCase):
             / ".github"
             / "workflows"
             / check_workflows.CI_WORKFLOW
+        )
+        data = yaml.safe_load(path.read_text(encoding="utf-8"))
+        self.assertEqual(self.failures(data), [])
+
+
+class WeeklyScanSchedule(unittest.TestCase):
+    """`.github/workflows/codeql.yml` must keep the weekly cron the audit watch ages."""
+
+    def setUp(self):
+        check_workflows.problems.clear()
+
+    def workflow(self):
+        return {
+            "on": {
+                "push": {"branches": ["main"]},
+                "pull_request": None,
+                "schedule": [{"cron": "37 21 * * 5"}],
+            },
+            "jobs": {},
+        }
+
+    def failures(self, data):
+        quiet(
+            check_workflows.check_codeql_schedule,
+            ".github/workflows/codeql.yml",
+            data,
+        )
+        return list(check_workflows.problems)
+
+    def assert_fails(self, data, expected):
+        problems = self.failures(data)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn(expected, problems[0])
+
+    def test_a_missing_file_fails(self):
+        self.assert_fails(None, "is missing")
+
+    def test_a_workflow_with_no_on_mapping_fails(self):
+        data = self.workflow()
+        data["on"] = 42
+        self.assert_fails(data, "no on: mapping")
+
+    def test_a_workflow_with_no_schedule_fails(self):
+        # The watch only ages a run: with the schedule gone it waits forever, so this is
+        # the one failure nothing else in the repository would report.
+        data = self.workflow()
+        del data["on"]["schedule"]
+        self.assert_fails(data, "no schedule cron")
+
+    def test_a_schedule_without_a_cron_fails(self):
+        data = self.workflow()
+        data["on"]["schedule"] = [{}]
+        self.assert_fails(data, "no schedule cron")
+
+    def test_a_monthly_cron_fails(self):
+        data = self.workflow()
+        data["on"]["schedule"] = [{"cron": "37 21 1 * *"}]
+        self.assert_fails(data, "does not fire every week")
+
+    def test_a_cron_restricted_to_one_month_fails(self):
+        data = self.workflow()
+        data["on"]["schedule"] = [{"cron": "37 21 * 12 *"}]
+        self.assert_fails(data, "does not fire every week")
+
+    def test_a_cron_naming_two_days_a_week_passes(self):
+        data = self.workflow()
+        data["on"]["schedule"] = [{"cron": "37 21 * * 1,4"}]
+        self.assertEqual(self.failures(data), [])
+
+    def test_a_daily_cron_passes(self):
+        # More often than weekly is what the eight-day bound tolerates.
+        data = self.workflow()
+        data["on"]["schedule"] = [{"cron": "37 21 * * *"}]
+        self.assertEqual(self.failures(data), [])
+
+    @unittest.skipUnless(HAVE_YAML, "check-workflows.py imports PyYAML inside main()")
+    def test_the_shipped_workflow_passes(self):
+        import yaml
+
+        path = (
+            pathlib.Path(__file__).resolve().parent.parent
+            / ".github"
+            / "workflows"
+            / check_workflows.CODEQL_WORKFLOW
         )
         data = yaml.safe_load(path.read_text(encoding="utf-8"))
         self.assertEqual(self.failures(data), [])

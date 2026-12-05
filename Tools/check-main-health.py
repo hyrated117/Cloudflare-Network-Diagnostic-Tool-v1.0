@@ -318,9 +318,11 @@ def step_summary(cosmetic, findings, counts=""):
     go there, and so does every finding that failed the audit: the run an issue is filed
     about is the one whose page should say why without a log. Writing it is best effort:
     a summary that cannot be written must not change the audit's verdict, so the failure
-    is a warning line and a `False` the caller can ignore, never a `FAIL`. A green run
-    with nothing to notice writes nothing at all, so the file's presence keeps meaning
-    the page said something.
+    is a warning line and a `False` the caller can ignore, never a `FAIL`. A row links its
+    run only when the API supplied a page for it: an app can report a check run without
+    one, and a link built from nothing reads as the bare word `build` pointing nowhere, so
+    the row says `no run link` instead. A green run with nothing to notice writes nothing
+    at all, so the file's presence keeps meaning the page said something.
     """
     path = os.environ.get(STEP_SUMMARY)
     if not path or not (cosmetic or findings):
@@ -350,9 +352,14 @@ def step_summary(cosmetic, findings, counts=""):
             "| --- | --- | --- | --- |",
         ]
         for item in cosmetic:
+            # The page a run is reported on is the app's to supply and not every app
+            # supplies one; a link built from an empty `html_url` is `[build]()`, which
+            # renders as the bare word "build" and opens nothing. The cell names the
+            # absence in words rather than writing a link to nowhere.
+            run = f"[build]({item.url})" if item.url.strip() else "no run link"
             rows.append(
                 f"| <code>{cell(item.context)}</code> | <code>{cell(item.app)}</code> "
-                f"| {cell(item.conclusion)} | [build]({item.url}) |"
+                f"| {cell(item.conclusion)} | {run} |"
             )
         rows.append("")
     try:

@@ -107,8 +107,9 @@ lookup per audit, then, for each audit it starts, a dedupe lookup, the dispatch 
 listing the new run is read from — read again, as `started_note` does, while GitHub has not
 written that run — beside one lookup of each scheduled workflow's newest `schedule` run,
 `codeql.yml` and every other one the tree schedules, since those are what the press decides
-whether to start; a press with nothing stale beyond them spends nothing else. The lookup for
-a run already on its way is tied to the ref the press dispatches on, so a run queued on
+whether to start, and a schedule it does start costs the same three on its own workflow; a
+press with nothing stale beyond them spends nothing else. The lookup for a run already on
+its way is tied to the ref the press dispatches on, so a run queued on
 another branch cannot suppress the one `main` needs. A bound below the script's own is the
 drill, and it is refused before anything is started when an audit is already past the
 bound, since the success such a press would start would stand in for that finding for the
@@ -1610,6 +1611,29 @@ class Dispatching(unittest.TestCase):
         self.assertEqual(len(self.asked), len(ages) + len(self.SCHEDULES))
         self.assertEqual(self.open_urls, [])
         self.assertEqual(self.listings, [])
+
+    def test_a_press_that_starts_a_schedule_spends_three_on_its_own_workflow(self):
+        # Starting a scheduled workflow costs the same three a started audit does — the
+        # dedupe lookup that finds nothing on its way, the dispatch, and the listing the new
+        # run is read from — and all three are spent on macos.yml rather than on an audit.
+        status, _, _, sent = self.repair(
+            ages=self.fresh_audits(), schedule_ages={"macos.yml": 60.0}
+        )
+        self.assertEqual(status, 0)
+        names = check_audit_runs.audits()
+        self.assertEqual(len(self.asked) + len(sent), len(names) + len(self.SCHEDULES) + 3)
+        # Every audit and every schedule is still read once, so the three are the increase.
+        self.assertEqual(len(self.urls), len(names))
+        self.assertEqual(len(self.schedule_urls), len(self.SCHEDULES))
+        self.assertEqual(len(sent), 1)
+        self.assertIn("/workflows/macos.yml/dispatches", sent[0][0])
+        self.assertEqual(len(self.open_urls), 1)
+        self.assertIn("/workflows/macos.yml/runs?", self.open_urls[0])
+        self.assertIn("branch=main", self.open_urls[0])
+        self.assertIn("per_page=10", self.open_urls[0])
+        self.assertEqual(len(self.listings), 1)
+        self.assertIn("/workflows/macos.yml/runs?", self.listings[0])
+        self.assertIn("event=workflow_dispatch", self.listings[0])
 
     def test_a_fresh_audit_is_never_dispatched(self):
         status, out, _, sent = self.repair(

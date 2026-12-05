@@ -840,6 +840,16 @@ entries have been removed. The first version in this repository is `1.0.0`.
   `Validate` and the entries that described them are gone
 
 ### Changed
+- `docs/Workers-Builds.state` records the date its pin was last held to a read of the
+  Freebuff doc, and `Tools/check-runbook-copies.py` posts a `::warning` on that line once
+  the date is more than 30 days old instead of waiting for a maintainer to remember the
+  read: a green tree only says the record and the pin agree with each other, so an old
+  date is the prompt that the doc may have moved while every run stayed quiet. The warning
+  does not fail the run — an old pin is not evidence the record is wrong — a live read that
+  passes says to record today's date there, and a date that is not `YYYY-MM-DD` or is after
+  today is refused, since it would never come due. `Tools/test_check_runbook_copies.py`
+  (64 → 72 tests) holds a date at the interval and one day past it, both quiet and warning
+  cases, the live read that asks for today's date, and each refused date.
 - `main-health-audit.yml`'s header no longer claims `CONTRIBUTING.md` says only what a merge
   does, because its dispatcher trial records this workflow's first run arriving thirteen
   hours after the file landed. The claim covers that reading now: the trial is a dated

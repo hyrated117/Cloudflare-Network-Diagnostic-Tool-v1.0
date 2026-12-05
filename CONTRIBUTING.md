@@ -91,6 +91,13 @@ read, so `ci.yml` runs the check without the flags and a maintainer or an agent 
 doc open runs it with them. Its docstring says what a pass, a moved doc and an older read
 each mean.
 
+That read is asked for rather than remembered. `docs/Workers-Builds.state` also records the
+date the pin was last held to one, and past 30 days the check posts a `::warning` on that
+line and prints the reason, not a failure: an old pin is not evidence the record is wrong,
+only that every green run since has said nothing about the doc, so the warning is what asks
+for the live read. A live read that passes says to record today's date there; a date that
+is not `YYYY-MM-DD`, or is after today, is refused, since it would never come due.
+
 A skip's reason is prose, so the rule holds it to the tree as well: every workflow the
 reason names must exist and must run that file in a `run:` block, a reason that names no
 workflow fails because a file some other step happens to mention backs no claim, and a

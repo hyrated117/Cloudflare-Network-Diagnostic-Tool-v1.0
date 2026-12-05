@@ -27,8 +27,10 @@ and the difference is worth seeing. The run counted is the newest success *on `m
 the branch both triggers fire on: a success on another ref — a pull request's branch, or a
 dispatch someone pointed elsewhere — proves that copy runs, not that the audit still runs
 where it is watched, and counting it would let a stale `main` read as fresh. A workflow
-that has never succeeded on `main` fails as well: no green run is not a fresh one. So does
-finding no `*-audit.yml` at all, because an audit renamed out of that spelling would
+that has never succeeded on `main` fails as well: no green run is not a fresh one. The
+repair applies the same rule to the ref it starts a run on — `main` unless `--ref` says
+otherwise — so what it judges and what it dispatches name one branch. So does finding no
+`*-audit.yml` at all, because an audit renamed out of that spelling would
 otherwise stop being watched and pass by watching nothing.
 
 The nightly `ci.yml` run is the same blind spot one step further out, and this watches it
@@ -160,12 +162,12 @@ a run is `actions: write`, and `ci.yml` is required on every pull request and ru
 branch anyone pushes, so that job keeps `actions: read`: enough to notice a stale audit,
 not enough to start one with the token of a required check. This mode is run by
 `dispatch-stale-audits.yml`, on a hand dispatch, and nothing else calls it. A stale audit
-is dispatched on `--ref` (`main` by default) unless a run of it is already queued or
-working on that same ref: a second run would conclude as well, and no audit carries a
-`concurrency:` group to stop it, so both would comment on the one issue that records how
-long a fault lasted. A run on another ref is not that run — it would leave this one stale
-while the lookup read as taken — so the lookup is filtered by the ref as well.
-A refused dispatch fails the run, since that is the one outcome this mode exists to
+is judged and dispatched on `--ref` (`main` by default) unless a run of it is already
+queued or working on that same ref: a second run would conclude as well, and no audit
+carries a `concurrency:` group to stop it, so both would comment on the one issue that
+records how long a fault lasted. A run on another ref is not that run — it would leave
+this one stale while the lookup read as taken — so the lookup is filtered by the ref as
+well. A refused dispatch fails the run, since that is the one outcome this mode exists to
 prevent; a request that cannot be answered is still `unknown` and passes, with nothing
 dispatched, because an outage in the API is not a stale audit. A press with a bound below
 this script's own — `--max-age-hours 0`, the drill that reaches the dedupe lookup and the
@@ -644,17 +646,20 @@ def coverage(name, tip, shas):
     )
 
 
-def runs_url(repo, workflow):
-    """The one-request lookup for a workflow's newest successful run on `main`.
+def runs_url(repo, workflow, ref):
+    """The one-request lookup for a workflow's newest successful run on `ref`.
 
-    Filtered by the branch the audits' push and `schedule` triggers fire on, because a run
-    on another ref is not a run of them: a pull request's branch, or a dispatch someone
-    pointed elsewhere, proves that copy runs and says nothing about the audit this watches,
-    and counting it would let a `main` whose triggers have stopped read as fresh.
+    Filtered by the ref being judged, because a run on another ref is not a run of this
+    one: a pull request's branch, or a dispatch someone pointed elsewhere, proves that copy
+    runs rather than that the audit still runs where it is watched, and counting it would
+    let a `main` whose triggers have stopped read as fresh. The watchdog judges `main`,
+    where the audits' push and `schedule` triggers fire; the repair judges the ref it
+    dispatches on, the same ref it then looks for the started run under, so a press cannot
+    read one branch's successes and report a run on another as that branch's repair.
     """
     return (
         f"https://api.github.com/repos/{repo}/actions/workflows/{workflow}/runs"
-        f"?branch={MAIN}&status=success&per_page=1"
+        f"?branch={ref}&status=success&per_page=1"
     )
 
 
@@ -930,15 +935,16 @@ def main(argv=None, request=None, send=None, now=None, pause=None):
         "--dispatch-stale",
         action="store_true",
         help=(
-            "start a run for each stale audit instead of failing, skipping an audit that "
-            "already has a run queued or working; a bound below the default is refused "
-            "while any audit is already past it; needs a token with `actions: write`"
+            "start a run for each stale audit instead of failing, judging each on the ref "
+            "it dispatches on and skipping one that already has a run queued or working "
+            "there; a bound below the default is refused while any audit is already past "
+            "it; needs a token with `actions: write`"
         ),
     )
     parser.add_argument(
         "--ref",
         default="main",
-        help="branch to dispatch on (default: main)",
+        help="branch to judge and dispatch on (default: main)",
     )
     args = parser.parse_args(argv)
     # `float` takes NaN, infinity and negatives, and `timedelta` then either raises or,
@@ -989,7 +995,7 @@ def main(argv=None, request=None, send=None, now=None, pause=None):
         """
         if name in read:
             return read[name]
-        body, problem = (request or ask)(runs_url(args.repo, name), token)
+        body, problem = (request or ask)(runs_url(args.repo, name, args.ref), token)
         if problem is None and not isinstance(body, dict):
             # A 200 carrying something other than an object is unreadable, not a workflow
             # with no runs: calling it "never succeeded" would blame the schedule for an

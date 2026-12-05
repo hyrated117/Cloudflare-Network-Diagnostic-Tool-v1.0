@@ -2114,7 +2114,8 @@ class ScheduledAuditRule:
         ):
             return run
         guard = " || ".join(
-            f'[ "{{{{ inputs.{name} }}}}" = \'true\' ]' for name in self.drill_inputs()
+            f'[ "${{{{ inputs.{name} }}}}" = \'true\' ]'
+            for name in self.drill_inputs()
         )
         return run.replace(
             LOOKUP,
@@ -4384,6 +4385,85 @@ class DrillIssueRule(unittest.TestCase):
         self.assertEqual(len(problems), 1, problems)
         self.assertIn("outside the branch inputs.simulate_failure selects", problems[0])
 
+    def reporter_block(self):
+        return (
+            'if [ "${{ inputs.simulate_failure }}" = \'true\' ] || '
+            '[ "${{ inputs.simulate_drift }}" = \'true\' ]; then\n'
+            '  AUDIT_ISSUE="$AUDIT_DRILL_ISSUE"\n'
+            "fi\n"
+        )
+
+    @unittest.skipUnless(HAVE_YAML, "check-workflows.py imports PyYAML inside main()")
+    def test_a_reporter_guard_flipped_to_false_fails(self):
+        # A comparison flipped to 'false' still names its input and still opens the branch,
+        # and every real failure would replace the drill's issue instead of the finding's.
+        data = self.shipped()
+        step = self.reporter(data)
+        block = self.reporter_block()
+        self.assertIn(block, step["run"])
+        step["run"] = step["run"].replace(
+            block, block.replace(" = 'true'", " = 'false'", 1), 1
+        )
+        problems = self.failures(data)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("drill guard is not the drill inputs tested for 'true'", problems[0])
+
+    @unittest.skipUnless(HAVE_YAML, "check-workflows.py imports PyYAML inside main()")
+    def test_a_reporter_guard_that_is_always_true_fails(self):
+        data = self.shipped()
+        step = self.reporter(data)
+        block = self.reporter_block()
+        self.assertIn(block, step["run"])
+        step["run"] = step["run"].replace(
+            block, "if [ 1 = 1 ] || " + block[len("if ") :], 1
+        )
+        problems = self.failures(data)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("drill guard is not the drill inputs tested for 'true'", problems[0])
+
+    @unittest.skipUnless(HAVE_YAML, "check-workflows.py imports PyYAML inside main()")
+    def test_a_reporter_guard_reading_another_input_fails(self):
+        data = self.shipped()
+        step = self.reporter(data)
+        block = self.reporter_block()
+        self.assertIn(block, step["run"])
+        step["run"] = step["run"].replace(
+            block,
+            block.replace("inputs.simulate_failure", "inputs.simulate_other", 1),
+            1,
+        )
+        problems = self.failures(data)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("outside the branch inputs.simulate_failure selects", problems[0])
+
+    @unittest.skipUnless(HAVE_YAML, "check-workflows.py imports PyYAML inside main()")
+    def test_a_closer_staged_pass_guard_flipped_to_false_fails(self):
+        # Flipped, the staged pass chooses the real title and closes the finding's issue.
+        data = self.shipped()
+        step = self.closer(data)
+        opener = 'if [ "${{ inputs.simulate_partial }}" = \'true\' ]; then'
+        self.assertIn(opener, step["run"])
+        step["run"] = step["run"].replace(
+            opener, opener.replace("true", "false", 1), 1
+        )
+        problems = self.failures(data)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("staged-pass guard is not", problems[0])
+
+    @unittest.skipUnless(HAVE_YAML, "check-workflows.py imports PyYAML inside main()")
+    def test_a_closer_staged_pass_guard_that_is_always_true_fails(self):
+        # Always true, every pass closes the drill's issue and leaves the finding's open.
+        data = self.shipped()
+        step = self.closer(data)
+        opener = 'if [ "${{ inputs.simulate_partial }}" = \'true\' ]; then'
+        self.assertIn(opener, step["run"])
+        step["run"] = step["run"].replace(
+            opener, "if [ 1 = 1 ] || " + opener[len("if ") :], 1
+        )
+        problems = self.failures(data)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("staged-pass guard is not", problems[0])
+
     @unittest.skipUnless(HAVE_YAML, "check-workflows.py imports PyYAML inside main()")
     def test_a_closer_that_drops_the_drill_title_fails(self):
         data = self.shipped()
@@ -4505,6 +4585,14 @@ class CommentAuditDrillIssueRule:
             "fi\n"
         )
 
+    def always_true_block(self, names=None):
+        """The drill guard with an always-true test ahead of it, every input still named."""
+        return (
+            f"if [ 1 = 1 ] || {self.guard(names)}; then\n"
+            '  AUDIT_ISSUE="$AUDIT_DRILL_ISSUE"\n'
+            "fi\n"
+        )
+
     def shipped(self):
         import yaml
 
@@ -4580,6 +4668,45 @@ class CommentAuditDrillIssueRule:
         self.assertIn(
             f"outside the branch inputs.{self.drill_inputs()[0]} selects", problems[0]
         )
+
+    def test_a_guard_flipped_to_false_fails(self):
+        # A comparison flipped to 'false' still names the input and still opens the branch,
+        # and every real failure would file under the drill's title.
+        data = self.shipped()
+        step = self.reporter(data)
+        good = self.block()
+        self.assertIn(good, step["run"])
+        step["run"] = step["run"].replace(
+            good, good.replace(" = 'true'", " = 'false'", 1), 1
+        )
+        problems = self.failures(data)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("drill guard is not the drill inputs tested for 'true'", problems[0])
+
+    def test_a_guard_that_is_always_true_fails(self):
+        data = self.shipped()
+        step = self.reporter(data)
+        good = self.block()
+        self.assertIn(good, step["run"])
+        step["run"] = step["run"].replace(good, self.always_true_block(), 1)
+        problems = self.failures(data)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("drill guard is not the drill inputs tested for 'true'", problems[0])
+
+    def test_a_guard_reading_another_input_fails(self):
+        # The other audit's input name still opens a branch and still looks like a drill
+        # guard, but this audit's drill input is no longer what chooses the title.
+        data = self.shipped()
+        step = self.reporter(data)
+        good = self.block()
+        missed = self.drill_inputs()[0]
+        self.assertIn(good, step["run"])
+        step["run"] = step["run"].replace(
+            good, good.replace("inputs." + missed, "inputs.simulate_other"), 1
+        )
+        problems = self.failures(data)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn(f"outside the branch inputs.{missed} selects", problems[0])
 
     def test_a_closer_that_leaves_the_drill_issue_fails(self):
         data = self.shipped()

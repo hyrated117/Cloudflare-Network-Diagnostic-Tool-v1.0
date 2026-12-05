@@ -415,9 +415,17 @@ weaker one, and the rule holds the step to its log and that state, to failing no
 sitting after the audit, and the closer to that sentence inside the branch the input
 selects. Its two dispatches — one filing the issue, one closing it — are run back-to-back,
 because the push run a merge to `main` starts judges the tip for real and can close the
-drilled issue within seconds. The merge's run is normally what closes a drill; the workflow
-header records what the cron has produced, and `Tools/check-audit-runs.py` prints the
-current count.
+drilled issue within seconds.
+
+A drill files under an issue of its own, not the one a finding is filed in: with one title
+for both, a `simulate_failure` or `simulate_drift` dispatch on a red `main` replaced the
+open finding's body with canned text and the `simulate_partial` pass closed it, ending a
+fault nobody had fixed. So the job holds two titles, `AUDIT_ISSUE` and `AUDIT_DRILL_ISSUE`,
+and each issue step chooses the second inside its drill input's branch, before the lookup
+that names the issue — an unguarded choice would file every real failure as a drill. A
+passing run that is not a drill closes the drill's issue too, so one a failure drill leaves
+behind does not outlive it. The workflow header records what the cron has produced, and
+`Tools/check-audit-runs.py` prints the current count.
 
 `.github/workflows/verify-release-audit.yml` is the fourth, and the one that reads a
 release back. `release.yml` dispatches the verifier and learns nothing from it, since

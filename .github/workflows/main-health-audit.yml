@@ -102,8 +102,18 @@ name: Main health
 # the closer to the honest sentence inside the branch the input selects. Its two dispatches
 # — one filing the issue, one closing it — are run back-to-back, because the push run a
 # merge to `main` starts judges the tip for real and can close the drilled issue within
-# seconds. The merge's run is normally what closes a drill: the two dispatches run
-# back-to-back, and a scheduled run only comes at its own minute (see the header).
+# seconds.
+#
+# A drill files under an issue of its own rather than the one a finding is filed in. With
+# one title for both, `simulate_failure` or `simulate_drift` on a red `main` replaced the
+# body of the open finding with canned text, and the `simulate_partial` pass that followed
+# closed it: a fault nobody had fixed, ended by a run that judged nothing. So the job holds
+# two titles, `AUDIT_ISSUE` and `AUDIT_DRILL_ISSUE`, and each issue step chooses the second
+# inside its drill input's branch — before the lookup, which is what names the issue. A
+# passing run that is not a drill closes the drill's issue too, so one a failure drill left
+# behind does not outlive its drill. `Tools/check-workflows.py` holds both titles, both
+# choices and that second lookup in place, and `Tools/test_check_workflows.py` drops and
+# merges them to prove each way fails.
 on:
   # A merge is when the tip changes, and it is also the one run a brand-new audit can have
   # before that merge's required checks ask `Tools/check-audit-runs.py` whether it has ever
@@ -142,6 +152,12 @@ jobs:
       # One title for both issue steps. Each finds the issue by it, so a second copy in a
       # step could drift by a character and leave the closer with nothing to find.
       AUDIT_ISSUE: 'Main health: a required check on main concluded in a failure state'
+      # A drill exercises these steps, not the fault they report, so it files under a title
+      # of its own: with one title for both, a `simulate_failure` or `simulate_drift`
+      # dispatch while `main` was red replaced the body of the issue a real finding was filed
+      # in, and the `simulate_partial` pass that followed closed it — ending a fault nobody
+      # had fixed. Each issue step below chooses this title before it looks the issue up.
+      AUDIT_DRILL_ISSUE: 'Main health: a drill of the audit issue steps (nothing was judged)'
     # No concurrency group: a dispatch, a scheduled run and a push are not three attempts
     # at one commit, and none of them should replace another while it waits.
     steps:
@@ -268,6 +284,14 @@ jobs:
             printf '%s\n' "$detail" | sed 's/^/    /'
             printf '\n%s\n' "$closing"
           } > main-health-issue.md
+          # A drill is not a fault, and this step is the one a fault reaches: a drilled run
+          # looks the drill's issue up instead, so the body of a real finding is never
+          # replaced by canned output. The choice sits after the wording above — the claims
+          # are what the drift drill exists to exercise — and before the lookup, which is
+          # what names the issue. Both inputs are empty on a scheduled or pushed run.
+          if [ "${{ inputs.simulate_failure }}" = 'true' ] || [ "${{ inputs.simulate_drift }}" = 'true' ]; then
+            AUDIT_ISSUE="$AUDIT_DRILL_ISSUE"
+          fi
           number=$(gh issue list --state open --limit 1000 --json number,title --jq ".[] | select(.title == \"$AUDIT_ISSUE\") | .number" | head -1)
           if [ -n "$number" ]; then
             # The body is the report, so it is replaced rather than appended to: every merge
@@ -292,6 +316,16 @@ jobs:
           # the step would exit 0, and the issue would stay open over a fault already
           # fixed. pipefail makes that failure the step's own.
           set -o pipefail
+          # A staged pass judged nothing, so it closes the drill's issue and never the real
+          # one: the same dispatch while `main` was red would otherwise end a fault nobody
+          # had fixed. The sentence saying so is printed here, before the lookup, because
+          # the title has to be chosen before the issue it names is found.
+          drilled=''
+          if [ "${{ inputs.simulate_partial }}" = 'true' ]; then
+            echo "::notice::the main health audit was drilled with simulate_partial: no check was judged, and this step closes only the drill's issue"
+            AUDIT_ISSUE="$AUDIT_DRILL_ISSUE"
+            drilled='true'
+          fi
           # The lookup reads the same page: without a limit of its own, `gh` answers with
           # the 30 newest issues, the audit issue falls off that page, and this step closes
           # nothing while staying green.
@@ -316,4 +350,15 @@ jobs:
               fi
             fi
             gh issue close "$number" --comment "$comment"
+          fi
+          # A drill's issue is closed by the drill that follows it; a real pass closes one a
+          # failure drill left behind, so a dispatch that asked for a failure and was never
+          # followed by the partial one does not leave an issue open that nothing will read
+          # again. The same lookup by the drill title, which is this step's second.
+          if [ -z "$drilled" ]; then
+            AUDIT_ISSUE="$AUDIT_DRILL_ISSUE"
+            number=$(gh issue list --state open --limit 1000 --json number,title --jq ".[] | select(.title == \"$AUDIT_ISSUE\") | .number" | head -1)
+            if [ -n "$number" ]; then
+              gh issue close "$number" --comment "A drill's issue is closed by the next passing run: the main health audit passed on run $run_url, and the drill that filed this asked for a failure rather than finding one."
+            fi
           fi

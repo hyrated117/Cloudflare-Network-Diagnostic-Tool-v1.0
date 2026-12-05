@@ -21,6 +21,16 @@ on:
         description: Published tag to verify (for example, v1.2.3)
         required: true
         type: string
+      # The report steps are the half of this workflow a passing verification never
+      # reaches, and the only other way to reach them is the fault they report: a release
+      # whose served bytes are wrong, which is what this verifier exists to catch, so
+      # staging one would ship exactly the bytes nobody checked. A dispatch can ask for a
+      # canned failure instead — a boolean that defaults to false, and that a
+      # `release: published` event cannot set at all.
+      simulate_failure:
+        description: 'Drill the report steps: fail the Linux verification with canned output instead of checking the release'
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -46,6 +56,16 @@ jobs:
       # `gh release download` reads the API with this token; read access is enough.
       GH_TOKEN: ${{ github.token }}
     steps:
+      # The drill goes first, so it fails the job before anything is downloaded and the
+      # report job runs because this one did. It is gated on an input only a dispatch can
+      # set: a `release: published` event carries no inputs, so a real release never takes
+      # this path, and the canned line says the failure was asked for rather than found.
+      - name: Simulate a failed verification
+        if: ${{ inputs.simulate_failure }}
+        run: |
+          printf 'FAIL: canned verify-release drill: this failure was asked for with workflow_dispatch (simulate_failure), not found by the verification; no asset was downloaded and no release contract was applied\n'
+          exit 1
+
       - name: Checkout the verifier
         uses: &checkout actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -156,6 +176,13 @@ jobs:
     # without it: the failure report would never be reached, and the issue would be filed
     # by nothing. The two steps carry the real guards, `failure()` and `success()`, so a
     # cancelled run files nothing about a verification nobody concluded.
+    #
+    # These two steps are also the half of this workflow a passing run never reaches, and
+    # the only other way to reach them is the fault they report, which is not something to
+    # stage on a published tag. A dispatch can ask for a canned failure instead — the
+    # `simulate_failure` drill in the Linux job below — and this reporter asks the same
+    # input before it claims a verification failed, so a drilled issue says on its first
+    # line that no release was read and the next run without the input closes it.
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -190,15 +217,26 @@ jobs:
           # this step would file a second issue instead of commenting on the open one.
           set -o pipefail
           run_url="${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
-          # `gh workflow run` asks for the run and learns nothing, so the issue has to say
-          # which half was red: a Linux failure is the published bytes, a Windows failure is
-          # the PowerShell handshake against them.
-          outcomes=''
-          if [ "${{ needs.verify.result }}" != 'success' ]; then
-            outcomes="the Linux job concluded ${{ needs.verify.result }}"
-          fi
-          if [ "${{ needs.verify-windows.result }}" != 'success' ]; then
-            outcomes="${outcomes:+$outcomes; }the Windows job concluded ${{ needs.verify-windows.result }}"
+          # A drilled run is not a fault, so it must not read like one: this branch comes
+          # first, before the sentence that names what concluded red, and says that no
+          # release was verified. The input is empty on a `release: published` event, so
+          # neither claim below is ever reached by one.
+          if [ "${{ inputs.simulate_failure }}" = 'true' ]; then
+            drilled='true'
+            opening=$(printf 'Verifying %s was drilled on run %s by workflow_dispatch (simulate_failure). No release was verified, so nothing is known to be wrong with it: this issue exists to exercise these steps, and the next run without the input closes it.' "$RELEASE_TAG" "$run_url")
+          else
+            drilled='false'
+            # `gh workflow run` asks for the run and learns nothing, so the issue has to say
+            # which half was red: a Linux failure is the published bytes, a Windows failure
+            # is the PowerShell handshake against them.
+            outcomes=''
+            if [ "${{ needs.verify.result }}" != 'success' ]; then
+              outcomes="the Linux job concluded ${{ needs.verify.result }}"
+            fi
+            if [ "${{ needs.verify-windows.result }}" != 'success' ]; then
+              outcomes="${outcomes:+$outcomes; }the Windows job concluded ${{ needs.verify-windows.result }}"
+            fi
+            opening=$(printf 'Verifying %s failed on run %s: %s.' "$RELEASE_TAG" "$run_url" "$outcomes")
           fi
           # The same two assets the verifier reads, downloaded again: the issue names what
           # the release actually serves rather than what it was meant to. A failed download
@@ -230,7 +268,9 @@ jobs:
           if [ -f "$archive" ]; then
             actual=$(sha256sum "$archive" | cut -d ' ' -f 1)
           fi
-          if [ ! -f "$archive" ]; then
+          if [ "$drilled" = 'true' ]; then
+            digest='this run asked for the drill, so the assets above were read only to show what the release serves: nothing was hashed against SHA256SUMS and no release contract was applied.'
+          elif [ ! -f "$archive" ]; then
             digest='there is no mcp-installer-pack.tar.gz in the release, so there are no bytes to hash: the publish or its upload is where this diverged.'
           elif [ ! -f dist/report/SHA256SUMS ]; then
             digest="the release carries no SHA256SUMS, so no digest is published beside the archive; the served archive hashes to $actual."
@@ -253,9 +293,13 @@ jobs:
             detail=$(printf '%s\n' "$detail" | sh Tools/cap-issue-body.sh)
           fi
           {
-            printf 'Verifying %s failed on run %s: %s.\n\n' "$RELEASE_TAG" "$run_url" "$outcomes"
+            printf '%s\n\n' "$opening"
             printf '%s\n' "$detail" | sed 's/^/    /'
-            printf '\nReplace the assets on the release so the served archive matches its checksum — or delete the release and publish the tag again — then verify it with gh workflow run verify-release.yml -f tag=%s: the verifier is checked out from the default branch, so a fixed one applies to a release already published. The release is at %s and a verification that passes closes this issue.\n' "$RELEASE_TAG" "${{ github.server_url }}/${{ github.repository }}/releases/tag/$RELEASE_TAG"
+            if [ "$drilled" = 'true' ]; then
+              printf '\nThis run asked for the drill by setting simulate_failure, so there is nothing to fix. The next run without it closes this issue.\n'
+            else
+              printf '\nReplace the assets on the release so the served archive matches its checksum — or delete the release and publish the tag again — then verify it with gh workflow run verify-release.yml -f tag=%s: the verifier is checked out from the default branch, so a fixed one applies to a release already published. The release is at %s and a verification that passes closes this issue.\n' "$RELEASE_TAG" "${{ github.server_url }}/${{ github.repository }}/releases/tag/$RELEASE_TAG"
+            fi
           } > verify-report-issue.md
           number=$(gh issue list --state open --limit 1000 --json number,title --jq ".[] | select(.title == \"$AUDIT_ISSUE\") | .number" | head -1)
           if [ -n "$number" ]; then

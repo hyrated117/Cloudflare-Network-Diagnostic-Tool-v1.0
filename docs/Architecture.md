@@ -346,7 +346,12 @@ say here still runs, and a check added tomorrow needs no entry here to run.
   red is filed as one issue from the `report` job, which waits on both with `if:
   always()`: the tag, both assets with their sizes, the digest the served archive hashes
   to against the one `SHA256SUMS` records, and which job was red, so the finding is in the
-  issue rather than in a log. A later verification of the same tag closes it.
+  issue rather than in a log. A later verification of the same tag closes it. Both report
+  steps are also the half a passing run never reaches, so the workflow carries a
+  `simulate_failure` drill: a dispatch that sets the boolean — false by default, and one a
+  release event cannot set at all — fails the Linux job with one canned `FAIL: ` line, and
+  the issue it files opens by saying it was a drill rather than a verification that found
+  something.
 - `.github/workflows/verify-release-audit.yml` — runs `Tools/check-verify-release.py`
   daily and on demand with the job's own `GITHUB_TOKEN`, asking for every published
   release's `verify-release.yml` runs and failing a release with none created after its

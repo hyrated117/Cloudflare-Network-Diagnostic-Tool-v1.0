@@ -75,6 +75,20 @@ entries have been removed. The first version in this repository is `1.0.0`.
   `issues: write`, the title, the tag, a token or repository, pipefail, either asset, the
   digest comparison, the pinned lookup, the cap or the closer fails `Validate`; it takes
   the workflow-check count from twenty to 21.
+- `verify-release.yml` carries a `simulate_failure` drill, so its report and close steps run
+  on GitHub instead of waiting for a broken release. Both steps are the half a passing
+  verification never reaches, and the only other way to reach them is a release whose
+  served bytes are wrong — which is the fault the verifier exists to catch, so staging one
+  would ship exactly the bytes nobody checked. A dispatch that sets the boolean, false by
+  default and unsettable by a `release: published` event, fails the Linux job with one
+  canned `FAIL: ` line before anything is downloaded; the reporter then files its issue and
+  asks that input before it prints the wording a real failure uses, so a drilled issue
+  opens by saying no release was verified rather than accusing one, and the next run
+  without the input closes it. `Tools/check-workflows.py`'s `check_verify_report` also
+  holds the input to a boolean defaulting to false, the drill step to a job the report
+  waits on and an exit that fails it, and the reporter to that ordering with the honest
+  sentence inside the branch the input selects; `Tools/test_check_workflows.py` pins each
+  half.
 - `.github/workflows/verify-release-audit.yml` reads every published release back for a
   green `verify-release.yml` run created after it was published. The dispatch in
   `release.yml` only asks GitHub for a run: a refused dispatch, a verifier that concluded

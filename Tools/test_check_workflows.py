@@ -70,7 +70,12 @@ and the hand-only repair that starts a stale audit: a `schedule` or `push` trigg
 because it would dispatch without being asked, a missing `actions: write` or a command
 without its flag fails because a hand dispatch would then repair nothing, and the write
 scope or the flag moving into `ci.yml` fails because a required check that runs for every
-pull request must not hold a token that starts runs, while the shipped workflow passes.
+pull request must not hold a token that starts runs, while the shipped workflow passes.A step in a job that waits on other jobs and `if: always()` started is held to what it
+waits on too: a guard on `failure()` or `success()` fails, since both report that job's
+own status, which `always()` leaves green, so the step is skipped on the run it exists for
+or runs when it should not, while a guard reading `needs.<job>.result`, a job with `needs`
+but no `always()` and a job `always()` starts with no `needs` all stay quiet.
+
 Both halves are asserted for every rule — a break that must fail
 and a sound workflow that must stay quiet — so a change that stops a rule firing, or
 makes it fire on a workflow GitHub would run fine, fails this test.
@@ -285,6 +290,126 @@ class TimeoutRule(unittest.TestCase):
         problems = self.failures({"probe": "oops"})
         self.assertEqual(len(problems), 1, problems)
         self.assertIn("must be a mapping", problems[0])
+
+
+class NeedsGuardRule(unittest.TestCase):
+    """A step in a job that waits on jobs and `always()` started reads their results."""
+
+    def setUp(self):
+        check_workflows.problems.clear()
+
+    def failures(self, data):
+        quiet(check_workflows.check_needs_guards, "probe.yml", data)
+        return check_workflows.problems
+
+    def workflow(self, guard=None, job_if="always()", needs="build", steps=None):
+        waiting = {"runs-on": "ubuntu-latest"}
+        if needs is not None:
+            waiting["needs"] = needs
+        if job_if is not None:
+            waiting["if"] = job_if
+        waiting["steps"] = (
+            steps
+            if steps is not None
+            else [{"name": "file", "if": guard, "run": "echo ok"}]
+        )
+        return {
+            "jobs": {
+                "build": {"runs-on": "ubuntu-latest", "steps": [{"run": "echo ok"}]},
+                "report": waiting,
+            }
+        }
+
+    def assert_fails(self, data, expected):
+        problems = self.failures(data)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn(expected, problems[0])
+
+    def test_a_failure_guard_fails(self):
+        self.assert_fails(self.workflow("${{ failure() }}"), "needs.<job>.result")
+
+    def test_a_success_guard_fails(self):
+        self.assert_fails(self.workflow("${{ success() }}"), "always()")
+
+    def test_both_functions_in_one_guard_fail_once(self):
+        problems = self.failures(self.workflow("${{ failure() || success() }}"))
+        self.assertEqual(len(problems), 1, problems)
+
+    def test_a_guard_with_a_space_before_the_parens_is_read(self):
+        self.assert_fails(self.workflow("${{ failure () }}"), "needs.<job>.result")
+
+    def test_the_failure_result_guard_passes(self):
+        self.assertEqual(
+            self.failures(self.workflow("${{ needs.build.result == 'failure' }}")), []
+        )
+
+    def test_the_success_results_guard_passes(self):
+        self.assertEqual(
+            self.failures(self.workflow("${{ needs.build.result == 'success' }}")), []
+        )
+
+    def test_needs_without_always_passes(self):
+        self.assertEqual(
+            self.failures(self.workflow("${{ failure() }}", job_if=None)), []
+        )
+
+    def test_an_if_without_always_passes(self):
+        self.assertEqual(
+            self.failures(
+                self.workflow("${{ success() }}", job_if="github.event_name == 'push'")
+            ),
+            [],
+        )
+
+    def test_always_without_needs_passes(self):
+        self.assertEqual(
+            self.failures(self.workflow("${{ failure() }}", needs=None)), []
+        )
+
+    def test_a_step_outcome_guard_passes(self):
+        self.assertEqual(
+            self.failures(
+                self.workflow("${{ steps.probe.outcome == 'failure' }}")
+            ),
+            [],
+        )
+
+    def test_an_empty_needs_list_passes(self):
+        self.assertEqual(
+            self.failures(self.workflow("${{ success() }}", needs=[])), []
+        )
+
+    def test_every_offending_step_is_reported(self):
+        problems = self.failures(
+            self.workflow(
+                steps=[
+                    {"name": "file", "if": "${{ failure() }}", "run": "echo ok"},
+                    {"name": "close", "if": "${{ success() }}", "run": "echo ok"},
+                ]
+            )
+        )
+        self.assertEqual(len(problems), 2, problems)
+
+    def test_a_job_without_steps_passes(self):
+        self.assertEqual(self.failures(self.workflow(steps=[])), [])
+
+    def test_no_jobs_fails(self):
+        problems = self.failures({"jobs": {}})
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("no jobs mapping", problems[0])
+
+    @unittest.skipUnless(HAVE_YAML, "the shipped workflow is parsed from disk")
+    def test_the_shipped_workflow_passes(self):
+        import yaml
+
+        path = (
+            pathlib.Path(__file__).resolve().parent.parent
+            / ".github"
+            / "workflows"
+            / check_workflows.VERIFY_WORKFLOW
+        )
+        data = yaml.safe_load(path.read_text(encoding="utf-8"))
+        self.assertEqual(self.failures(data), [])
 
 
 class SuiteRunnerRule(unittest.TestCase):

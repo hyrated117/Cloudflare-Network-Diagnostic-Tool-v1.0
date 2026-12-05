@@ -13,6 +13,15 @@ entries have been removed. The first version in this repository is `1.0.0`.
 ## [Unreleased]
 
 ### Added
+- `Tools/check-workflows.py` reads the guard mistake the verifier's first drill exposed in
+  every workflow, not only `verify-release.yml`'s reporter. `failure()` and `success()`
+  report the job the step runs in, and a job that waits on other jobs under `if: always()`
+  is green however they concluded, so a step guarded on either is skipped on the run it
+  exists for or runs when it should not. The new `check_needs_guards` rule fails such a
+  guard and names `needs.<job>.result`, while a guard that already reads the conclusions,
+  a job with `needs` but no `always()` and a job `always()` starts with no `needs` stay
+  quiet; `Tools/test_check_workflows.py` pins each half. It takes the workflow-check count
+  from 21 to 22.
 - `Tools/check-runbook-copies.py --outline <file>` holds the record's trailing seal ids and
   hashes to the block outline the artifact serves. A text comparison cannot see a block the
   app re-sealed or renumbered: every word can still match while the record's seals name ids
@@ -104,7 +113,7 @@ entries have been removed. The first version in this repository is `1.0.0`.
   the job's `always()` or its two guards, either verification from `needs`,
   `issues: write`, the title, the tag, a token or repository, pipefail, either asset, the
   digest comparison, the pinned lookup, the cap or the closer fails `Validate`; it takes
-  the workflow-check count from twenty to 21.
+  the workflow-check count from twenty to 22.
 - `verify-release.yml` carries a `simulate_failure` drill, so its report and close steps run
   on GitHub instead of waiting for a broken release. Both steps are the half a passing
   verification never reaches, and the only other way to reach them is a release whose
@@ -724,7 +733,7 @@ entries have been removed. The first version in this repository is `1.0.0`.
   which are clean today so any finding fails the job. `shellcheck` is installed in the
   job from its pinned release tarball and checked against the asset's SHA-256, so the
   runner image cannot move it
-- `Tools/check-workflows.py` plus a `Validate` step, asserting the 21 rules that
+- `Tools/check-workflows.py` plus a `Validate` step, asserting the 22 rules that
   fail silently on GitHub. It fails when `ci.yml`, `codeql.yml`,
   `dependency-review.yml` or `security-scan.yml` puts a `branches`/`branches-ignore`
   filter back on `pull_request` or drops the trigger (a filter only matches a listed

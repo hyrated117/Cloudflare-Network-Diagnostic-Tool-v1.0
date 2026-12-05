@@ -122,7 +122,7 @@ must be in a family, named in `NOT_HERE` with the workflow that runs it, or name
 belongs to the release procedure, `version_sites.py` is a module the version tools
 import, and `validate-json.py` is a skip because `ci.yml` runs it with a path.
 
-`Tools/check-workflows.py` uses the same pinned PyYAML and asserts 21 things that fail silently on GitHub. A `branches:` filter on `pull_request` only matches a pull
+`Tools/check-workflows.py` uses the same pinned PyYAML and asserts 22 things that fail silently on GitHub. A `branches:` filter on `pull_request` only matches a pull
 request whose base is listed, so with `main` as the one long-lived branch it still
 skips a pull request opened from a fork against its own branch; in `ci.yml`,
 `codeql.yml`, `dependency-review.yml` or `security-scan.yml` that filter drops the
@@ -931,6 +931,13 @@ report is not left open over a release that is fine again.
 `always()` job or its two guards, either verification from `needs`, `issues: write`, the
 title, the tag, a token or repository, pipefail, either asset, the digest comparison, the
 pinned lookup, the cap or the closer, and `Tools/test_check_workflows.py` pins each half.
+
+That reading is held generally, not only in this reporter: any step in a job with `needs`
+and an `if:` holding `always()` must read `needs.<job>.result`, because `failure()` and
+`success()` describe the job the step runs in and `always()` leaves that job green, so the
+guard is skipped on the run it exists for or runs when it should not. A job that waits
+without `always()` starts only after its needs pass, and one `always()` starts with no
+`needs` has no conclusion to miss, so both keep the two functions.
 
 Those two steps are also the half a passing verification never reaches, and the only other
 way to reach them is a release whose served bytes are wrong — the fault the verifier exists

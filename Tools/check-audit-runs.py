@@ -68,15 +68,27 @@ change, so a cron GitHub stops creating runs for leaves nothing unjudged. What i
 the tree unscanned against CodeQL's current queries and advisory data, which no other run
 here does, and that failure is silent — a red weekly scan opens no issue, and the Security
 tab keeps the last upload either way. So the newest run that workflow's `schedule` created
-is aged against a week and a day, whatever its conclusion: a scan that failed still answers
-whether the cron fired, and its red is reported on the run itself. The bound is weekly
-because a skipped weekly slot costs a week, and `--max-age-hours` does not move it: a bound
-of a day and a half would call every ordinary skip a stopped cron.
+is aged against the longest slot its own cron allows plus a day, whatever its conclusion: a
+scan that failed still answers whether the cron fired, and its red is reported on the run
+itself. The bound is read from the cron in `codeql.yml` rather than written beside it: the
+shipped `37 21 * * 5` is a week, so the bound is eight days, and an edit that made that cron
+daily would move the bound to two days with it. That is the difference between a watch that
+follows the schedule and one that certifies a cadence nobody checked. `--max-age-hours`
+does not move it, since that flag is the audits' daily threshold.
 
-Which workflows to watch is read from the tree, by the name this repository writes them
-with. `Tools/check-workflows.py` holds those same files to their triggers, their token
-and their issue, and `Tools/test_check_audit_runs.py` holds this list to that one, so a
-new scheduled audit cannot land unwatched.
+Which workflows are watched is read from the tree, from the `schedule:` trigger itself
+rather than from a list here: every workflow that carries one is judged, and `macos.yml`
+and `security-scan.yml` are watched today only because of that. Each is judged by the
+question its own file raises — the audits by their last success on `main`, `ci.yml` by the
+nightly run that judges the tip, `codeql.yml` by its weekly scan, and any other by the
+newest run its `schedule` created, aged against the longest slot its cron allows plus a
+day (`SCHEDULE_SLACK_HOURS`). A cron this cannot read a bound from — a day of the month or
+a month in the schedule, or a day of the week it cannot parse — fails instead of being
+guessed at, because a bound invented for a shape nobody checked is a schedule watched by
+nothing. `Tools/check-workflows.py` still holds the audits' and `codeql.yml`'s triggers,
+their token and their issue, and `Tools/test_check_audit_runs.py` holds the derived set to
+the files, so a cron that lands on a workflow with no watch of its own is judged on the
+next run rather than never.
 
 What a cron has produced is a reading here rather than a sentence repeated in the docs. The
 header of `main-health-audit.yml` states it once, dated, and every other place that explains
@@ -143,12 +155,13 @@ blocked by an outage in the API that reports on the audits when nothing in the c
 wrong. A stale date is something the API said; no answer is not.
 
 `GITHUB_TOKEN` lifts the unauthenticated quota, which is 60 requests an hour per address;
-this makes twelve — the tip of `main`, then per audit its newest success, the count of the
-runs `schedule` created and its run at the tip, filtered by that tip's sha rather than
-listed and scanned so a page of newer runs cannot hide it, plus one for the nightly and one
-for the weekly scan — on each of the two `Validate` legs, plus one more when a failure is
-being confirmed and one for the repository's other scheduled runs while the nightly's
-`schedule` has never produced one. `--dispatch-stale` skips the counts, the nightly and the tip: a schedule
+this makes seventeen — the tip of `main`, then per audit its newest success, the count of
+the runs `schedule` created and its run at the tip, filtered by that tip's sha rather than
+listed and scanned so a page of newer runs cannot hide it, plus one for the nightly, one
+for the weekly scan and one for each other scheduled workflow (`macos.yml` and
+`security-scan.yml` today) — on each of the two `Validate` legs, plus one more when a
+failure is being confirmed and one for the repository's other scheduled runs while the
+nightly's `schedule` has never produced one. `--dispatch-stale` skips the counts, the nightly and the tip: a schedule
 that is not firing is not something that mode can start. Its own requests are two per
 audit — its last success, then the runs already on their way to the ref — and up to
 `STARTED_TRIES`
@@ -253,10 +266,20 @@ NIGHTLY_SINCE = "2026-12-04T10:02:30Z"
 # stops creating runs is reported nowhere at all. A removed one leaves this watch nothing to
 # age, which is why `Tools/check-workflows.py` holds it to a cron that fires at least weekly.
 CODEQL_WORKFLOW = "codeql.yml"
-# A week and a day. A skipped weekly slot costs a week, so anything under one would call
-# every ordinary skip a stopped cron; this is deliberately not `MAX_AGE_HOURS`, and
-# `--max-age-hours` does not move it, since that flag exists to test the daily bound.
-CODEQL_MAX_AGE_HOURS = 192.0
+# How much later than its own cron a delivered slot may be before the run is called
+# missing: a day. Measured here, a slot arrives hours late at best — the weekly scan's two
+# runs came 5h53m and 5h25m after their Friday — and a whole dropped slot of a daily cron
+# costs a day, so this still fails one the dispatcher skipped outright. It is deliberately
+# not `MAX_AGE_HOURS`, which is the audits' own threshold and a flag a press may lower.
+SCHEDULE_SLACK_HOURS = 24.0
+# How this file reads a workflow's `schedule:` block: the key on its own line, then the
+# `- cron:` entries under it. PyYAML is not imported here — this runs inside a required job
+# and in a dispatch, with nothing installed — so the block is text, ended by the first line
+# that is not indented under the key. A `cron:` in a `run:` block is not a schedule.
+SCHEDULE_KEY = re.compile(r"^(\s*)schedule:\s*(?:#.*)?$", re.MULTILINE)
+CRON_ENTRY = re.compile(r"^\s*-\s*cron:\s*['\"]?([^'\"\n#]+?)['\"]?\s*(?:#.*)?$")
+# `0` and `7` are both Sunday, and a name may be spelled out; anything else is refused.
+WEEKDAYS = {"sun": 0, "mon": 1, "tue": 2, "wed": 3, "thu": 4, "fri": 5, "sat": 6}
 # A daily cron, as this file reads it out of the workflow: a minute, an hour and `* * *`.
 # `Tools/check-workflows.py` is what holds `ci.yml`'s schedule to firing every day.
 DAILY_CRON = re.compile(r"-\s*cron:\s*['\"](\d{1,2})\s+(\d{1,2})\s+\*\s+\*\s+\*['\"]")
@@ -282,6 +305,66 @@ STARTED_PAUSE = 2.0
 def audits(directory=WORKFLOWS):
     """Every workflow file named as a scheduled audit, in name order."""
     return sorted(path.name for path in Path(directory).glob(AUDIT))
+
+
+def crons_in(text):
+    """The crons a workflow's own `schedule:` block declares, in order.
+
+    Found by its key and ended by the first line that is not indented under it, so a
+    `cron:` written inside a `run:` block, or in a comment, is not read as a schedule.
+    """
+    lines = text.splitlines()
+    for index, line in enumerate(lines):
+        key = SCHEDULE_KEY.match(line)
+        if key is None:
+            continue
+        indent = len(key.group(1))
+        crons = []
+        for following in lines[index + 1 :]:
+            stripped = following.strip()
+            if stripped and len(following) - len(following.lstrip()) <= indent:
+                break
+            entry = CRON_ENTRY.match(following)
+            if entry is not None:
+                crons.append(entry.group(1).strip())
+        return crons
+    return []
+
+
+def scheduled_workflows(directory=WORKFLOWS):
+    """{workflow name: crons} for every workflow in the tree with a `schedule:` trigger.
+
+    Read from the files rather than written down here, which is the difference between a
+    cron that is judged and one nobody aged: `macos.yml`'s daily macOS checks and
+    `security-scan.yml`'s weekly scan are watched because they carry a `schedule:`, not
+    because their names were added to a list, and a cron that lands on a third file is
+    watched on the next run.
+    """
+    found = {}
+    for path in sorted(Path(directory).glob("*.y*ml")):
+        try:
+            text = path.read_text(encoding="utf-8")
+        except OSError:
+            continue
+        if not SCHEDULE_KEY.search(text):
+            continue
+        found[path.name] = crons_in(text)
+    return found
+
+
+def other_scheduled(scheduled):
+    """The scheduled workflows with no watch of their own, in name order.
+
+    `scheduled` is what `scheduled_workflows()` read. The audits are judged by their last
+    success, `ci.yml` by its nightly run and `codeql.yml` by its weekly scan, so what is
+    left is everything else: one line each, aged against its own cron.
+    """
+    named = set(audits())
+    return sorted(
+        name
+        for name in scheduled
+        if name not in named and name not in (NIGHTLY_WORKFLOW, CODEQL_WORKFLOW)
+    )
 
 
 def newest_run(body):
@@ -387,6 +470,93 @@ def nightly_cron(directory=WORKFLOWS):
         return None
     minute, hour = int(match.group(1)), int(match.group(2))
     return (minute, hour) if minute < 60 and hour < 24 else None
+
+
+def weekday(token):
+    """The day of the week one cron field element names, or None when it names none.
+
+    `0` and `7` are both Sunday, as in cron, and a name is read by its first three letters
+    so `mon` and `monday` are the same day.
+    """
+    token = token.strip().lower()
+    if token.isdigit():
+        value = int(token)
+        return value % 7 if 0 <= value <= 7 else None
+    return WEEKDAYS.get(token[:3])
+
+
+def weekday_days(field):
+    """The days a cron's last field selects, or None when the field cannot be read.
+
+    `*` is every day, a number is that day, and a comma-separated list names several. A
+    range is read when it runs forwards (`mon-fri`); one that wraps is refused rather than
+    guessed at, and so is an element this cannot name.
+    """
+    if field == "*":
+        return set(range(7))
+    days = set()
+    for part in field.split(","):
+        part = part.strip()
+        if "-" in part:
+            start, _, end = part.partition("-")
+            first, last = weekday(start), weekday(end)
+            if first is None or last is None or last < first:
+                return None
+            days.update(range(first, last + 1))
+        else:
+            day = weekday(part)
+            if day is None:
+                return None
+            days.add(day)
+    return days or None
+
+
+def cron_period_hours(cron):
+    """The longest gap between this cron's successive firings, in hours, or None.
+
+    Only the shapes a bound can be read from are accepted: five fields, no day of the month
+    and no month — either makes a slot rarer than a week — and a day of the week this can
+    count. Minutes and hours may be anything, because they can make a cron fire more often
+    than its day allows but never less, so the gap is the gap between its days.
+    """
+    fields = cron.split()
+    if len(fields) != 5:
+        return None
+    _, _, day_of_month, month, day_of_week = fields
+    if day_of_month != "*" or month != "*":
+        return None
+    days = weekday_days(day_of_week)
+    if days is None:
+        return None
+    ordered = sorted(days)
+    if len(ordered) == 7:
+        return 24.0
+    gap = 1
+    for index, day in enumerate(ordered):
+        following = ordered[(index + 1) % len(ordered)]
+        if index == len(ordered) - 1:
+            following += 7
+        gap = max(gap, following - day)
+    return gap * 24.0
+
+
+def schedule_bound(crons):
+    """(bound hours, cron it cannot read) for a workflow's `schedule`, each exclusive.
+
+    The longest slot its crons allow plus `SCHEDULE_SLACK_HOURS`, so a slot the dispatcher
+    delivered hours late still passes while one it skipped outright fails. A cron this
+    cannot read a period from is a fault rather than a bound: a schedule aged against a
+    number invented for it would be watched by nothing, so the caller reports it.
+    """
+    if not crons:
+        return None, None
+    periods = []
+    for cron in crons:
+        period = cron_period_hours(cron)
+        if period is None:
+            return None, cron
+        periods.append(period)
+    return max(periods) + SCHEDULE_SLACK_HOURS, None
 
 
 def first_slot(since, minute, hour):
@@ -548,6 +718,47 @@ def weekly_verdict(name, run, now, bound):
             "and confirm its cron is unchanged"
         )
     return "fired", f"{name}'s weekly scan last fired {age:.1f}h ago ({stamp}{by})"
+
+
+def other_verdict(name, run, now, bound):
+    """(state, message) for a scheduled workflow nothing else here judges.
+
+    The same question the nightly's line asks — did the cron fire — put to a workflow with
+    no watch of its own: `macos.yml`'s daily macOS checks and `security-scan.yml`'s weekly
+    scan today, and whatever cron lands next. The conclusion is carried as text rather
+    than judged, because a red run still answers whether the cron fired and its red is
+    already on the run itself.
+
+    A `schedule` that has never produced a run is `waiting`, said rather than passed in
+    silence: without a recorded start there is nothing to age it from, and a cron whose
+    first slot has not come round looks exactly like one GitHub is dropping.
+    """
+    if run is None:
+        return "waiting", (
+            f"{name}: no run has ever been created by its `schedule` event, so there is "
+            "nothing to age: a cron whose first slot has not come round and one GitHub is "
+            "dropping look the same from here, and nothing else runs this workflow's jobs "
+            "on a schedule"
+        )
+    moment = moment_of(run)
+    if moment is None:
+        return "unknown", (
+            f"{name}: the run the API returned for its `schedule` carries no readable "
+            "date, so its age is unknown"
+        )
+    age = (now - moment).total_seconds() / 3600.0
+    stamp = moment.strftime(STAMP)
+    conclusion = run.get("conclusion")
+    by = f", {conclusion}" if isinstance(conclusion, str) and conclusion else ""
+    if age > bound:
+        return "missed", (
+            f"{name}'s `schedule` last fired {age:.1f}h ago ({stamp}{by}), more than the "
+            f"{bound:g}h bound its own cron allows. Only that cron starts what this "
+            "workflow does on a schedule, and a slot the dispatcher skips leaves no run "
+            "behind to say so: the tab keeps the last one either way. Re-enable the "
+            "workflow's schedule in the Actions tab and confirm its cron is unchanged"
+        )
+    return "fired", f"{name}'s `schedule` last fired {age:.1f}h ago ({stamp}{by})"
 
 
 def silence_note(name, elsewhere, problem, now):
@@ -1019,6 +1230,10 @@ def main(argv=None, request=None, send=None, now=None, pause=None):
         parser.error("--grace-minutes must be a number of minutes, 0 or more")
 
     names = audits()
+    # Every workflow the tree schedules, and the ones with no watch of their own. Read once,
+    # so the bound each schedule is aged against and the loop that ages it cannot disagree.
+    scheduled = scheduled_workflows()
+    others = other_scheduled(scheduled)
     if not names:
         print(
             "FAIL: no `*-audit.yml` under .github/workflows, so there is no scheduled "
@@ -1272,7 +1487,27 @@ def main(argv=None, request=None, send=None, now=None, pause=None):
     # reason as the nightly: the workflow runs all day on pushes and pull requests.
     codeql = ""
     codeql_clause = ""
-    if not args.dispatch_stale:
+    # The bound is read from the cron this workflow carries now, so a schedule edited to a
+    # different cadence moves its own bound with it instead of keeping a number written
+    # beside it, which is how a daily cron came to be judged against eight days. A cron this
+    # cannot read a slot from fails here rather than being aged against a number nothing
+    # derived: that is the difference between a watch and a row nobody ages.
+    weekly_bound, unreadable = schedule_bound(scheduled.get(CODEQL_WORKFLOW) or [])
+    if not args.dispatch_stale and weekly_bound is None:
+        missed += 1
+        codeql_clause = f"the weekly {CODEQL_WORKFLOW} scan cannot be aged"
+        print(
+            f"FAIL: .github/workflows/{CODEQL_WORKFLOW} "
+            + (
+                f"carries the cron {unreadable!r}, which this cannot read a slot from"
+                if unreadable
+                else "carries no `schedule:` cron this can read"
+            )
+            + ", so the weekly scan it starts is watched by nothing; "
+            "`Tools/check-workflows.py` holds that schedule in place",
+            file=sys.stderr,
+        )
+    elif not args.dispatch_stale:
         codeql_body, codeql_trouble = (request or ask)(
             schedule_runs_url(args.repo, CODEQL_WORKFLOW), token
         )
@@ -1291,7 +1526,7 @@ def main(argv=None, request=None, send=None, now=None, pause=None):
                 CODEQL_WORKFLOW,
                 newest_run(codeql_body),
                 moment_now,
-                CODEQL_MAX_AGE_HOURS,
+                weekly_bound,
             )
             if codeql == "fired":
                 codeql_clause = f"the weekly {CODEQL_WORKFLOW} scan fired"
@@ -1306,6 +1541,72 @@ def main(argv=None, request=None, send=None, now=None, pause=None):
             else:
                 codeql_clause = f"the weekly {CODEQL_WORKFLOW} scan has never fired here"
                 print(f"waiting {codeql_line}")
+
+    # The rest of the tree's schedules: the ones with no watch of their own. `macos.yml`'s
+    # daily macOS checks and `security-scan.yml`'s weekly scan are the two today, and a cron
+    # added to a third workflow is judged here on the next run instead of landing unwatched,
+    # which is what a list in this file would have let happen.
+    others_clause = ""
+    other_missed = other_fired = other_unjudged = 0
+    if not args.dispatch_stale:
+        for name in others:
+            bound, unreadable = schedule_bound(scheduled[name])
+            if bound is None:
+                missed += 1
+                other_missed += 1
+                print(
+                    f"FAIL: .github/workflows/{name} "
+                    + (
+                        f"carries the cron {unreadable!r}, which this cannot read a slot "
+                        "from"
+                        if unreadable
+                        else "carries a `schedule:` with no `- cron:` entry this can read"
+                    )
+                    + ", so the run it starts on a schedule is watched by nothing",
+                    file=sys.stderr,
+                )
+                continue
+            body, trouble = (request or ask)(
+                schedule_runs_url(args.repo, name), token
+            )
+            if trouble is None and not isinstance(body, dict):
+                trouble = (
+                    "api.github.com returned something this cannot read (not a JSON "
+                    "object)"
+                )
+            if trouble:
+                other_unjudged += 1
+                print(
+                    f"unknown {name}: {trouble}, so nothing is known about its `schedule`"
+                )
+                continue
+            state, line = other_verdict(
+                name, newest_run(body), moment_now, bound
+            )
+            if state == "fired":
+                other_fired += 1
+                print(f"ok {line}")
+            elif state == "missed":
+                missed += 1
+                other_missed += 1
+                print(f"FAIL: {line}", file=sys.stderr)
+            elif state == "unknown":
+                other_unjudged += 1
+                print(f"unknown {line}")
+            else:
+                other_unjudged += 1
+                print(f"waiting {line}")
+        if others and other_missed:
+            others_clause = (
+                f"{other_missed} of {len(others)} other scheduled workflow(s) stopped "
+                "firing"
+            )
+        elif others and other_unjudged:
+            others_clause = (
+                f"{other_unjudged} of {len(others)} other scheduled workflow(s) not judged"
+            )
+        elif others:
+            others_clause = f"{len(others)} other scheduled workflow(s) fired"
 
     # The other half: the merge to `main` that no audit was created for. The tip is read
     # once for all three, because it is the branch's own and each audit asks the same
@@ -1471,9 +1772,10 @@ def main(argv=None, request=None, send=None, now=None, pause=None):
         )
         press_step_summary(press, args.max_age_hours, args.ref)
     else:
+        clauses = [pushes, nightly_clause, codeql_clause, others_clause]
         print(
             f"{fresh} of {len(names)} audit(s) fresh, {stale} stale, {unknown} unknown; "
-            f"{pushes}; {nightly_clause}; {codeql_clause}"
+            + "; ".join(clause for clause in clauses if clause)
         )
     return 1 if stale or uncovered or missed else 0
 

@@ -13,6 +13,21 @@ entries have been removed. The first version in this repository is `1.0.0`.
 ## [Unreleased]
 
 ### Added
+- `Tools/check-audit-runs.py` watches every workflow in the tree that carries a `schedule:`,
+  instead of the audits by filename plus `ci.yml` and `codeql.yml` by name. `macos.yml`'s
+  daily macOS checks and `security-scan.yml`'s weekly scan were scheduled and aged by
+  nothing, so a cron that stopped left no trace anywhere; `security-scan.yml`'s last
+  scheduled run was 138.9h old when this landed and nothing had reported it. Each is now
+  judged by its newest `schedule` run, and a cron added to a new workflow is watched on the
+  next run rather than waiting for a name to be added to the tool. The bound for those, and
+  for `codeql.yml`'s weekly scan, is read from the cron itself — its longest slot plus a day
+  — so the weekly scan is still judged against eight days while a daily cron is judged
+  against two, and a cron whose slot cannot be read (a day of the month or a month) fails
+  `Validate` instead of being aged against a number nothing derived.
+  `Tools/test_check_audit_runs.py` adds seventeen cases: the derived set against the tree, a
+  cron on a new workflow, a `cron:` printed inside a step, the slot arithmetic for daily,
+  weekly and multi-day crons, the refusal of a month-shaped one, the two schedules that had
+  no watch, and a daily `codeql.yml` cron moving the bound.
 - `Tools/check-workflows.py` holds `codeql.yml` to a `schedule` whose cron fires at least
   weekly. `Tools/check-audit-runs.py` ages that cron's newest run against eight days, but a
   watch can only report a cron that stopped firing: with the `schedule` removed there is no

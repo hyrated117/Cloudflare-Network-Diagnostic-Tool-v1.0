@@ -877,14 +877,17 @@ the tag, the default-branch ref, the order after the publish or the permission, 
 A verification that concludes red is reported too, because a tag's runs are on no check
 the repository reads: `main-health-audit.yml` judges the tip of `main`, and `release.yml`'s
 dispatch stopped at `gh workflow run`. `verify-release.yml`'s `report` job waits on both
-verification jobs with `if: always()`, and files one issue from the step guarded by
-`if: failure()`: the tag, both assets with their sizes, the digest the served archive
-hashes to against the one `SHA256SUMS` records — so a truncated, replaced or wrongly
-versioned upload reads where the bytes diverged without opening the log — and which of the
-two jobs was red. The body quotes the download's error through
-`Tools/cap-issue-body.sh`, since a `gh` error is the one input nobody here bounds. A later
-verification of the same tag closes the issue from the step guarded by `if: success()`,
-so the report is not left open over a release that is fine again.
+verification jobs with `if: always()`, and files one issue from the step guarded on their
+conclusions: the tag, both assets with their sizes, the digest the served archive hashes to
+against the one `SHA256SUMS` records — so a truncated, replaced or wrongly versioned upload
+reads where the bytes diverged without opening the log — and which of the two jobs was red.
+That guard reads `needs.verify.result == 'failure'` rather than `failure()`, which reports
+the report job's own status and is green under `always()`: the first drill against a
+published tag found the filing step skipped on the run it exists for, with the closer
+running instead. The body quotes the download's error through `Tools/cap-issue-body.sh`,
+since a `gh` error is the one input nobody here bounds. A later verification of the same
+tag closes the issue from the step guarded on both jobs having concluded `success`, so the
+report is not left open over a release that is fine again.
 `Tools/check-workflows.py` fails a `verify-release.yml` that drops the reporter, the
 `always()` job or its two guards, either verification from `needs`, `issues: write`, the
 title, the tag, a token or repository, pipefail, either asset, the digest comparison, the

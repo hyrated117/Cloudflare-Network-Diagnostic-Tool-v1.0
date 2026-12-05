@@ -281,9 +281,13 @@ def cell(text):
     A check name is text an app chooses, and a table row is one line of `|`-separated
     cells. A newline in a name would end the row, a `|` would start a column, `&`, `<`
     and `>` would be read as HTML, and a backtick would close the code span the name is
-    wrapped in. So the whitespace is collapsed to single spaces — the row stays one line
-    — and everything that is markup is escaped. The pipe becomes its HTML entity rather
-    than a backslash escape, which some table renderers still read as a column break.
+    wrapped in. A code span is no shelter either: GitHub still reads `[x](url)`, `~~x~~`,
+    `*x*` and `_x_` inside one, and autolinks a bare `https://…`, which is how a
+    third-party app's own name turned into a link in the App column. So the whitespace is
+    collapsed to single spaces — the row stays one line — and everything that is markup
+    is escaped, each as its HTML entity so the character itself is what is read. The pipe
+    becomes an entity rather than a backslash escape, which some table renderers still
+    read as a column break.
     """
     flat = " ".join(str(text).split())
     return (
@@ -292,6 +296,16 @@ def cell(text):
         .replace(">", "&gt;")
         .replace("|", "&#124;")
         .replace("`", "&#96;")
+        .replace("[", "&#91;")
+        .replace("]", "&#93;")
+        .replace("\\", "&#92;")
+        .replace("*", "&#42;")
+        .replace("_", "&#95;")
+        .replace("~", "&#126;")
+        # The colon is what makes a bare URL an autolink, and an entity leaves the text
+        # reading as it was: `https&#58;//example` shows `https://example` and links to
+        # nothing.
+        .replace(":", "&#58;")
     )
 
 
@@ -320,7 +334,7 @@ def step_summary(cosmetic):
     ]
     for item in cosmetic:
         rows.append(
-            f"| <code>{cell(item.context)}</code> | {cell(item.app)} "
+            f"| <code>{cell(item.context)}</code> | <code>{cell(item.app)}</code> "
             f"| {cell(item.conclusion)} | [build]({item.url}) |"
         )
     rows.append("")
@@ -515,9 +529,15 @@ def report(repo, tip, outcomes, cosmetic, problems, at=None, grace=GRACE_MINUTES
         return 1
 
     shown = tip.sha[:7]
-    age = minutes_on(tip, at)
+    # A commit whose committer date is ahead of this clock has not been the tip for a
+    # negative time, and an unclamped age reads "not yet" forever: a required context
+    # that never reported would never be overdue, so the audit would pass a gate it had
+    # not judged. The age is clamped so no line prints negative minutes, and a stamp that
+    # far in the future is named below instead of passing.
+    raw = minutes_on(tip, at)
+    age = max(raw, 0.0)
     overdue = age > grace
-    minutes = max(int(age), 0)
+    minutes = int(age)
     print(f"the tip of `{DEFAULT_BRANCH}` in {repo} is {tip.sha}")
     passed = pending = missing = 0
     red = late = 0
@@ -581,6 +601,15 @@ def report(repo, tip, outcomes, cosmetic, problems, at=None, grace=GRACE_MINUTES
             f"{red + late} required check(s) on the tip of `{DEFAULT_BRANCH}` ({shown}) "
             f"are not green: {red} concluded in a failure state, {late} did not report "
             f"or conclude within {grace:g} minutes; {counts}",
+            file=sys.stderr,
+        )
+        return 1
+    if raw < -grace and (pending or missing):
+        print(
+            f"FAIL: the tip of `{DEFAULT_BRANCH}` ({shown}) is stamped {int(-raw)} "
+            f"minutes in the future, so how long it has been the tip cannot be measured "
+            f"and {pending + missing} required check(s) that have not concluded cannot be "
+            f"told from ones whose run has not started; {counts}",
             file=sys.stderr,
         )
         return 1

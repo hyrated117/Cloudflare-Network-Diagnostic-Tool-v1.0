@@ -1689,6 +1689,15 @@ entries have been removed. The first version in this repository is `1.0.0`.
   one wrapping the name and GitHub rendered the pair as markup, dropping both characters.
   `cell()` maps the backtick to its entity after the ampersand, which would otherwise
   escape the entity itself
+- The step summary wrapped the check name in a code span but left the app name bare, and
+  a code span is no shelter on GitHub: a third-party integration whose name held a link,
+  a strike-through or emphasis rendered Markdown of its own in that column. `cell()`
+  escapes brackets, a backslash, emphasis, strike-through and the colon that autolinks a
+  bare URL as entities, and the app cell is a code span like the check's
+- A commit whose committer date was ahead of the audit's clock made the tip's age a
+  negative number, so a required context that never reported was never overdue and the
+  audit passed a gate it had not judged. The age is clamped at zero, and a stamp that far
+  ahead is named as a finding while a required context has not concluded
 
 ## [1.0.1] - 2026-11-25
 

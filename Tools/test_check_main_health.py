@@ -438,6 +438,25 @@ class Report(unittest.TestCase):
         self.assertIn("1 missing", err)
         self.assertNotIn(f"missing {LINT}", out)
 
+    def test_a_tip_stamped_in_the_future_does_not_tolerate_a_run_that_never_came(self):
+        # A committer date ahead of the clock makes the age negative, and an unclamped
+        # age reads "landed no time ago" for as long as the clock disagrees: a required
+        # context that never reported would never be overdue, so the audit would pass a
+        # gate it had not judged.
+        with self.audit_with(
+            [run for run in green() if run["name"] != LINT], age_minutes=-90
+        ):
+            status, out, err = self.invoke(["--repo", "o/r"])
+        self.assertEqual(1, status)
+        self.assertIn("is stamped 90 minutes in the future", err)
+        self.assertIn(f"missing {LINT}: no check run", out)
+
+    def test_a_future_stamp_does_not_fail_a_tip_that_reported_everywhere(self):
+        with self.audit_with(green(), age_minutes=-90):
+            status, out, err = self.invoke(["--repo", "o/r"])
+        self.assertEqual(0, status, err)
+        self.assertIn("state: complete", out)
+
     def test_a_check_still_queued_past_the_grace_fails(self):
         with self.audit_with(with_lint("", status="queued"), age_minutes=45):
             status, out, err = self.invoke(["--repo", "o/r"])
@@ -492,7 +511,10 @@ class Report(unittest.TestCase):
             body = path.read_text(encoding="utf-8")
         self.assertEqual(0, status, err)
         self.assertIn("## Non-required checks with a zero-second duration", body)
-        self.assertIn(f"<code>{WORKERS}</code>", body)
+        self.assertIn(
+            "<code>Workers Builds&#58; cloudflare-network-diagnostic-tool-v1-0</code>",
+            body,
+        )
         self.assertIn(WORKERS_APP, body)
         self.assertIn("/runs/700", body)
         self.assertIn("1 non-required red in zero seconds", out)
@@ -522,6 +544,15 @@ class Report(unittest.TestCase):
         self.assertEqual("a b c d", main_health.cell("a\nb\r\nc\t d"))
         self.assertEqual("a &#96;b&#96; c", main_health.cell("a `b` c"))
         self.assertEqual("&amp;&#96;", main_health.cell("&`"))
+        # A code span does not stop GitHub reading inline Markdown inside it, so the
+        # characters that start a link, emphasis, strikethrough or escape are entities.
+        self.assertEqual(
+            "&#91;x&#93;(y) &#126;&#126; &#42;e&#42; &#95;i&#95;",
+            main_health.cell("[x](y) ~~ *e* _i_"),
+        )
+        self.assertEqual("a&#92;b", main_health.cell("a\\b"))
+        # A bare URL autolinks, so the colon that makes one an entity too.
+        self.assertEqual("https&#58;//example", main_health.cell("https://example"))
 
     def test_a_hostile_check_name_cannot_break_the_summary_table(self):
         hostile = "Build | <b>x</b>\n| --- | --- |"
@@ -572,7 +603,30 @@ class Report(unittest.TestCase):
         self.assertIn("<code>Build &#96;x&#96; &amp; &lt;b&gt;y&lt;/b&gt;</code>", body)
         # No raw backtick survives to open a span inside the name.
         self.assertNotIn("`", body)
-        self.assertEqual(1, body.count("<code>"))
+        # The check name and the app name, one code span each and neither nested.
+        self.assertEqual(2, body.count("<code>"))
+
+    def test_a_hostile_app_name_cannot_render_markdown_in_the_summary(self):
+        # The App column is text a third-party integration chooses, and unlike the check
+        # name it was not wrapped in a code span at all. A code span alone would not be
+        # enough either: GitHub reads a link and a strike-through inside one.
+        app_name = "[click](https://evil.example) ~~gone~~ https://also.example"
+        runs = green() + [workers(app={"name": app_name})]
+        with tempfile.TemporaryDirectory() as folder:
+            path = pathlib.Path(folder) / "summary.md"
+            with self.audit_with(runs):
+                status, _out, err = self.invoke(["--repo", "o/r"], summary=str(path))
+            body = path.read_text(encoding="utf-8")
+        self.assertEqual(0, status, err)
+        self.assertIn(
+            "<code>&#91;click&#93;(https&#58;//evil.example) "
+            "&#126;&#126;gone&#126;&#126; https&#58;//also.example</code>",
+            body,
+        )
+        self.assertNotIn("[click]", body)
+        self.assertNotIn("~~", body)
+        # The only link left in the summary is the run link the summary writes itself.
+        self.assertEqual(1, body.count("](https://github.com/"))
 
     def test_a_required_red_still_fails_beside_a_cosmetic_one(self):
         runs = [run for run in green() if run["name"] != LINT]

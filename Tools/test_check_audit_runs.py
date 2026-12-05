@@ -100,9 +100,10 @@ named with every such run's address by the same rule, so the log says which runs
 while another is started shows both lines apart. Both that line and the summary name the ref
 they are about, so a press on a branch does not read as `main`'s. What a press spends on the
 API is pinned exactly as well: one last-success lookup per audit, then, for each audit it
-starts, a dedupe lookup, the dispatch and one listing the new run is read from — and a
-press with nothing stale beyond them spends nothing else. The lookup for a run already on
-its way is tied to the ref the press dispatches on, so a run queued on another
+starts, a dedupe lookup, the dispatch and the listing the new run is read from — read
+again, as `started_note` does, while GitHub has not written that run — and a press with
+nothing stale beyond them spends nothing else. The lookup for a run already on its way is
+tied to the ref the press dispatches on, so a run queued on another
 branch cannot suppress the one `main` needs. A bound below the script's own is the drill,
 and it is refused before anything is started when an audit is already past the default
 bound, since the success such a press would start would stand in for that finding for the

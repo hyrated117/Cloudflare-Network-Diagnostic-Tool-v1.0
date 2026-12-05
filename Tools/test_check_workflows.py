@@ -1709,6 +1709,39 @@ class VerifyReportRule(unittest.TestCase):
             self.workflow(closing=script), "does not run under `set -o pipefail`"
         )
 
+    def test_a_missing_tag_input_fails(self):
+        # Nothing a dispatch can name, so the run verifies nothing and the issue it files
+        # has no tag in it.
+        inputs = self.dispatch()
+        del inputs["tag"]
+        self.assert_fails(
+            self.workflow(inputs=inputs), "declares no 'tag' input"
+        )
+
+    def test_an_optional_tag_input_fails(self):
+        # `gh workflow run` sends only the inputs it is given, so an optional one lets a
+        # dispatch start with no tag at all and file a report naming no release.
+        inputs = self.dispatch(
+            tag={
+                "description": "Published tag to verify",
+                "required": False,
+                "type": "string",
+            }
+        )
+        self.assert_fails(
+            self.workflow(inputs=inputs), "is not `required: true`"
+        )
+
+    def test_a_tag_input_without_the_required_flag_fails(self):
+        # `required` is false when it is left out, which is the same optional input as
+        # writing `required: false`.
+        inputs = self.dispatch(
+            tag={"description": "Published tag to verify", "type": "string"}
+        )
+        self.assert_fails(
+            self.workflow(inputs=inputs), "is not `required: true`"
+        )
+
     def test_a_missing_drill_input_fails(self):
         inputs = self.dispatch()
         del inputs["simulate_failure"]

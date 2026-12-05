@@ -395,6 +395,10 @@ REPO_CONTEXT = "${{ github.repository }}"
 # verification on request, `honest` is the sentence the issue opens with when a dispatch
 # asked for it, and `claim` is the wording a real failure prints, which a drilled issue must
 # never open with: the false accusation is the part people read and act on.
+# The one input a dispatch must carry: it is the release the run verifies and the tag the
+# report names. A dispatch sends only the inputs it was given, so an optional `tag` lets a
+# run start with none, verify nothing and file an issue naming no release.
+TAG_INPUT = "tag"
 REPORT_DRILL_INPUT = "simulate_failure"
 REPORT_DRILL_MARKER = "canned verify-release drill"
 REPORT_DRILL_HONEST = "was drilled on run"
@@ -1956,6 +1960,10 @@ def check_verify_report(label, data):
     files a second issue; an uncapped body GitHub refuses with a 422; and no closer, which
     leaves the issue open over a release that verifies again.
 
+    The report names the tag, so `tag` is the one input a dispatch has to carry: an optional
+    input lets a dispatch start with none, verify nothing and file an issue naming no
+    release, so it must still be `required: true`.
+
     Those two steps are also the half a passing verification never reaches, and the only
     other way to reach them is the fault they report — a release whose served bytes are
     wrong — which is not something to stage on a published tag: the staged bytes are the
@@ -2166,6 +2174,17 @@ def check_verify_report(label, data):
     events = event_map(spec) if spec is not MISSING else None
     dispatch = events.get("workflow_dispatch") if isinstance(events, dict) else None
     declared = dispatch.get("inputs") if isinstance(dispatch, dict) else None
+    tag_input = declared.get(TAG_INPUT) if isinstance(declared, dict) else None
+    if not isinstance(tag_input, dict):
+        return fail(
+            f"{label}: workflow_dispatch declares no {TAG_INPUT!r} input, so a dispatch "
+            "carries no tag to verify and the report it files names no release"
+        )
+    if tag_input.get("required") is not True:
+        return fail(
+            f"{label}: the {TAG_INPUT!r} input is not `required: true`, so a dispatch can "
+            "start with no tag, verify nothing and file a report naming no release"
+        )
     asked = declared.get(REPORT_DRILL_INPUT) if isinstance(declared, dict) else None
     if not isinstance(asked, dict):
         return fail(

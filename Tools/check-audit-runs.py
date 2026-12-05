@@ -132,7 +132,8 @@ each of the two `Validate` legs, plus one more when a failure is being confirmed
 for the repository's other scheduled runs while the nightly's `schedule` has never
 produced one. `--dispatch-stale` skips the counts, the nightly and the tip: a schedule
 that is not firing is not something that mode can start. Its own requests are two per
-audit — its last success, then the runs already on their way — and up to `STARTED_TRIES`
+audit — its last success, then the runs already on their way to the ref — and up to
+`STARTED_TRIES`
 more for each audit it starts, reading for the run that dispatch created. A press whose
 bound is below this script's own reads every audit's last success before it starts
 anything, and one that is already stale refuses the press there — those reads are the
@@ -144,8 +145,10 @@ branch anyone pushes, so that job keeps `actions: read`: enough to notice a stal
 not enough to start one with the token of a required check. This mode is run by
 `dispatch-stale-audits.yml`, on a hand dispatch, and nothing else calls it. A stale audit
 is dispatched on `--ref` (`main` by default) unless a run of it is already queued or
-working: a second run would conclude as well, and no audit carries a `concurrency:` group
-to stop it, so both would comment on the one issue that records how long a fault lasted.
+working on that same ref: a second run would conclude as well, and no audit carries a
+`concurrency:` group to stop it, so both would comment on the one issue that records how
+long a fault lasted. A run on another ref is not that run — it would leave this one stale
+while the lookup read as taken — so the lookup is filtered by the ref as well.
 A refused dispatch fails the run, since that is the one outcome this mode exists to
 prevent; a request that cannot be answered is still `unknown` and passes, with nothing
 dispatched, because an outage in the API is not a stale audit. A press with a bound below
@@ -651,11 +654,17 @@ def ask(url, token=None):
         return None, f"api.github.com returned something this cannot read ({error})"
 
 
-def open_runs_url(repo, workflow):
-    """The lookup a dispatch would be added to: a workflow's newest runs, whatever state."""
+def open_runs_url(repo, workflow, ref):
+    """The lookup a dispatch would be added to: the runs of `ref`, whatever state.
+
+    Filtered by the ref the press starts its run on, because a run queued anywhere else is
+    not a run of this ref: a run queued on another branch would leave the audit stale on
+    `main` while the lookup meant to guard a second run read as taken, so this ref would get
+    neither the run nor the repair.
+    """
     return (
         f"https://api.github.com/repos/{repo}/actions/workflows/{workflow}/runs"
-        "?per_page=10"
+        f"?branch={ref}&per_page=10"
     )
 
 
@@ -971,9 +980,13 @@ def main(argv=None, request=None, send=None, now=None, pause=None):
             print(f"FAIL: {message}", file=sys.stderr)
         else:
             # The audit is stale, which is what this mode exists to repair, so the one
-            # question left is whether something is already on its way: a dispatch beside a
-            # run that has not concluded doubles the issue comment and nothing else.
-            waiting, trouble = (request or ask)(open_runs_url(args.repo, name), token)
+            # question left is whether something is already on its way to the ref this press
+            # would start it on: a dispatch beside a run that has not concluded doubles the
+            # issue comment and nothing else, while a run queued on another ref is not this
+            # ref's and must not suppress the dispatch.
+            waiting, trouble = (request or ask)(
+                open_runs_url(args.repo, name, args.ref), token
+            )
             if trouble is None and not isinstance(waiting, dict):
                 trouble = (
                     "api.github.com returned something this cannot read (not a JSON object)"

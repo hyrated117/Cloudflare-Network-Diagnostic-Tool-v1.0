@@ -81,7 +81,9 @@ address, read from the listing after the answer and told apart from the runs alr
 by its id being newer than any the lookup before the dispatch showed; a run GitHub has not
 written yet is read for again, one the answer gives no address for is addressed by its id,
 and a listing that cannot be read leaves the press passing without an address rather than
-failing a dispatch that succeeded. A bound below the script's own is the drill, and it is
+failing a dispatch that succeeded. The lookup for a run already on its way is tied to the
+ref the press dispatches on, so a run queued on another branch cannot suppress the one
+`main` needs. A bound below the script's own is the drill, and it is
 refused before anything is started when an audit is already past the default bound, since
 the success such a press would start would stand in for that finding for the next day and
 a half; the press on a tree the watchdog calls fresh still starts every audit, an
@@ -914,13 +916,14 @@ class Dispatching(unittest.TestCase):
         ages = dict(self.AGES if ages is None else ages)
         for name in check_audit_runs.audits():
             ages.setdefault(name, 1.0)
-        sent, listings, pauses, looked, urls = [], [], [], [], []
+        sent, listings, pauses, looked, urls, opens = [], [], [], [], [], []
         early = list(started_reads)
         def request(url, token=None):
             if "event=workflow_dispatch" in url:
                 listings.append(url)
                 return early.pop(0) if early else started
             if "per_page=10" in url:
+                opens.append(url)
                 if open_trouble:
                     return None, open_trouble
                 if open_body is not None:
@@ -952,6 +955,7 @@ class Dispatching(unittest.TestCase):
         self.pauses = pauses
         self.looked = looked
         self.urls = urls
+        self.open_urls = opens
         return status, out, err, sent
 
     def test_the_repair_reads_the_last_success_on_main(self):
@@ -1078,6 +1082,26 @@ class Dispatching(unittest.TestCase):
         self.assertEqual(sent, [])
         self.assertNotIn("refused", out)
         self.assertIn("4 unknown", out)
+
+    def test_the_lookup_in_flight_asks_for_the_ref_the_press_starts_on(self):
+        # A run queued on another ref is not a run of this one: counting it would leave the
+        # audit stale on `main` with nothing dispatched and nothing on its way there.
+        status, _, _, sent = self.repair()
+        self.assertEqual(status, 0)
+        self.assertEqual(len(sent), 1)
+        self.assertEqual(
+            self.open_urls,
+            [
+                "https://api.github.com/repos/owner/name/actions/workflows/pin-audit.yml"
+                "/runs?branch=main&per_page=10"
+            ],
+        )
+
+    def test_another_ref_reads_its_own_runs_in_flight(self):
+        status, _, _, sent = self.repair(argv=("--ref", "release"))
+        self.assertEqual(status, 0)
+        self.assertEqual(len(sent), 1)
+        self.assertIn("branch=release&per_page=10", self.open_urls[0])
 
     def test_an_audit_with_a_run_already_queued_is_not_dispatched(self):
         status, out, err, sent = self.repair(

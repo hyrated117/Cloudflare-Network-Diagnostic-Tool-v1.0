@@ -161,7 +161,8 @@ from `ci.yml` and fails once it is more than a day and a half old: GitHub disabl
 last green row either way. `--dispatch-stale`, run by
 `.github/workflows/dispatch-stale-audits.yml` on a hand dispatch, starts a run for an audit
 that is stale or that has never succeeded and skips one that already has a run queued or
-working; starting a run is `actions: write`, which is why it is a workflow of its own and
+working on the ref it would start it on; starting a run is `actions: write`, which is why
+it is a workflow of its own and
 the required `Validate` job keeps `actions: read`. The dispatch takes a `max_age_hours`
 input, defaulting to the script's own 36 hours, so a press with `0` judges every audit
 stale and exercises the lookup and the dispatch even when all three are current — and

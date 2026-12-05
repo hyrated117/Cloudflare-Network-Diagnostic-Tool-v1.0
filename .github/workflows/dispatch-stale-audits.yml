@@ -71,13 +71,14 @@ jobs:
 
       # The script reads which workflows to watch from the tree, which is why this checks
       # out; `--dispatch-stale` is what turns a stale audit into a run instead of a red
-      # line, and it skips an audit that already has one queued or working so a second
-      # press does not double the comment on that audit's issue. Each audit it does start
-      # is printed with the address of the run it created, so this log is the record of
-      # what the press actually started rather than a count to match by hand in the
-      # Actions tab; the dispatch answer carries no run, so that address is read from the
-      # listing just after it. The step fails only on a dispatch GitHub refused — a 403
-      # here means the token is missing `actions: write` — or on an audit it could not
+      # line, and it skips an audit that already has one queued or working on the ref it
+      # would start it on, so a second press does not double the comment on that audit's
+      # issue and a run on another ref cannot stand in for the one `main` needs. Each audit
+      # it does start is printed with the address of the run it created, so this log is the
+      # record of what the press actually started rather than a count to match by hand in
+      # the Actions tab; the dispatch answer carries no run, so that address is read from
+      # the listing just after it. The step fails only on a dispatch GitHub refused — a
+      # 403 here means the token is missing `actions: write` — or on an audit it could not
       # dispatch, not on one it started.
       - name: Dispatch each stale audit
         env:

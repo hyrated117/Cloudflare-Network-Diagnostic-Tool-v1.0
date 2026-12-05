@@ -3892,25 +3892,34 @@ past 65,536 characters is refused with a 422 that files nothing.
             # sentences are pinned, as the claims above are, because one that only nearly
             # says "a passing run" leaves the same wait.
             if drill_issue.get("closer") and drill and drill.get("input"):
-                if (
-                    "without the input" in reporter_script
-                    or "without it closes" in reporter_script
-                ):
-                    fail(
-                        f"{label}: the drill body says a run without the input closes the "
-                        "drill's issue, but the staged pass "
-                        f"(`{drill_issue['closer']}`) carries an input and closes it too, "
-                        "so the sentence promises a run that may never come"
-                    )
-                elif (
-                    "the next run that passes closes it" not in reporter_script
-                    or DRILL_PASS_CLAIM not in reporter_script
-                ):
-                    fail(
-                        f"{label}: the drill body does not say that a passing run closes "
-                        f"the drill's issue — `{DRILL_PASS_CLAIM}` — so a reader is left "
-                        "without what closes it"
-                    )
+                # Read the branch that composes the drill's body, not the whole script: a
+                # comment or another branch carrying the words must not stand in for the
+                # sentence the drill's issue actually says.
+                drilled = " ".join(
+                    branch_bodies(reporter_script, "inputs." + drill["input"])
+                )
+                # A guard that names no branch is the drill-title rule's finding; there is
+                # no body here to read.
+                if drilled:
+                    if (
+                        "without the input" in drilled
+                        or "without it closes" in drilled
+                    ):
+                        fail(
+                            f"{label}: the drill body says a run without the input closes "
+                            "the drill's issue, but the staged pass "
+                            f"(`{drill_issue['closer']}`) carries an input and closes it "
+                            "too, so the sentence promises a run that may never come"
+                        )
+                    elif (
+                        "the next run that passes closes it" not in drilled
+                        or DRILL_PASS_CLAIM not in drilled
+                    ):
+                        fail(
+                            f"{label}: the drill body does not say that a passing run "
+                            f"closes the drill's issue — `{DRILL_PASS_CLAIM}` — so a reader "
+                            "is left without what closes it"
+                        )
 
     # `gh` with no token refuses the write, so a step that omits it announces nothing and
     # the failure it exists to report never reaches the issue list.

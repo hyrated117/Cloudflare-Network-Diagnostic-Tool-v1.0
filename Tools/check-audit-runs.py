@@ -161,11 +161,12 @@ listed and scanned so a page of newer runs cannot hide it, plus one for the nigh
 for the weekly scan and one for each other scheduled workflow (`macos.yml` and
 `security-scan.yml` today) — on each of the two `Validate` legs, plus one more when a
 failure is being confirmed and one for the repository's other scheduled runs while the
-nightly's `schedule` has never produced one. `--dispatch-stale` skips the counts, the nightly and the tip: a schedule
-that is not firing is not something that mode can start. Its own requests are two per
-audit — its last success, then the runs already on their way to the ref — and up to
-`STARTED_TRIES`
-more for each audit it starts, reading for the run that dispatch created. A press whose
+nightly's `schedule` has never produced one. `--dispatch-stale` skips the counts, the nightly and the tip, and it reads a schedule's
+newest run to start the workflow behind it rather than to age or count it. Its own
+requests are two per audit — its last success, then the runs already on their way to the
+ref — one for each scheduled workflow it judges beside them (`codeql.yml` and every other
+one the tree schedules), and up to `STARTED_TRIES` more for each run it starts, reading for
+the run that dispatch created. A press whose
 bound is below this script's own reads every audit's last success before it starts
 anything, and one that is already stale refuses the press there — those reads are the
 loop's own, kept and reused rather than asked twice.
@@ -217,6 +218,23 @@ page of the run it created is what a reader finds afterwards, a press that refus
 start anything included. The stale line itself names this workflow, so a reader who
 reaches it from the required check is handed the repair rather than an instruction to
 dispatch something by hand and work out which file that means.
+
+A red line from `macos.yml`, `security-scan.yml` or `codeql.yml` was that same report with
+no repair behind it: this mode started the four audits and nothing else, so a schedule one
+of those lines reported could only be cleared from the Actions tab. So the press judges
+those too — `codeql.yml`'s weekly scan and every other workflow the tree schedules, which is
+`other_scheduled()` rather than a list, so a cron that lands tomorrow is here without a name
+being added — each by the question its own line asks: the newest run its `schedule` created,
+whatever it concluded, against the longest slot its cron allows plus a day. One the file
+starts by hand (a `workflow_dispatch` under its `on:`, read from the file) is dispatched on
+`--ref` like an audit, with the same lookup for a run already on its way; one without that
+trigger fails the press and says so, because that red line really can only be cleared in the
+Actions tab. What none of these dispatches can do is make a cron fire: the run one starts is
+created by `workflow_dispatch` and the age that failed is read from `schedule` runs, so the
+press counts these as started rather than fresh and every line for one says the cron's
+question is still open. `ci.yml` stays out of the set: the press does not judge the tip of
+`main`, and the nightly's line is that watch's own failure rather than a workflow this mode
+starts.
 
 Usage:
     python Tools/check-audit-runs.py [--repo owner/name] [--max-age-hours 36] [--grace-minutes 5]
@@ -280,6 +298,14 @@ SCHEDULE_SLACK_HOURS = 24.0
 # that is not indented under the key. A `cron:` in a `run:` block is not a schedule.
 SCHEDULE_KEY = re.compile(r"^(\s*)schedule:\s*(?:#.*)?$", re.MULTILINE)
 CRON_ENTRY = re.compile(r"^\s*-\s*cron:\s*['\"]?([^'\"\n#]+?)['\"]?\s*(?:#.*)?$")
+# A workflow's `on:` block and the `workflow_dispatch` key under it, which is what decides
+# whether the press can start it at all. Read as text for the same reason as the schedule:
+# nothing is installed in a required job or a dispatch. A `workflow_dispatch:` written in a
+# comment or inside a `run:` block is not a trigger, and the trigger list named on the key's
+# own line (`on: [push, workflow_dispatch]`) is the other shape a workflow may use.
+ON_KEY = re.compile(r"^(\s*)on:\s*(?:#.*)?$", re.MULTILINE)
+ON_INLINE = re.compile(r"^\s*on:\s*([^#\n]+?)\s*(?:#.*)?$", re.MULTILINE)
+DISPATCH_KEY = re.compile(r"^\s*workflow_dispatch:\s*(?:#.*)?$")
 # `0` and `7` are both Sunday, and a name may be spelled out; anything else is refused.
 WEEKDAYS = {"sun": 0, "mon": 1, "tue": 2, "wed": 3, "thu": 4, "fri": 5, "sat": 6}
 # A daily cron, as this file reads it out of the workflow: a minute, an hour and `* * *`.
@@ -367,6 +393,44 @@ def other_scheduled(scheduled):
         for name in scheduled
         if name not in named and name not in (NIGHTLY_WORKFLOW, CODEQL_WORKFLOW)
     )
+
+
+def dispatchable(name, directory=WORKFLOWS):
+    """Whether GitHub can start this workflow by hand: a `workflow_dispatch` under `on:`.
+
+    The press can only start what the file lets a hand start, so this is read from the
+    workflow it would dispatch — the same text scan as `crons_in`, because nothing is
+    installed in the required job or in the press. A `workflow_dispatch:` written in a
+    comment or inside a `run:` block is not a trigger: the block ends at the first line
+    that is not indented under `on:`. A workflow may also name its triggers on the key's
+    own line (`on: [push, workflow_dispatch]`), which is read there. A file that cannot be
+    read returns False, and the caller prints that it cannot be started rather than
+    attempting a dispatch GitHub would refuse.
+    """
+    try:
+        text = (Path(directory) / name).read_text(encoding="utf-8")
+    except OSError:
+        return False
+    lines = text.splitlines()
+    for index, line in enumerate(lines):
+        key = ON_KEY.match(line)
+        if key is None:
+            continue
+        indent = len(key.group(1))
+        for following in lines[index + 1 :]:
+            stripped = following.strip()
+            if not stripped or stripped.startswith("#"):
+                continue
+            if len(following) - len(following.lstrip()) <= indent:
+                break
+            if DISPATCH_KEY.match(following) is not None:
+                return True
+        return False
+    single = ON_INLINE.search(text)
+    if single is None:
+        return False
+    names = single.group(1).strip().strip("[]").split(",")
+    return any(part.strip().strip("'\"") == "workflow_dispatch" for part in names)
 
 
 def newest_run(body):
@@ -678,6 +742,30 @@ def schedule_verdict(name, run, now, bound, since=None, due=None):
     return "fired", f"{name}'s nightly run last fired {age:.1f}h ago ({stamp})"
 
 
+def repair_clause(name):
+    """What a reader of a stale schedule's line can do about it, given the tree.
+
+    A workflow with a `workflow_dispatch` is started by the press, so the line names that
+    press instead of the Actions tab; one without it says why no press can help and keeps
+    the old advice. Either way the line says a dispatch does not make the cron fire, because
+    the run a press starts is created by `workflow_dispatch` and the age that failed is read
+    from `schedule` runs: a line that read as "start it and this clears" would be wrong every
+    time.
+    """
+    if dispatchable(name):
+        return (
+            "Dispatch `.github/workflows/dispatch-stale-audits.yml` once from the Actions "
+            "tab: it starts this workflow on `main` now, though a dispatch run is not a "
+            "`schedule` run, so this line stays until the cron fires again; if it does not, "
+            "confirm this workflow's schedule is still enabled"
+        )
+    return (
+        "Re-enable the workflow's schedule in the Actions tab and confirm its cron is "
+        "unchanged: it carries no `workflow_dispatch` this can read, so a press cannot "
+        "start it"
+    )
+
+
 def weekly_verdict(name, run, now, bound):
     """(state, message) for the weekly `schedule` this ages, whatever its run concluded.
 
@@ -716,8 +804,7 @@ def weekly_verdict(name, run, now, bound):
             f"{bound:g}h bound. A `schedule` here is dropped whenever the dispatcher skips "
             "its slot, most of them, and the tab keeps the last run either way; nothing "
             "else re-reads unchanged code against new queries and advisory data, and a red "
-            "scan opens no issue. Re-enable the workflow's schedule in the Actions tab "
-            "and confirm its cron is unchanged"
+            f"scan opens no issue. {repair_clause(name)}"
         )
     return "fired", f"{name}'s weekly scan last fired {age:.1f}h ago ({stamp}{by})"
 
@@ -757,8 +844,8 @@ def other_verdict(name, run, now, bound):
             f"{name}'s `schedule` last fired {age:.1f}h ago ({stamp}{by}), more than the "
             f"{bound:g}h bound its own cron allows. Only that cron starts what this "
             "workflow does on a schedule, and a slot the dispatcher skips leaves no run "
-            "behind to say so: the tab keeps the last one either way. Re-enable the "
-            "workflow's schedule in the Actions tab and confirm its cron is unchanged"
+            "behind to say so: the tab keeps the last one either way. "
+            f"{repair_clause(name)}"
         )
     return "fired", f"{name}'s `schedule` last fired {age:.1f}h ago ({stamp}{by})"
 
@@ -1196,6 +1283,29 @@ def dispatch_note(run, now, bound):
     )
 
 
+def schedule_dispatch_note(run, now, bound):
+    """Why a scheduled workflow was started, in the line the press prints for it.
+
+    The finding `other_verdict` prints, without the advice a judged run gives: a press that
+    starts the workflow is what the reader of this log is looking for, and the moment the
+    age is measured from is printed with it so the line can be read beside that workflow's
+    own rows. The conclusion is carried as text because a red schedule still answers whether
+    the cron fired.
+    """
+    if run is None:
+        return "has no run its `schedule` created"
+    moment = moment_of(run)
+    if moment is None:
+        return "last fired its `schedule` at a date the API did not make readable"
+    age = (now - moment).total_seconds() / 3600.0
+    conclusion = run.get("conclusion")
+    by = f", {conclusion}" if isinstance(conclusion, str) and conclusion else ""
+    return (
+        f"last fired its `schedule` {age:.1f}h ago ({moment.strftime(STAMP)}{by}), past "
+        f"the {bound:g}h bound its own cron allows"
+    )
+
+
 def press_step_summary(lines, bound, ref):
     """Append what a press did to the run's step summary, when the run has one.
 
@@ -1305,6 +1415,8 @@ def main(argv=None, request=None, send=None, now=None, pause=None):
     token = os.environ.get("GITHUB_TOKEN") or None
     moment_now = now or datetime.now(timezone.utc)
     fresh = stale = unknown = dispatched = queued = missed = 0
+    # The schedules the audits' lines do not cover, which the press starts as well.
+    sched_started = sched_stale = sched_held = sched_unknown = sched_waiting = 0
 
     # A bound below this script's own is the drill: it starts audits the watchdog would
     # still call fresh, which is the only way to reach the dedupe lookup and the dispatch
@@ -1457,6 +1569,132 @@ def main(argv=None, request=None, send=None, now=None, pause=None):
                 args.repo, name, args.ref, seen, token, request, pause
             )
             say(f"dispatched {name} on {args.ref}: it {note}{started}")
+
+    # The schedules the audits' lines do not cover: `codeql.yml`'s weekly scan and every
+    # other workflow the tree schedules. A red line from one of them named only the Actions
+    # tab, because this mode started an audit and nothing else. Each is judged by the
+    # question its own line asks — the newest run its `schedule` created, whatever it
+    # concluded, against the longest slot its cron allows plus a day — and one that is stale
+    # is started on the ref the press judges, when the file carries a `workflow_dispatch`,
+    # with the same lookup for a run already on its way as an audit. What that cannot do is
+    # make the cron fire: no request creates a `schedule` run, so these are counted as
+    # started rather than fresh and every line for one says the cron's question is open.
+    # `ci.yml` is not in the set: the press does not judge the tip of `main`, and the
+    # nightly's line is that watch's own failure.
+    if args.dispatch_stale:
+        sched_starts = [CODEQL_WORKFLOW] + [
+            name for name in others if name != CODEQL_WORKFLOW
+        ]
+        for name in sched_starts:
+            bound, unreadable = schedule_bound(scheduled.get(name) or [])
+            if bound is None:
+                # Nothing here can say whether this schedule is stale, so nothing is
+                # started for it: the judged run is where an unreadable cron is a failure,
+                # and a bound invented here would be a schedule started by a guess.
+                sched_unknown += 1
+                what = (
+                    f"the cron {unreadable!r}, which this cannot read a slot from"
+                    if unreadable
+                    else "no `schedule:` cron this can read"
+                )
+                say(
+                    f"unknown {name}: it carries {what}, so nothing said whether its "
+                    "schedule is stale and nothing was dispatched for it; the judged run "
+                    "names it"
+                )
+                continue
+            body, trouble = (request or ask)(
+                schedule_runs_url(args.repo, name), token
+            )
+            if trouble is None and not isinstance(body, dict):
+                trouble = (
+                    "api.github.com returned something this cannot read (not a JSON "
+                    "object)"
+                )
+            if trouble:
+                sched_unknown += 1
+                say(
+                    f"unknown {name}: {trouble}, so nothing was dispatched for it: it may "
+                    "need a run and this cannot tell"
+                )
+                continue
+            run = newest_run(body)
+            state, line = other_verdict(name, run, moment_now, bound)
+            if state == "fired":
+                say(f"ok {line}")
+                continue
+            if state == "waiting":
+                sched_waiting += 1
+                say(f"waiting {line}")
+                continue
+            if state == "unknown":
+                sched_unknown += 1
+                say(f"unknown {line}")
+                continue
+            # `missed`: the cron has stopped creating runs, which is what this press can
+            # deliver once by starting the workflow itself.
+            note = schedule_dispatch_note(run, moment_now, bound)
+            if not dispatchable(name):
+                sched_stale += 1
+                say(
+                    f"FAIL: {name}: it {note}, and it carries no `workflow_dispatch`, so "
+                    "this press cannot start it: re-enable its schedule in the Actions tab",
+                    problem=True,
+                )
+                continue
+            waiting_body, trouble = (request or ask)(
+                open_runs_url(args.repo, name, args.ref), token
+            )
+            if trouble is None and not isinstance(waiting_body, dict):
+                trouble = (
+                    "api.github.com returned something this cannot read (not a JSON "
+                    "object)"
+                )
+            if trouble:
+                sched_unknown += 1
+                say(
+                    f"unknown {name}: {trouble}, so nothing was dispatched for it: it may "
+                    "already have a run on its way"
+                )
+                continue
+            seen = highest_id(waiting_body)
+            held = open_runs(waiting_body)
+            if held:
+                sched_held += 1
+                # The same clause and address as an audit's held line, with this
+                # workflow's finding in front of it and the ref the lookup asked about.
+                say(
+                    f"queued {name}: it {note}, and "
+                    f"{open_status_note(held, args.ref)}, so nothing was dispatched for it; "
+                    f"{open_address_note(held, args.repo)}"
+                )
+                continue
+            trouble = (send or submit)(dispatch_url(args.repo, name), args.ref, token)
+            if trouble:
+                sched_stale += 1
+                say(
+                    f"FAIL: {name}: it {note}, and dispatching it on {args.ref} failed as "
+                    f"well, so its schedule's work is still missing: {trouble}",
+                    problem=True,
+                )
+                continue
+            sched_started += 1
+            started = started_note(
+                args.repo, name, args.ref, seen, token, request, pause
+            )
+            say(
+                f"dispatched {name} on {args.ref}: it {note}{started}; that is the "
+                "workflow's work now and not its cron, because no dispatch creates a "
+                "`schedule` run, so a cron still silent at the next judged run is "
+                "reported again"
+            )
+        if sched_starts:
+            say(
+                f"on {args.ref}: {sched_started} of {len(sched_starts)} scheduled "
+                "workflow(s) started, "
+                f"{sched_stale} left stale, {sched_held} held by a run, "
+                f"{sched_unknown} unknown, {sched_waiting} waiting"
+            )
 
     # One step further out: the nightly run itself. `ci.yml`'s `schedule` is the only run
     # that judges a tip of `main` nothing else touches, and nothing else here would notice
@@ -1826,7 +2064,7 @@ def main(argv=None, request=None, send=None, now=None, pause=None):
             f"{fresh} of {len(names)} audit(s) fresh, {stale} stale, {unknown} unknown; "
             + "; ".join(clause for clause in clauses if clause)
         )
-    return 1 if stale or uncovered or missed else 0
+    return 1 if stale or uncovered or missed or sched_stale else 0
 
 
 if __name__ == "__main__":

@@ -20,6 +20,23 @@ entries have been removed. The first version in this repository is `1.0.0`.
   check green. `Tools/test_check_workflows.py` adds a case for a missing input, one for
   `required: false` and one for an input that leaves the flag out, beside the shipped
   workflow's own.
+- `Tools/check-audit-runs.py --dispatch-stale` starts the scheduled workflows the audits'
+  lines do not cover, as well as the audits. A red line from `macos.yml`,
+  `security-scan.yml` or `codeql.yml` named only the Actions tab, because the repair
+  dispatched the four audits and nothing else: each is now judged by the newest run its own
+  `schedule` created against the bound its cron allows, and started on the press's ref when
+  it is past that and the file carries a `workflow_dispatch` — read from the `on:` block,
+  and `codeql.yml` gains the trigger so the weekly scan can be started too. A workflow
+  without that trigger fails the press and keeps the Actions-tab advice, and every line for
+  one of these says what no dispatch can do: the run it starts is a `workflow_dispatch`, not
+  a `schedule` run, so the cron's question is still open and the press counts it as started
+  rather than repaired. A stale `macos.yml`, `security-scan.yml` or `codeql.yml` line now
+  names that press, with the same caveat, instead of ending at the tab.
+  `Tools/test_check_audit_runs.py` adds seventeen cases: the dispatch of a daily and a weekly
+  schedule, the hold for a run already on its way, a schedule that never fired, one that
+  cannot be read or aged, the refusal without a `workflow_dispatch`, the trigger read from
+  `on:` in its block and flow shapes and not from a comment or a step, and that the press
+  still reads neither the nightly nor the tip.
 - `Tools/check-audit-runs.py` watches every workflow in the tree that carries a `schedule:`,
   instead of the audits by filename plus `ci.yml` and `codeql.yml` by name. `macos.yml`'s
   daily macOS checks and `security-scan.yml`'s weekly scan were scheduled and aged by

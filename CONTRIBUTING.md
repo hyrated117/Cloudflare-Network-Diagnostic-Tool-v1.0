@@ -566,9 +566,9 @@ and the branch it starts a run on are both `main`. The script dispatches each au
 watchdog would have failed — a stale one and one that has never succeeded — on `main`
 (`--ref`) and prints what it started, naming the address of each run it created, but it
 first asks whether the audit already has a run
-queued or working on the ref it would start it on, and leaves that one alone, naming that
-run's address too, or saying it carries none, so the log says which run held it: no audit
-carries a `concurrency:` group, so a second run would conclude as well and both would
+queued or working on the ref it would start it on, and leaves that one alone, naming every
+such run's address too, or saying one carries none, so the log says which runs held it: no
+audit carries a `concurrency:` group, so a second run would conclude as well and both would
 comment on the one issue that records how long a fault lasted. That line carries the
 finding that made the audit stale as well — the age of its last success with the moment it
 is measured from, and the bound it passed — and the summary counts what the press left

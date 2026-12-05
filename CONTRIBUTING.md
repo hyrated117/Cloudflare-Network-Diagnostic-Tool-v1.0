@@ -566,7 +566,8 @@ and the branch it starts a run on are both `main`. The script dispatches each au
 watchdog would have failed — a stale one and one that has never succeeded — on `main`
 (`--ref`) and prints what it started, naming the address of each run it created, but it
 first asks whether the audit already has a run
-queued or working on the ref it would start it on, and leaves that one alone: no audit
+queued or working on the ref it would start it on, and leaves that one alone, naming that
+run's address too so the log says which run held it: no audit
 carries a `concurrency:` group, so a second run would conclude as well and both would
 comment on the one issue that records how long a fault lasted. The lookup carries that ref
 because a run queued on another branch is not this ref's, and reading it as taken would

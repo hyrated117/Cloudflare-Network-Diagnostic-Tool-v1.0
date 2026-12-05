@@ -930,6 +930,13 @@ entries have been removed. The first version in this repository is `1.0.0`.
   judge and dispatch. `Tools/test_check_audit_runs.py` pins the URL for both refs and that
   a press on `release` reads `release`'s successes, and its fake now answers by the parsed
   query so a run queued on one ref can be shown not to hold a dispatch on another.
+- `--dispatch-stale` names the run that held a dispatch in its `queued` line, as its
+  `dispatched` line already named the run it started: `the run holding it is <address>`,
+  falling back to saying the run carries no address, so a press's log says which run was
+  already on its way rather than only that one was. `Tools/test_check_audit_runs.py` pins
+  the address and the fallback, and a press where one stale audit is held by a run while
+  another is started, so the two lines are shown apart rather than the whole press reading
+  as either.
 - The three workflow headers that explain their own `schedule` triggers — `pin-audit.yml`,
   `verify-release-audit.yml` and `ci.yml` — said GitHub drops a scheduled run when its minute
   is busy, which the measured cadence contradicts; they now say the dispatcher skips their

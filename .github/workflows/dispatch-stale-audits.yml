@@ -82,8 +82,11 @@ jobs:
       # read from the listing just after it. An audit it leaves alone for a run already on
       # its way to that ref is named that way too, by that run's address or, when the answer
       # gives none it can read, as carrying no address, so a reader can tell a fault already
-      # being reported from a repair that was skipped. The step fails only on a dispatch
-      # GitHub
+      # being reported from a repair that was skipped. That line carries the finding that
+      # made the audit stale as well — its last success's age with the moment it is
+      # measured from, and the bound — and the summary counts a held audit apart from what
+      # is left stale, since a held audit is not repaired yet. The step fails only on a
+      # dispatch GitHub
       # refused (a 403 here means the token is missing `actions: write`) or on an audit it
       # could not dispatch, not on one it started.
       - name: Dispatch each stale audit

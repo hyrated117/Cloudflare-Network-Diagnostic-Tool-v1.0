@@ -920,6 +920,15 @@ entries have been removed. The first version in this repository is `1.0.0`.
   `Validate` and the entries that described them are gone
 
 ### Changed
+- `Tools/check-audit-runs.py --dispatch-stale` prints the finding that made an audit stale
+  on the line for the audit it leaves alone, as the line for one it starts already did:
+  `queued pin-audit.yml: it last succeeded 40.0h ago (2026-12-01T20:00:00Z), past the 36h
+  bound, and a run is already queued, …`. `dispatch_note` names the moment the age is
+  measured from, so both press lines quote one date, and the summary counts what the press
+  left stale and what a run is already holding instead of calling both `stale`: a press
+  that held all three used to end `0 stale`, which reads as nothing stale on the tree
+  while all three still were. `Tools/test_check_audit_runs.py` pins both lines and a held
+  audit that has never succeeded
 - `Tools/check-audit-runs.py --dispatch-stale` judges each audit on the ref it dispatches
   on. The last-success lookup was pinned to `main` while the dispatch took `--ref`, so a
   press with `--ref release` read `main`'s successes, started a run on `release`, and

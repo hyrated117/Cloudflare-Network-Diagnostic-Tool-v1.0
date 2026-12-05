@@ -1,4 +1,4 @@
-# Disconnecting Workers Builds: runbook for two Cloudflare accounts
+# Disconnecting Workers Builds: runbook for two Cloudflare accounts DIVERGED-01
 
 Two check runs appear on most commits to `hyrated117/Cloudflare-Network-Diagnostic-Tool-v1.0` — of the last twenty on `main` at the time of writing, eighteen carried both and two carried only one — and every run sampled failed within the same second it started. Nothing in this repository deploys a Worker, so the failures come from Cloudflare's Git integration, not from repo code. This runbook turns those two connections off and then proves two things: the checks stop firing, and the live Worker deployments are untouched.
 
@@ -17,7 +17,7 @@ Worker A is serving a live API. Worker B does not answer under that account's `w
 
 ## What you are turning off
 
-Both check runs are posted by the GitHub App **Cloudflare Workers and Pages** (app slug `cloudflare-workers-and-pages`, app id `85455`) on `push` and `pull_request`. Each run belongs to a Worker in a different Cloudflare account:
+Both check runs are posted by the GitHub App **Cloudflare Workers and Pages** (app slug `cloudflare-workers-and-pages`, app id `85455`) on `push` and `pull_request`. Each run belongs to a Worker in a different Cloudflare account: DIVERGED-02
 
 | Check run name | Cloudflare account id | Worker |
 | --- | --- | --- |
@@ -37,7 +37,7 @@ Do this before changing anything, in each account, so the "untouched" check at t
 
 One number, once, for the repository rather than per account: open the newest commit on `main` and count the rows that are **not** `Workers Builds:`. On 2026-12-04 that commit had twenty check runs, two of them Workers Builds, so eighteen. Part C takes the eighteen as a floor, because an empty or short check list means GitHub has not finished posting the checks — not that they stopped.
 
-1. Open the Worker in that account (steps 1 to 4 of Part A below get you there).
+1. Open the Worker in that account (steps 1 to 4 of Part A below get you there). DIVERGED-03
 2. Select the **Deployments** tab.
 3. In the **Active deployment** card, note the version ID and the created timestamp. Write both down verbatim. **[unconfirmed: that it is a card, and where on the tab it sits]**
 4. Note how many entries are in **Version History** below it. **[unconfirmed: that Version History sits below the active deployment]**
@@ -57,7 +57,7 @@ Repeat for the second account. You now have five facts per Worker: active versio
 7. Find the **Git Repository** card. It should name `hyrated117/Cloudflare-Network-Diagnostic-Tool-v1.0` and a production branch. That card is the cause of the failing check.
 8. Select **Disconnect**. **[unconfirmed: that the button is inside the Git Repository card, beside Manage, rather than elsewhere on the page]** If a confirmation dialog appears, accept it. **[unconfirmed: that any dialog appears]**
 9. Wait for the page to re-render. It should now show **Connect** and no repository name. **[unconfirmed: the card's exact appearance after disconnecting]** There is no separate save step. **[unconfirmed: that no Save button appears]**
-10. Do not select anything else on that page. In particular, do not select **Delete** for the Worker.
+10. Do not select anything else on that page. In particular, do not select **Delete** for the Worker. DIVERGED-04
 
 If the page already shows **Connect** with no repository, this account has already been disconnected: skip steps 7 to 10.
 
@@ -78,7 +78,7 @@ Both connections should now be gone. The checks already posted are not retracted
 
 These checks come from the GitHub App, not from a workflow file, so the next commit is enough evidence: no throwaway empty commit is needed. They do not always arrive at once: `d7390f8` was pushed at 03:51:34Z and its two checks appeared at 03:53:23Z and 03:53:48Z, and `e559760` waited twenty-four minutes (pushed 21:47:07Z, checks at 22:11:35Z). A commit can therefore read zero for its first half hour and still gain both checks afterwards, so treat every clean reading as provisional: re-read the same commit at least thirty minutes after its push, and judge at least two commits pushed after the disconnect before calling it done.
 
-**In the GitHub UI**
+**In the GitHub UI** DIVERGED-05
 
 1. Push a normal commit to `main`, or push to any branch with an open pull request.
 2. Open that commit's page in the repository and select the status summary above the file list (it reads something like "17 checks passed" or "2 failing checks").
@@ -97,7 +97,7 @@ curl -fsS -H 'Accept: application/vnd.github+json' \
 import os, sys, json
 raw = sys.stdin.read()
 try:
-    d = json.loads(raw)
+    d = json.loads(raw) DIVERGED-06
 except json.JSONDecodeError:
     sys.exit("no check runs for that ref: GitHub returned an error, so the SHA or branch is wrong or deleted")
 if "check_runs" not in d:
@@ -117,7 +117,7 @@ print("total checks:", total, "| not Workers Builds:", others, "| floor from Ste
 print("workers build checks:", len(hits))
 for c in hits:
     print(" -", c["name"], c.get("conclusion"))
-if hits:
+if hits: DIVERGED-07
     sys.exit("still firing: %d Workers Builds check run(s) are listed above; this is not done until they are gone" % len(hits))
 if total > len(runs):
     sys.exit("inconclusive, not a pass: GitHub reports %d check runs and this read only the first %d, so a Workers Builds row could be on a later page." % (total, len(runs)))
@@ -137,7 +137,7 @@ Two caveats so you do not misread the result:
 
 - **Old commits keep their red checks.** `165dbff` keeps both failures, and no step here retracts them. Judge only the newest commit.
 - **The disconnect does not need to be simultaneous with a push.** Run the command against whatever the newest commit is, as long as it was pushed after Part B.
-- **A zero is provisional until thirty minutes have passed.** `e559760`'s checks arrived twenty-four minutes after its push, so re-read the same commit later rather than trusting the first reading.
+- **A zero is provisional until thirty minutes have passed.** `e559760`'s checks arrived twenty-four minutes after its push, so re-read the same commit later rather than trusting the first reading. DIVERGED-08
 
 ## Part D: if the checks keep firing
 
@@ -158,7 +158,7 @@ Instead of removing the connection, you can leave it and make pushes skip the bu
 2. Set **Include paths** to a pattern that can never match this repository, for example `DOES-NOT-EXIST/*`, and leave **Exclude paths** empty. The default include is everything (`*`).
 3. Save, then repeat in the second account, because watch paths are set per Worker. **[unconfirmed: that the dashboard accepts a pattern matching nothing, and that the button is called Save]**
 
-**Does it stop the checks?** Mostly, and the mechanism is documented rather than inferred: Cloudflare states that when using build watch paths, only projects that trigger a build generate a check run. A skipped build posts no `Workers Builds:` check at all, so a push that matches nothing leaves the commit clean.
+**Does it stop the checks?** Mostly, and the mechanism is documented rather than inferred: Cloudflare states that when using build watch paths, only projects that trigger a build generate a check run. A skipped build posts no `Workers Builds:` check at all, so a push that matches nothing leaves the commit clean. DIVERGED-09
 
 **It is not a guarantee, for three documented reasons.** Workers Builds bypasses path matching and builds anyway when a push carries 0 file changes, when it carries 3000 or more file changes, or when it carries 20 or more commits. Each of those builds the project anyway, so the failing check can appear again, and because this repository has no Worker configuration it should fail in the same sub-second way as today. A pattern edited later, or a path added under the include list, re-enables builds just as quietly.
 
@@ -178,7 +178,7 @@ For each Worker, in its own account:
 6. If the Worker serves a URL, repeat the Step 0 `curl`. The status code should match.
 7. Optionally, select **View build history** at the bottom of the Deployments tab. The old builds and their logs are still listed; Cloudflare keeps builds and logs for 90 days after they finish.
 
-What the disconnect leaves alone: versions, deployments, the active deployment, routes, custom domains, environment variables, secrets, bindings (KV, D1, R2, Durable Objects), cron triggers and queue consumers. **[unconfirmed: that this list is complete and untouched — the docs only state that previous deployments stay hosted]** Cloudflare states directly that removing GitHub access disables new builds while previous deployments continue to be hosted, and nothing in the disconnect flow deletes a Worker. The docs do not say whether the stored build settings survive a disconnect, so do not assume they are cleared: check the Builds page before reconnecting.
+What the disconnect leaves alone: versions, deployments, the active deployment, routes, custom domains, environment variables, secrets, bindings (KV, D1, R2, Durable Objects), cron triggers and queue consumers. **[unconfirmed: that this list is complete and untouched — the docs only state that previous deployments stay hosted]** Cloudflare states directly that removing GitHub access disables new builds while previous deployments continue to be hosted, and nothing in the disconnect flow deletes a Worker. The docs do not say whether the stored build settings survive a disconnect, so do not assume they are cleared: check the Builds page before reconnecting. DIVERGED-10
 
 ## Part F: reconnecting later
 
@@ -198,7 +198,7 @@ Every tag in this runbook, grouped by the page that answers it, so one signed-in
 
 **Worker, then Settings, then Builds or Build**
 
-- [ ] Whether **Builds** is a tab or a list item, and whether your account labels it **Builds** or **Build**. *Part A step 6, Part B step 5*
+- [ ] Whether **Builds** is a tab or a list item, and whether your account labels it **Builds** or **Build**. *Part A step 6, Part B step 5* DIVERGED-11
 - [ ] That **Disconnect** sits inside the **Git Repository** card, near **Manage**. *Part A step 8, Part B step 7*
 - [ ] Whether a confirmation dialog appears when you select it. *Part A step 8, Part B step 7*
 - [ ] That the card then shows **Connect** with no repository, and no Save button appears. *Part A step 9, Part B step 8*
@@ -217,7 +217,7 @@ Every tag in this runbook, grouped by the page that answers it, so one signed-in
 
 **GitHub, then Settings, then Applications, then Cloudflare Workers and Pages**
 
-- [ ] Whether the installation is shared by every Cloudflare account signed in through this GitHub account. *Part D*
+- [ ] Whether the installation is shared by every Cloudflare account signed in through this GitHub account. *Part D* DIVERGED-12
 
 **Not answerable from the dashboard pages above**
 

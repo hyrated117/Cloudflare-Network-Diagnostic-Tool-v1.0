@@ -103,8 +103,10 @@ since it held the dispatch either way. Both that line and the summary name the r
 about, so a press on a branch does not read as `main`'s. What a press spends on the API is
 pinned exactly as well: one last-success lookup per audit, then, for each audit it
 starts, a dedupe lookup, the dispatch and the listing the new run is read from — read
-again, as `started_note` does, while GitHub has not written that run — and a press with
-nothing stale beyond them spends nothing else. The lookup for a run already on its way is
+again, as `started_note` does, while GitHub has not written that run — beside one lookup of
+each scheduled workflow's newest `schedule` run, `codeql.yml` and every other one the tree
+schedules, since those are what the press decides whether to start; a press with nothing
+stale beyond them spends nothing else. The lookup for a run already on its way is
 tied to the ref the press dispatches on, so a run queued on another
 branch cannot suppress the one `main` needs. A bound below the script's own is the drill,
 and it is refused before anything is started when an audit is already past the default
@@ -896,10 +898,16 @@ class Nightly(unittest.TestCase):
         self.assertIn("unknown ci.yml: api.github.com answered HTTP 403", out)
 
     def test_the_repair_mode_does_not_read_the_nightly(self):
+        # It reads the other schedules now, to start the workflows behind them, but the
+        # nightly is not one of them: the press does not judge the tip.
         def request(url, token=None):
             if "status=success" in url:
                 return answer(), None
-            raise AssertionError(f"the repair mode must not read the nightly: {url}")
+            if "/workflows/ci.yml/" in url:
+                raise AssertionError(f"the repair mode must not read the nightly: {url}")
+            if "event=schedule" in url:
+                return answer(3), None
+            raise AssertionError(f"unexpected request: {url}")
 
         status, out, err = run_main(["--dispatch-stale"], request=request)
         self.assertEqual(status, 0)
@@ -1071,7 +1079,12 @@ class Weekly(unittest.TestCase):
         self.assertEqual(status, 1)
         self.assertIn("codeql.yml's weekly scan last fired 200.0h ago", err)
         self.assertIn("192h bound", err)
-        self.assertIn("Re-enable the workflow's schedule in the Actions tab", err)
+        self.assertIn(
+            "Dispatch `.github/workflows/dispatch-stale-audits.yml` once from the Actions "
+            "tab",
+            err,
+        )
+        self.assertIn("a dispatch run is not a `schedule` run", err)
         self.assertIn("the weekly codeql.yml scan has stopped firing", out)
 
     def test_a_scan_exactly_at_the_bound_still_passes(self):
@@ -1168,16 +1181,31 @@ class Weekly(unittest.TestCase):
         self.assertEqual(status, 0)
         self.assertIn("unknown codeql.yml: api.github.com answered HTTP 403", out)
 
-    def test_the_repair_mode_does_not_read_the_weekly_scan(self):
+    def test_the_repair_mode_reads_the_weekly_scan_to_start_it(self):
+        # It reads the newest `schedule` run to decide whether to start the workflow, not
+        # to age it: a fresh scan is left alone, and a stale one is started.
+        sent = []
+
         def request(url, token=None):
+            if "event=workflow_dispatch" in url:
+                return {"workflow_runs": [{"id": 99}]}, None
             if "status=success" in url:
                 return answer(), None
-            raise AssertionError(f"the repair mode must not read the weekly scan: {url}")
+            if "event=schedule" in url:
+                return answer(200), None
+            if "per_page=10" in url:
+                return {"workflow_runs": []}, None
+            raise AssertionError(f"unexpected request: {url}")
 
-        status, out, err = run_main(["--dispatch-stale"], request=request)
+        status, out, err = run_main(
+            ["--dispatch-stale"],
+            request=request,
+            send=lambda url, ref, token=None: sent.append(url) or None,
+        )
         self.assertEqual(status, 0)
         self.assertEqual(err, "")
-        self.assertNotIn("codeql", out)
+        self.assertIn("dispatched codeql.yml on main", out)
+        self.assertIn("/workflows/codeql.yml/dispatches", sent[0])
 
     def test_the_verdicts_name_the_four_states(self):
         fired, fired_line = check_audit_runs.weekly_verdict(
@@ -1231,6 +1259,22 @@ class OtherSchedules(unittest.TestCase):
         self.assertIn("macos.yml's `schedule` last fired 60.0h ago", err)
         self.assertIn("48h bound", err)
         self.assertIn("1 of 2 other scheduled workflow(s) stopped firing", out)
+
+    def test_a_stale_schedule_line_names_the_press_that_starts_it(self):
+        # The line used to point at the Actions tab alone. The press now starts this
+        # workflow, so the line hands the reader that file and says the cron is still open.
+        status, _, err = run_main(
+            request=replies(
+                healthy(**{"macos.yml/runs?event=schedule": (answer(60), None)})
+            )
+        )
+        self.assertEqual(status, 1)
+        self.assertIn(
+            "Dispatch `.github/workflows/dispatch-stale-audits.yml` once from the Actions "
+            "tab",
+            err,
+        )
+        self.assertIn("this line stays until the cron fires again", err)
 
     def test_a_weekly_schedule_gets_a_week(self):
         # `security-scan.yml` fires on Sunday, so a run five days old is still inside it.
@@ -1303,11 +1347,63 @@ class OtherSchedules(unittest.TestCase):
         self.assertEqual(status, 0)
 
 
+class Startable(unittest.TestCase):
+    """Whether a press can start a workflow at all: a `workflow_dispatch` under `on:`."""
+
+    def write(self, folder, text):
+        (pathlib.Path(folder) / "one.yml").write_text(text, encoding="utf-8")
+        return pathlib.Path(folder)
+
+    def test_a_dispatch_under_on_is_startable(self):
+        with tempfile.TemporaryDirectory() as folder:
+            directory = self.write(folder, "on:\n  push:\n  workflow_dispatch:\n")
+            self.assertTrue(check_audit_runs.dispatchable("one.yml", directory))
+
+    def test_a_commented_dispatch_is_not_a_trigger(self):
+        with tempfile.TemporaryDirectory() as folder:
+            directory = self.write(folder, "on:\n  push:\n  # workflow_dispatch:\n")
+            self.assertFalse(check_audit_runs.dispatchable("one.yml", directory))
+
+    def test_a_dispatch_written_inside_a_step_is_not_a_trigger(self):
+        text = (
+            "on:\n  push:\njobs:\n  one:\n    steps:\n      - run: |\n"
+            "          workflow_dispatch:\n"
+        )
+        with tempfile.TemporaryDirectory() as folder:
+            directory = self.write(folder, text)
+            self.assertFalse(check_audit_runs.dispatchable("one.yml", directory))
+
+    def test_a_trigger_named_on_the_on_line_is_read(self):
+        with tempfile.TemporaryDirectory() as folder:
+            directory = self.write(folder, "on: [push, workflow_dispatch]\n")
+            self.assertTrue(check_audit_runs.dispatchable("one.yml", directory))
+
+    def test_a_file_that_cannot_be_read_cannot_be_started(self):
+        with tempfile.TemporaryDirectory() as folder:
+            self.assertFalse(
+                check_audit_runs.dispatchable("absent.yml", pathlib.Path(folder))
+            )
+
+    def test_the_tree_can_start_the_schedules_the_press_repairs(self):
+        # The three lines that used to name only the Actions tab: the press can start each
+        # of them, which is what makes the line's repair one file rather than a hunt.
+        for name in ("codeql.yml", "macos.yml", "security-scan.yml"):
+            self.assertTrue(check_audit_runs.dispatchable(name), name)
+
+
 class Dispatching(unittest.TestCase):
     """`--dispatch-stale`: what is started, what is left alone, and what still fails."""
 
     # One stale audit and two fresh ones, so every case also says what was not started.
     AGES = {"pin-audit.yml": 40.0, "ruleset-audit.yml": 1.0, "main-health-audit.yml": 2.0}
+
+    # The schedules the press judges beside the audits, each inside the bound its own cron
+    # allows, so a case about an audit does not start one of these as well.
+    SCHEDULES = {"codeql.yml": 100.0, "macos.yml": 3.0, "security-scan.yml": 30.0}
+
+    def fresh_audits(self):
+        """Every audit inside the bound, so a case is about the schedules alone."""
+        return {name: 1.0 for name in check_audit_runs.audits()}
 
     # The run a dispatch started, as the API writes it into the listing afterwards.
     STARTED = {
@@ -1318,6 +1414,9 @@ class Dispatching(unittest.TestCase):
     def repair(
         self,
         ages=None,
+        schedule_ages=None,
+        schedule_bodies=None,
+        schedule_trouble=None,
         open_body=None,
         open_trouble=None,
         send_trouble=None,
@@ -1341,13 +1440,22 @@ class Dispatching(unittest.TestCase):
         `listings`, `open_urls` and `pauses`; `open_by_ref` answers the dedupe lookup per
         ref, so a run open on one branch can be told apart from the ref being pressed, and
         `open_by_name` answers it per audit instead, so one stale audit can be held by a
-        run while another is started. `asked` is every lookup the press made, in order, so a
-        case can pin what a press spends on the API; the dispatch itself is in `sent`.
+        run while another is started. `schedule_ages` answers the newest `schedule` run of
+        each workflow the press judges beside the audits, in hours (`None` for one that has
+        never fired), `schedule_bodies` answers one of them with a body of the case's own,
+        `schedule_trouble` fails all of them, and the URLs read are left on the test as
+        `schedule_urls` so a case can pin which workflows the press looks at. `asked` is
+        every lookup the press made, in order, so a case can pin what a press spends on the
+        API; the dispatch itself is in `sent`.
         """
         ages = dict(self.AGES if ages is None else ages)
         for name in check_audit_runs.audits():
             ages.setdefault(name, 1.0)
+        sched_ages = dict(self.SCHEDULES)
+        sched_ages.update(schedule_ages or {})
+        sched_bodies = dict(schedule_bodies or {})
         sent, listings, pauses, looked, urls, opens = [], [], [], [], [], []
+        schedules = []
         asked = []
         early = list(started_reads)
         def request(url, token=None):
@@ -1368,6 +1476,19 @@ class Dispatching(unittest.TestCase):
                 if ages[name] is None:
                     return {"total_count": 0, "workflow_runs": []}, None
                 return answer(ages[name]), None
+            if query.get("event") == ["schedule"]:
+                name = parsed.path.split("/workflows/")[-1].split("/")[0]
+                if name not in sched_ages:
+                    raise AssertionError(f"unexpected workflow in: {url}")
+                schedules.append(url)
+                if schedule_trouble:
+                    return None, schedule_trouble
+                if name in sched_bodies:
+                    return sched_bodies[name]
+                hours = sched_ages[name]
+                if hours is None:
+                    return {"total_count": 0, "workflow_runs": []}, None
+                return answer(hours), None
             if query.get("per_page") == ["10"]:
                 opens.append(url)
                 if open_trouble:
@@ -1399,6 +1520,7 @@ class Dispatching(unittest.TestCase):
             pause=pauses.append,
         )
         self.listings = listings
+        self.schedule_urls = schedules
         self.pauses = pauses
         self.looked = looked
         self.urls = urls
@@ -1434,14 +1556,18 @@ class Dispatching(unittest.TestCase):
     def test_a_press_spends_one_lookup_per_audit_and_three_on_the_run_it_starts(self):
         # Every request is a call against the Actions API on a live repository, so what a
         # press costs is pinned rather than left to whichever lookup is added next: one
-        # last-success read per audit, and for the one audit it starts a dedupe lookup, the
-        # dispatch and the one listing the run it created is read from.
+        # last-success read per audit, one `schedule` read per workflow it judges beside
+        # them, and for the one audit it starts a dedupe lookup, the dispatch and the one
+        # listing the run it created is read from.
         names = check_audit_runs.audits()
+        schedules = self.SCHEDULES
         status, _, _, sent = self.repair()
         self.assertEqual(status, 0)
         self.assertEqual(len(sent), 1)
         self.assertEqual(
-            len(self.asked) + len(sent), len(names) + 3, "seven requests for four audits"
+            len(self.asked) + len(sent),
+            len(names) + len(schedules) + 3,
+            "ten requests for four audits and three schedules",
         )
         self.assertEqual(
             sum("status=success" in url for url in self.asked),
@@ -1458,6 +1584,11 @@ class Dispatching(unittest.TestCase):
             1,
             "one listing for the run the dispatch created",
         )
+        self.assertEqual(
+            sum("event=schedule" in url for url in self.asked),
+            len(schedules),
+            "one `schedule` read per workflow judged beside the audits",
+        )
 
     def test_a_press_that_repairs_nothing_spends_only_its_last_success_lookups(self):
         # Nothing is stale, so there is nothing to ask about in flight and nothing to
@@ -1467,7 +1598,7 @@ class Dispatching(unittest.TestCase):
         status, _, _, sent = self.repair(ages=ages)
         self.assertEqual(status, 0)
         self.assertEqual(sent, [])
-        self.assertEqual(len(self.asked), len(ages))
+        self.assertEqual(len(self.asked), len(ages) + len(self.SCHEDULES))
         self.assertEqual(self.open_urls, [])
         self.assertEqual(self.listings, [])
 
@@ -1853,6 +1984,146 @@ class Dispatching(unittest.TestCase):
         self.assertEqual(status, 0)
         self.assertEqual(len(sent), 1)
         self.assertIn("1 dispatched", out)
+
+    def test_a_stale_scheduled_workflow_is_started_too(self):
+        # The repair started the audits and nothing else, so a red line from macos.yml,
+        # security-scan.yml or codeql.yml could only be cleared from the Actions tab.
+        status, out, err, sent = self.repair(
+            ages=self.fresh_audits(), schedule_ages={"macos.yml": 60.0}
+        )
+        self.assertEqual(status, 0)
+        self.assertEqual(err, "")
+        self.assertEqual(len(sent), 1)
+        self.assertIn("/workflows/macos.yml/dispatches", sent[0][0])
+        self.assertEqual(sent[0][1:], ("main", "a-token"))
+        self.assertIn(
+            "dispatched macos.yml on main: it last fired its `schedule` 60.0h ago "
+            "(2026-12-01T00:00:00Z), past the 48h bound its own cron allows",
+            out,
+        )
+        # Starting the workflow is not starting its cron, and the line says so rather than
+        # reading as a repair of the schedule that failed.
+        self.assertIn("no dispatch creates a `schedule` run", out)
+        self.assertIn("1 of 3 scheduled workflow(s) started", out)
+
+    def test_the_stale_weekly_scan_is_started_against_its_own_cron(self):
+        status, out, _, sent = self.repair(
+            ages=self.fresh_audits(), schedule_ages={"codeql.yml": 200.0}
+        )
+        self.assertEqual(status, 0)
+        self.assertEqual(len(sent), 1)
+        self.assertIn("/workflows/codeql.yml/dispatches", sent[0][0])
+        self.assertIn("past the 192h bound its own cron allows", out)
+
+    def test_a_scheduled_workflow_inside_its_bound_is_not_started(self):
+        status, out, _, sent = self.repair(
+            ages=self.fresh_audits(), schedule_ages={"macos.yml": 47.0}
+        )
+        self.assertEqual(status, 0)
+        self.assertEqual(sent, [])
+        self.assertIn("ok macos.yml's `schedule` last fired 47.0h ago", out)
+        self.assertIn("0 of 3 scheduled workflow(s) started", out)
+
+    def test_a_scheduled_workflow_with_a_run_on_its_way_is_held(self):
+        status, out, err, sent = self.repair(
+            ages=self.fresh_audits(),
+            schedule_ages={"macos.yml": 60.0},
+            open_by_name={
+                "macos.yml": {
+                    "workflow_runs": [
+                        {
+                            "id": 77,
+                            "status": "queued",
+                            "html_url": "https://github.com/owner/name/actions/runs/77",
+                        }
+                    ]
+                }
+            },
+        )
+        self.assertEqual(status, 0)
+        self.assertEqual(err, "")
+        self.assertEqual(sent, [])
+        self.assertIn(
+            "queued macos.yml: it last fired its `schedule` 60.0h ago "
+            "(2026-12-01T00:00:00Z), past the 48h bound its own cron allows, and a run "
+            "is already queued on main, so nothing was dispatched for it; the run holding "
+            "it is "
+            "https://github.com/owner/name/actions/runs/77",
+            out,
+        )
+        self.assertIn("0 of 3 scheduled workflow(s) started, 0 left stale, 1 held", out)
+
+    def test_a_scheduled_workflow_with_no_workflow_dispatch_fails_and_names_the_tab(self):
+        real = check_audit_runs.dispatchable
+        with mock.patch.object(
+            check_audit_runs,
+            "dispatchable",
+            lambda name, directory=None: real(name) and name != "macos.yml",
+        ):
+            status, out, err, sent = self.repair(
+                ages=self.fresh_audits(), schedule_ages={"macos.yml": 60.0}
+            )
+        self.assertEqual(status, 1)
+        self.assertEqual(sent, [])
+        self.assertIn(
+            "FAIL: macos.yml: it last fired its `schedule` 60.0h ago", err
+        )
+        self.assertIn("carries no `workflow_dispatch`", err)
+        self.assertIn("0 of 3 scheduled workflow(s) started, 1 left stale", out)
+
+    def test_a_refused_dispatch_of_a_scheduled_workflow_fails_the_press(self):
+        status, out, err, _ = self.repair(
+            ages={name: 1.0 for name in check_audit_runs.audits()},
+            schedule_ages={"macos.yml": 60.0},
+            send_trouble="api.github.com answered HTTP 403",
+        )
+        self.assertEqual(status, 1)
+        self.assertIn("dispatching it on main failed as well", err)
+        self.assertIn("api.github.com answered HTTP 403", err)
+        self.assertIn("0 of 3 scheduled workflow(s) started, 1 left stale", out)
+
+    def test_a_scheduled_workflow_that_never_fired_is_not_started(self):
+        # Nothing is known about whether its cron is dropping runs or has not come round,
+        # so a dispatch would be a guess; the judged run says the same and passes.
+        status, out, _, sent = self.repair(
+            ages=self.fresh_audits(),
+            schedule_bodies={
+                "macos.yml": ({"total_count": 0, "workflow_runs": []}, None)
+            },
+        )
+        self.assertEqual(status, 0)
+        self.assertEqual(sent, [])
+        self.assertIn("waiting macos.yml: no run has ever been created", out)
+        self.assertIn("1 waiting", out)
+
+    def test_a_scheduled_workflow_that_cannot_be_read_is_unknown(self):
+        status, out, _, sent = self.repair(
+            ages=self.fresh_audits(), schedule_trouble="api.github.com answered HTTP 500"
+        )
+        self.assertEqual(status, 0)
+        self.assertEqual(sent, [])
+        self.assertIn("unknown codeql.yml: api.github.com answered HTTP 500", out)
+        self.assertIn("3 unknown", out)
+
+    def test_a_cron_the_press_cannot_age_starts_nothing_for_it(self):
+        with mock.patch.object(
+            check_audit_runs, "schedule_bound", lambda crons: (None, "0 4 1 * *")
+        ):
+            status, out, _, sent = self.repair(ages=self.fresh_audits())
+        self.assertEqual(status, 0)
+        self.assertEqual(sent, [])
+        self.assertIn("unknown macos.yml: it carries the cron '0 4 1 * *'", out)
+
+    def test_the_press_reads_each_schedule_and_leaves_the_nightly_alone(self):
+        status, _, _, _ = self.repair(ages=self.fresh_audits())
+        self.assertEqual(status, 0)
+        names = [
+            url.split("/workflows/")[-1].split("/")[0] for url in self.schedule_urls
+        ]
+        self.assertEqual(names, ["codeql.yml", "macos.yml", "security-scan.yml"])
+        for url in self.schedule_urls:
+            self.assertIn("event=schedule&per_page=1", url)
+        self.assertNotIn("ci.yml", names)
 
     def test_a_refused_dispatch_fails_the_run_and_says_both_things(self):
         status, out, err, _ = self.repair(send_trouble="api.github.com answered HTTP 403")
@@ -2363,6 +2634,8 @@ class Merges(unittest.TestCase):
         def request(url, token=None):
             if "status=success" in url:
                 return answer(), None
+            if "event=schedule" in url:
+                return answer(3), None
             raise AssertionError(f"dispatch mode must not read the tip: {url}")
 
         status, out, err = run_main(["--dispatch-stale"], request=request)

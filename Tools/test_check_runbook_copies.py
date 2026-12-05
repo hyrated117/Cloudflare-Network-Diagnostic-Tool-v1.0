@@ -122,13 +122,13 @@ def state(record_text, artifact=ARTIFACT_ID, revision="28", digest=None, recorde
 def defused(text):
     """The output with every workflow command made inert, and nothing else changed.
 
-    GitHub reads a command only where a line starts with `::`, so a space in front is enough
-    to keep the text readable in an assertion message while starting no command: `unittest`
-    prints that message into the job log, and an `::error` line carried there would be
-    posted a second time.
+    GitHub reads a command where a line starts with `::` once it has trimmed the line's
+    leading spaces, so a space is not enough: a ten-line divergence still posted the
+    space-prefixed lines, six of them, over the runner's own. A backslash is enough, and it
+    keeps the text readable in the assertion message `unittest` prints into the job log.
     """
     return "".join(
-        " " + line if line.startswith("::") else line
+        "\\" + line if line.lstrip().startswith("::") else line
         for line in text.splitlines(keepends=True)
     )
 
@@ -920,7 +920,7 @@ class Repository(unittest.TestCase):
         self.assertIsInstance(result, str, result)
         self.assertIn("::error", output)
         for line in output.splitlines():
-            self.assertFalse(line.startswith("::"), line)
+            self.assertFalse(line.lstrip().startswith("::"), line)
 
 
 if __name__ == "__main__":

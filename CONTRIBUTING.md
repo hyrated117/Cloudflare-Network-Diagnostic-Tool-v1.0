@@ -502,8 +502,11 @@ end, which is what makes zero runs a judgment rather than a blank: the script re
 moment the schedule reached `main` (2026-12-04T10:02:30Z for `ci.yml`, after that day's
 05:23 slot had already passed), reads the hour from the cron in the workflow, and fails once
 the first slot and the bound have both gone by with no run at all — 2026-12-06T17:23Z for
-that schedule. Its zero runs today are the cron not having come round, not a run GitHub
-dropped: its first slot is 2026-12-05T05:23Z.
+that schedule. Its zero runs when this was last read, on 2026-12-05, were the cron not
+having come round rather than a run GitHub dropped: the first slot after the schedule
+reached `main` is 2026-12-05T05:23Z. Until that hour has passed there is nothing to judge;
+past it, the bound above is the judgment, and 2026-12-06T17:23Z is when it goes red if the
+cron has still produced nothing.
 
 That watchdog can only report, so the repair is a second mode of the same script and a
 workflow of its own: `.github/workflows/dispatch-stale-audits.yml` runs

@@ -915,6 +915,17 @@ entries have been removed. The first version in this repository is `1.0.0`.
   today is refused, since it would never come due. `Tools/test_check_runbook_copies.py`
   (64 → 72 tests) holds a date at the interval and one day past it, both quiet and warning
   cases, the live read that asks for today's date, and each refused date.
+- A main-health drill no longer files under the issue a real finding is filed in. With one
+  title for the three drills and the reporter, a `simulate_failure` or `simulate_drift`
+  dispatch on a red `main` replaced the open finding's body with canned text, and the
+  `simulate_partial` pass that followed closed it — ending a fault nobody had fixed and
+  losing the report of it. The job now holds a second title, `AUDIT_DRILL_ISSUE`, which each
+  issue step chooses inside its drill input's branch and before the lookup that names the
+  issue; the closer closes the drill's issue on a staged pass and the real one otherwise,
+  and closes a drill's issue left behind by a passing run that is not a drill.
+  `Tools/check-workflows.py` holds both titles, both choices and the closer's second
+  lookup, and `Tools/test_check_workflows.py` drops and merges them and unpins that lookup
+  in cases that each fail.
 - `CONTRIBUTING.md`'s watchdog paragraph no longer says `ci.yml`'s zero scheduled runs are
   "the cron not having come round" as though that held for good: its first slot at
   2026-12-05T05:23Z passes on its own, and the sentence would have read as a settled answer

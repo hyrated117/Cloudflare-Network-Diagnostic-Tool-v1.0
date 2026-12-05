@@ -4219,6 +4219,189 @@ class PartialCloserRule(unittest.TestCase):
         self.assertIn("inside the branch inputs.simulate_partial selects", problems[0])
 
 
+class DrillIssueRule(unittest.TestCase):
+    """A drill must not file under, or close, the issue a real finding is filed in.
+
+    All three drills and the reporter share one workflow, and before this rule they shared
+    one issue title: a `simulate_failure` or `simulate_drift` dispatch while `main` was red
+    replaced the body of the open finding with canned text, and the `simulate_partial` pass
+    that followed closed it, ending a fault nobody had fixed. The drill therefore files
+    under a title of its own, chosen inside its input's branch and before the lookup, and
+    the closer chooses it again for a pass that is not a drill so a drilled issue does not
+    outlive it. These cases drop the title, merge it into the real one, unguard each
+    choice, and remove the closer's second lookup.
+    """
+
+    AUDIT = check_workflows.SCHEDULED_AUDITS[2]
+    LABEL = ".github/workflows/main-health-audit.yml"
+    TITLE = check_workflows.DRILL_TITLE
+    REAL = "Main health: a required check on main concluded in a failure state"
+
+    def setUp(self):
+        check_workflows.problems.clear()
+
+    def shipped(self):
+        import yaml
+
+        path = pathlib.Path(__file__).resolve().parent.parent / self.LABEL
+        data = yaml.safe_load(path.read_text(encoding="utf-8"))
+        if True in data:
+            data["on"] = data.pop(True)
+        return data
+
+    def failures(self, data):
+        quiet(check_workflows.check_scheduled_audit, self.LABEL, data, self.AUDIT)
+        return check_workflows.problems
+
+    def steps(self, data):
+        return next(iter(data["jobs"].values()))["steps"]
+
+    def reporter(self, data):
+        return next(
+            step
+            for step in self.steps(data)
+            if "gh issue" in str(step.get("run") or "")
+            and "failure" in str(step.get("if") or "")
+        )
+
+    def closer(self, data):
+        return next(
+            step
+            for step in self.steps(data)
+            if "issue close" in str(step.get("run") or "")
+            and "success" in str(step.get("if") or "")
+        )
+
+    def job_env(self, data):
+        return next(iter(data["jobs"].values()))["env"]
+
+    @unittest.skipUnless(HAVE_YAML, "check-workflows.py imports PyYAML inside main()")
+    def test_the_shipped_drill_passes(self):
+        self.assertEqual(self.failures(self.shipped()), [])
+
+    @unittest.skipUnless(HAVE_YAML, "check-workflows.py imports PyYAML inside main()")
+    def test_a_missing_drill_title_fails(self):
+        data = self.shipped()
+        del self.job_env(data)[self.TITLE]
+        problems = self.failures(data)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn(f"the job defines no {self.TITLE}", problems[0])
+
+    @unittest.skipUnless(HAVE_YAML, "check-workflows.py imports PyYAML inside main()")
+    def test_a_drill_title_equal_to_the_real_one_fails(self):
+        # One title for both is the fault this rule exists for: the drill would rewrite the
+        # finding's body and the staged pass would close it.
+        data = self.shipped()
+        self.job_env(data)[self.TITLE] = self.REAL
+        problems = self.failures(data)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("the same title as AUDIT_ISSUE", problems[0])
+
+    @unittest.skipUnless(HAVE_YAML, "check-workflows.py imports PyYAML inside main()")
+    def test_a_reporter_that_drops_the_drill_title_fails(self):
+        data = self.shipped()
+        step = self.reporter(data)
+        step["run"] = step["run"].replace(
+            'if [ "${{ inputs.simulate_failure }}" = \'true\' ] || '
+            '[ "${{ inputs.simulate_drift }}" = \'true\' ]; then\n'
+            '  AUDIT_ISSUE="$AUDIT_DRILL_ISSUE"\n'
+            "fi\n",
+            "",
+        )
+        problems = self.failures(data)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("the reporter chooses", problems[0])
+
+    @unittest.skipUnless(HAVE_YAML, "check-workflows.py imports PyYAML inside main()")
+    def test_a_reporter_that_chooses_the_drill_title_on_every_run_fails(self):
+        data = self.shipped()
+        step = self.reporter(data)
+        step["run"] = step["run"].replace(
+            'if [ "${{ inputs.simulate_failure }}" = \'true\' ] || '
+            '[ "${{ inputs.simulate_drift }}" = \'true\' ]; then\n'
+            '  AUDIT_ISSUE="$AUDIT_DRILL_ISSUE"\n'
+            "fi\n",
+            'AUDIT_ISSUE="$AUDIT_DRILL_ISSUE"\n',
+        )
+        problems = self.failures(data)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("outside the branch its drill input selects", problems[0])
+
+    @unittest.skipUnless(HAVE_YAML, "check-workflows.py imports PyYAML inside main()")
+    def test_a_closer_that_drops_the_drill_title_fails(self):
+        data = self.shipped()
+        step = self.closer(data)
+        step["run"] = step["run"].replace(
+            'if [ "${{ inputs.simulate_partial }}" = \'true\' ]; then\n'
+            '  echo "::notice::the main health audit was drilled with '
+            'simulate_partial: no check was judged, and this step closes only the drill\'s '
+            'issue"\n'
+            '  AUDIT_ISSUE="$AUDIT_DRILL_ISSUE"\n'
+            "  drilled='true'\n"
+            "fi\n",
+            "",
+        )
+        problems = self.failures(data)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("the closer chooses", problems[0])
+        self.assertIn("staged pass would close", problems[0])
+
+    @unittest.skipUnless(HAVE_YAML, "check-workflows.py imports PyYAML inside main()")
+    def test_a_closer_that_chooses_it_after_the_lookup_fails(self):
+        data = self.shipped()
+        step = self.closer(data)
+        run = step["run"]
+        block = (
+            'if [ "${{ inputs.simulate_partial }}" = \'true\' ]; then\n'
+            '  echo "::notice::the main health audit was drilled with '
+            'simulate_partial: no check was judged, and this step closes only the drill\'s '
+            'issue"\n'
+            '  AUDIT_ISSUE="$AUDIT_DRILL_ISSUE"\n'
+            "  drilled='true'\n"
+            "fi\n"
+        )
+        lookup = next(line for line in run.splitlines() if "gh issue list" in line)
+        self.assertIn(block, run)
+        # Moved below the lookup: the title would be chosen after the issue it names was
+        # already found, so a staged pass would still close the real one.
+        step["run"] = run.replace(block, "", 1).replace(
+            lookup + "\n", lookup + "\n" + block, 1
+        )
+        problems = self.failures(data)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("only after the lookup", problems[0])
+
+    @unittest.skipUnless(HAVE_YAML, "check-workflows.py imports PyYAML inside main()")
+    def test_a_closer_that_leaves_the_drill_issue_open_fails(self):
+        data = self.shipped()
+        step = self.closer(data)
+        run = step["run"]
+        cleanup = run[run.index('if [ -z "$drilled" ]; then') :]
+        self.assertIn('AUDIT_ISSUE="$AUDIT_DRILL_ISSUE"', cleanup)
+        step["run"] = run.replace(
+            cleanup,
+            cleanup.replace('  AUDIT_ISSUE="$AUDIT_DRILL_ISSUE"\n', ""),
+        )
+        problems = self.failures(data)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("stays open", problems[0])
+
+    @unittest.skipUnless(HAVE_YAML, "check-workflows.py imports PyYAML inside main()")
+    def test_a_second_lookup_that_is_not_the_pinned_line_fails(self):
+        # The closer's two lookups are allowed only because both are the pinned line: one
+        # without the --limit 1000 falls off the 30-newest page and closes nothing.
+        data = self.shipped()
+        step = self.closer(data)
+        step["run"] = step["run"].replace(
+            '--limit 1000 --json number,title --jq ".[] | select(.title == \\"$AUDIT_ISSUE\\") | .number"',
+            '--limit 30 --json number,title --jq ".[] | select(.title == \\"$AUDIT_ISSUE\\") | .number"',
+            1,
+        )
+        problems = self.failures(data)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("must find the issue through exactly one", problems[0])
+
+
 class SharedChecksRule(unittest.TestCase):
     def setUp(self):
         check_workflows.problems.clear()

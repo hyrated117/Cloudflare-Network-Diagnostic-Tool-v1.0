@@ -233,6 +233,15 @@ each is held to the shape that reaches that branch and to printing the sentence 
 failure was asked for *inside* it: a sentence left in the claim branch still prints for a
 real failure, which is the accusation the drill exists to keep out of the issue.
 
+A drill files under an issue of its own in main-health, the one audit whose drills reach
+both issue steps. With one title for the whole workflow, a `simulate_failure` or
+`simulate_drift` dispatch on a red `main` replaced the body of the issue a real finding was
+filed in, and the `simulate_partial` pass that followed closed it: a fault nobody had fixed,
+ended by a run that judged nothing. An entry that declares `drill_issue` holds the second
+job-level title to a value of its own, each step to choosing it inside its drill input's
+branch and before the lookup, and the closer to choosing it again for a pass that is not a
+drill, so a failure drill's issue does not outlive it.
+
 The ruleset audit's body is composed in `Tools/ruleset-audit-issue.sh` rather than in the
 step, so those branches are not reachable only by dispatch: the rule holds the step to
 running the script and passing each drill input, and the script to a branch per drill with
@@ -436,6 +445,11 @@ def audit_invocation(script):
 
 # A command that hands the pin script to an interpreter, for the pull-request review.
 AUDIT_INVOCATION = audit_invocation(AUDIT_SCRIPT)
+# The title a drill files under, in the audit whose drills reach the issue steps. It is
+# declared here because the entry below names it and the rule that keeps a drill out of a
+# real finding's issue reads it back; a second literal in the rule would be a second place
+# to fix.
+DRILL_TITLE = "AUDIT_DRILL_ISSUE"
 # The scheduled audits: each asks GitHub what it stores, nothing gates on any of them, so
 # each must keep its triggers, its timeout, its token, its command and — since a red
 # scheduled row is read by nobody — one issue that its failures open, refresh and close.
@@ -692,6 +706,18 @@ SCHEDULED_AUDITS = (
                 "never": "the closer's weaker sentence is never exercised",
             },
         },
+        # A drill exercises the issue steps rather than a fault, so it files and closes an
+        # issue of its own. With one title for both, a drill run while `main` was red
+        # replaced the body of the issue a real finding was filed in, and the staged pass
+        # that followed closed it: the two titles are what keeps the drill out of the report.
+        "drill_issue": {
+            "title": DRILL_TITLE,
+            "closer": "simulate_partial",
+            "never": (
+                "a drill would rewrite the body of the issue a real finding was filed in, "
+                "and a staged pass would close it"
+            ),
+        },
         # What the closer may say. A passing run has not necessarily judged every check:
         # the grace window lets it exit 0 with a required context still queued or not
         # reported at all, so "every required check passed" is only true when the audit's
@@ -839,6 +865,24 @@ ISSUE_CAP_LINES = (
     f"""detail=$(printf '%s\\n' "$detail" | sh {ISSUE_CAP})""",
     "fi",
 )
+
+
+def branch_bodies(script, marker):
+    """Every branch body whose header names `marker`, in the order they are written.
+
+    `branch_body` answers for the first such branch, which is all a rule needs when a step
+    names an input once. A step that names it twice — the closer chooses the drill's title
+    in one branch and prefixes the drilled comment in another — has to be held in both, or
+    a sentence dropped from the second would pass on the strength of the first.
+    """
+    bodies = []
+    at = script.find(marker)
+    while at >= 0:
+        body = branch_body(script[at:], marker)
+        if body is not None:
+            bodies.append(body)
+        at = script.find(marker, at + 1)
+    return bodies
 
 
 def branch_body(script, marker):
@@ -2795,6 +2839,16 @@ past 65,536 characters is refused with a 422 that files nothing.
     lets the self-tests hand in a mutated copy of the script, so each branch can be moved
     and dropped in a case of its own.
 
+    An audit whose entry declares `drill_issue` also carries a second job-level title for
+    its drills, because these are the same steps a real finding reaches: with one title, a
+    drill run on a red `main` replaced the open finding's body with canned output and the
+    staged pass that followed closed it. The reporter and the closer each choose that title
+    inside the branch their drill input selects — an unguarded choice would file every real
+    failure as a drill — and before the lookup that names the issue. The closer chooses it a
+    second time for a pass that is not a drill, so a failure drill's issue does not outlive
+    its drill; that is the one place a step may have two lookups, and both are the same
+    pinned line.
+
     Every reporter also has to name the repository for `gh` in its own env, whatever
     composes its body: a failed checkout leaves no `origin` for `gh` to infer, and the step
     that reports that failure is the one such a run reaches, so without it that step writes
@@ -3442,6 +3496,94 @@ past 65,536 characters is refused with a 422 that files nothing.
                 "its own could drift from the step it has to agree with"
             )
 
+    # A drill exercises the issue steps rather than a fault, so an entry that declares
+    # `drill_issue` keeps a second job-level title for it. With one title for both, a
+    # `simulate_failure` or `simulate_drift` dispatch while `main` was red replaced the body
+    # of the issue a real finding was filed in, and the `simulate_partial` pass that
+    # followed closed it: a fault nobody had fixed, ended by a run that judged nothing.
+    # Each step has to choose the drill title inside the branch its drill input selects — a
+    # choice made on every run would file every real failure under the drill's title — and
+    # before the lookup, which is what names the issue. The closer chooses the real title
+    # again for a pass that is not a drill, so a failure drill's issue does not outlive it:
+    # that is the one step allowed a second lookup, and the two are the same pinned line.
+    drill_issue = audit.get("drill_issue")
+    if drill_issue:
+        name = drill_issue["title"]
+        chosen = f'{AUDIT_TITLE}="${name}"'
+        defined = [
+            job["env"][name]
+            for job in jobs.values()
+            if isinstance(job, dict)
+            and isinstance(job.get("env"), dict)
+            and name in job["env"]
+        ]
+        real = {str(value).strip() for value in titles}
+        if not defined:
+            fail(
+                f"{label}: the job defines no {name}, so a drill files under the title a "
+                f"real finding uses and {drill_issue['never']}"
+            )
+        elif any(not str(value).strip() for value in defined):
+            fail(
+                f"{label}: job env sets {name} to an empty value, so a drill would search "
+                "for an untitled issue and file a new one on every run"
+            )
+        elif any(str(value).strip() in real for value in defined):
+            fail(
+                f"{label}: job env sets {name} to the same title as {AUDIT_TITLE}, so a "
+                f"drill and a real finding share one issue and {drill_issue['never']}"
+            )
+        else:
+            reporter_script = pair[0][1]["script"]
+            closer_script = pair[1][1]["script"]
+            inputs = [drill_issue["closer"]]
+            if drill and drill.get("input"):
+                inputs.append(drill["input"])
+            if drill and drill.get("drift"):
+                inputs.append(drill["drift"]["input"])
+            reporter_branches = [
+                body
+                for input_name in inputs[1:]
+                for body in branch_bodies(reporter_script, "inputs." + input_name)
+            ]
+            if not any(chosen in body for body in reporter_branches):
+                fail(
+                    f"{label}: the reporter chooses {name} outside the branch its drill "
+                    "input selects, so a failed push to `main` would file under the "
+                    f"drill's title and {drill_issue['never']}"
+                )
+            elif reporter_script.find(chosen) > reporter_script.find(ISSUE_LOOKUP):
+                fail(
+                    f"{label}: the reporter chooses {name} only after the lookup, so it "
+                    "looks up the real issue first and a drill still replaces that body"
+                )
+            closer_branches = branch_bodies(
+                closer_script, "inputs." + drill_issue["closer"]
+            )
+            if not any(chosen in body for body in closer_branches):
+                fail(
+                    f"{label}: the closer chooses {name} outside the branch "
+                    f"inputs.{drill_issue['closer']} selects, so a staged pass would close "
+                    "the issue a real finding is filed in"
+                )
+            elif closer_script.find(chosen) > closer_script.find(ISSUE_LOOKUP):
+                fail(
+                    f"{label}: the closer chooses {name} only after the lookup, so it "
+                    "finds the real issue first and a staged pass still closes it"
+                )
+            elif closer_script.count(chosen) < 2:
+                fail(
+                    f"{label}: the closer never chooses {name} again for a pass that is "
+                    "not a drill, so a failure drill's issue stays open after the fault it "
+                    "staged is gone"
+                )
+            elif closer_script.rindex("gh issue close") < closer_script.rindex(chosen):
+                fail(
+                    f"{label}: the closer chooses {name} for the second time without "
+                    "closing it, so a failure drill's issue stays open after the fault it "
+                    "staged is gone"
+                )
+
     # `gh` with no token refuses the write, so a step that omits it announces nothing and
     # the failure it exists to report never reaches the issue list.
     for when, entry in pair:
@@ -3491,10 +3633,16 @@ past 65,536 characters is refused with a 422 that files nothing.
             for line in entry["script"].splitlines()
             if "gh issue list" in line
         ]
-        if lookups != [ISSUE_LOOKUP]:
+        allowed = [ISSUE_LOOKUP]
+        if audit.get("drill_issue") and when == "closes the issue on a pass":
+            # The second is the drill title's: the closer looks the real issue up, then the
+            # drill's, so a failure drill's issue does not outlive its drill.
+            allowed = [ISSUE_LOOKUP, ISSUE_LOOKUP]
+        if lookups != allowed:
             fail(
                 f"{label}: the step that {when} must find the issue through exactly one "
-                "`gh issue list` line — the --limit 1000 lookup pinned as `ISSUE_LOOKUP` — "
+                "`gh issue list` line — the --limit 1000 lookup pinned as `ISSUE_LOOKUP` "
+                "(or, for a closer with a drill issue, that same line once per title) — "
                 f"and its script has {len(lookups)} line(s) naming it instead: `gh` "
                 "answers with the 30 newest issues by default, so a lookup that reads that "
                 "page misses the audit issue — open since the first failure — and the step "
@@ -3545,6 +3693,10 @@ def check_audit_wording(label, data, audit, sources=None):
     the branch for a complete judgment, and the weaker one — nothing concluded red, some
     were still pending or missing — is what a run that judged less prints. A closer that
     cannot read the log makes the weaker claim, since it has no evidence for the stronger.
+    A closer whose audit declares a drill issue closes that one on a drilled pass, so the
+    staged run ends a drill rather than a fault, and the honest sentence has to be printed
+    in every branch the drill input selects: one dropped from the comment would pass on the
+    strength of the notice above it.
     """
     drill = audit.get("drill") or {}
     claim = drill.get("claim")
@@ -3647,13 +3799,13 @@ def check_audit_wording(label, data, audit, sources=None):
     # judged before it quotes the sentence, or a run that read no tip reads as one that did.
     partial = (audit.get("drill") or {}).get("partial")
     if partial:
-        drilled = branch_body(closing, "inputs." + partial["input"])
-        if drilled is None:
+        drilled = branch_bodies(closing, "inputs." + partial["input"])
+        if not drilled:
             fail(
                 f"{label}: the close step never reads inputs.{partial['input']}, so the "
                 "staged drill would file the weaker sentence as a judgment that was made"
             )
-        elif partial["honest"] not in drilled:
+        elif any(partial["honest"] not in body for body in drilled):
             fail(
                 f"{label}: the close step does not print {partial['honest']!r} inside the "
                 f"branch inputs.{partial['input']} selects, so a drilled pass reads as a "

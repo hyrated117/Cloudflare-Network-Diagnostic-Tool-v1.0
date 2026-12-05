@@ -867,6 +867,13 @@ entries have been removed. The first version in this repository is `1.0.0`.
   `Validate` and the entries that described them are gone
 
 ### Changed
+- `CONTRIBUTING.md`'s watchdog paragraph no longer says `ci.yml`'s zero scheduled runs are
+  "the cron not having come round" as though that held for good: its first slot at
+  2026-12-05T05:23Z passes on its own, and the sentence would have read as a settled answer
+  within hours of being written. It is now a reading taken on 2026-12-05, with the slot
+  named as the moment the wait ends and 2026-12-06T17:23Z as the moment the bound turns the
+  silence red, so the same words hold before and after the slot. No rule, test or count in
+  the tree changes with it.
 - `CONTRIBUTING.md`'s dispatcher trial now records what the crons have actually done:
   the ruleset audit's first slot at 06:27Z was still empty when the trial was written up,
   but its run came at 15:05:49Z on 2026-12-04, 22h49m after its file landed, so that

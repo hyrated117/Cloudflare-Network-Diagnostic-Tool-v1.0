@@ -474,13 +474,21 @@ another ref proves that copy runs and not that the audit still runs — from ins
 request reports it — and fails when that run is older than a day and a half
 (`--max-age-hours`, exclusive: a run exactly that old still passes), when the audit has
 never succeeded, or when no `*-audit.yml` is found to watch at all. It also ages
-`codeql.yml`'s weekly `schedule` against eight days, whatever its run concluded: that cron is
+`codeql.yml`'s weekly `schedule` against the longest slot its own cron allows plus a day —
+eight days for the shipped Friday cron, two if the file were edited to a daily one —
+whatever its run concluded: that cron is
 not the workflow's only run — every push and pull request scans — but it is the only one that
 re-reads unchanged code against CodeQL's current queries, and a red weekly scan opens no
 issue. That watch can only report a cron that stopped firing, never one that was removed,
 so `Tools/check-workflows.py` is what holds the schedule in place: it fails a
 `codeql.yml` whose `schedule` was dropped or whose cron is due less often than weekly,
 because a removed one produces no run to age and the watch would print `waiting` forever.
+Which schedules it watches is read from the tree as well: every workflow carrying a
+`schedule:` is judged, so `macos.yml`'s daily macOS checks and `security-scan.yml`'s weekly
+scan are watched without being named in the tool, and a cron that lands on a new workflow
+is aged by its own cron on the next run. A cron no bound can be read from — a day of the
+month or a month in it — fails `Validate` rather than being aged against a number nobody
+derived.
 It is a step of that
 job rather than a job of its own, because a new job would report a check nothing requires
 on `main`. Its `actions: read` is declared in `ci.yml`'s top-level `permissions` block, not

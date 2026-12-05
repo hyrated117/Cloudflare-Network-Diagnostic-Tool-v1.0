@@ -315,7 +315,9 @@ say here still runs, and a check added tomorrow needs no entry here to run.
   self-test, the version self-tests, the
   archive self-test, documentation links, installer configs, and the audit watchdog that
   fails when any scheduled audit's last success on `main` is more than a day and a half
-  old; the repair press judges and dispatches the same ref) on a
+  old and when a workflow the tree schedules has produced no run from its own cron within
+  that cron's longest slot plus a day (`macos.yml` and `security-scan.yml` are watched that
+  way); the repair press judges and dispatches the same ref) on a
   matrix that runs the
   release environment (Node 20, Python 3.12) and the floor the README promises
   (Node 18, Python 3.8), a `core-checks` job (the six shared checks, called once per leg

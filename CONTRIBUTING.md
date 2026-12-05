@@ -122,7 +122,7 @@ must be in a family, named in `NOT_HERE` with the workflow that runs it, or name
 belongs to the release procedure, `version_sites.py` is a module the version tools
 import, and `validate-json.py` is a skip because `ci.yml` runs it with a path.
 
-`Tools/check-workflows.py` uses the same pinned PyYAML and asserts 22 things that fail silently on GitHub. A `branches:` filter on `pull_request` only matches a pull
+`Tools/check-workflows.py` uses the same pinned PyYAML and asserts 23 things that fail silently on GitHub. A `branches:` filter on `pull_request` only matches a pull
 request whose base is listed, so with `main` as the one long-lived branch it still
 skips a pull request opened from a fork against its own branch; in `ci.yml`,
 `codeql.yml`, `dependency-review.yml` or `security-scan.yml` that filter drops the
@@ -477,7 +477,11 @@ never succeeded, or when no `*-audit.yml` is found to watch at all. It also ages
 `codeql.yml`'s weekly `schedule` against eight days, whatever its run concluded: that cron is
 not the workflow's only run — every push and pull request scans — but it is the only one that
 re-reads unchanged code against CodeQL's current queries, and a red weekly scan opens no
-issue. It is a step of that
+issue. That watch can only report a cron that stopped firing, never one that was removed,
+so `Tools/check-workflows.py` is what holds the schedule in place: it fails a
+`codeql.yml` whose `schedule` was dropped or whose cron is due less often than weekly,
+because a removed one produces no run to age and the watch would print `waiting` forever.
+It is a step of that
 job rather than a job of its own, because a new job would report a check nothing requires
 on `main`. Its `actions: read` is declared in `ci.yml`'s top-level `permissions` block, not
 on the job: `ci.yml` is callable, and for a callable workflow that block is what it

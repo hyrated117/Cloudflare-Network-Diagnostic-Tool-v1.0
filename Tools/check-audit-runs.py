@@ -247,7 +247,8 @@ NIGHTLY_SINCE = "2026-12-04T10:02:30Z"
 # The weekly CodeQL scan. Its `schedule` is not the only run of that workflow — every push
 # and pull request runs it — but it is the only run that re-reads unchanged code against
 # CodeQL's current queries and advisory data, and a red one opens no issue, so a cron that
-# stops creating runs is reported nowhere at all.
+# stops creating runs is reported nowhere at all. A removed one leaves this watch nothing to
+# age, which is why `Tools/check-workflows.py` holds it to a cron that fires at least weekly.
 CODEQL_WORKFLOW = "codeql.yml"
 # A week and a day. A skipped weekly slot costs a week, so anything under one would call
 # every ordinary skip a stopped cron; this is deliberately not `MAX_AGE_HOURS`, and

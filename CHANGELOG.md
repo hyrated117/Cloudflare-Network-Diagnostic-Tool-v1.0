@@ -13,6 +13,13 @@ entries have been removed. The first version in this repository is `1.0.0`.
 ## [Unreleased]
 
 ### Added
+- `Tools/check-workflows.py` holds `codeql.yml` to a `schedule` whose cron fires at least
+  weekly. `Tools/check-audit-runs.py` ages that cron's newest run against eight days, but a
+  watch can only report a cron that stopped firing: with the `schedule` removed there is no
+  run to age, and the weekly line printed `waiting` forever instead of failing. A dropped
+  cron, a monthly one and one restricted to a single month now fail the check, while a
+  weekly, several-days-a-week or daily cron passes; `Tools/test_check_workflows.py` adds
+  nine cases, including the shipped workflow.
 - `Tools/check-workflows.py` reads the guard mistake the verifier's first drill exposed in
   every workflow, not only `verify-release.yml`'s reporter. `failure()` and `success()`
   report the job the step runs in, and a job that waits on other jobs under `if: always()`
@@ -113,7 +120,7 @@ entries have been removed. The first version in this repository is `1.0.0`.
   the job's `always()` or its two guards, either verification from `needs`,
   `issues: write`, the title, the tag, a token or repository, pipefail, either asset, the
   digest comparison, the pinned lookup, the cap or the closer fails `Validate`; it takes
-  the workflow-check count from twenty to 22.
+  the workflow-check count from twenty to 23.
 - `verify-release.yml` carries a `simulate_failure` drill, so its report and close steps run
   on GitHub instead of waiting for a broken release. Both steps are the half a passing
   verification never reaches, and the only other way to reach them is a release whose
@@ -733,7 +740,7 @@ entries have been removed. The first version in this repository is `1.0.0`.
   which are clean today so any finding fails the job. `shellcheck` is installed in the
   job from its pinned release tarball and checked against the asset's SHA-256, so the
   runner image cannot move it
-- `Tools/check-workflows.py` plus a `Validate` step, asserting the 22 rules that
+- `Tools/check-workflows.py` plus a `Validate` step, asserting the 23 rules that
   fail silently on GitHub. It fails when `ci.yml`, `codeql.yml`,
   `dependency-review.yml` or `security-scan.yml` puts a `branches`/`branches-ignore`
   filter back on `pull_request` or drops the trigger (a filter only matches a listed

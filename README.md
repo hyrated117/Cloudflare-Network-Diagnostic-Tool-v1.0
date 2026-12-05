@@ -155,10 +155,10 @@ the pins it could not confirm, and refreshes the open one instead of filing anot
 red scheduled row is not the only sign — including when the job fails before the audit
 itself runs, where the issue points at the run log instead of a pin; a passing run closes
 it again. A schedule that stops firing reports nothing at all, so
-`Tools/check-audit-runs.py` asks the Actions API for each audit's last success from
-`ci.yml` and fails once it is more than a day and a half old: GitHub disables a `schedule`
-in a public repository after sixty days without activity, and the tab keeps the last green
-row either way. `--dispatch-stale`, run by
+`Tools/check-audit-runs.py` asks the Actions API for each audit's last success on `main`
+from `ci.yml` and fails once it is more than a day and a half old: GitHub disables a
+`schedule` in a public repository after sixty days without activity, and the tab keeps the
+last green row either way. `--dispatch-stale`, run by
 `.github/workflows/dispatch-stale-audits.yml` on a hand dispatch, starts a run for an audit
 that is stale or that has never succeeded and skips one that already has a run queued or
 working; starting a run is `actions: write`, which is why it is a workflow of its own and
@@ -166,8 +166,10 @@ the required `Validate` job keeps `actions: read`. The dispatch takes a `max_age
 input, defaulting to the script's own 36 hours, so a press with `0` judges every audit
 stale and exercises the lookup and the dispatch even when all three are current — and
 all three successes it starts are fresh to the watchdog, so a real fault appearing in the
-next 36 hours is reported only once they age past the bound; `0` is a drill to read in the
-log, not a repair. Every
+next 36 hours is reported only once they age past the bound. A press below the default
+bound is refused while any audit is already past it, since starting that one would spend a
+finding already on the record for the next day and a half; `0` is a drill on a fresh tree,
+not a repair. Every
 press shares one concurrency group, so a second press waits for the first and then skips
 the runs it started that are still queued or working; one that finished while it waited is
 started again. The failure line names that workflow,

@@ -314,7 +314,8 @@ say here still runs, and a check added tomorrow needs no entry here to run.
   self-test, the Dependabot check and its self-test, the workflow checks and their
   self-test, the version self-tests, the
   archive self-test, documentation links, installer configs, and the audit watchdog that
-  fails when any scheduled audit's last success is more than a day and a half old) on a
+  fails when any scheduled audit's last success on `main` is more than a day and a half
+  old) on a
   matrix that runs the
   release environment (Node 20, Python 3.12) and the floor the README promises
   (Node 18, Python 3.8), a `core-checks` job (the six shared checks, called once per leg

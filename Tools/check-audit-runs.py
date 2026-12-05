@@ -18,10 +18,13 @@ a row may not). A run is aged from when it concluded rather than when it was que
 run that waited for a runner does not read as stale while it is still the newest success,
 and the line names the event that produced it — a `workflow_dispatch` proves the audit's
 own code, token and issue path still work, while a `schedule` proves the cron still fires,
-and the difference is worth seeing. A workflow that has never succeeded fails as well: no
-green run is not a fresh one. So does finding no `*-audit.yml` at all, because an audit
-renamed out of that spelling would otherwise stop being watched and pass by watching
-nothing.
+and the difference is worth seeing. The run counted is the newest success *on `main`*,
+the branch both triggers fire on: a success on another ref — a pull request's branch, or a
+dispatch someone pointed elsewhere — proves that copy runs, not that the audit still runs
+where it is watched, and counting it would let a stale `main` read as fresh. A workflow
+that has never succeeded on `main` fails as well: no green run is not a fresh one. So does
+finding no `*-audit.yml` at all, because an audit renamed out of that spelling would
+otherwise stop being watched and pass by watching nothing.
 
 The nightly `ci.yml` run is the same blind spot one step further out, and this watches it
 too. `ci.yml`'s `schedule` is the only run that judges a tip of `main` nothing else
@@ -130,7 +133,10 @@ for the repository's other scheduled runs while the nightly's `schedule` has nev
 produced one. `--dispatch-stale` skips the counts, the nightly and the tip: a schedule
 that is not firing is not something that mode can start. Its own requests are two per
 audit — its last success, then the runs already on their way — and up to `STARTED_TRIES`
-more for each audit it starts, reading for the run that dispatch created.
+more for each audit it starts, reading for the run that dispatch created. A press whose
+bound is below this script's own reads every audit's last success before it starts
+anything, and one that is already stale refuses the press there — those reads are the
+loop's own, kept and reused rather than asked twice.
 
 `--dispatch-stale` is the repair, and it is deliberately not part of `Validate`. Starting
 a run is `actions: write`, and `ci.yml` is required on every pull request and runs for any
@@ -142,7 +148,19 @@ working: a second run would conclude as well, and no audit carries a `concurrenc
 to stop it, so both would comment on the one issue that records how long a fault lasted.
 A refused dispatch fails the run, since that is the one outcome this mode exists to
 prevent; a request that cannot be answered is still `unknown` and passes, with nothing
-dispatched, because an outage in the API is not a stale audit. Each audit it does start is
+dispatched, because an outage in the API is not a stale audit. A press with a bound below
+this script's own — `--max-age-hours 0`, the drill that reaches the dedupe lookup and the
+dispatch POST on a tree whose audits are all fresh — is refused outright, before anything
+is started, when an audit is already past the default bound: starting it would make that
+press's run its newest success, and the finding this script exists to report, a cron that
+has stopped, would be spent for the next day and a half. The runs cannot be told apart
+afterwards: a drill's audit run and a repair's are the same `workflow_dispatch` of the same
+workflow on the same ref by the same bot, and the inputs a dispatch carries are not on the
+run it creates, so leaving the drill's rows out of the last-success lookup would need a
+`run-name` in each of the three audits naming an input the dispatcher passes — every run's
+name on GitHub changed, and a rule over three more workflows, to hide one press's rows.
+The drill therefore runs only on a tree the watchdog calls fresh, and the default bound is
+what repairs one it does not. Each audit a press does start is
 printed with the address of the run it created, because a press's log is the record of what
 it actually started and a count alone leaves the reader to find each run among the audits'
 rows. The dispatch's answer is a 204 with no body, so that run is read from the listing
@@ -236,7 +254,7 @@ def newest_run(body):
 
 
 def newest_success(body):
-    """The newest run a `status=success&per_page=1` lookup answered, or None.
+    """The newest run a `branch=main&status=success&per_page=1` lookup answered, or None.
 
     The same read as `newest_run`, named for the question its caller asks: an audit's age
     is measured from its last success, where the nightly's is measured from the newest run
@@ -550,10 +568,16 @@ def coverage(name, tip, shas):
 
 
 def runs_url(repo, workflow):
-    """The one-request lookup for a workflow's newest successful run."""
+    """The one-request lookup for a workflow's newest successful run on `main`.
+
+    Filtered by the branch the audits' push and `schedule` triggers fire on, because a run
+    on another ref is not a run of them: a pull request's branch, or a dispatch someone
+    pointed elsewhere, proves that copy runs and says nothing about the audit this watches,
+    and counting it would let a `main` whose triggers have stopped read as fresh.
+    """
     return (
         f"https://api.github.com/repos/{repo}/actions/workflows/{workflow}/runs"
-        "?status=success&per_page=1"
+        f"?branch={MAIN}&status=success&per_page=1"
     )
 
 
@@ -824,7 +848,8 @@ def main(argv=None, request=None, send=None, now=None, pause=None):
         action="store_true",
         help=(
             "start a run for each stale audit instead of failing, skipping an audit that "
-            "already has a run queued or working; needs a token with `actions: write`"
+            "already has a run queued or working; a bound below the default is refused "
+            "while any audit is already past it; needs a token with `actions: write`"
         ),
     )
     parser.add_argument(
@@ -858,13 +883,66 @@ def main(argv=None, request=None, send=None, now=None, pause=None):
     token = os.environ.get("GITHUB_TOKEN") or None
     moment_now = now or datetime.now(timezone.utc)
     fresh = stale = unknown = dispatched = queued = missed = 0
-    for name in names:
+
+    # A bound below this script's own is the drill: it starts audits the watchdog would
+    # still call fresh, which is the only way to reach the dedupe lookup and the dispatch
+    # POST on GitHub when the tree is green. Every run it starts becomes that audit's last
+    # success, so an audit that is *already* past the bound would have its finding — the
+    # cron that has stopped, which is what this script exists to report — replaced by a
+    # fresh success for the next `MAX_AGE_HOURS`. Those rows cannot be told apart
+    # afterwards: a drill's audit run and a repair's are the same `workflow_dispatch` of
+    # the same workflow on the same ref by the same bot, and the inputs a dispatch carries
+    # are not on the run it creates, so excluding the drill's would need a `run-name` in
+    # each audit naming an input the dispatcher passes. So the press refuses instead,
+    # before anything is started: a drill is for a tree the watchdog calls fresh, and the
+    # default bound is what repairs one it does not.
+    read = {}
+
+    def success(name):
+        """One audit's newest success, asked once and shared with the loop below.
+
+        The drill reads every audit before it decides, and the loop then judges from the
+        same answers: still one request per audit, moved earlier.
+        """
+        if name in read:
+            return read[name]
         body, problem = (request or ask)(runs_url(args.repo, name), token)
         if problem is None and not isinstance(body, dict):
             # A 200 carrying something other than an object is unreadable, not a workflow
             # with no runs: calling it "never succeeded" would blame the schedule for an
             # answer this could not parse.
             problem = "api.github.com returned something this cannot read (not a JSON object)"
+        read[name] = (body, problem)
+        return body, problem
+
+    if args.dispatch_stale and args.max_age_hours < MAX_AGE_HOURS:
+        overdue = []
+        for name in names:
+            body, problem = success(name)
+            if problem is None:
+                state, _ = verdict(name, newest_success(body), moment_now, MAX_AGE_HOURS)
+                if state is False:
+                    overdue.append(name)
+        if overdue:
+            for name in overdue:
+                body, _ = success(name)
+                note = dispatch_note(newest_success(body), moment_now, MAX_AGE_HOURS)
+                print(
+                    f"FAIL: {name} {note}, so this {args.max_age_hours:g}h press would "
+                    "start it, and the success that start produces would stand in for that "
+                    f"finding for the next {MAX_AGE_HOURS:g}h; nothing was dispatched: "
+                    "press again at the default "
+                    f"{MAX_AGE_HOURS:g}h bound, which repairs it",
+                    file=sys.stderr,
+                )
+            print(
+                f"refused: {len(overdue)} audit(s) already past the {MAX_AGE_HOURS:g}h "
+                f"bound, so the {args.max_age_hours:g}h press started nothing"
+            )
+            return 1
+
+    for name in names:
+        body, problem = success(name)
         if problem:
             state = None
             message = f"{name}: {problem}, so nothing is known about it"

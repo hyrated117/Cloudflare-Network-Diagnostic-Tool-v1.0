@@ -13,6 +13,33 @@ entries have been removed. The first version in this repository is `1.0.0`.
 ## [Unreleased]
 
 ### Added
+- `Tools/check-audit-runs.py` reads each audit's last success on `main` rather than
+  anywhere in the repository. The push and `schedule` triggers fire on `main` only, so a
+  success on another ref — a pull request's branch, or a dispatch someone pointed
+  elsewhere — proves that copy runs and says nothing about the audit this watches;
+  counting it would let a `main` whose triggers have stopped read as fresh for another day
+  and a half. The lookup
+  carries `branch=main` beside `status=success`, and `--dispatch-stale` reads through the
+  same call, so the drill, the repair and the required check all age the same row.
+  `Tools/test_check_audit_runs.py` pins the URL the lookup builds and the one both modes
+  ask for, and its run fixtures key the tip lookup by `head_sha` so a success answer cannot
+  be read as a run at the tip.
+- `Tools/check-audit-runs.py` refuses a `--dispatch-stale` press whose bound is below its
+  own 36 hours while any audit is already past that bound. The `0` drill exists to reach
+  the dedupe lookup and the dispatch POST on a tree whose audits are all fresh, and every
+  run it starts becomes that audit's last success: an audit already past the bound would
+  have its finding — a cron that has stopped, the one thing this watchdog exists to report
+  — replaced by a fresh success for the next day and a half. The refusal is in the press
+  because the rows cannot be told apart afterwards: a drill's audit run and a repair's are
+  the same `workflow_dispatch` of the same workflow on the same ref by the same bot, and
+  the inputs a dispatch carries are not on the run it creates, so leaving the drill's runs
+  out of the last-success lookup would need a `run-name` in each of the three audits
+  naming an input the dispatcher passes. A press at the default bound is unchanged and is
+  what repairs a tree that is not fresh; the drill now runs only on one the watchdog calls
+  fresh. `Tools/test_check_audit_runs.py` pins the refusal before any dispatch, every
+  audit read once before it, a fresh tree still starting all three, a never-succeeded
+  audit refused, a success exactly at the bound not refused, and an unreadable lookup
+  leaving the drill passing.
 - `Tools/check-runbook-copies.py --live <file> --revision <n>` holds the pinned revision and
   the recorded text to a read of the Freebuff doc itself. The tree can only compare the
   record and the pin with each other, so a doc edited after it was recorded left every check
@@ -28,11 +55,11 @@ entries have been removed. The first version in this repository is `1.0.0`.
 - The `max_age_hours` note in
   `.github/workflows/dispatch-stale-audits.yml`, `CONTRIBUTING.md`, `README.md` and
   `Tools/check-workflows.py` now records what a `0` press spends as well as
-  what it proves. It starts all three audits, and each success it starts is a fresh success
-  to the watchdog, so a genuine fault appearing in the following 36 hours — the bound a
-  default press and the required `Validate` check use — is not reported until the drill's
-  own successes age past it. The drill is a log to read, not a repair to run over a tree
-  whose audits may already be red.
+  what it proves. When nothing is stale it starts all three audits, and each success it
+  starts is a fresh success to the watchdog, so a genuine fault appearing in the following
+  36 hours — the bound a default press and the required `Validate` check use — is not
+  reported until the drill's own successes age past it. The drill is a log to read, not a
+  repair to run over a tree whose audits may already be red.
 - `.github/workflows/verify-release.yml` reports a verification that fails in an issue
   instead of leaving it a red row on a tag nobody opens again. The `report` job waits on
   both verification jobs with `if: always()` — a job that `needs` them runs only when they
@@ -850,6 +877,24 @@ entries have been removed. The first version in this repository is `1.0.0`.
   today is refused, since it would never come due. `Tools/test_check_runbook_copies.py`
   (64 → 72 tests) holds a date at the interval and one day past it, both quiet and warning
   cases, the live read that asks for today's date, and each refused date.
+- `CONTRIBUTING.md`'s dispatcher trial now records what the crons have actually done:
+  the ruleset audit's first slot at 06:27Z was still empty when the trial was written up,
+  but its run came at 15:05:49Z on 2026-12-04, 22h49m after its file landed, so that
+  sentence no longer leaves it reading as a cron that never fired. The first-run list
+  carries the ruleset audit's 23 hours, and the macOS figure is 28 rather than 39,
+  measured the way the others are — from the commit that added the workflow to the first
+  `schedule` run the Actions API returned for it — which makes the range ten to thirty
+  hours rather than ten to forty. `verify-release-audit.yml` is named as the one audit
+  with no first run yet: it landed at 15:27:19Z on 2026-12-04 and its first slot, 07:26Z
+  the next morning, had not come round when the paragraph was last read, on 2026-12-05.
+  No rule, test or count in the tree changes with it.
+- `main-health-audit.yml`'s header now records both runs its cron has produced rather than
+  one: the Actions API shows a `schedule` run at 2026-12-04T13:28Z and a second at 21:36Z,
+  with the thirty-two quarter-hour slots between them empty, so the dated paragraph no
+  longer reads as a cron that fired once and the trigger note no longer credits "the cron's
+  one run" with the merge's job. The count stays a dated reading — a later run makes the
+  paragraph early, not wrong, and `Tools/check-audit-runs.py` prints the current one on
+  every judged run — so no rule, test or count in the tree changes with it.
 - `main-health-audit.yml`'s header no longer claims `CONTRIBUTING.md` says only what a merge
   does, because its dispatcher trial records this workflow's first run arriving thirteen
   hours after the file landed. The claim covers that reading now: the trial is a dated

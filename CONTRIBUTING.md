@@ -439,7 +439,9 @@ No audit can report that it stopped happening: GitHub disables a `schedule` in a
 public repository after sixty days without activity and drops scheduled runs when their
 minute is busy, and the Actions tab keeps the last green row either way. So
 `Tools/check-audit-runs.py` asks the Actions API for each audit's newest *successful* run
-from inside `ci.yml`'s `validate` job — a check required on `main`, so the next pull
+on `main` — the one branch its push and `schedule` triggers fire on, so a success on
+another ref proves that copy runs and not that the audit still runs — from inside
+`ci.yml`'s `validate` job — a check required on `main`, so the next pull
 request reports it — and fails when that run is older than a day and a half
 (`--max-age-hours`, exclusive: a run exactly that old still passes), when the audit has
 never succeeded, or when no `*-audit.yml` is found to watch at all. It is a step of that
@@ -477,11 +479,19 @@ measured over. What the rest of the probe's day showed is that the dispatcher he
 rather than absent: the probe's first `schedule` run was created at 13:51:30Z, ten hours
 after its file landed, and `main-health-audit.yml`'s quarter-hourly cron, which had produced
 nothing since its file landed at 00:14:41Z, produced its first run at 13:28:05Z that same
-afternoon. Every cron added to this repository has behaved the same way — its first slot
-skipped, and its first run ten to forty hours after the file landed (the probe 10 hours,
-main-health 13, the pin audit 28, the macOS cron 39), while the ruleset audit's first slot
-at 06:27Z is still empty — which is what GitHub documents: a `schedule` is best effort, the
-delay has no upper bound, and a dropped occurrence leaves no run behind to say it happened.
+afternoon. Every cron added to this repository has been slow to start — the probe's seven
+slots produced nothing while it sat on `main` — and its first run came ten to thirty hours
+after the file landed (the probe 10 hours, main-health 13, the ruleset audit 23, the pin
+audit 28, the macOS cron 28), which is what GitHub documents: a `schedule` is best effort,
+the delay has no upper bound, and a dropped occurrence leaves no run behind to say it
+happened. Each figure is the gap between the commit that added the workflow and the first
+`schedule` run the Actions API returned for it; the ruleset audit's first slot at 06:27Z was
+still empty when the trial was written up, and its run came at 15:05:49Z on 2026-12-04,
+22h49m after its file landed, so its delay is read from the file rather than from the slot.
+The newest audit is the one the rule has not reached yet: `verify-release-audit.yml` landed
+at 15:27:19Z on 2026-12-04 and its first slot, 07:26Z the next morning, had not come round
+when this was last read, on 2026-12-05, so it has no first-run figure to state and nothing
+here says what it will do.
 So the requirement stays as it is, each audit keeping a `schedule` whose cron fires every
 day: a cron is free to declare and is the only route back to a daily run if the dispatcher
 recovers, while deleting it would make the gap permanent and invisible — the rule exists to
@@ -525,9 +535,17 @@ the dedupe lookup and the dispatch POST that a fresh tree never gets to, which i
 were first seen working on GitHub. The `0` is not free: it starts all three, and each
 success is a fresh success to the watchdog, so a fault that appears inside the next 36
 hours — the bound a default press and the required check share — is reported only once
-the drill's own successes pass it. It is a drill to read in the log rather than a repair
-to run over a tree whose audits may already be red. Two presses take turns instead of
-overlapping: one
+the drill's own successes pass it. So the script refuses a press whose bound is below its
+own while any audit is already past the default bound: that finding is on the record
+already, and starting the audit would replace it with a fresh success for the next day and
+a half. The refusal is in the press rather than in the watchdog because those runs cannot
+be told apart afterwards — a drill's audit run and a repair's are the same
+`workflow_dispatch` of the same workflow on the same ref by the same bot, and the inputs a
+dispatch carries are not on the run it creates, so leaving the drill's rows out of the
+last-success lookup would need a `run-name` in each of the three audits naming an input the
+dispatcher passes, changing every run's name on GitHub to hide one press's rows. A drill
+therefore runs on a tree the watchdog calls fresh, which is the only tree it is for. Two
+presses take turns instead of overlapping: one
 concurrency group is shared by every press, so a second one waits for the first and its
 lookup then skips the runs the first started that are still queued or working; one that
 concluded while it waited is dispatched again, as main-health was after finishing in nine

@@ -495,13 +495,19 @@ re-reads unchanged code against CodeQL's current queries, and a red weekly scan 
 issue. That watch can only report a cron that stopped firing, never one that was removed,
 so `Tools/check-workflows.py` is what holds the schedule in place: it fails a
 `codeql.yml` whose `schedule` was dropped or whose cron is due less often than weekly,
-because a removed one produces no run to age and the watch would print `waiting` forever.
+because a dropped one leaves no cron to age and a slower one would be due less often than
+its bound.
 Which schedules it watches is read from the tree as well: every workflow carrying a
 `schedule:` is judged, so `macos.yml`'s daily macOS checks and `security-scan.yml`'s weekly
 scan are watched without being named in the tool, and a cron that lands on a new workflow
-is aged by its own cron on the next run. A cron no bound can be read from — a day of the
-month or a month in it — fails `Validate` rather than being aged against a number nobody
-derived.
+is aged by its own cron on the next run. Each of those schedules is also aged from a
+recorded start, the way the nightly is: `SCHEDULE_SINCE` holds the moment its `schedule:`
+reached `main`, the first slot of the cron the file carries is read forward from it, and a
+schedule that has never produced a run fails `Validate` once that slot and the bound have
+passed, instead of sitting in `waiting` for good. A scheduled workflow with no record there
+fails at once and names the constant to add it to, because an absence nothing can age is a
+schedule nobody watches. A cron no bound can be read from — a day of the month or a month
+in it — fails `Validate` rather than being aged against a number nobody derived.
 It is a step of that
 job rather than a job of its own, because a new job would report a check nothing requires
 on `main`. Its `actions: read` is declared in `ci.yml`'s top-level `permissions` block, not
@@ -707,14 +713,21 @@ compares the ruleset with — `REQUIRED_CONTEXTS` plus `REVIEW_CHECK`, imported 
 `Tools/check-ruleset.py` rather than copied, and with it the retry and the rate-limit test
 — failing on `failure`, `cancelled`, `timed_out`, `action_required`, `startup_failure`,
 `stale` and any completed conclusion it does not know as a pass (`success`, `neutral` and
-`skipped` are passes, since GitHub counts `skipped` as a success for a required check). A
-context with no check run at all, or one still queued, is printed and counted, and fails
+`skipped` are passes, since GitHub counts `skipped` as a success for a required check).
+Each context is judged only from a run the GitHub Actions app reported: a check run is
+named by the app that posted it, and another app can post one under a required name, so a
+newer run from elsewhere cannot turn a red green or a green red. A context whose only run
+came from another app is missing, and the finding names that app, so a wrong slug reads as
+the app it refused rather than as a check nobody reports. The read asks for every check
+run rather than the latest of each name, because GitHub's `latest` keeps one run per name
+and a stranger's newer run would push the app's own run out of the answer. A context with
+no check run from GitHub Actions, or one still queued, is printed and counted, and fails
 the run once the tip is older than thirty minutes: a push spends its first minutes there,
 but a required context that nothing reports waits forever, which is the other half of a
 broken merge gate — a job renamed out of the name the ruleset still requires leaves every
 merge waiting for a status nothing sends, with no check ever concluding red to say so. The
-age is measured from the commit date, since a context with no run has no timestamp of its
-own, and `--grace-minutes` moves the bound. It also names a non-required check run that
+age is measured from the commit date, since a context with no run that counts has no
+timestamp of its own, and `--grace-minutes` moves the bound. It also names a non-required check run that
 concluded red with a zero-second duration, with the app that reported it: those timestamps
 say the run did not last a second, which is what the two `Workers Builds` runs from the
 Cloudflare app report on every commit, and neither can block a merge (neither is a required

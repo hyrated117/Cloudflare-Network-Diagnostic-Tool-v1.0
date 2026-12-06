@@ -35,9 +35,12 @@ a `Validate` run saying so:
   counts, so the page an issue links to says why; a run with nothing to notice writes
   nothing, a summary that cannot be written warns without failing the audit, and the
   report cases isolate the variable so a runner's own summary file is never appended to;
-- the newest run of a name decides, including one reported by a second app, so a re-run
-  that went green is not held against a failure it replaced — and a re-run that went red
-  is not hidden by the success before it;
+- the newest run of a name decides, so a re-run that went green is not held against a
+  failure it replaced — and a re-run that went red is not hidden by the success before
+  it — but only a run the `github-actions` app reported is the gate: a newer run another
+  app posts under a required name decides nothing in either direction, a context whose
+  only run came from another app is missing, and the finding names that app, so a wrong
+  slug assumption reads as the app it refused rather than as a check nobody reports;
 - a read that fails fails the audit with the reason instead of a traceback, a refusal
   names the permissions the read needs, a rate-limited 403 is not reported as a missing
   permission, a shed 503 is asked again and a body that does not parse is not;
@@ -78,6 +81,10 @@ REQUIRED = main_health.required_contexts()
 LINT = "Lint workflows and shell"
 WORKERS = "Workers Builds: cloudflare-network-diagnostic-tool-v1-0"
 WORKERS_APP = "Cloudflare Workers and Pages"
+ACTIONS_APP = "GitHub Actions"
+ACTIONS_SLUG = "github-actions"
+# A second app that posts a check run under a name `main` requires.
+STRANGER = {"name": "Another App", "slug": "another-app"}
 INSTANT = "2026-12-04T01:32:39Z"
 # The clock every report case runs at, so the tip's age is what the case says it is.
 FIXED = datetime(2026, 12, 4, 12, 0, tzinfo=timezone.utc)
@@ -93,17 +100,20 @@ def check_run(
     started=None,
     completed=None,
 ):
-    """One check run as the API lists it; timestamps and app only when given.
+    """One check run as the API lists it; timestamps only when given.
 
     `url` names the run's page and defaults to the shape GitHub writes; `url=""` is the
     app that reported the run with no page at all, so the key is left out the way that
-    payload leaves it.
+    payload leaves it. `app` defaults to GitHub Actions, which reports every required
+    context; `app={}` is a run whose payload names no app, and another dict stands in for
+    a second app reporting the same name.
     """
     run = {
         "name": context,
         "status": status,
         "conclusion": conclusion,
         "id": number,
+        "app": {"name": ACTIONS_APP, "slug": ACTIONS_SLUG} if app is None else app,
     }
     if url != "":
         run["html_url"] = url or f"https://github.com/o/r/actions/runs/{number}"
@@ -111,8 +121,6 @@ def check_run(
         run["started_at"] = started
     if completed is not None:
         run["completed_at"] = completed
-    if app is not None:
-        run["app"] = app
     return run
 
 
@@ -244,12 +252,67 @@ class Judge(unittest.TestCase):
         self.assertEqual(1, len(red), outcomes)
         self.assertEqual("failure", red[0].conclusion)
 
-    def test_a_name_reported_by_a_second_app_takes_the_newest(self):
+    def test_a_newer_run_from_another_app_cannot_decide_a_required_context(self):
+        others = [run for run in green() if run["name"] != LINT]
+
+        green_gate = others + [
+            check_run(LINT, "success", number=4),
+            check_run(LINT, "failure", number=5, app=STRANGER),
+        ]
+        outcomes = main_health.judge(green_gate, REQUIRED)
+        self.assertEqual(
+            [], [outcome for outcome in outcomes if outcome.state != "passed"]
+        )
+        passed = [outcome for outcome in outcomes if outcome.context == LINT]
+        self.assertEqual("", passed[0].reported_by)
+
+        red_gate = others + [
+            check_run(LINT, "failure", number=4),
+            check_run(LINT, "success", number=5, app=STRANGER),
+        ]
+        outcomes = main_health.judge(red_gate, REQUIRED)
+        red = [outcome for outcome in outcomes if outcome.state == "failed"]
+        self.assertEqual(1, len(red), outcomes)
+        self.assertEqual("failure", red[0].conclusion)
+
+    def test_a_required_context_reported_only_by_another_app_is_missing(self):
         runs = [run for run in green() if run["name"] != LINT]
-        runs.append(check_run(LINT, "failure", number=4))
-        runs.append(check_run(LINT, "success", number=5))
+        runs.append(check_run(LINT, "success", number=9, app=STRANGER))
         outcomes = main_health.judge(runs, REQUIRED)
-        self.assertEqual([], [outcome for outcome in outcomes if outcome.state != "passed"])
+        missing = [outcome for outcome in outcomes if outcome.state == "missing"]
+        self.assertEqual(1, len(missing), outcomes)
+        self.assertEqual(LINT, missing[0].context)
+        self.assertEqual("Another App", missing[0].reported_by)
+        self.assertEqual([], [outcome for outcome in outcomes if outcome.state == "failed"])
+
+    def test_a_required_context_whose_run_names_no_app_reports_an_unnamed_app(self):
+        runs = [run for run in green() if run["name"] != LINT]
+        runs.append(check_run(LINT, "success", number=9, app={}))
+        outcomes = main_health.judge(runs, REQUIRED)
+        missing = [outcome for outcome in outcomes if outcome.state == "missing"]
+        self.assertEqual(1, len(missing), outcomes)
+        self.assertEqual("an unnamed app", missing[0].reported_by)
+
+    def test_a_run_that_copies_the_actions_name_is_not_the_actions_app(self):
+        runs = [run for run in green() if run["name"] != LINT]
+        runs.append(
+            check_run(
+                LINT,
+                "success",
+                number=9,
+                app={"name": ACTIONS_APP, "slug": "not-github-actions"},
+            )
+        )
+        outcomes = main_health.judge(runs, REQUIRED)
+        missing = [outcome for outcome in outcomes if outcome.state == "missing"]
+        self.assertEqual(1, len(missing), outcomes)
+        self.assertEqual(ACTIONS_APP, missing[0].reported_by)
+
+    def test_the_app_that_reported_a_run_is_read_by_slug(self):
+        pinned = check_run(LINT, app={"name": ACTIONS_APP, "slug": ACTIONS_SLUG})
+        self.assertEqual(ACTIONS_SLUG, main_health.app_slug(pinned))
+        self.assertEqual("", main_health.app_slug(check_run(LINT, app={})))
+        self.assertEqual("", main_health.app_slug({"id": 1}))
 
     def test_a_check_outside_the_required_list_is_ignored(self):
         runs = green()
@@ -440,11 +503,36 @@ class Report(unittest.TestCase):
         ):
             status, out, err = self.invoke(["--repo", "o/r"])
         self.assertEqual(1, status)
-        self.assertIn(f"FAIL: {LINT} has no check run on the tip of `main`", err)
+        self.assertIn(
+            f"FAIL: {LINT} has no check run from `{ACTIONS_SLUG}` on the tip of `main`", err
+        )
+        self.assertNotIn("came from", err)
         self.assertIn("31 minutes after it landed", err)
         self.assertIn("0 concluded in a failure state, 1 did not report", err)
         self.assertIn("1 missing", err)
         self.assertNotIn(f"missing {LINT}", out)
+
+    def test_a_context_reported_only_by_another_app_names_it_past_the_grace(self):
+        runs = [run for run in green() if run["name"] != LINT]
+        runs.append(check_run(LINT, "success", number=9, app=STRANGER))
+        with self.audit_with(runs, age_minutes=31):
+            status, out, err = self.invoke(["--repo", "o/r"])
+        self.assertEqual(1, status)
+        self.assertIn(
+            f"FAIL: {LINT} has no check run from `{ACTIONS_SLUG}` on the tip of `main`", err
+        )
+        self.assertIn(f"came from Another App, not from `{ACTIONS_SLUG}`", err)
+        self.assertNotIn(f"missing {LINT}", out)
+
+    def test_a_context_reported_only_by_another_app_names_it_inside_the_grace(self):
+        runs = [run for run in green() if run["name"] != LINT]
+        runs.append(check_run(LINT, "success", number=9, app=STRANGER))
+        with self.audit_with(runs, age_minutes=2):
+            status, out, err = self.invoke(["--repo", "o/r"])
+        self.assertEqual(0, status, err)
+        self.assertIn(f"missing {LINT}: no check run from `{ACTIONS_SLUG}`", out)
+        self.assertIn("came from Another App, which does not count", out)
+        self.assertIn("state: partial", out)
 
     def test_a_tip_stamped_in_the_future_does_not_tolerate_a_run_that_never_came(self):
         # A committer date ahead of the clock makes the age negative, and an unclamped
@@ -554,6 +642,22 @@ class Report(unittest.TestCase):
         self.assertIn("## Non-required checks with a zero-second duration", body)
         # One verdict, one block: both sections were written by the same call.
         self.assertEqual(1, body.count("## Main health: findings"))
+
+    def test_a_context_reported_only_by_another_app_names_it_in_the_step_summary(self):
+        # The page an issue links to is where a reader arrives, so the app whose run was
+        # refused has to be on it rather than only in a log nobody opened.
+        with tempfile.TemporaryDirectory() as folder:
+            path = pathlib.Path(folder) / "summary.md"
+            runs = [run for run in green() if run["name"] != LINT]
+            runs.append(check_run(LINT, "success", number=9, app=STRANGER))
+            with self.audit_with(runs, age_minutes=31):
+                status, _out, _err = self.invoke(["--repo", "o/r"], summary=str(path))
+            body = path.read_text(encoding="utf-8")
+        self.assertEqual(1, status)
+        self.assertIn("## Main health: findings", body)
+        self.assertIn("no check run from", body)
+        self.assertIn(ACTIONS_SLUG, body)
+        self.assertIn("came from Another App", body)
 
     def test_a_read_that_fails_still_writes_the_step_summary(self):
         # The run that judged nothing is the one with no log line a reader would look
@@ -776,7 +880,9 @@ class Reads(unittest.TestCase):
         self.assertEqual(
             [
                 ("o/r", "/commits/main"),
-                ("o/r", "/commits/abc123/check-runs?filter=latest&per_page=100&page=1"),
+                # `all`, not `latest`: GitHub's `latest` keeps one run per name, so a
+                # stranger's newer run would hide the app's own run from the audit.
+                ("o/r", "/commits/abc123/check-runs?filter=all&per_page=100&page=1"),
             ],
             asked,
         )
@@ -786,7 +892,11 @@ class Reads(unittest.TestCase):
         # A full first page of runs this audit ignores and the required contexts on the
         # second: reading one page would judge every required context missing.
         filler = [
-            check_run(f"Another app check {index}", number=1000 + index)
+            check_run(
+                f"Another app check {index}",
+                number=1000 + index,
+                app=STRANGER,
+            )
             for index in range(main_health.PAGE_SIZE)
         ]
         pages = {1: filler, 2: green()}

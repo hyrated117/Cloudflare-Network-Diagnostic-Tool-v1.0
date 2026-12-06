@@ -13,6 +13,17 @@ entries have been removed. The first version in this repository is `1.0.0`.
 ## [Unreleased]
 
 ### Added
+- `Tools/check-audit-runs.py` ages every schedule from a recorded start, not only the
+  nightly: `SCHEDULE_SINCE` holds the moment each other `schedule:` reached `main`, the
+  first slot of the cron the workflow carries is read forward from it, and a schedule that
+  has never produced a run fails once that slot plus the bound has passed instead of
+  sitting in `waiting` for good. A scheduled workflow with no record fails at once and names
+  the constant to add it to, because an absence nothing can age is a schedule watched by
+  nothing, and the press starts a schedule past that wait as it starts a stale one.
+  `Tools/test_check_audit_runs.py` (171 → 183 tests) pins the record against the tree, each
+  shipped cron's first slot, the fallback for a minute field the start reader does not
+  evaluate, both ends of the wait, and the unrecorded failure in the judged run and in the
+  press.
 - `Tools/check-runbook-copies.py` says in one log line what it appended to
   `$GITHUB_STEP_SUMMARY`: the file's path, the bytes written, how many doc lines differ, how
   many faults it annotated and how many stayed in the log, and whether the whole diff went
@@ -1841,6 +1852,13 @@ entries have been removed. The first version in this repository is `1.0.0`.
   `[build]()`, a link to nowhere that GitHub renders as the bare word "build", so the
   Run column silently lost the run. The cell is a link only when the API supplied a page
   and says `no run link` otherwise
+- The main-health audit judged a required context from whichever run of that name was
+  newest, whichever app posted it, so a check run another app posted under a `Validate` or
+  `Lint` name could hide the GitHub Actions run and decide the verdict. Each context is now
+  judged only from a run whose `app.slug` is `github-actions`, check runs are read with
+  `filter=all` so a stranger's newer run cannot push the real one out of the answer, and a
+  context whose only run came from another app is missing with that app named in the
+  finding, so a wrong slug shows itself
 - The ruleset audit compared only the names of the checks the ruleset requires, so a
   context unpinned from the GitHub Actions app read as enforced while a run any other app
   posted under that name could satisfy the merge gate. Each required context is now held

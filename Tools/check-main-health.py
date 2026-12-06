@@ -22,22 +22,29 @@ ruleset with — concluded in a failure state:
 - any other completed conclusion is red as well: an unrecognised word is not a pass, and
   an audit that guessed at one would be the silence this exists to break.
 
+Every required context is a job in `ci.yml` or `pin-review.yml`, so GitHub Actions reports
+all of them, and only a run whose `app.slug` is `github-actions` is judged. A check run is
+named by the app that posted it, and another app can post one under a required name, so a
+stranger's newer run must not decide the verdict in either direction: hiding a red or
+faking a green. A context whose only run came from another app is missing, and the finding
+names that app, so a wrong slug shows itself rather than reading as a check nobody reports.
+
 It reads the tip rather than every commit: a tip that is green now is not the fault this
 audit is for.
 
 A check that has not reached a verdict is red too, once the tip has had time to produce
-one. A required context with no check run at all is a merge gate waiting for a status
-nothing will report — a workflow renamed or its job deleted, while `REQUIRED_CONTEXTS`
-and the stored ruleset still list the old name — and one still queued or in progress is
-the same wait with a run that never concludes. Neither is a fault in the first minutes: a
-push to `main` starts this audit before its own checks exist, so failing at once would
-turn the audit red on every healthy merge. So both are measured from when the tip landed
-(`commit.committer.date`, which exists even for a context with no run at all, unlike a
-check run's own timestamps) and fail past `GRACE_MINUTES`, thirty by default and
-`--grace-minutes` on the command line. Today's tip of `main` is fully reported within a
-few minutes of landing, so the grace is many times what a healthy branch needs. The
-counts are printed either way, so a context that never ran is named before it is a fault
-as well as after.
+one. A required context with no check run from GitHub Actions is a merge gate waiting for
+a status nothing will report — a workflow renamed or its job deleted, while
+`REQUIRED_CONTEXTS` and the stored ruleset still list the old name — and one still queued
+or in progress is the same wait with a run that never concludes. Neither is a fault in the
+first minutes: a push to `main` starts this audit before its own checks exist, so failing
+at once would turn the audit red on every healthy merge. So both are measured from when
+the tip landed (`commit.committer.date`, which exists even for a context with no run that
+counts, unlike a check run's own timestamps) and fail past `GRACE_MINUTES`, thirty by
+default and `--grace-minutes` on the command line. Today's tip of `main` is fully reported
+within a few minutes of landing, so the grace is many times what a healthy branch needs.
+The counts are printed either way, so a context that never reported is named before it is
+a fault as well as after.
 
 A passing run also says what it judged, because passing is not the same as judging every
 check: the grace window lets a run exit 0 with a required context still queued or not
@@ -98,6 +105,11 @@ TIMEOUT = 30
 # completed is red, a conclusion this file has never seen included: it is not a pass, and
 # guessing at one would restore the silence this audit exists to break.
 PASSING_CONCLUSIONS = frozenset({"success", "neutral", "skipped"})
+# The app that reports every required context: `ci.yml`'s jobs and `pin-review.yml`'s job
+# are all GitHub Actions jobs, and GitHub's own app carries this slug on each run. It is
+# the slug rather than a display name, and the `app` object is GitHub's record of who sent
+# the run, so a check reported under a required name by anything else is not the gate.
+REQUIRED_APP = "github-actions"
 # The one status whose conclusion means anything; everything else is still running.
 COMPLETED = "completed"
 # Where GitHub hands a step a file whose Markdown it shows on the run's own page.
@@ -112,7 +124,8 @@ GRACE_MINUTES = 30.0
 STAMP = "%Y-%m-%dT%H:%M:%SZ"
 # What one page of check runs holds, and how many pages are walked at most. The ceiling
 # is what keeps a repository that keeps answering full pages from looping forever; ten
-# pages is a thousand runs, far past any commit this audit watches.
+# pages is a thousand runs, far past any commit this audit watches, even with every re-run
+# the read now sees.
 PAGE_SIZE = 100
 MAX_PAGES = 10
 
@@ -127,10 +140,15 @@ class Outcome(NamedTuple):
     """One required context and what the tip of `main` says about it."""
 
     context: str
-    # "passed", "failed", "pending" (not completed yet) or "missing" (no run at all).
+    # "passed", "failed", "pending" (not completed yet) or "missing" (no run from the app
+    # `main` pins, whether or not another app posted one under the name).
     state: str
     conclusion: str
     url: str
+    # The app that posted a run of this name when it is not the app `main` pins, so the
+    # finding can name it; empty when the run judged is the pinned one, the name has no
+    # run at all, or the state is not "missing".
+    reported_by: str = ""
 
 
 class Cosmetic(NamedTuple):
@@ -201,17 +219,26 @@ def identity(run):
         return 0
 
 
-def latest_runs(runs):
-    """The newest check run for each name.
+def app_slug(run):
+    """The slug GitHub records for the app that reported a run, or "" when it has none."""
+    app = run.get("app")
+    if not isinstance(app, dict):
+        return ""
+    return str(app.get("slug") or "")
 
-    The read asks the API for the latest run of each name, but a name can still arrive
-    twice when two apps report it, and a re-run is a run of its own: ids grow with time,
-    so the largest one is the verdict that stands.
+
+def latest_runs(runs, app=None):
+    """The newest check run for each name, from `app` alone when one is named.
+
+    The API is asked for every run, but a name can still arrive twice when two apps
+    report it, and a re-run is a run of its own: ids grow with time, so the largest one is
+    the verdict that stands. `app` is the pin: a run another app posted under a required
+    name is not that name's verdict, so it is skipped rather than ordered.
     """
     latest = {}
     for run in runs:
         name = str(run.get("name") or "")
-        if not name:
+        if not name or (app is not None and app_slug(run) != app):
             continue
         seen = latest.get(name)
         if seen is None or identity(run) >= identity(seen):
@@ -375,13 +402,24 @@ def step_summary(cosmetic, findings, counts=""):
 
 
 def judge(runs, required):
-    """One `Outcome` per required context, in the order the list gives them."""
-    latest = latest_runs(runs)
+    """One `Outcome` per required context, in the order the list gives them.
+
+    A context is judged only from a run the app that reports it posted: every required
+    context is a `ci.yml` or `pin-review.yml` job, so GitHub Actions reports all of them,
+    and a run another app posts under the same name is not the gate. A context whose only
+    run came from another app is missing, and names that app in `reported_by`, so a wrong
+    slug is visible in the finding rather than reading as a check nobody reports.
+    """
+    pinned = latest_runs(runs, REQUIRED_APP)
+    newest = latest_runs(runs)
     outcomes = []
     for context in required:
-        run = latest.get(context)
+        run = pinned.get(context)
         if run is None:
-            outcomes.append(Outcome(context, "missing", "", ""))
+            other = newest.get(context)
+            outcomes.append(
+                Outcome(context, "missing", "", "", app_of(other) if other else "")
+            )
             continue
         url = str(run.get("html_url") or "")
         status = str(run.get("status") or "")
@@ -486,19 +524,21 @@ def tip_of(repo, token=None):
 
 
 def check_runs_on(repo, sha, token=None):
-    """Every latest check run the API reports for one commit, page by page.
+    """Every check run the API reports for one commit, page by page.
 
     One page is not every run: a commit carries more than a hundred check runs as soon
     as enough apps report on it, and a required context left on page two would be judged
-    missing. GitHub applies `filter=latest` within each page, so the pages are walked
-    until one answers with fewer than a full page, and `latest_runs()` then takes the
-    newest run of each name across all of them.
+    missing. The read asks for `filter=all` rather than `latest`: GitHub's `latest` keeps
+    one run per name across apps, so a newer run another app posted under a required name
+    would push GitHub Actions' own run out of the answer and the pin could not be checked
+    at all. Runs come newest first, so the ones a push created sit on the first pages, and
+    `latest_runs()` then takes the newest run of each name.
     """
     runs = []
     for page in range(1, MAX_PAGES + 1):
         answer = api(
             repo,
-            f"/commits/{sha}/check-runs?filter=latest&per_page={PAGE_SIZE}&page={page}",
+            f"/commits/{sha}/check-runs?filter=all&per_page={PAGE_SIZE}&page={page}",
             token,
         )
         chunk = answer.get("check_runs") if isinstance(answer, dict) else None
@@ -606,18 +646,32 @@ def report(repo, tip, outcomes, cosmetic, problems, at=None, grace=GRACE_MINUTES
             missing += 1
             if overdue:
                 late += 1
+                elsewhere = (
+                    f"the newest run of that name came from {outcome.reported_by}, not "
+                    f"from `{REQUIRED_APP}`, and a run another app reports is not the "
+                    "gate; "
+                    if outcome.reported_by
+                    else ""
+                )
                 message = (
-                    f"{outcome.context} has no check run on the tip of "
-                    f"`{DEFAULT_BRANCH}` ({shown}) {minutes} minutes after it landed: a "
-                    "required context that nothing reports leaves every merge waiting "
-                    "on a status that never comes"
+                    f"{outcome.context} has no check run from `{REQUIRED_APP}` on the "
+                    f"tip of `{DEFAULT_BRANCH}` ({shown}) {minutes} minutes after it "
+                    f"landed: {elsewhere}a required context that nothing reports leaves "
+                    "every merge waiting on a status that never comes"
                 )
                 print(f"FAIL: {message}", file=sys.stderr)
                 findings.append(message)
             else:
+                noted = (
+                    f" — the newest run of that name came from {outcome.reported_by}, "
+                    "which does not count"
+                    if outcome.reported_by
+                    else ""
+                )
                 print(
-                    f"missing {outcome.context}: no check run on the tip of "
-                    f"`{DEFAULT_BRANCH}` at all, {minutes} minute(s) after it landed"
+                    f"missing {outcome.context}: no check run from `{REQUIRED_APP}` on "
+                    f"the tip of `{DEFAULT_BRANCH}` at all{noted}, {minutes} minute(s) "
+                    "after it landed"
                 )
     for item in cosmetic:
         print(

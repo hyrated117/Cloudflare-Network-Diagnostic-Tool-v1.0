@@ -1841,6 +1841,13 @@ entries have been removed. The first version in this repository is `1.0.0`.
   `[build]()`, a link to nowhere that GitHub renders as the bare word "build", so the
   Run column silently lost the run. The cell is a link only when the API supplied a page
   and says `no run link` otherwise
+- The main-health audit judged a required context from whichever run of that name was
+  newest, whichever app posted it, so a check run another app posted under a `Validate` or
+  `Lint` name could hide the GitHub Actions run and decide the verdict. Each context is now
+  judged only from a run whose `app.slug` is `github-actions`, check runs are read with
+  `filter=all` so a stranger's newer run cannot push the real one out of the answer, and a
+  context whose only run came from another app is missing with that app named in the
+  finding, so a wrong slug shows itself
 
 ## [1.0.1] - 2026-11-25
 

@@ -13,6 +13,15 @@ entries have been removed. The first version in this repository is `1.0.0`.
 ## [Unreleased]
 
 ### Added
+- `Tools/check-workflows.py` and `CONTRIBUTING.md` no longer say a removed `codeql.yml`
+  `schedule` leaves the weekly watch in `waiting` forever. It ages from the cron, the bound
+  and the start point the file carries, so a file with no cron now fails that judged run
+  itself — a `ci.yml` run later, naming the file rather than the edit. The header's claim
+  that `codeql.yml` was the one schedule whose absence left its check passing went with the
+  start point that ended it, and `check_codeql_schedule`'s docstring, its `CODEQL_WORKFLOW`
+  note and its failure line now say what the check is for: holding the schedule where the
+  removal lands, so the pull request that drops it fails instead of waiting for a later run
+  to notice.
 - `Tools/check-audit-runs.py` ages every schedule from a recorded start, not only the
   nightly: `SCHEDULE_SINCE` holds the moment each other `schedule:` reached `main`, the
   first slot of the cron the workflow carries is read forward from it, and a schedule that

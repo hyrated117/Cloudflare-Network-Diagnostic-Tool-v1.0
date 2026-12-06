@@ -36,11 +36,18 @@ trace,2
 ```
 
 Both servers build the CSV by hand, not with a CSV library: a cell containing a comma,
-a double quote, LF or CR is wrapped in quotes and its `"` doubled. Strings go in
-verbatim and every other value is rendered the way `JSON.stringify` renders it — a
-number with its shortest round-tripping digits and no `.0` tail, a nested object as
-compact JSON — so the two servers produce the same document, cell for cell. Both
-flatten only the top level, so a nested structure arrives as JSON text in one cell.
+a double quote, LF or CR is wrapped in quotes and its `"` doubled. Every other value is
+rendered the way `JSON.stringify` renders it — a number with its shortest round-tripping
+digits and no `.0` tail, a nested object as compact JSON — so the two servers produce the
+same document, cell for cell. Both flatten only the top level, so a nested structure
+arrives as JSON text in one cell.
+
+A string cell that starts with `=`, `+`, `-`, `@`, a tab or a carriage return is prefixed
+with an apostrophe, so a spreadsheet reads it as text instead of evaluating it as a
+formula (CWE-1236). The payload is caller-supplied, so an export of
+`{"note": "=HYPERLINK(…)"}` must not run when it is opened. Numbers are not prefixed — a
+negative number stays a number — and a nested value arrives as JSON text, which cannot
+start with a formula trigger.
 
 ## Constraints
 

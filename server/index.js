@@ -18,6 +18,11 @@ const DNS_INVALID = 'domain is not a valid hostname';
 // c-ares words "no addresses" as `queryA ENOTFOUND …` where Python's getaddrinfo says
 // "Name or service not known", so both servers report this one message instead.
 const DNS_NO_ANSWER = 'domain does not resolve';
+// A cell a spreadsheet would evaluate as a formula starts with one of these. The payload
+// is caller-supplied, so an export opened in Excel or LibreOffice must not run it
+// (CWE-1236); both servers prefix the same apostrophe so the documents stay identical.
+const FORMULA_PREFIXES = ['=', '+', '-', '@', '\t', '\r'];
+const csvText = (text) => (FORMULA_PREFIXES.some((prefix) => text.startsWith(prefix)) ? `'${text}` : text);
 // The same ASCII label rules the Python server applies, so both refuse the same names:
 // before resolution for a converted name, and on a resolver rejection for an ASCII one.
 const validHostname = (name) =>
@@ -210,9 +215,11 @@ class DiagnosticServer {
     if (format === 'json') {
       content = JSON.stringify(results, null, 2);
     } else {
-      // Strings verbatim, every other value as compact JSON, matching the Python server.
+      // A string is guarded against a formula shape and every other value is compact
+      // JSON, matching the Python server. A nested string sits inside JSON text in its
+      // cell, where a spreadsheet reads no formula.
       const cell = (value) => {
-        const text = typeof value === 'string' ? value : JSON.stringify(value);
+        const text = typeof value === 'string' ? csvText(value) : JSON.stringify(value);
         return /[",\n\r]/.test(text) ? `"${text.replaceAll('"', '""')}"` : text;
       };
       content = ['name,value', ...Object.entries(results).map(([key, value]) => `${cell(key)},${cell(value)}`)].join('\n');

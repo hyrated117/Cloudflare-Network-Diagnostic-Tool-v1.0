@@ -1842,6 +1842,14 @@ entries have been removed. The first version in this repository is `1.0.0`.
   Run column silently lost the run. The cell is a link only when the API supplied a page
   and says `no run link` otherwise
 
+### Security
+- `export_results` defuses CSV formula injection (CWE-1236) in both servers: a string cell
+  that starts with `=`, `+`, `-`, `@`, a tab or a carriage return is prefixed with an
+  apostrophe, so an export opened in Excel or LibreOffice reads it as text instead of
+  evaluating it as a formula. The payload is caller-supplied, and the two servers had
+  agreed on the unsafe form, so `Tools/check-conformance.py` carries a 31st case whose
+  rows are asserted against written-down text, not only compared server to server.
+
 ## [1.0.1] - 2026-11-25
 
 Patch release: the two servers now answer identically for the two remaining

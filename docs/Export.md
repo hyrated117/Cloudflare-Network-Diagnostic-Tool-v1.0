@@ -44,7 +44,8 @@ arrives as JSON text in one cell.
 
 A string cell that starts with `=`, `+`, `-`, `@`, a tab or a carriage return is prefixed
 with an apostrophe, so a spreadsheet reads it as text instead of evaluating it as a
-formula (CWE-1236). The payload is caller-supplied, so an export of
+formula (CWE-1236). Keys are guarded the same way, because a caller's key becomes a cell
+too. The payload is caller-supplied, so an export of
 `{"note": "=HYPERLINK(…)"}` must not run when it is opened. Numbers are not prefixed — a
 negative number stays a number — and a nested value arrives as JSON text, which cannot
 start with a formula trigger.

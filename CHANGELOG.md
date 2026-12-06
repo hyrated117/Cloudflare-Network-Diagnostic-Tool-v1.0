@@ -1848,7 +1848,9 @@ entries have been removed. The first version in this repository is `1.0.0`.
   apostrophe, so an export opened in Excel or LibreOffice reads it as text instead of
   evaluating it as a formula. The payload is caller-supplied, and the two servers had
   agreed on the unsafe form, so `Tools/check-conformance.py` carries a 31st case whose
-  rows are asserted against written-down text, not only compared server to server.
+  rows are asserted against written-down text, not only compared server to server: it
+  pins a formula-shaped key and the tab and carriage-return triggers as well as the
+  `=`, `+`, `-` and `@` ones, so a guard dropped from both servers together still fails.
 
 ## [1.0.1] - 2026-11-25
 

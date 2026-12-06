@@ -1997,6 +1997,38 @@ class Dispatching(unittest.TestCase):
         self.assertIn("and runs are already queued on main, so nothing was dispatched", out)
         self.assertNotIn("queued and queued", out)
 
+    def test_a_status_that_is_not_a_string_is_read_as_open_not_printed(self):
+        # A status is prose in the line, so an object or a number is not a state a reader
+        # can use: printed as it came, its repr lands in the log mid-sentence.
+        status, out, err, sent = self.repair(
+            open_body={
+                "workflow_runs": [
+                    {
+                        "id": 78,
+                        "status": {"state": "queued"},
+                        "html_url": "https://github.com/owner/name/actions/runs/78",
+                    },
+                    {
+                        "id": 77,
+                        "status": 42,
+                        "html_url": "https://github.com/owner/name/actions/runs/77",
+                    },
+                ]
+            }
+        )
+        self.assertEqual(status, 0)
+        self.assertEqual(err, "")
+        self.assertEqual(sent, [])
+        self.assertIn(
+            "past the 36h bound, and runs are already open on main, so nothing was "
+            "dispatched for it; the runs holding it are "
+            "https://github.com/owner/name/actions/runs/78 and "
+            "https://github.com/owner/name/actions/runs/77",
+            out,
+        )
+        self.assertNotIn("{", out)
+        self.assertNotIn("42", out)
+
     def test_a_completed_run_beside_an_open_one_is_not_named(self):
         status, out, _, _ = self.repair(
             open_body={

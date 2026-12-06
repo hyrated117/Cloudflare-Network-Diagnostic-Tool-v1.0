@@ -1116,13 +1116,17 @@ def open_status_note(runs, ref):
     The states are deduplicated and kept in the order the listing gave them, so two queued
     runs read `runs are already queued` rather than `queued and queued`, while a queued run
     behind a working one says both: every run named after this clause is still on its way.
+    A run that names no status, or names one as something other than a string, is read as
+    `open`: the status is prose in the line, and an object or a number printed as it came
+    would put a repr in the log mid-sentence.
     The ref is stated because it is the one the lookup asked about and the one this press
     would have dispatched on: a run on another branch held nothing here, so a line that
     leaves the ref out reads as a run on whatever branch the reader has in mind.
     """
     states = []
     for run in runs:
-        state = str(run.get("status") or "open")
+        status = run.get("status")
+        state = status if isinstance(status, str) and status else "open"
         if state not in states:
             states.append(state)
     return (

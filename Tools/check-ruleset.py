@@ -15,6 +15,9 @@ Two failures are reported for that reason, and they are opposites:
   merge, which is the hand edit this exists to catch;
 - a context the ruleset requires that `REQUIRED_CONTEXTS` does not name has nothing held
   to report it, so it can wait forever and block every merge instead;
+- a required context the ruleset does not pin to app `15368` — GitHub Actions — is
+  satisfied by a run any app posts under that name, so a stranger's run stands in for the
+  app's own while every other rule here passes, because the contexts are all present;
 - an entry in `bypass_actors` can merge past the ruleset, and a `ref_name` condition that
   no longer covers `~DEFAULT_BRANCH` applies the checks to some other branch, so both are
   reported — as is a missing condition, which nothing else would confirm;
@@ -110,6 +113,10 @@ WORKFLOW_RULE = HERE / "check-workflows.py"
 # The ruleset this repository keeps `main` behind. The API has no notion of "the one that
 # matters", so the id is named here and the workflow passes nothing.
 DEFAULT_RULESET = 27486599
+# The app every required context is pinned to: GitHub Actions' own id. A context without
+# it is satisfied by a run any app posts under that name, which is the hole the pin closes.
+# The numeric id rather than the slug because that is what the ruleset stores.
+REQUIRED_APP_ID = 15368
 API = "https://api.github.com/repos/{repo}/rulesets/{ruleset}"
 TIMEOUT = 30
 # The pause doubles from `RETRY_DELAY`, so these two set the window a shed has to clear.
@@ -169,17 +176,28 @@ def has_pull_request_rule(data):
     )
 
 
-def contexts_in(data):
-    """The contexts a ruleset requires, or None when it carries no such rule."""
+def entries_in(data):
+    """The required-status-check entries, or None when the ruleset carries no such rule.
+
+    Each entry carries a `context` and the `integration_id` of the app it is pinned to;
+    the pin is read from the same entry, so a context cannot be checked for one and
+    trusted for the other.
+    """
     for rule in data.get("rules") or []:
         if isinstance(rule, dict) and rule.get("type") == "required_status_checks":
             parameters = rule.get("parameters") or {}
             return [
-                entry.get("context")
+                entry
                 for entry in parameters.get("required_status_checks") or []
                 if isinstance(entry, dict)
             ]
     return None
+
+
+def contexts_in(data):
+    """The contexts a ruleset requires, or None when it carries no such rule."""
+    entries = entries_in(data)
+    return None if entries is None else [entry.get("context") for entry in entries]
 
 
 def compare(data, required):
@@ -248,6 +266,25 @@ def compare(data, required):
                 f"the ruleset requires {context!r}, which no workflow here is held to "
                 "report; it can wait forever and block every merge"
             )
+    pinned = {
+        entry.get("context")
+        for entry in entries_in(data) or []
+        if entry.get("integration_id") == REQUIRED_APP_ID
+    }
+    reported = set()
+    for entry in entries_in(data) or []:
+        context = entry.get("context")
+        if context not in required or context in pinned or context in reported:
+            continue
+        reported.add(context)
+        app = entry.get("integration_id")
+        source = "any app" if app is None else f"app {app}"
+        messages.append(
+            f"the ruleset requires {context!r} from {source}, not from app "
+            f"{REQUIRED_APP_ID} (GitHub Actions), so a run another app posts under that "
+            "name can stand in for the app's own and decide the merge; set "
+            f"integration_id to {REQUIRED_APP_ID} on that context"
+        )
     return messages
 
 
@@ -403,8 +440,9 @@ def main(argv=None):
 
     print(
         f"ok ruleset {args.ruleset} on {args.repo} targets branches, requires exactly the "
-        f"{len(expected_contexts())} check(s) main pins and a pull request before merging, "
-        "is enforced, covers the default branch and has no bypass actor"
+        f"{len(expected_contexts())} check(s) main pins from app {REQUIRED_APP_ID} (GitHub "
+        "Actions) and a pull request before merging, is enforced, covers the default "
+        "branch and has no bypass actor"
     )
     return 0
 

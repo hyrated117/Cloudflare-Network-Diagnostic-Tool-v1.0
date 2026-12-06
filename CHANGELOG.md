@@ -1841,6 +1841,11 @@ entries have been removed. The first version in this repository is `1.0.0`.
   `[build]()`, a link to nowhere that GitHub renders as the bare word "build", so the
   Run column silently lost the run. The cell is a link only when the API supplied a page
   and says `no run link` otherwise
+- The ruleset audit compared only the names of the checks the ruleset requires, so a
+  context unpinned from the GitHub Actions app read as enforced while a run any other app
+  posted under that name could satisfy the merge gate. Each required context is now held
+  to that app's id, and an unpinned context — or one pinned to another app — is reported
+  with the id it needs
 
 ## [1.0.1] - 2026-11-25
 

@@ -308,7 +308,9 @@ green and the merge button back. The script reads the checks `main` pins from
 review `REVIEW_CHECK`, which only `pin-review.yml` reports — and compares them with the
 ruleset the API returns, failing on a
 context the ruleset drops (it no longer blocks), a context it carries that nothing pins
-(it can wait forever and block every merge), a missing `required_status_checks` rule, a
+(it can wait forever and block every merge), a required context it does not pin to app
+`15368` (a run any app posts under that name would satisfy it), a missing
+`required_status_checks` rule, a
 missing `pull_request` rule — which reopens direct pushes, where a commit never becomes a
 pull request and the review and checks never run — a ruleset whose `enforcement` is not
 `active`, one whose `target` is not `branch` (it then enforces on tags while `main` is

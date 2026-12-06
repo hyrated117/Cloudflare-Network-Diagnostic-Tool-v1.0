@@ -85,10 +85,19 @@ newest run its `schedule` created, aged against the longest slot its cron allows
 day (`SCHEDULE_SLACK_HOURS`). A cron this cannot read a bound from — a day of the month or
 a month in the schedule, or a day of the week it cannot parse — fails instead of being
 guessed at, because a bound invented for a shape nobody checked is a schedule watched by
-nothing. `Tools/check-workflows.py` still holds the audits' and `codeql.yml`'s triggers,
-their token and their issue, and `Tools/test_check_audit_runs.py` holds the derived set to
-the files, so a cron that lands on a workflow with no watch of its own is judged on the
-next run rather than never.
+nothing.
+
+Every one of those schedules is also aged from a recorded start, as the nightly is from
+`NIGHTLY_SINCE`: `SCHEDULE_SINCE` holds the moment each `schedule:` reached `main`, the
+first slot of the cron the workflow carries now is read forward from it, and a cron that
+has produced nothing by that slot plus the bound fails rather than sitting in `waiting` for
+good. A scheduled workflow with no record fails at once, because an absence nothing can age
+is a schedule nobody watches. A minute field this does not evaluate — `*`, a range, a list
+or a step — falls back to one full period, so a shape the bound reader accepts cannot leave
+the wait unjudged either. `Tools/check-workflows.py` still holds the audits' and
+`codeql.yml`'s triggers, their token and their issue, and `Tools/test_check_audit_runs.py`
+holds the derived set to the files, so a cron that lands on a workflow with no watch of its
+own is judged on the next run rather than never.
 
 What a cron has produced is a reading here rather than a sentence repeated in the docs. The
 header of `main-health-audit.yml` states it once, dated, and every other place that explains
@@ -234,7 +243,9 @@ created by `workflow_dispatch` and the age that failed is read from `schedule` r
 press counts these as started rather than fresh and every line for one says the cron's
 question is still open. `ci.yml` stays out of the set: the press does not judge the tip of
 `main`, and the nightly's line is that watch's own failure rather than a workflow this mode
-starts.
+starts. A schedule that has never produced a run past the wait its own record computes is
+started the same way, with the same caveat; one with no record is not started at all,
+because nothing says whether its cron is dropping runs or has not come round.
 
 Usage:
     python Tools/check-audit-runs.py [--repo owner/name] [--max-age-hours 36] [--grace-minutes 5]
@@ -280,6 +291,23 @@ NIGHTLY_WORKFLOW = "ci.yml"
 # it with the cron the workflow carries now, so a schedule moved to another hour moves its
 # own first opportunity with it. Updated only if the schedule is removed and re-added.
 NIGHTLY_SINCE = "2026-12-04T10:02:30Z"
+# When each other schedule reached `main`, the record `NIGHTLY_SINCE` keeps for the
+# nightly, one per file because the tree's schedules come and go independently. Each is the
+# commit that added the `schedule:` trigger, in UTC, found with
+# `git log -S'schedule:' -- .github/workflows/<file>`: the day the file landed is not that
+# day for a workflow that was scheduled later, and a start that predates its cron would end
+# the wait at once. The crons are read from the files themselves, so an edit that moves a
+# cron moves its own first slot with it. Updated only if a schedule is removed and re-added,
+# and a scheduled workflow with no entry here fails rather than waits: an absence nothing
+# can age is a schedule watched by nothing.
+SCHEDULE_SINCE = {
+    # ceb48bd, the CodeQL workflow's first commit.
+    "codeql.yml": "2026-11-22T08:43:44Z",
+    # 7b7b7cc, which moved the macOS checks out of the release gate onto a schedule.
+    "macos.yml": "2026-12-03T01:51:16Z",
+    # bb01c0d, the file's first commit.
+    "security-scan.yml": "2026-06-18T19:26:12Z",
+}
 # The weekly CodeQL scan. Its `schedule` is not the only run of that workflow — every push
 # and pull request runs it — but it is the only run that re-reads unchanged code against
 # CodeQL's current queries and advisory data, and a red one opens no issue, so a cron that
@@ -653,6 +681,56 @@ def nightly_start():
     return since, first_slot(since, *clock)
 
 
+def cron_slot(since, cron):
+    """The first moment this cron could have fired after `since`.
+
+    Exact when its minute, hour and day of the week can be read: a daily cron landing
+    before its own hour fires that morning, while a weekly one waits for its day, and the
+    difference is the difference between a wait that ends tomorrow and one that ends next
+    week. A cron whose minute or hour is a shape this does not evaluate — `*`, a range, a
+    list or a step — falls back to one full period on, because `cron_period_hours` holds
+    that period as the longest gap between this cron's firings, so a slot that has not come
+    by then was dropped. The fallback is late rather than wrong, and it exists so a shape
+    the bound reader accepts cannot leave the wait unjudged over a minute field this was
+    never asked to read.
+    """
+    fields = cron.split()
+    if len(fields) != 5:
+        return None
+    period = cron_period_hours(cron)
+    exact = all(field.isdigit() for field in fields[:2])
+    days = weekday_days(fields[4])
+    if not exact or days is None:
+        return None if period is None else since + timedelta(hours=period)
+    minute, hour = int(fields[0]), int(fields[1])
+    if minute >= 60 or hour >= 24:
+        return None if period is None else since + timedelta(hours=period)
+    slot = since.replace(hour=hour, minute=minute, second=0, microsecond=0)
+    for offset in range(8):
+        candidate = slot + timedelta(days=offset)
+        # Cron's Sunday is 0 and Python's is 6, so the two counts turn into each other.
+        if candidate > since and (candidate.weekday() + 1) % 7 in days:
+            return candidate
+    return None
+
+
+def schedule_start(name, crons):
+    """(since, due) for one of the other schedules, or None in either place it is missing.
+
+    `since` is when its `schedule:` reached `main`, as `NIGHTLY_SINCE` is for the nightly,
+    and `due` the first slot any of its crons could have fired in after that, so the two
+    halves of the start point are one read rather than two that can disagree. A name with
+    no record, and a cron no slot can be read from, leave their half None: the caller fails
+    on that rather than waiting, because a `waiting` with no end is a check that certifies
+    nothing.
+    """
+    since = stamp_of(SCHEDULE_SINCE.get(name) or "")
+    if since is None:
+        return None, None
+    slots = [slot for slot in (cron_slot(since, cron) for cron in crons) if slot]
+    return since, min(slots) if slots else None
+
+
 def never_verdict(name, now, bound, since, due):
     """(state, message) for a `schedule` that has produced no run at all.
 
@@ -766,7 +844,57 @@ def repair_clause(name):
     )
 
 
-def weekly_verdict(name, run, now, bound):
+def absence_verdict(name, now, bound, since, due, elsewhere):
+    """(state, message) for one of the other schedules that has produced no run at all.
+
+    An absence is only decidable against a start, so this reads the one `schedule_start`
+    computed: `waiting` until the first slot its own cron allows plus the bound, and
+    `overdue` past it, exactly as the nightly's wait ends. `unstarted` is the half that
+    cannot be read — no record in `SCHEDULE_SINCE`, or no slot from the crons — and it is a
+    failure rather than another wait: a start that cannot be computed is not evidence that
+    GitHub dropped anything, and a `waiting` with no end is a check that certifies nothing.
+    `elsewhere` says what the workflow does without its cron, so the line does not read as
+    though a silent schedule left its jobs unrun when a push or pull request runs them.
+    """
+    if since is None:
+        return "unstarted", (
+            f"{name}: no run has ever been created by its `schedule` event, so there is "
+            "nothing to age, and no start point is recorded for it: a cron whose first "
+            "slot has not come round and one GitHub is dropping look the same from here, "
+            "so this cannot say when the wait ends. Record the moment its `schedule:` "
+            "reached `main` in `SCHEDULE_SINCE` in `Tools/check-audit-runs.py`, so the "
+            "wait that computes ends in a failure rather than sitting in `waiting` for good"
+        )
+    if due is None:
+        return "unstarted", (
+            f"{name}: no run has ever been created by its `schedule` event, and no first "
+            "slot could be read from the cron it carries, so the wait has no end: the cron "
+            "itself is reported above rather than guessed at, and "
+            "`Tools/check-workflows.py` can hold it in place"
+        )
+    red = due + timedelta(hours=bound)
+    if now > red:
+        return "overdue", (
+            f"{name}: no run has ever been created by its `schedule` event, and the cron "
+            f"has had a slot since its schedule reached `main` at {since.strftime(STAMP)} "
+            f"— its first was {due.strftime(STAMP)} — and the {bound:g}h bound from it ran "
+            f"out at {red.strftime(STAMP)}. A `schedule` in a public repository is disabled "
+            "after sixty days without activity, and a run is dropped whenever the "
+            "dispatcher skips its slot, with no row left to say so: this cannot read as "
+            "'it has not come round yet' for good. "
+            f"{repair_clause(name)}; if the schedule was removed and re-added since, record "
+            "the new moment in `SCHEDULE_SINCE`"
+        )
+    return "waiting", (
+        f"{name}: no run has ever been created by its `schedule` event, so there is "
+        "nothing to age: a cron whose first slot has not come round and one GitHub is "
+        f"dropping look the same from here. The schedule reached `main` at "
+        f"{since.strftime(STAMP)} and its first slot is {due.strftime(STAMP)}, so "
+        f"`waiting` ends at {red.strftime(STAMP)}. {elsewhere}"
+    )
+
+
+def weekly_verdict(name, run, now, bound, since=None, due=None):
     """(state, message) for the weekly `schedule` this ages, whatever its run concluded.
 
     The same question the nightly's line asks — whether the cron fired — put to a workflow
@@ -776,17 +904,21 @@ def weekly_verdict(name, run, now, bound):
     carried as text rather than judged, because a red scan answers whether the cron fired
     and its red is already on the run, in the Security tab.
 
-    A `schedule` that has never produced a run is `waiting` rather than red: without a
-    recorded start there is nothing to age it from, and a cron whose first Friday has not
-    come round looks exactly like one GitHub is dropping. The line says that rather than
-    passing in silence, and notes the runs that do not depend on the cron.
+    A `schedule` that has never produced a run is aged from its recorded start in
+    `SCHEDULE_SINCE`, the way the nightly's is from `NIGHTLY_SINCE`: `waiting` until the
+    first slot its cron allows plus the bound, a failure past that, and a failure at once
+    when no start is recorded, because an absence nothing can age is watched by nothing.
+    The wait's line also notes the runs that do not depend on the cron.
     """
     if run is None:
-        return "waiting", (
-            f"{name}: no run has ever been created by its `schedule` event, so there is "
-            "nothing to age: a cron whose first slot has not come round and one GitHub is "
-            "dropping look the same from here, and the weekly scan is not the only run of "
-            "this workflow — every push and pull request runs it"
+        return absence_verdict(
+            name,
+            now,
+            bound,
+            since,
+            due,
+            "the weekly scan is not the only run of this workflow — every push and pull "
+            "request runs it",
         )
     moment = moment_of(run)
     if moment is None:
@@ -809,7 +941,7 @@ def weekly_verdict(name, run, now, bound):
     return "fired", f"{name}'s weekly scan last fired {age:.1f}h ago ({stamp}{by})"
 
 
-def other_verdict(name, run, now, bound):
+def other_verdict(name, run, now, bound, since=None, due=None):
     """(state, message) for a scheduled workflow nothing else here judges.
 
     The same question the nightly's line asks — did the cron fire — put to a workflow with
@@ -818,16 +950,19 @@ def other_verdict(name, run, now, bound):
     than judged, because a red run still answers whether the cron fired and its red is
     already on the run itself.
 
-    A `schedule` that has never produced a run is `waiting`, said rather than passed in
-    silence: without a recorded start there is nothing to age it from, and a cron whose
-    first slot has not come round looks exactly like one GitHub is dropping.
+    A `schedule` that has never produced a run is aged from its recorded start in
+    `SCHEDULE_SINCE`, as the nightly's is: `waiting` until the first slot its cron allows
+    plus the bound, a failure past that, and a failure at once when no start is recorded,
+    because an absence nothing can age is watched by nothing.
     """
     if run is None:
-        return "waiting", (
-            f"{name}: no run has ever been created by its `schedule` event, so there is "
-            "nothing to age: a cron whose first slot has not come round and one GitHub is "
-            "dropping look the same from here, and nothing else runs this workflow's jobs "
-            "on a schedule"
+        return absence_verdict(
+            name,
+            now,
+            bound,
+            since,
+            due,
+            "nothing else runs this workflow's jobs on a schedule",
         )
     moment = moment_of(run)
     if moment is None:
@@ -1619,7 +1754,8 @@ def main(argv=None, request=None, send=None, now=None, pause=None):
                 )
                 continue
             run = newest_run(body)
-            state, line = other_verdict(name, run, moment_now, bound)
+            since, due = schedule_start(name, scheduled.get(name) or [])
+            state, line = other_verdict(name, run, moment_now, bound, since, due)
             if state == "fired":
                 say(f"ok {line}")
                 continue
@@ -1631,9 +1767,24 @@ def main(argv=None, request=None, send=None, now=None, pause=None):
                 sched_unknown += 1
                 say(f"unknown {line}")
                 continue
-            # `missed`: the cron has stopped creating runs, which is what this press can
-            # deliver once by starting the workflow itself.
-            note = schedule_dispatch_note(run, moment_now, bound)
+            if state == "unstarted":
+                # No recorded start, so nothing here says whether the cron is dropping runs
+                # or has not come round: starting it would be a guess, and the judged run
+                # is where the missing record fails.
+                sched_unknown += 1
+                say(f"unknown {line}; nothing was dispatched for it")
+                continue
+            # `missed` or `overdue`: the cron has stopped creating runs or never started,
+            # which is what this press can deliver once by starting the workflow itself.
+            if state == "overdue":
+                red = due + timedelta(hours=bound)
+                note = (
+                    "has no run its `schedule` created since its schedule reached `main` "
+                    f"at {since.strftime(STAMP)}: its first slot was {due.strftime(STAMP)} "
+                    f"and the {bound:g}h bound from it ran out at {red.strftime(STAMP)}"
+                )
+            else:
+                note = schedule_dispatch_note(run, moment_now, bound)
             if not dispatchable(name):
                 sched_stale += 1
                 say(
@@ -1807,11 +1958,16 @@ def main(argv=None, request=None, send=None, now=None, pause=None):
                 "about its weekly scan"
             )
         else:
+            codeql_since, codeql_due = schedule_start(
+                CODEQL_WORKFLOW, scheduled.get(CODEQL_WORKFLOW) or []
+            )
             codeql, codeql_line = weekly_verdict(
                 CODEQL_WORKFLOW,
                 newest_run(codeql_body),
                 moment_now,
                 weekly_bound,
+                codeql_since,
+                codeql_due,
             )
             if codeql == "fired":
                 codeql_clause = f"the weekly {CODEQL_WORKFLOW} scan fired"
@@ -1823,16 +1979,29 @@ def main(argv=None, request=None, send=None, now=None, pause=None):
             elif codeql == "unknown":
                 codeql_clause = f"nothing is known about the weekly {CODEQL_WORKFLOW} scan"
                 print(f"unknown {codeql_line}")
-            else:
+            elif codeql == "waiting":
                 codeql_clause = f"the weekly {CODEQL_WORKFLOW} scan has never fired here"
                 print(f"waiting {codeql_line}")
+            else:
+                # `overdue` and `unstarted`: a cron that has had its first slot and the
+                # bound without producing a run, or one no recorded start can age. Both are
+                # failures, because a `waiting` with no end is a check that certifies
+                # nothing.
+                missed += 1
+                codeql_clause = (
+                    f"the weekly {CODEQL_WORKFLOW} scan has produced no run since its "
+                    "schedule reached main"
+                    if codeql == "overdue"
+                    else f"the weekly {CODEQL_WORKFLOW} scan has no start point to age"
+                )
+                print(f"FAIL: {codeql_line}", file=sys.stderr)
 
     # The rest of the tree's schedules: the ones with no watch of their own. `macos.yml`'s
     # daily macOS checks and `security-scan.yml`'s weekly scan are the two today, and a cron
     # added to a third workflow is judged here on the next run instead of landing unwatched,
     # which is what a list in this file would have let happen.
     others_clause = ""
-    other_missed = other_fired = other_unjudged = 0
+    other_missed = other_fired = other_unjudged = other_unstarted = 0
     if not args.dispatch_stale:
         for name in others:
             bound, unreadable = schedule_bound(scheduled[name])
@@ -1865,8 +2034,9 @@ def main(argv=None, request=None, send=None, now=None, pause=None):
                     f"unknown {name}: {trouble}, so nothing is known about its `schedule`"
                 )
                 continue
+            since, due = schedule_start(name, scheduled[name])
             state, line = other_verdict(
-                name, newest_run(body), moment_now, bound
+                name, newest_run(body), moment_now, bound, since, due
             )
             if state == "fired":
                 other_fired += 1
@@ -1878,20 +2048,36 @@ def main(argv=None, request=None, send=None, now=None, pause=None):
             elif state == "unknown":
                 other_unjudged += 1
                 print(f"unknown {line}")
-            else:
+            elif state == "waiting":
                 other_unjudged += 1
                 print(f"waiting {line}")
-        if others and other_missed:
-            others_clause = (
+            else:
+                # `overdue` and `unstarted`, counted apart from a cron that fired and aged
+                # out: "stopped firing" is not what an unrecorded schedule did.
+                missed += 1
+                if state == "overdue":
+                    other_missed += 1
+                else:
+                    other_unstarted += 1
+                print(f"FAIL: {line}", file=sys.stderr)
+        clauses = []
+        if other_missed:
+            clauses.append(
                 f"{other_missed} of {len(others)} other scheduled workflow(s) stopped "
                 "firing"
             )
-        elif others and other_unjudged:
-            others_clause = (
+        if other_unstarted:
+            clauses.append(
+                f"{other_unstarted} of {len(others)} other scheduled workflow(s) have no "
+                "start point to age against"
+            )
+        elif not clauses and other_unjudged:
+            clauses.append(
                 f"{other_unjudged} of {len(others)} other scheduled workflow(s) not judged"
             )
-        elif others:
-            others_clause = f"{len(others)} other scheduled workflow(s) fired"
+        elif not clauses and others:
+            clauses.append(f"{len(others)} other scheduled workflow(s) fired")
+        others_clause = "; ".join(clauses)
 
     # The other half: the merge to `main` that no audit was created for. The tip is read
     # once for all three, because it is the branch's own and each audit asks the same

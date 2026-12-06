@@ -23,6 +23,55 @@ const DNS_NO_ANSWER = 'domain does not resolve';
 // (CWE-1236); both servers prefix the same apostrophe so the documents stay identical.
 const FORMULA_PREFIXES = ['=', '+', '-', '@', '\t', '\r'];
 const csvText = (text) => (FORMULA_PREFIXES.some((prefix) => text.startsWith(prefix)) ? `'${text}` : text);
+
+// Where a caller-supplied URL must not lead: loopback, RFC1918/ULA private, link-local,
+// "this network", CGNAT and IPv4-mapped addresses. Listed explicitly, and mirrored in
+// server/index.py, so both servers refuse exactly the same targets (CWE-918).
+const BLOCKED_DOH_RANGES = [
+  ['0.0.0.0', 8, 'ipv4'],
+  ['10.0.0.0', 8, 'ipv4'],
+  ['100.64.0.0', 10, 'ipv4'],
+  ['127.0.0.0', 8, 'ipv4'],
+  ['169.254.0.0', 16, 'ipv4'],
+  ['172.16.0.0', 12, 'ipv4'],
+  ['192.168.0.0', 16, 'ipv4'],
+  ['::', 128, 'ipv6'],
+  ['::1', 128, 'ipv6'],
+  ['::ffff:0:0', 96, 'ipv6'],
+  ['fc00::', 7, 'ipv6'],
+  ['fe80::', 10, 'ipv6'],
+];
+const blockedDohAddresses = new net.BlockList();
+for (const [address, prefix, family] of BLOCKED_DOH_RANGES) {
+  blockedDohAddresses.addSubnet(address, prefix, family);
+}
+const DOH_BLOCKED_MESSAGE = 'url must not target a loopback, private or link-local address';
+
+const isBlockedDohAddress = (address) => {
+  const family = net.isIP(address);
+  // An address `net.isIP` cannot read is refused rather than guessed at.
+  return family === 0 || blockedDohAddresses.check(address, family === 4 ? 'ipv4' : 'ipv6');
+};
+
+// The `CNDT_ALLOW_PRIVATE_DOH=1` switch is what the loopback test fixtures set; see
+// docs/Modules.md. A name that does not resolve is left to the request, which reports its
+// own failure.
+const assertPublicDohTarget = async (url) => {
+  if (process.env.CNDT_ALLOW_PRIVATE_DOH === '1') return;
+  const host = url.hostname.replace(/^\[|\]$/g, '');
+  const port = url.port || (url.protocol === 'https:' ? '443' : '80');
+  let addresses;
+  if (net.isIP(host)) {
+    addresses = [host];
+  } else {
+    try {
+      addresses = (await dns.promises.lookup(host, { all: true, verbatim: true })).map((answer) => answer.address);
+    } catch {
+      return;
+    }
+  }
+  if (addresses.some(isBlockedDohAddress)) throw new TypeError(DOH_BLOCKED_MESSAGE);
+};
 // The same ASCII label rules the Python server applies, so both refuse the same names:
 // before resolution for a converted name, and on a resolver rejection for an ASCII one.
 const validHostname = (name) =>
@@ -149,10 +198,15 @@ class DiagnosticServer {
     if (typeof input === 'string' && /[\x00-\x1F\x7F]/.test(input)) {
       throw new TypeError('url must be a valid HTTP(S) URL');
     }
+    await assertPublicDohTarget(url);
     try {
       const response = await fetch(url, {
         headers: { Accept: 'application/dns-json', 'User-Agent': 'Cloudflare-Diagnostic-Tool/1.0' },
         signal: AbortSignal.timeout(5000),
+        // A 3xx is returned as the result instead of being followed, so an allowed
+        // endpoint cannot redirect the server at a private target. Python disables its
+        // redirect handler for the same reason, and both then report the status code.
+        redirect: 'manual',
       });
       // Stop reading at the cap so a remote endpoint cannot make this process
       // buffer an unbounded body; the over-cap case is a tool result, not a

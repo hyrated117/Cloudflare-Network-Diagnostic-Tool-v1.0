@@ -2117,6 +2117,14 @@ entries have been removed. The first version in this repository is `1.0.0`.
   rows are asserted against written-down text, not only compared server to server: it
   pins a formula-shaped key and the tab and carriage-return triggers as well as the
   `=`, `+`, `-` and `@` ones, so a guard dropped from both servers together still fails.
+- `doh_test` refuses a target that is, or resolves to, a loopback, private or link-local
+  address, and no longer follows a redirect: the 3xx comes back as the result, so an
+  allowed endpoint cannot point the server at `localhost`, a LAN service or a cloud
+  metadata address (CWE-918). Both servers apply the same list of ranges. Python also
+  reads the body against one overall deadline instead of `urlopen`'s per-socket timeout,
+  so an endpoint that drips bytes cannot hold the synchronous server open (CWE-400).
+  `Tools/check-conformance.py` pins the refusal message, the 302 of a redirect that is not
+  followed, and a second session run without the loopback fixture switch.
 
 ## [1.0.1] - 2026-11-25
 

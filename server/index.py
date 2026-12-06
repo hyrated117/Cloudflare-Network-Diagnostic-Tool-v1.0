@@ -3,6 +3,7 @@
 
 import decimal
 import http.client
+import ipaddress
 import json
 import logging
 import math
@@ -10,6 +11,7 @@ import os
 import socket
 import subprocess
 import sys
+import time
 import unicodedata
 import urllib.error
 import urllib.parse
@@ -29,6 +31,45 @@ DNS_INVALID = "domain is not a valid hostname"
 # "Name or service not known" where c-ares says `queryA ENOTFOUND …`. One message for
 # "no addresses" keeps the two servers' answers identical.
 DNS_NO_ANSWER = "domain does not resolve"
+DOH_BLOCKED_MESSAGE = "url must not target a loopback, private or link-local address"
+# The whole request, body included; see read_with_deadline().
+DOH_TIMEOUT_SECONDS = 5
+# Where a caller-supplied URL must not lead: loopback, RFC1918/ULA private, link-local,
+# "this network", CGNAT and IPv4-mapped addresses. Listed explicitly, and mirrored in
+# server/index.js, so both servers refuse exactly the same targets (CWE-918).
+BLOCKED_DOH_NETWORKS = tuple(
+    ipaddress.ip_network(cidr)
+    for cidr in (
+        "0.0.0.0/8",
+        "10.0.0.0/8",
+        "100.64.0.0/10",
+        "127.0.0.0/8",
+        "169.254.0.0/16",
+        "172.16.0.0/12",
+        "192.168.0.0/16",
+        "::/128",
+        "::1/128",
+        "::ffff:0:0/96",
+        "fc00::/7",
+        "fe80::/10",
+    )
+)
+
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    """Refuse to follow a redirect, so an allowed endpoint cannot point the server inward.
+
+    Returning None makes the opener raise `HTTPError` for the 3xx, which `doh_test`
+    answers as a tool result carrying the status code; the target is never requested.
+    """
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+# Built once: our redirect handler replaces urllib's, and the proxy handling read from the
+# environment is kept.
+OPENER = urllib.request.build_opener(NoRedirect)
 logging.basicConfig(level=logging.INFO, stream=sys.stderr, format="%(asctime)s - %(name)s - %(levelname)s - %(message)s")
 logger = logging.getLogger(__name__)
 
@@ -102,6 +143,72 @@ def valid_hostname(name):
 # is caller-supplied, so an export opened in Excel or LibreOffice must not run it
 # (CWE-1236); both servers prefix the same apostrophe so the documents stay identical.
 FORMULA_PREFIXES = ("=", "+", "-", "@", "\t", "\r")
+
+
+def blocked_doh_address(address):
+    """Whether one resolved address is one the tool must not dial."""
+    try:
+        parsed = ipaddress.ip_address(address.split("%", 1)[0])
+    except ValueError:
+        return True  # unparseable is refused rather than guessed at
+    return any(parsed in network for network in BLOCKED_DOH_NETWORKS if network.version == parsed.version)
+
+
+def doh_target_allowed(host, port):
+    """False when `host` is, or resolves to, a loopback, private or link-local address.
+
+    A literal address is checked directly; a name is resolved with the same
+    `getaddrinfo` the request will use, and every answer must be public. A name that does
+    not resolve is left to the request, which reports its own failure. The
+    `CNDT_ALLOW_PRIVATE_DOH=1` switch is what the loopback test fixtures set; see
+    docs/Modules.md.
+    """
+    if os.environ.get("CNDT_ALLOW_PRIVATE_DOH") == "1":
+        return True
+    try:
+        literal = ipaddress.ip_address(host)
+    except ValueError:
+        literal = None
+    if literal is not None:
+        return not blocked_doh_address(str(literal))
+    try:
+        addresses = {info[4][0] for info in socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)}
+    except (OSError, UnicodeError):
+        # Unresolvable, or a name the resolver cannot encode: the request reports it.
+        return True
+    return not any(blocked_doh_address(address) for address in addresses)
+
+
+def read_with_deadline(response, deadline):
+    """Read the DoH body under one overall deadline, not one timeout per socket call.
+
+    `urlopen`'s timeout bounds each blocking socket operation, so an endpoint that sends a
+    byte every few seconds keeps a read inside its window forever while the synchronous
+    server answers nothing else. The socket's timeout is set to the time left before each
+    chunk, so the whole body — not each read — is bound by `deadline`.
+    """
+    read = getattr(response, "read1", None) or getattr(getattr(response, "fp", None), "read1", None)
+    if read is None:
+        return response.read(MAX_DOH_BYTES + 1)
+    chunks = []
+    remaining_bytes = MAX_DOH_BYTES + 1
+    while remaining_bytes > 0:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise TimeoutError("DoH request exceeded 5 seconds")
+        handle = getattr(getattr(response, "fp", None), "raw", None)
+        handle = getattr(handle, "_sock", None)
+        if handle is not None:
+            try:
+                handle.settimeout(remaining)
+            except OSError:
+                pass
+        chunk = read(min(65536, remaining_bytes))
+        if not chunk:
+            break
+        chunks.append(chunk)
+        remaining_bytes -= len(chunk)
+    return b"".join(chunks)
 
 
 def csv_text(text):
@@ -286,10 +393,18 @@ class DiagnosticServer:
             raise ValueError("url must be a valid HTTP(S) URL") from exc
         if port is not None and not 0 <= port <= 65535:
             raise ValueError("url must be a valid HTTP(S) URL")
+        if not parsed.hostname:
+            # Node's URL parser refuses a hostless authority too; without this the lookup
+            # below would be handed None instead of a name.
+            raise ValueError("url must be a valid HTTP(S) URL")
+        default_port = 443 if parsed.scheme == "https" else 80
+        if not doh_target_allowed(parsed.hostname, port if port is not None else default_port):
+            raise ValueError(DOH_BLOCKED_MESSAGE)
+        deadline = time.monotonic() + DOH_TIMEOUT_SECONDS
         try:
             request = urllib.request.Request(url, headers={"Accept": "application/dns-json", "User-Agent": "Cloudflare-Diagnostic-Tool/1.0"})
-            with urllib.request.urlopen(request, timeout=5) as response:
-                return self.doh_result(url, response.status, response.read(MAX_DOH_BYTES + 1))
+            with OPENER.open(request, timeout=DOH_TIMEOUT_SECONDS) as response:
+                return self.doh_result(url, response.status, read_with_deadline(response, deadline))
         except http.client.InvalidURL as exc:
             # A host `http.client` refuses to put on the wire (a space or an empty label
             # in it, a non-numeric port) is one the Node server's URL parser rejects too,
@@ -299,7 +414,7 @@ class DiagnosticServer:
         except urllib.error.HTTPError as exc:
             # urllib raises on 4xx/5xx; a DoH endpoint answering with a status is a
             # tool result, body and status included, exactly like the Node server.
-            return self.doh_result(url, exc.code, exc.read(MAX_DOH_BYTES + 1))
+            return self.doh_result(url, exc.code, read_with_deadline(exc, deadline))
         except (urllib.error.URLError, http.client.HTTPException, TimeoutError, OSError, ValueError) as exc:
             # Everything else here is a request that never completed: a refused or timed
             # out connection, a body that broke off mid-read (HTTPException), or a URL the

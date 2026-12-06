@@ -82,8 +82,22 @@ Sends a GET request to a caller-supplied DNS-over-HTTPS endpoint.
   rejected with `url must be a valid HTTP(S) URL` rather than stripped or percent-encoded,
   and so is a port that is not a number or is above 65535.
 - Sends `Accept: application/dns-json` and `User-Agent: Cloudflare-Diagnostic-Tool/1.0`.
-- 5 second timeout. The body is parsed as JSON; a non-JSON body is returned as a
-  `raw` string, and both servers keep at most the first 4096 characters of it.
+- 5 second overall timeout, body included. Python reads against a deadline rather than
+  the per-socket window `urlopen` sets, so an endpoint that drips a byte at a time cannot
+  hold the synchronous server open. The body is parsed as JSON; a non-JSON body is
+  returned as a `raw` string, and both servers keep at most the first 4096 characters of
+  it.
+- A URL whose host is, or resolves to, a loopback, private or link-local address is
+  rejected with `url must not target a loopback, private or link-local address`. That
+  covers `127.0.0.0/8`, `::1`, `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`,
+  `100.64.0.0/10`, `169.254.0.0/16`, `fc00::/7`, `fe80::/10`, `0.0.0.0/8`, `::`,
+  IPv4-mapped addresses, and a name that resolves to any of them. The address is checked
+  before the request, so a name that answers with a different address to the lookup the
+  connection makes is outside what this check can catch.
+- A redirect is not followed: the 3xx comes back as a result carrying its `statusCode`
+  and an empty body, so an allowed endpoint cannot point the server at a private target.
+- `CNDT_ALLOW_PRIVATE_DOH=1` in the server's environment disables the address check and
+  is only for the loopback fixtures the checks run against; leave it unset otherwise.
 - Both servers stop reading at 64 KiB. A larger body returns a normal result with
   `"status": "error"`, the HTTP `statusCode` and the message
   `DoH response exceeded 64 KiB limit` — a tool result rather than a JSON-RPC error,
@@ -95,9 +109,9 @@ Sends a GET request to a caller-supplied DNS-over-HTTPS endpoint.
 
 The result includes `statusCode` and the decoded `response`. The echoed `url` is the
 string the client sent, unchanged — `https://host` keeps no trailing slash — on both
-servers. Note that any HTTP(S)
-URL is fetched, not only Cloudflare endpoints — treat the tool as a general request
-helper when reviewing what a client can reach.
+servers. Note that any public HTTP(S) URL is fetched, not only Cloudflare endpoints —
+treat the tool as a general request helper for what a client can reach; loopback, private
+and link-local targets, and redirects, are refused.
 
 ## trace_route
 

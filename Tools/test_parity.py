@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Differential test: both servers must answer a randomized corpus identically.
 
-`Tools/check-conformance.py` pins 31 hand-written cases. That catches drift in the
+`Tools/check-conformance.py` pins 32 hand-written cases. That catches drift in the
 behaviour someone thought to list, and nothing else. This drives both servers with a
 seeded random corpus plus a fixed set of edge cases and fails on any difference in the
 JSON-RPC responses, so validation rules, error wording, argument defaults, protocol
@@ -11,7 +11,7 @@ The corpus is deterministic: the seed defaults to 20261128 and `--seed` explores
 different one. Nothing here reaches the network, but the success and error paths that
 normally need one are compared too: name resolution is stubbed in both runtimes from one
 table (A, AAAA, both, neither), DoH is served by a loopback fixture (200, 404, 503, a
-redirect, empty, non-JSON, over the 64 KiB cap), `trace_route` runs a shim `traceroute`
+a redirect that is not followed, empty, non-JSON, over the 64 KiB cap), `trace_route` runs a shim `traceroute`
 that succeeds for one destination and exits 1 for another, so a completed trace and a
 failed one are compared field by field (`check-conformance.py` keeps the empty-PATH
 "unavailable" case), and `health_score` — which dials 1.1.1.1 — is not generated;
@@ -379,6 +379,9 @@ def build_env(workdir):
     env = {**os.environ}
     env["PATH"] = str(workdir / "bin")
     env["NO_PROXY"] = env["no_proxy"] = "127.0.0.1"
+    # The DoH fixture is loopback, which the servers refuse by default: this is the
+    # documented test-only switch (docs/Modules.md).
+    env["CNDT_ALLOW_PRIVATE_DOH"] = "1"
     env["PYTHONPATH"] = os.pathsep.join(filter(None, (str(workdir / "python"), env.get("PYTHONPATH"))))
     # Forward slashes: a quoted backslash path in NODE_OPTIONS loses its separators to
     # the option parser, so node would exit before reading a request (see build_env in
@@ -440,7 +443,7 @@ def check_outcomes(label, normalized):
     expect("doh:/empty", {"status": "ok", "statusCode": 200, "response": {"raw": ""}})
     expect("doh:/missing", {"status": "error", "statusCode": 404, "response": {"Status": 3}})
     expect("doh:/error", {"status": "error", "statusCode": 503, "response": {"Status": 2}})
-    expect("doh:/redirect", {"status": "ok", "statusCode": 200})
+    expect("doh:/redirect", {"status": "error", "statusCode": 302})
     expect("doh:/over", {"status": "error", "statusCode": 200, "error": "DoH response exceeded 64 KiB limit"})
     expect(DOH_NO_PATH_ID, {"status": "ok", "statusCode": 200})
     long_raw = (results.get("doh:/long-text") or {}).get("response", {}).get("raw")

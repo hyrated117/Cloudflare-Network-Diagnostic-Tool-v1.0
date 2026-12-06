@@ -83,6 +83,19 @@ CSV_FORMULA_EXPECTED = {
 # A guarded carriage return is quoted as well, so it sits inside one CSV line and
 # `splitlines()` cannot be used to read it back: the whole quoted cell is asserted.
 CSV_FORMULA_GUARDED_CR = "\"'\r=1+1\""
+DOH_REDIRECT_ID = 31
+# A redirect is reported, not followed: the fixture's target answers 200 with a `pad`
+# body, so the status code tells a refused redirect from a followed one.
+EXPECTED_DOH_REDIRECT = {"status": "error", "statusCode": 302}
+DOH_BLOCKED_MESSAGE = "url must not target a loopback, private or link-local address"
+# Targets a second session, run without the fixture switch, must refuse before connecting.
+BLOCKED_DOH_TARGETS = (
+    f"http://127.0.0.1:{DOH_PORT_PLACEHOLDER}/doh/1",
+    "http://10.0.0.1/dns-query",
+    "http://169.254.169.254/latest/meta-data/",
+    "http://[::1]/dns-query",
+    "http://localhost/dns-query",
+)
 
 # Both servers stamp results the same way: UTC, milliseconds, `Z`. The value differs on
 # every call and between the servers; the shape must not, so it is compared.
@@ -135,6 +148,9 @@ REQUESTS = [
     # Answered from the hosts file by the system resolver, not by DNS: the one lookup both
     # servers must make through getaddrinfo. `check_hosts_name` asserts the answer below.
     {"jsonrpc": "2.0", "id": HOSTS_NAME_ID, "method": "tools/call", "params": {"name": "dns_check", "arguments": {"domain": "localhost"}}},
+    # Served by the loopback fixture too: a 302 whose target it also serves, so following
+    # the redirect would be visible as a 200 and a body rather than the 302.
+    {"jsonrpc": "2.0", "id": DOH_REDIRECT_ID, "method": "tools/call", "params": {"name": "doh_test", "arguments": {"url": f"http://127.0.0.1:{DOH_PORT_PLACEHOLDER}/redirect"}}},
     {"jsonrpc": "2.0", "method": "notifications/initialized", "params": {}},
 ]
 MALFORMED_LINE = "{not json"
@@ -306,6 +322,10 @@ def build_env(workdir):
     env["PATH"] = str(workdir / "empty")
     # The DoH fixture is loopback; never let a proxy setting intercept it.
     env["NO_PROXY"] = env["no_proxy"] = "127.0.0.1"
+    # The fixture the main session fetches is loopback, which the servers refuse by
+    # default; this is the documented test-only switch (docs/Modules.md).
+    # `check_doh_blocks` runs a second session without it.
+    env["CNDT_ALLOW_PRIVATE_DOH"] = "1"
     env["PYTHONPATH"] = os.pathsep.join(filter(None, (str(workdir / "python"), env.get("PYTHONPATH"))))
     # A Windows path goes in with forward slashes: NODE_OPTIONS is split with shell-like
     # quoting, so a backslash inside the quotes is an escape and node looks for
@@ -343,6 +363,12 @@ class DohFixtureHandler(BaseHTTPRequestHandler):
     """Answer `/doh/<bytes>` with a JSON body of exactly that many bytes."""
 
     def do_GET(self):
+        if self.path == "/redirect":
+            self.send_response(302)
+            self.send_header("Location", "/doh/1")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
         try:
             size = int(self.path.rsplit("/", 1)[-1])
         except ValueError:
@@ -412,6 +438,15 @@ def check_hosts_name(label, normalized):
         fail(f"{label}: localhost returned {actual!r} with status {structured.get('status')!r}, expected the hosts-file answer {expected}")
 
 
+def check_doh_redirect(label, normalized):
+    """A redirect must come back as its status, not be followed to its target."""
+    response = next((item for item in normalized if item.get("id") == DOH_REDIRECT_ID), None)
+    structured = ((response or {}).get("result") or {}).get("structuredContent") or {}
+    actual = {key: structured.get(key) for key in EXPECTED_DOH_REDIRECT}
+    if actual != EXPECTED_DOH_REDIRECT:
+        fail(f"{label}: a redirected DoH endpoint returned {actual}, expected {EXPECTED_DOH_REDIRECT} (the redirect must not be followed)")
+
+
 def check_csv_numbers(label, normalized):
     """The CSV rows holding numbers must use `JSON.stringify`'s rendering, not Python's."""
     response = next((item for item in normalized if item.get("id") == CSV_NUMBERS_ID), None)
@@ -454,10 +489,36 @@ def run_server(command, workdir, label, doh_port):
     check_probe_stub(label, completed.stderr)
     check_health_scores(label, normalized)
     check_doh_cap(label, normalized)
+    check_doh_redirect(label, normalized)
     check_hosts_name(label, normalized)
     check_csv_numbers(label, normalized)
     check_csv_formula(label, normalized)
     return normalized
+
+
+def blocked_doh_payload(doh_port):
+    """The stdin for the session that runs without the fixture switch."""
+    requests = [{"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}}]
+    for index, url in enumerate(BLOCKED_DOH_TARGETS, start=2):
+        requests.append({"jsonrpc": "2.0", "id": index, "method": "tools/call", "params": {"name": "doh_test", "arguments": {"url": url.replace(DOH_PORT_PLACEHOLDER, str(doh_port))}}})
+    return "\n".join(json.dumps(request) for request in requests) + "\n"
+
+
+def check_doh_blocks(label, command, workdir, doh_port):
+    """Every private target must be refused by its message, in a session left unswitched.
+
+    The loopback entry is the same fixture the main session fetches successfully, so a
+    server that merely failed to connect would answer with a network error and fail here
+    rather than pass by accident. This session clears the switch a user's server has unset.
+    """
+    env = build_env(workdir)
+    env.pop("CNDT_ALLOW_PRIVATE_DOH", None)
+    answers = {response.get("id"): response for response in responses(run(command, env, blocked_doh_payload(doh_port)))}
+    for index, url in enumerate(BLOCKED_DOH_TARGETS, start=2):
+        response = answers.get(index) or {}
+        message = (response.get("error") or {}).get("message")
+        if message != DOH_BLOCKED_MESSAGE:
+            fail(f"{label}: {url} was not refused with {DOH_BLOCKED_MESSAGE!r}: {json.dumps(response)[:220]}")
 
 
 def live_trace(destination):
@@ -507,6 +568,10 @@ def main():
                 fail("node was not found on PATH")
             else:
                 compare(expected, run_server(NODE_SERVER, workdir, "server/index.js", doh_port))
+
+            check_doh_blocks("server/index.py", PYTHON_SERVER, workdir, doh_port)
+            if NODE_SERVER is not None:
+                check_doh_blocks("server/index.js", NODE_SERVER, workdir, doh_port)
     finally:
         doh_fixture.shutdown()
         doh_fixture.server_close()

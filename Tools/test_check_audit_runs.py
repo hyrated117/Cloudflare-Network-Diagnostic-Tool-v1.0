@@ -1948,6 +1948,44 @@ class Dispatching(unittest.TestCase):
         )
         self.assertIn("0 left stale, 0 dispatched, 1 held by a run", out)
 
+    def test_three_open_runs_are_joined_as_one_clause(self):
+        # Two runs read `a and b`; a third has to read `a, b and c`, in both the states and
+        # the addresses, or a reader takes the third for part of the second's name.
+        status, out, err, sent = self.repair(
+            open_body={
+                "workflow_runs": [
+                    {
+                        "id": 78,
+                        "status": "in_progress",
+                        "html_url": "https://github.com/owner/name/actions/runs/78",
+                    },
+                    {
+                        "id": 77,
+                        "status": "queued",
+                        "html_url": "https://github.com/owner/name/actions/runs/77",
+                    },
+                    {
+                        "id": 76,
+                        "status": "waiting",
+                        "html_url": "https://github.com/owner/name/actions/runs/76",
+                    },
+                ]
+            }
+        )
+        self.assertEqual(status, 0)
+        self.assertEqual(err, "")
+        self.assertEqual(sent, [])
+        self.assertIn(
+            "queued pin-audit.yml: it last succeeded 40.0h ago (2026-12-01T20:00:00Z), "
+            "past the 36h bound, and runs are already in_progress, queued and waiting on "
+            "main, so nothing was dispatched for it; the runs holding it are "
+            "https://github.com/owner/name/actions/runs/78, "
+            "https://github.com/owner/name/actions/runs/77 and "
+            "https://github.com/owner/name/actions/runs/76",
+            out,
+        )
+        self.assertIn("0 left stale, 0 dispatched, 1 held by a run", out)
+
     def test_a_second_open_run_without_an_address_is_still_named(self):
         status, out, _, _ = self.repair(
             open_body={

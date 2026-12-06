@@ -1191,6 +1191,16 @@ entries have been removed. The first version in this repository is `1.0.0`.
   longer triggers on workflow_dispatch, so a red tip goes unnoticed until the next
   scheduled run or a merge to `main`". `Tools/test_check_workflows.py` holds both, failing
   if either sentence says its trigger twice.
+- `Tools/check-main-health.py` reads the newest five commits of `main`, not only the tip,
+  and names a non-required check that concluded red on every one of them that ran it, with
+  the app and how many of the window's commits it covered. The tip-only rule saw a
+  non-required red only when it lasted zero seconds, so a check that took time and failed
+  on every commit was reported by nothing: the two `Workers Builds` runs are the ones it
+  was written for. A check must have reported on at least two of the commits, and a pass, a
+  run still queued or a required context is not a streak. The notice still does not fail
+  the audit — a check nobody requires cannot gate a merge — and is written to the step
+  summary as well; `Tools/test_check_main_health.py` (67 tests) pins the window, each way a
+  check falls out of it, and the report.
 - `Tools/check-audit-runs.py --dispatch-stale` states the ref on its `queued` line and in the
   summary it ends with. Both were about one ref without naming it: the runs the lookup found
   are on the ref the press judged, and every count in the summary is a count there, so a

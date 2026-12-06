@@ -711,14 +711,21 @@ compares the ruleset with — `REQUIRED_CONTEXTS` plus `REVIEW_CHECK`, imported 
 `Tools/check-ruleset.py` rather than copied, and with it the retry and the rate-limit test
 — failing on `failure`, `cancelled`, `timed_out`, `action_required`, `startup_failure`,
 `stale` and any completed conclusion it does not know as a pass (`success`, `neutral` and
-`skipped` are passes, since GitHub counts `skipped` as a success for a required check). A
-context with no check run at all, or one still queued, is printed and counted, and fails
+`skipped` are passes, since GitHub counts `skipped` as a success for a required check).
+Each context is judged only from a run the GitHub Actions app reported: a check run is
+named by the app that posted it, and another app can post one under a required name, so a
+newer run from elsewhere cannot turn a red green or a green red. A context whose only run
+came from another app is missing, and the finding names that app, so a wrong slug reads as
+the app it refused rather than as a check nobody reports. The read asks for every check
+run rather than the latest of each name, because GitHub's `latest` keeps one run per name
+and a stranger's newer run would push the app's own run out of the answer. A context with
+no check run from GitHub Actions, or one still queued, is printed and counted, and fails
 the run once the tip is older than thirty minutes: a push spends its first minutes there,
 but a required context that nothing reports waits forever, which is the other half of a
 broken merge gate — a job renamed out of the name the ruleset still requires leaves every
 merge waiting for a status nothing sends, with no check ever concluding red to say so. The
-age is measured from the commit date, since a context with no run has no timestamp of its
-own, and `--grace-minutes` moves the bound. It also names a non-required check run that
+age is measured from the commit date, since a context with no run that counts has no
+timestamp of its own, and `--grace-minutes` moves the bound. It also names a non-required check run that
 concluded red with a zero-second duration, with the app that reported it: those timestamps
 say the run did not last a second, which is what the two `Workers Builds` runs from the
 Cloudflare app report on every commit, and neither can block a merge (neither is a required

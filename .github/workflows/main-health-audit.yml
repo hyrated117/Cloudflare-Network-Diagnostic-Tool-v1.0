@@ -9,7 +9,11 @@ name: Main health
 #
 # `Tools/check-main-health.py` reads the tip's check runs and judges them against the same
 # list the ruleset audit compares the ruleset with — `REQUIRED_CONTEXTS` plus the pin
-# review — so a required context that is red on `main` fails this run. So does one the tip
+# review — so a required context that is red on `main` fails this run. It also reads the
+# newest five commits' check runs and names a non-required check that concluded red on every
+# one of them that ran it — the two `Workers Builds` runs do — in the log and the step
+# summary without failing the run, since a check nothing requires cannot gate a merge. So
+# does one the tip
 # never reported at all, which is the other half of a broken merge gate: a job renamed out
 # of the name the ruleset still requires leaves every pull request waiting for a status
 # nothing sends, and no check ever concludes red to say so. The list and the read's retry
@@ -25,7 +29,7 @@ name: Main health
 # judged within seconds of that merge, while a tip that goes red without one — a re-run that
 # fails, a run cancelled after its merge — waits for the next push to `main` or the next
 # scheduled run, with no interval to bound it. The cron stays declared because a scheduled
-# run judges the same tip for the same two API calls and closes that gap. This is the one
+# run judges the same tip for the same API calls and closes that gap. This is the one
 # place that records what it has produced: the tool docstrings say what a merge does and
 # leave the cron's own reading here, `CONTRIBUTING.md`'s dispatcher trial is a measurement
 # of the same dated kind — this workflow's first run recorded as a time, not as a count it

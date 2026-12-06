@@ -41,16 +41,17 @@ run's failure is not a red row nobody reads either: `main-health-audit.yml` judg
 required checks on the tip on every merge to `main` and files an issue for one that
 concluded red, on the merge's push, which arrives whether or not a cron fires.
 
-Weekly scan: `codeql.yml` is the one schedule a check ages, and the only one whose absence
-leaves that check passing rather than failing. `Tools/check-audit-runs.py` ages the
-workflow's newest `schedule` run against eight days, whatever it concluded: the weekly scan
-is the only run that re-reads unchanged code against CodeQL's current queries, and a red one
-opens no issue. But a watch can only report a cron that stopped firing — with the
-`schedule` removed there is no run to age, and the watch sits in `waiting` forever, saying
-the scan has not come round yet about a scan that no longer exists. So the file must keep a
-`schedule` whose cron fires at least weekly. Slower than that would be due less often than
-the eight-day bound, so every slot the scheduler skipped would report the scan as stopped
-while it was keeping to its own schedule.
+Weekly scan: `codeql.yml` is the one schedule a check watches by name rather than reading
+from the tree. `Tools/check-audit-runs.py` ages the workflow's newest `schedule` run
+against eight days, whatever it concluded: the weekly scan is the only run that re-reads
+unchanged code against CodeQL's current queries, and a red one opens no issue. That watch
+reads the cron, the bound and the start point from the file, so a removed `schedule` no
+longer goes unsaid — but it says so on the next `ci.yml` run, and every other cron it
+judges is found in the tree, so the schedule is held here, where the edit lands: a
+`codeql.yml` with no `schedule`, or one due less often than weekly, fails the pull request.
+Slower than weekly would be due less often than the eight-day bound, so every slot the
+scheduler skipped would report the scan as stopped while it was keeping to its own
+schedule.
 
 Timeouts: a job without `timeout-minutes` inherits GitHub's six-hour default, so a hung
 download, trace or upload holds a runner until then. Every job that can set one must
@@ -437,8 +438,8 @@ REQUIRED_CONTEXTS = (
 REQUIRED_JOBS = ("validate", "core-checks", "package", "windows", "lint")
 REQUIRED_FILTERS = ("paths", "paths-ignore", "types")
 # The weekly scan, whose cron `Tools/check-audit-runs.py` ages against eight days. That
-# watch can only report a cron that stopped firing, so this file is where a removed
-# `schedule` fails instead of leaving the watch waiting forever.
+# watch reads the cron, the bound and the start point from the file, so a removal fails its
+# judged run a `ci.yml` run later; this file is where it fails on the pull request.
 CODEQL_WORKFLOW = "codeql.yml"
 # `${{ matrix.name }}`, `${{ inputs.runner }}` and the like inside a job's `name:`.
 NAME_REFERENCE = re.compile(r"\$\{\{\s*([^}]+?)\s*\}\}")
@@ -1324,11 +1325,13 @@ def check_codeql_schedule(label, data):
     `Tools/check-audit-runs.py` ages the newest `schedule` run of this workflow against
     eight days, whatever it concluded: every push and pull request scans too, but the cron
     is the only run that re-reads unchanged code against CodeQL's current queries and
-    advisory data, and a red scan opens no issue. A watch can only report a cron that
-    stopped firing, though — with the `schedule` removed there is no run to age, and it
-    prints `waiting` forever rather than failing — so the schedule is held here. Weekly or
-    more often, because the bound is eight days: a slower cron would be due less often than
-    that, and each slot the scheduler skipped would report a working cron as a stopped one.
+    advisory data, and a red scan opens no issue. That watch reads the cron, the bound and
+    the start point from the file, so a removed `schedule` fails its judged run as well —
+    one `ci.yml` run after the edit, though, and no earlier. So the schedule is held here,
+    on the pull request: a `codeql.yml` with no `schedule`, or whose cron is due less often
+    than weekly, fails the edit itself. Weekly or more often, because the bound is eight
+    days: a slower cron would be due less often than that, and each slot the scheduler
+    skipped would report a working cron as a stopped one.
     """
     if data is None:
         return fail(
@@ -1352,8 +1355,9 @@ def check_codeql_schedule(label, data):
     if "schedule" not in mapping or not crons:
         fail(
             f"{label} has no schedule cron, so nothing re-reads unchanged code against "
-            "CodeQL's current queries, and the watch in `Tools/check-audit-runs.py` would "
-            "sit in `waiting` forever rather than fail: it can only age a run that exists"
+            "CodeQL's current queries, and the watch in `Tools/check-audit-runs.py` reads "
+            "its bound and its start point from that cron, so it names the file only on a "
+            "later run: this is where the removal fails first"
         )
     elif not any(is_weekly(cron) for cron in crons):
         fail(

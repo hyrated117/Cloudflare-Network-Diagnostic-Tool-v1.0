@@ -599,6 +599,10 @@ def step_summary(comparison, faults, annotated):
     follows in a fence taller than any backtick run inside it, so the lines the cap left out
     are still readable in one place. Writing it is best effort: a summary that cannot be
     written is a warning in the log, not a second failure of a check that already failed.
+
+    A summary that was written is one line in the log — the path, the bytes appended and
+    the counts it holds — because the run page's summary needs a signed-in view while the
+    log does not: this line is what lets a reader of the log alone know it was written.
     """
     path = os.environ.get(STEP_SUMMARY)
     if not path or not comparison.problems:
@@ -616,15 +620,26 @@ def step_summary(comparison, faults, annotated):
     ]
     if comparison.diff:
         body += [f"{fence}diff", diff, fence, ""]
+    text = "\n".join(body) + "\n"
     try:
         with open(path, "a", encoding="utf-8") as summary:
-            summary.write("\n".join(body) + "\n")
+            summary.write(text)
     except OSError as error:
         print(
             f"WARN: cannot write the step summary at {path}: "
             f"{error.strerror or error}",
             file=sys.stderr,
         )
+        return
+    # Plain text, never a `::notice`: an annotation would take one of the ten slots this
+    # guard already leaves room for.
+    holds = "the whole diff" if comparison.diff else "no diff"
+    print(
+        f"step summary: appended {len(text.encode('utf-8'))} byte(s) to {path}: "
+        f"{len(comparison.doc_faults)} line(s) of {DOC} differ from {RECORD}, "
+        f"{annotated} annotated, {len(faults) - annotated} left to the log, {holds}",
+        file=sys.stderr,
+    )
 
 
 def main(root=ROOT, live=None, revision=None, outline=None, today=None):

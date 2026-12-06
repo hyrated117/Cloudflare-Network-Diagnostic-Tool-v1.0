@@ -13,6 +13,15 @@ entries have been removed. The first version in this repository is `1.0.0`.
 ## [Unreleased]
 
 ### Added
+- `Tools/check-runbook-copies.py` says in one log line what it appended to
+  `$GITHUB_STEP_SUMMARY`: the file's path, the bytes written, how many doc lines differ, how
+  many faults it annotated and how many stayed in the log, and whether the whole diff went
+  with them. GitHub shows a step summary on the run's page to a signed-in session, so the log
+  had no way to say the write happened: a reader could see the guard fail and the summary
+  claim in this file, and nothing that joined them. The line is plain text, not a `::notice`,
+  so it takes none of the ten annotation slots. `Tools/test_check_runbook_copies.py` (87 → 88
+  tests) pins that one line and its numbers, and that neither a green run nor an unwritable
+  summary prints it.
 - `Tools/check-runbook-copies.py` stops three annotations short of GitHub's ten per step,
   so a large divergence no longer pushes the runner's own lines off the step. Ten was the
   whole budget and the step writes three of its own — `Tools/run-tests.py` names the guard

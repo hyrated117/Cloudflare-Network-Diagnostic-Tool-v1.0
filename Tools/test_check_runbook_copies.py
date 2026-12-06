@@ -612,12 +612,30 @@ class Pin(NoSummary):
         self.assertEqual(written.count("-Changed "), 15)
         self.assertIn("+Step 15.", written)
 
+    def test_the_log_says_what_the_step_summary_got(self):
+        """One plain line, so the log alone shows the write happened and what it holds."""
+        self.fifteen_changed_lines()
+        path = self.root / "summary.md"
+        with self.step_summary(path):
+            _, stderr, _ = self.run_main()
+        written = path.read_bytes()
+        lines = [line for line in stderr.splitlines() if line.startswith("step summary:")]
+        self.assertEqual(len(lines), 1, stderr)
+        self.assertIn(str(path), lines[0])
+        self.assertIn(f"{len(written)} byte(s)", lines[0])
+        self.assertIn(f"15 line(s) of {check.DOC} differ from {check.RECORD}", lines[0])
+        self.assertIn(f"{check.ANNOTATION_BUDGET} annotated", lines[0])
+        self.assertIn(f"{15 - check.ANNOTATION_BUDGET} left to the log", lines[0])
+        self.assertIn("the whole diff", lines[0])
+        self.assertNotIn("::notice", stderr)
+
     def test_an_agreeing_run_writes_no_step_summary(self):
         self.write(check.STATE, state(SOUND))
         path = self.root / "summary.md"
         with self.step_summary(path):
-            self.run_main()
+            _, stderr, _ = self.run_main()
         self.assertFalse(path.exists())
+        self.assertNotIn("step summary:", stderr)
 
     def test_a_step_summary_that_cannot_be_written_is_only_a_warning(self):
         self.write(check.STATE, state(SOUND))
@@ -628,6 +646,7 @@ class Pin(NoSummary):
             stdout, stderr, result = self.run_main()
         self.assertIsInstance(result, str, result)
         self.assertIn("cannot write the step summary", stderr)
+        self.assertNotIn("step summary: appended", stderr)
 
     def test_a_pin_inside_the_interval_is_quiet(self):
         self.write(check.STATE, state(SOUND, recorded="2026-11-01"))

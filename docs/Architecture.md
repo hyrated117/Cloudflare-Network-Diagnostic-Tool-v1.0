@@ -281,7 +281,10 @@ say here still runs, and a check added tomorrow needs no entry here to run.
   enforcing on tags, so `main` would be blocked by nothing. The `pull_request` rule must
   also be there: it is what keeps a commit from being pushed straight to the default
   branch, the one route where neither the pin review nor the required checks are ever
-  created. Its approval settings are policy and only add gates, so they are not compared.
+  created. Each required context must also carry app `15368` (GitHub Actions): an entry
+  without that pin is satisfied by a run any app posts under the name, so a stranger's run
+  could stand in for the gate. The rule's approval settings are policy and only add gates,
+  so they are not compared.
   The read is retried a bounded five times with a doubling pause from five seconds on a
   failure another attempt can survive — a connection that does not open, a timeout, a
   5xx, 429 or the shedding 400 — while a 401, 403, 404, a body that does not parse and a

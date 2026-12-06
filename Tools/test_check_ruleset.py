@@ -9,6 +9,10 @@ failing) without a `Validate` run saying so:
   pin review named by `REVIEW_CHECK`, plus the Copilot review rule the same ruleset
   carries — passes, whatever order the API lists the contexts in;
 - a context the ruleset drops fails, naming it, because that check stops blocking merges;
+- a required context the ruleset does not pin to app `15368` fails, naming the context
+  and the id it needs, because a run any app posts under that name would satisfy it; one
+  pinned to another app fails too, and a context pinned once and listed twice passes,
+  since the pinned entry is what blocks the merge;
 - a ruleset without a `pull_request` rule fails, because that absence reopens direct
   pushes, where the pin review and the required checks never run; a rule that is present
   passes whatever its approval settings, since those only add gates;
@@ -99,6 +103,7 @@ def ruleset(
     bypass_actors=(),
     target="branch",
     conditions={"ref_name": {"exclude": [], "include": ["~DEFAULT_BRANCH"]}},
+    app_id=check_ruleset.REQUIRED_APP_ID,
 ):
     """A ruleset shaped like the API's, defaulting to a sound one."""
     if contexts is None:
@@ -129,7 +134,10 @@ def ruleset(
                     "do_not_enforce_on_create": False,
                     "strict_required_status_checks_policy": False,
                     "required_status_checks": [
-                        {"context": context} for context in contexts
+                        {"context": context, "integration_id": app_id}
+                        if app_id is not None
+                        else {"context": context}
+                        for context in contexts
                     ],
                 },
             }
@@ -329,6 +337,44 @@ class Compare(unittest.TestCase):
     def test_a_duplicate_context_is_not_two_failures(self):
         contexts = [*self.required, self.required[0]]
         self.assertEqual(check_ruleset.compare(ruleset(contexts), self.required), [])
+
+    def test_every_required_context_is_pinned_to_the_actions_app(self):
+        self.assertEqual(15368, check_ruleset.REQUIRED_APP_ID)
+        entries = check_ruleset.entries_in(ruleset())
+        self.assertEqual(len(self.required), len(entries))
+        for entry in entries:
+            self.assertEqual(check_ruleset.REQUIRED_APP_ID, entry["integration_id"])
+
+    def test_an_unpinned_context_fails(self):
+        problems = check_ruleset.compare(ruleset(app_id=None), self.required)
+        self.assertEqual(len(self.required), len(problems), problems)
+        for problem in problems:
+            self.assertIn("from any app", problem)
+            self.assertIn(
+                f"set integration_id to {check_ruleset.REQUIRED_APP_ID}", problem
+            )
+
+    def test_one_unpinned_context_fails_alone(self):
+        data = ruleset()
+        for entry in check_ruleset.entries_in(data):
+            if entry["context"] == "Lint workflows and shell":
+                del entry["integration_id"]
+        problems = check_ruleset.compare(data, self.required)
+        self.assertEqual(1, len(problems), problems)
+        self.assertIn("'Lint workflows and shell'", problems[0])
+        self.assertIn("from any app", problems[0])
+        self.assertIn("stand in for the app's own", problems[0])
+
+    def test_a_context_pinned_to_another_app_fails(self):
+        problems = check_ruleset.compare(ruleset(app_id=12345), self.required)
+        self.assertEqual(len(self.required), len(problems), problems)
+        self.assertIn("from app 12345, not from app 15368", problems[0])
+
+    def test_a_context_listed_twice_with_one_pin_passes(self):
+        data = ruleset()
+        pinned = check_ruleset.entries_in(data)[0]
+        check_ruleset.entries_in(data).append({"context": pinned["context"]})
+        self.assertEqual(check_ruleset.compare(data, self.required), [])
 
     def test_the_pin_review_is_expected_too(self):
         # The ruleset requires it, and nothing in `ci.yml` reports it, so a comparison

@@ -1859,6 +1859,11 @@ entries have been removed. The first version in this repository is `1.0.0`.
   `filter=all` so a stranger's newer run cannot push the real one out of the answer, and a
   context whose only run came from another app is missing with that app named in the
   finding, so a wrong slug shows itself
+- The ruleset audit compared only the names of the checks the ruleset requires, so a
+  context unpinned from the GitHub Actions app read as enforced while a run any other app
+  posted under that name could satisfy the merge gate. Each required context is now held
+  to that app's id, and an unpinned context — or one pinned to another app — is reported
+  with the id it needs
 
 ## [1.0.1] - 2026-11-25
 

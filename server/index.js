@@ -107,14 +107,19 @@ const jsonBracketDepth = (text) => {
   return deepest;
 };
 
+// `slice` counts UTF-16 units, so it can cut an emoji in half and leave an unpaired
+// surrogate where Python, slicing a str by code point, keeps the whole character at the
+// same count. Truncating by code point keeps both servers' `raw` text identical.
+const truncateRaw = (text) => Array.from(text).slice(0, MAX_RAW_CHARS).join('');
+
 // The decoded body as JSON, or `{"raw": …}` when it is not JSON we will parse. `JSON.parse`
 // throws a `RangeError` past its own nesting limit, which the catch below also covers.
 const parseDohBody = (text) => {
-  if (jsonBracketDepth(text) > MAX_DOH_JSON_DEPTH) return { raw: text.slice(0, MAX_RAW_CHARS) };
+  if (jsonBracketDepth(text) > MAX_DOH_JSON_DEPTH) return { raw: truncateRaw(text) };
   try {
     return JSON.parse(text);
   } catch {
-    return { raw: text.slice(0, MAX_RAW_CHARS) };
+    return { raw: truncateRaw(text) };
   }
 };
 
@@ -383,6 +388,13 @@ class DiagnosticServer {
     }
     try {
       const response = await requestDoh(url, targets, signal);
+      if (response.statusCode >= 300 && response.statusCode < 400) {
+        // A redirect is reported, not followed and not read: the result carries its
+        // status and an empty body, so a 3xx body cannot reach the caller or stall the
+        // request.
+        response.destroy();
+        return { tool: 'doh_test', url: input, status: 'error', statusCode: response.statusCode, response: { raw: '' }, timestamp: timestamp() };
+      }
       // Stop reading at the cap so a remote endpoint cannot make this process
       // buffer an unbounded body; the over-cap case is a tool result, not a
       // protocol error, the same way a timeout is.

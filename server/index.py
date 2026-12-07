@@ -330,14 +330,14 @@ def read_with_deadline(response, deadline):
     connect, the status line and the headers the same way.
 
     `http.client` offers no deadline of its own, so the socket is reached through the
-    response's private `fp.raw._sock` chain; nothing public exposes it. If a future
-    standard library moves that chain the loop still bounds the read, because `read1`
-    returns each chunk as it arrives and the check at the top of the loop ends the read
-    once the deadline has passed.
+    response's private `fp.raw._sock` chain; nothing public exposes it. When that chain is
+    not there a read cannot be given a timeout, so it is made in a worker thread and
+    waited for only as long as the deadline allows (`bounded_read`); the loop's own clock
+    check also ends a body that arrives a chunk at a time.
     """
     read = getattr(response, "read1", None) or getattr(getattr(response, "fp", None), "read1", None)
     if read is None:
-        return response.read(MAX_DOH_BYTES + 1)
+        return bounded_read(response.read, MAX_DOH_BYTES + 1, deadline)
     chunks = []
     remaining_bytes = MAX_DOH_BYTES + 1
     while remaining_bytes > 0:
@@ -346,17 +346,51 @@ def read_with_deadline(response, deadline):
             raise TimeoutError(doh_timeout_message())
         handle = getattr(getattr(response, "fp", None), "raw", None)
         handle = getattr(handle, "_sock", None)
+        size = min(65536, remaining_bytes)
         if handle is not None:
             try:
                 handle.settimeout(remaining)
             except OSError:
                 pass
-        chunk = read(min(65536, remaining_bytes))
+            chunk = read(size)
+        else:
+            # No socket to set a timeout on: the read is bounded by the clock instead.
+            chunk = bounded_read(read, size, deadline)
         if not chunk:
             break
         chunks.append(chunk)
         remaining_bytes -= len(chunk)
     return b"".join(chunks)
+
+
+def bounded_read(read, size, deadline):
+    """One read, bounded by the deadline even when its socket cannot be reached.
+
+    With the socket in hand the caller sets its timeout to the time left and the read
+    returns or raises on its own. `http.client` exposes no public handle, so when the
+    private `fp.raw._sock` chain is not there nothing can interrupt a read already
+    blocked: it is made in a worker thread and waited for only as long as the deadline
+    allows, and one that outlives it is abandoned with the shared timeout message.
+    """
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        raise TimeoutError(doh_timeout_message())
+    outcome = {}
+
+    def run():
+        try:
+            outcome["chunk"] = read(size)
+        except BaseException as exc:  # noqa: BLE001 - handed back to the caller below
+            outcome["error"] = exc
+
+    worker = threading.Thread(target=run, daemon=True)
+    worker.start()
+    worker.join(remaining)
+    if worker.is_alive():
+        raise TimeoutError(doh_timeout_message())
+    if "error" in outcome:
+        raise outcome["error"]
+    return outcome["chunk"]
 
 
 def json_bracket_depth(text):
@@ -655,6 +689,11 @@ class DiagnosticServer:
                 target = f"{target}?{parsed.query}"
             connection.request("GET", target, headers={"Accept": "application/dns-json", "User-Agent": "Cloudflare-Diagnostic-Tool/1.0"})
             response = connection.getresponse()
+            if 300 <= response.status < 400:
+                # A redirect is reported, not followed and not read: the result carries
+                # its status and an empty body, so a 3xx body — or one that stalls —
+                # neither reaches the caller nor holds the request open.
+                return self.doh_result(url, response.status, b"")
             payload = read_with_deadline(response, deadline)
             if guard.expired:
                 # The guard closed the socket at the deadline; the read then sees the end of

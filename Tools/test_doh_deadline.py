@@ -13,8 +13,9 @@ chain cannot quietly bring the per-socket window back:
 
 - a slow body is cut at the deadline, and each read gets the time left rather than the
   whole window;
-- a response with no socket to reach is still cut at the deadline, because `read1` returns
-  each chunk and the loop checks the clock before asking for the next one;
+- a response with no socket to reach is still cut at the deadline: with nothing to set a
+  timeout on, each read is made in a worker thread the reader waits for only as long as
+  the deadline allows, so a single read that stalls is cut too;
 - a body that arrives inside the deadline is returned whole, and one over the cap stops at
   the cap — the same byte count the over-cap result is keyed on.
 
@@ -82,6 +83,29 @@ class DrippingResponse:
         return chunk[:size]
 
 
+class StalledResponse:
+    """One `read1` that outlives the deadline, with no socket to bound it."""
+
+    def __init__(self, delay):
+        self.delay = delay
+        self.fp = None
+
+    def read1(self, size):
+        time.sleep(self.delay)
+        return b"x" * size
+
+
+class ReadOnlyResponse:
+    """No `read1` at all: the reader must fall back to `read`, still bounded."""
+
+    def __init__(self, delay):
+        self.delay = delay
+
+    def read(self, size):
+        time.sleep(self.delay)
+        return b"x" * size
+
+
 def timed(module, response, budget):
     """Run the reader against `response` and return (elapsed, error, payload)."""
     started = time.monotonic()
@@ -136,6 +160,28 @@ def check_without_socket(module):
     expect(elapsed < 1.5, "the fallback is bounded by the deadline", f"{elapsed:.2f}s")
 
 
+def check_stalled_read(module):
+    """One read that blocks past the deadline must be abandoned, not waited for."""
+    elapsed, error, payload = timed(module, StalledResponse(2), 0.5)
+    expect(
+        isinstance(error, TimeoutError) and payload is None,
+        "a single read that stalls is cut at the deadline",
+        f"elapsed {elapsed:.2f}s, payload {payload!r}",
+    )
+    expect(elapsed < 1.5, "the stalled read is abandoned at the deadline", f"{elapsed:.2f}s")
+
+
+def check_read_only(module):
+    """With no `read1`, the `read` fallback is bounded by the same deadline."""
+    elapsed, error, payload = timed(module, ReadOnlyResponse(2), 0.5)
+    expect(
+        isinstance(error, TimeoutError) and payload is None,
+        "the read-only fallback is cut at the deadline",
+        f"elapsed {elapsed:.2f}s, payload {payload!r}",
+    )
+    expect(elapsed < 1.5, "the read-only fallback does not wait for the body", f"{elapsed:.2f}s")
+
+
 def check_whole_body(module):
     """A body inside the deadline is returned whole, byte for byte."""
     body = b'{"Status":0,"Answer":[]}'
@@ -160,6 +206,8 @@ def main():
     module = load_server()
     check_slow_body(module)
     check_without_socket(module)
+    check_stalled_read(module)
+    check_read_only(module)
     check_whole_body(module)
     check_cap(module)
     if failures:

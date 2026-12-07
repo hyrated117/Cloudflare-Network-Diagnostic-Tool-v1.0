@@ -87,9 +87,11 @@ CSV_FORMULA_EXPECTED = {
 # `splitlines()` cannot be used to read it back: the whole quoted cell is asserted.
 CSV_FORMULA_GUARDED_CR = "\"'\r=1+1\""
 DOH_REDIRECT_ID = 31
-# A redirect is reported, not followed: the fixture's target answers 200 with a `pad`
-# body, so the status code tells a refused redirect from a followed one.
-EXPECTED_DOH_REDIRECT = {"status": "error", "statusCode": 302}
+# A redirect is reported, not followed and not read: the fixture's target answers 200 with
+# a `pad` body, so the status code tells a refused redirect from a followed one, and the
+# 302 carries a body of its own that a server reading the 3xx would return in place of the
+# empty `raw` expected here.
+EXPECTED_DOH_REDIRECT = {"status": "error", "statusCode": 302, "response": {"raw": ""}}
 DOH_BLOCKED_MESSAGE = "url must not target a loopback, private or link-local address"
 # A body nested this deep is past both servers' parse depth, so it is answered as raw
 # text: Python's parse used to raise RecursionError out of the handler and end the session,
@@ -537,10 +539,14 @@ class DohFixtureHandler(BaseHTTPRequestHandler):
             self.wfile.write(body)
             return
         if self.path == "/redirect":
+            # A body on the 3xx itself, so a server that reads a redirect's payload
+            # instead of dropping it fails the check rather than passing unseen.
+            body = b'{"redirect":true}'
             self.send_response(302)
             self.send_header("Location", "/doh/1")
-            self.send_header("Content-Length", "0")
+            self.send_header("Content-Length", str(len(body)))
             self.end_headers()
+            self.wfile.write(body)
             return
         try:
             size = int(self.path.rsplit("/", 1)[-1])

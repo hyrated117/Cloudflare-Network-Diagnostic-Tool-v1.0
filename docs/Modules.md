@@ -111,9 +111,10 @@ Sends a GET request to a caller-supplied DNS-over-HTTPS endpoint.
   request, so a socket pooled for the origin cannot carry it to an address that call did
   not choose. The check screens the address, not the port: a port the URL names is dialed
   on that address.
-- A redirect is not followed: the 3xx comes back as a result carrying its `statusCode`
-  and the body the redirect carried (empty in the checks' fixtures), so an allowed
-  endpoint cannot point the server at a private target.
+- A redirect is not followed and its body is not read: the 3xx comes back as a result
+  carrying its `statusCode` and an empty `raw`, so an allowed endpoint cannot point the
+  server at a private target, and a 3xx payload cannot reach the caller or stall the
+  request.
 - `CNDT_DOH_TEST_ORIGIN=http://127.0.0.1:PORT` names the single origin the loopback
   fixtures the checks run against are reached at. It opens that origin only: the same
   origin with another scheme, host or port, and every other private address, is still

@@ -485,7 +485,7 @@ def git_out(*args, root=ROOT):
             cwd=str(root),
             stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,
-            universal_newlines=True,
+            encoding="utf-8",
             check=False,
         )
     except OSError:

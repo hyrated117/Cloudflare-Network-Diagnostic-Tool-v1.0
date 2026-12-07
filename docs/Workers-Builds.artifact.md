@@ -48,6 +48,24 @@ In all eight runs `started_at` equals `completed_at` to the second, so GitHub re
 
 **What is not affected.** The deployments answering today are the ones that answered on 2026-12-04. `https://cloudflarediagnostictool-v1.hyrated117.workers.dev/` still returns `200` with `content-type: application/json` and the identical endpoint index — `GET /api/health`, `POST /api/dns`, `POST /api/ssl`, `POST /api/http`, `POST /api/ai`, `GET /api/r2`, `GET /api/history`, `GET /api/kv/:key`, `POST /api/kv`, `POST /api/full` — and `https://cloudflare-network-diagnostic-tool-v1-0.hyrated117.workers.dev/` still returns `404` with `error code: 1042`. A build that fails in under a second probably never reached a deploy step, so the deployments either Worker serves probably did not change when these checks went red; only each Worker's Deployments tab can confirm that. **[unconfirmed: whether any build in either account deployed anything since 2026-12-04 — only each Worker's Deployments tab can show that]**
 
+## Second read, 2026-12-07: a stranded run beside every failure
+
+Read again later the same day, against the twelve newest commits on `main` (newest `57594c0`, pushed 11:51:19Z; oldest sampled `9aac580`, 04:47:46Z). The builds have not changed, and the check list is larger than the two runs the earlier readings counted: every one of those commits carries four `Workers Builds` check runs, two per Worker.
+
+- Two are `completed` with conclusion `failure`, and in all twenty-four of them `started_at` equals `completed_at` to the second. On `57594c0`, `cloudflarediagnostictool-v1` reads 11:53:25Z to 11:53:25Z and `cloudflare-network-diagnostic-tool-v1-0` reads 11:53:18Z to 11:53:18Z; on `9aac580` they read 04:48:57Z and 04:48:59Z, each start equal to its own completion.
+- Two are `in_progress` with `completed_at: null`, one per Worker per commit, and they do not finish. The pair on `9aac580` started at 04:48:32Z and was still `in_progress` seven hours later; the same pair is `in_progress` on `57594c0` too. **[unconfirmed: why each push opens a second, never-completing pair, and whether those runs ever end — the check rows show no completion time and no reason, and nothing in this repository can cancel or explain them]** These stranded runs are not among the eight checks ruleset `27486599` requires, so they do not block a merge.
+
+A commit's status list therefore reads twenty-four check runs on most of these commits rather than the twenty a 2026-12-04 commit carried, and twenty of them are not Workers Builds, so the Part C floor of eighteen still holds. The pass condition is unchanged: no row at all that starts with `Workers Builds:`, finished or stranded.
+
+The deployments are also where they were. Checked at 11:56Z on 2026-12-07:
+
+- `GET https://cloudflarediagnostictool-v1.hyrated117.workers.dev/api/health` returns `200` with `{"status":"ok","timestamp":"2026-12-07T11:56:17.974Z"}`.
+- `POST https://cloudflarediagnostictool-v1.hyrated117.workers.dev/api/dns` with `{"domain":"example.com"}` returns `200` with two real A records for `example.com` (`104.20.23.154`, `172.66.147.243`), so the Worker is resolving DNS, not replaying a fixed answer.
+- `POST /api/ssl` on the same Worker returns `200` with `cloudflare_proxied: true`.
+- `https://cloudflare-network-diagnostic-tool-v1-0.hyrated117.workers.dev/` still returns `404` with `error code: 1042`.
+
+The error text behind the failures is still unconfirmed: this read adds no build log either, and the same two access limits apply (the dashboard page needs a signed-in session, the API needs a token scoped to Workers Builds). The checklist at the end still lists it as unanswered.
+
 ## Step 0: record the baseline first
 
 Do this before changing anything, in each account, so the "untouched" check at the end is a comparison rather than a memory.

@@ -17,7 +17,9 @@ comparison, and each is annotated on the file that has to change and written to 
 summary, which the pin cases hold for all four; GitHub keeps ten errors per step and the runner writes three of them, so the
 guard stops its errors three short and sends the doc lines past them out as `::notice`
 annotations under the ten notices GitHub counts apart from errors, and only what neither
-level holds is counted in the log. A `::warning` about the pin is a level of its own and
+level holds is counted in the log. The copies' own faults — a refused seal, a state line, a
+moved pin — take the error budget before any doc line, so a wide divergence spends what the
+budget has left instead of all of it, and a pin the step could not annotate is not one. A `::warning` about the pin is a level of its own and
 costs no error slot. The whole divergence is printed in the log as a unified diff, which the
 caps do not touch, and a summary of every failure — a state line alone, a pin that moved, a
 live read with no diff — is written to `$GITHUB_STEP_SUMMARY` when the step has one, so
@@ -669,6 +671,47 @@ class Pin(NoSummary):
         left = 25 - check.ANNOTATION_BUDGET - check.NOTICE_LIMIT
         self.assertIn(f"{left} fault(s) left out of the annotations", stderr)
 
+    def test_a_moved_pin_is_annotated_ahead_of_a_wide_divergence(self):
+        """The pin says the record is not the artifact's text, so it cannot wait on the diff."""
+        self.fifteen_changed_lines()
+        record = (self.root / check.RECORD).read_text(encoding="utf-8")
+        self.write(check.STATE, state(record, digest="0" * 64))
+        stdout, stderr, _ = self.run_main()
+        errors = [line for line in stdout.splitlines() if "::error" in line]
+        self.assertEqual(len(errors), check.ANNOTATION_BUDGET)
+        self.assertIn(f"file={check.STATE},line=3", errors[0])
+        self.assertIn("the record has moved since it was pinned", errors[0])
+        self.assertEqual(stdout.count("::notice"), 15 - (check.ANNOTATION_BUDGET - 1))
+        self.assertNotIn("left out of the annotations", stderr)
+
+    def test_a_bad_state_line_is_annotated_ahead_of_a_wide_divergence(self):
+        """A state that cannot be read is refused before the runbook's lines get a slot."""
+        self.fifteen_changed_lines()
+        pin = (self.root / check.STATE).read_text(encoding="utf-8")
+        self.write(check.STATE, pin + "loose words here\n")
+        stdout, stderr, _ = self.run_main()
+        errors = [line for line in stdout.splitlines() if "::error" in line]
+        self.assertEqual(len(errors), check.ANNOTATION_BUDGET)
+        self.assertIn(f"file={check.STATE},line=5", errors[0])
+        self.assertIn("is not `<key> <value>`", errors[0])
+        self.assertEqual(stdout.count("::notice"), 15 - (check.ANNOTATION_BUDGET - 1))
+        self.assertNotIn("left out of the annotations", stderr)
+
+    def test_a_refused_seal_is_annotated_ahead_of_a_wide_divergence(self):
+        """The record's own seal is the fault; the doc lines fill what the budget has left."""
+        body = "".join(f"Step {number}.\n" for number in range(1, 16))
+        broken = record(body, seal("b-1", "aaa"), raw_seal("not json"))
+        self.write(check.RECORD, broken)
+        self.write(check.STATE, state(broken))
+        self.write(check.DOC, "".join(f"Changed {number}.\n" for number in range(1, 16)))
+        stdout, stderr, _ = self.run_main()
+        errors = [line for line in stdout.splitlines() if "::error" in line]
+        self.assertEqual(len(errors), check.ANNOTATION_BUDGET)
+        self.assertIn(f"file={check.RECORD},line=18", errors[0])
+        self.assertIn("the seal is not one JSON object", errors[0])
+        self.assertEqual(stdout.count("::notice"), 15 - (check.ANNOTATION_BUDGET - 1))
+        self.assertNotIn("left out of the annotations", stderr)
+
     def test_a_pin_warning_takes_no_error_slot(self):
         """A `::warning` is counted apart from errors, so it costs the doc lines nothing."""
         self.fifteen_changed_lines(recorded="2026-11-01")
@@ -736,7 +779,7 @@ class Pin(NoSummary):
         self.assertIn("no diff", stderr)
 
     def test_a_state_fault_beside_a_divergence_is_listed_in_the_summary(self):
-        """The diff is the doc's; the pin's fault is named beside it and counted in the log."""
+        """The pin's fault is annotated first, named beside the diff and counted in the log."""
         self.fifteen_changed_lines()
         recorded = (self.root / check.RECORD).read_text(encoding="utf-8")
         self.write(check.STATE, state(recorded, digest="0" * 64))
@@ -746,8 +789,9 @@ class Pin(NoSummary):
         written = path.read_text(encoding="utf-8")
         self.assertIn("The problems no diff carries:", written)
         self.assertIn("the record has moved since it was pinned", written)
-        self.assertEqual(stdout.count("::notice"), 15 - check.ANNOTATION_BUDGET)
-        self.assertIn("1 fault(s) left out of the annotations", stderr)
+        # The pin took one of the errors, and every doc line still had a level to go to.
+        self.assertEqual(stdout.count("::notice"), 15 - (check.ANNOTATION_BUDGET - 1))
+        self.assertNotIn("left out of the annotations", stderr)
 
     def test_a_step_summary_that_cannot_be_written_is_only_a_warning(self):
         self.write(check.STATE, state(SOUND))

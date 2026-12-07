@@ -13,6 +13,15 @@ entries have been removed. The first version in this repository is `1.0.0`.
 ## [Unreleased]
 
 ### Added
+- `Tools/check-runbook-copies.py` spends its seven error annotations on a refused seal, a state
+  line and a moved pin before any divergent doc line, so a divergence wide enough to fill the
+  budget can no longer leave the fault that says the record is not the artifact's text
+  unannotated. Those faults have no notice level behind the budget — only doc lines are
+  promoted there — so a fifteen-line divergence beside a moved pin used to publish fifteen
+  runbook annotations, leave the pin to the log, and count one fault as left out; the pin is
+  now the first error, nine doc lines take the notices, and nothing is left out.
+  `Tools/test_check_runbook_copies.py` (98 → 101 tests) pins the moved pin, the bad state line
+  and the refused seal each ahead of a fifteen-line divergence.
 - `Tools/check-runbook-copies.py` annotates and summarizes the failures that stop before the
   comparison: a symlinked, unreadable or non-UTF-8 copy, and a `--live` read without the
   revision it was read at. Each was refused with one line on stderr and nothing on the run

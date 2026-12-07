@@ -78,7 +78,7 @@ class IssueBodyRule(unittest.TestCase):
         ]
         for drill in drills:
             arguments += [f"--simulate_{drill}", "true"]
-        return subprocess.run(arguments, capture_output=True, text=True, timeout=60)
+        return subprocess.run(arguments, capture_output=True, encoding="utf-8", text=True, timeout=60)
 
     def paragraphs(self, run):
         """The body's blocks: the opening, the indented detail, the closing."""
@@ -334,7 +334,7 @@ class IssueBodyRule(unittest.TestCase):
                 value,
             ]
             self.log.write_text("FAIL: a real finding\n", encoding="utf-8")
-            run = subprocess.run(arguments, capture_output=True, text=True, timeout=60)
+            run = subprocess.run(arguments, capture_output=True, encoding="utf-8", text=True, timeout=60)
             self.assertEqual(run.returncode, 0, run.stderr)
             self.assertNotIn("asked for", run.stdout)
             self.assertIn("1 problem(s) with the tip of main.", self.opening(run))
@@ -356,7 +356,7 @@ class IssueBodyRule(unittest.TestCase):
                 "yes",
             ],
             capture_output=True,
-            text=True,
+            encoding="utf-8", text=True,
             timeout=60,
         )
         self.assertEqual(run.returncode, 2)
@@ -378,7 +378,7 @@ class IssueBodyRule(unittest.TestCase):
                 "x",
             ],
             capture_output=True,
-            text=True,
+            encoding="utf-8", text=True,
             timeout=60,
         )
         self.assertEqual(run.returncode, 2)
@@ -387,7 +387,7 @@ class IssueBodyRule(unittest.TestCase):
 
     def test_a_flag_without_a_value_is_refused(self):
         run = subprocess.run(
-            ["sh", str(SCRIPT), "--log"], capture_output=True, text=True, timeout=60
+            ["sh", str(SCRIPT), "--log"], capture_output=True, encoding="utf-8", text=True, timeout=60
         )
         self.assertEqual(run.returncode, 2)
         self.assertEqual(run.stdout, "")
@@ -397,7 +397,7 @@ class IssueBodyRule(unittest.TestCase):
         run = subprocess.run(
             ["sh", str(SCRIPT), "--run-url", URL, "--trigger", "scheduled"],
             capture_output=True,
-            text=True,
+            encoding="utf-8", text=True,
             timeout=60,
         )
         self.assertEqual(run.returncode, 2)
@@ -410,7 +410,7 @@ class IssueBodyRule(unittest.TestCase):
         run = subprocess.run(
             ["sh", str(SCRIPT), "--log", str(self.log), "--run-url", URL],
             capture_output=True,
-            text=True,
+            encoding="utf-8", text=True,
             timeout=60,
         )
         self.assertEqual(run.returncode, 2)

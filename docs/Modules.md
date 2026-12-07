@@ -82,13 +82,15 @@ Sends a GET request to a caller-supplied DNS-over-HTTPS endpoint.
   rejected with `url must be a valid HTTP(S) URL` rather than stripped or percent-encoded,
   and so is a port that is not a number or is above 65535.
 - Sends `Accept: application/dns-json` and `User-Agent: Cloudflare-Diagnostic-Tool/1.0`.
-- 5 second overall deadline that starts before the connection and covers it, the status
-  line, the headers and the body. Python closes the socket when the deadline passes and
-  gives the connect only the time left; Node aborts the request. An endpoint that drips a
-  byte at a time — header or body — therefore cannot hold the synchronous server open, a
-  lookup or connect that outlives the deadline is cut the same way, and both report the
-  shared `DoH request exceeded 5 seconds`. The body is parsed as JSON; a non-JSON body is
-  returned as a `raw` string, and both servers keep at most the first 4096 characters of
+- 5 second overall deadline that starts before the name is looked up and covers the
+  lookup, the connection, the status line, the headers and the body. Python gives each
+  stage the time left, runs the resolver in a thread it stops waiting for at the deadline
+  (a lookup cannot be cancelled), and closes the socket when the deadline passes; Node
+  races the lookup against the request's abort signal and aborts the request. An endpoint
+  that drips a byte at a time — header or body — therefore cannot hold the synchronous
+  server open, and a resolver that never answers, a connect that outlives the deadline and
+  a stalled body all come back as the shared `DoH request exceeded 5 seconds`. The body
+  is parsed as JSON; a non-JSON body is returned as a `raw` string, and both servers keep at most the first 4096 characters of
   it. A body nesting objects or arrays more than 100 levels deep is not parsed either: it
   comes back as that same `raw` text, so a hostile endpoint cannot exhaust the parser's
   stack, and both servers answer such a body identically.
@@ -101,10 +103,13 @@ Sends a GET request to a caller-supplied DNS-over-HTTPS endpoint.
   answers, in resolver order, until one connects — so a dual-stack name whose first
   answer cannot be routed still reaches the next one — rather than resolving the name
   again, so a name that answers with a different address a moment later (DNS rebinding)
-  cannot reach the private target. Every attempt shares the one deadline. The
-  Host header, and over TLS the certificate check, stay the URL's name. The request does
-  not go through an environment proxy: a proxy dials the target itself, where this check
-  cannot hold.
+  cannot reach the private target. Every attempt shares the one deadline. A name with no
+  answer is a `domain does not resolve` tool result: neither server falls back to
+  resolving it again at connect time. The Host header, and over TLS the certificate check,
+  stay the URL's name. The request does not go through an environment proxy: a proxy dials
+  the target itself, where this check cannot hold. Node opens a fresh connection for each
+  request, so a socket pooled for the origin cannot carry it to an address that call did
+  not choose.
 - A redirect is not followed: the 3xx comes back as a result carrying its `statusCode`
   and the body the redirect carried (empty in the checks' fixtures), so an allowed
   endpoint cannot point the server at a private target.

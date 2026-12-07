@@ -24,6 +24,15 @@ const MAX_DOH_JSON_DEPTH = 100;
 const DOH_TIMEOUT_MS = 5000;
 // One message, and the same string in server/index.py, for a request over its deadline.
 const dohTimeoutMessage = () => `DoH request exceeded ${DOH_TIMEOUT_MS / 1000} seconds`;
+
+// A timer that fired, a socket the guard closed, a lookup raced against the deadline and
+// a stream destroyed by the abort all mean the same thing: the deadline ended the request,
+// not the endpoint.
+const dohTimedOut = (error, signal) =>
+  signal.aborted ||
+  ['TimeoutError', 'AbortError'].includes(error?.name) ||
+  error?.code === 'ABORT_ERR' ||
+  error?.message === dohTimeoutMessage();
 const timestamp = () => new Date().toISOString();
 const DNS_INVALID = 'domain is not a valid hostname';
 // c-ares words "no addresses" as `queryA ENOTFOUND …` where Python's getaddrinfo says
@@ -126,24 +135,56 @@ const dohTestOrigin = () => {
   }
 };
 
+// `dns.lookup` has no timeout of its own, so the preflight lookup races the request's own
+// deadline: a resolver that never answers used to hold the synchronous server past the
+// five seconds this tool reports. The lookup itself cannot be cancelled, so it is left to
+// settle on its own and only the wait is cut.
+const lookupDoh = (host, signal) => new Promise((resolve, reject) => {
+  // A ref'd timer of its own: an AbortSignal's timer does not keep the event loop alive,
+  // so with nothing else pending the process would exit instead of answering at the
+  // deadline. The signal is still watched, so both ends agree on when the request ends.
+  let settled = false;
+  const finish = (settle, value) => {
+    if (settled) return;
+    settled = true;
+    clearTimeout(timer);
+    signal.removeEventListener('abort', abort);
+    settle(value);
+  };
+  const abort = () => finish(reject, new Error(dohTimeoutMessage()));
+  const timer = setTimeout(abort, DOH_TIMEOUT_MS);
+  if (signal.aborted) {
+    abort();
+    return;
+  }
+  signal.addEventListener('abort', abort, { once: true });
+  dns.promises.lookup(host, { all: true, verbatim: true }).then(
+    (answers) => finish(resolve, answers),
+    (error) => finish(reject, error),
+  );
+});
+
 // The addresses the request may dial, decided once and checked before the request: every
 // answer the name has must be public, and the connection is pinned to one of them rather
 // than resolving the name again, so a name that answers with a different address a moment
 // later (DNS rebinding) cannot reach a private target. They are returned in resolver order
 // so the request can try the next one when an address cannot be dialed. `null` means the
-// name does not resolve; the request reports that on its own, as it did before.
-const dohTargetAddresses = async (url) => {
+// name has no answer, which the request reports without dialing; a lookup the deadline cut
+// is thrown, so it is reported as the timeout it is.
+const dohTargetAddresses = async (url, signal) => {
   const host = url.hostname.replace(/^\[|\]$/g, '');
   const fixture = url.origin === dohTestOrigin();
   const family = net.isIP(host);
   if (family) {
     if (!fixture && isBlockedDohAddress(host)) throw new TypeError(DOH_BLOCKED_MESSAGE);
-    return { address: host, family };
+    return [{ address: host, family }];
   }
   let answers;
   try {
-    answers = await dns.promises.lookup(host, { all: true, verbatim: true });
-  } catch {
+    answers = await lookupDoh(host, signal);
+  } catch (error) {
+    // A lookup the deadline ended is not a name without an answer.
+    if (signal.aborted) throw error;
     return null;
   }
   if (!fixture && answers.some((answer) => isBlockedDohAddress(answer.address))) {
@@ -173,6 +214,9 @@ const requestDoh = (url, targets, signal) => new Promise((resolve, reject) => {
       method: 'GET',
       headers: { Accept: 'application/dns-json', 'User-Agent': 'Cloudflare-Diagnostic-Tool/1.0' },
       signal,
+      // A fresh connection per attempt: a socket the agent pooled for this origin could
+      // otherwise carry the request to an address this call did not choose.
+      agent: false,
       ...(target && {
         lookup: (_hostname, options, callback) => {
           if (options && options.all) callback(null, [{ address: target.address, family: target.family }]);
@@ -318,12 +362,26 @@ class DiagnosticServer {
     if (typeof input === 'string' && /[\x00-\x1F\x7F]/.test(input)) {
       throw new TypeError('url must be a valid HTTP(S) URL');
     }
-    const targets = await dohTargetAddresses(url);
+    // One deadline for the whole request: it is started before the lookup, so the lookup,
+    // the connect, the headers and the body all share it. A 3xx is returned as the result
+    // instead of being followed, so an allowed endpoint cannot redirect the server at a
+    // private target; Python does the same.
     const signal = AbortSignal.timeout(DOH_TIMEOUT_MS);
+    let targets;
     try {
-      // One deadline for the whole request, connect and headers included. A 3xx is
-      // returned as the result instead of being followed, so an allowed endpoint cannot
-      // redirect the server at a private target; Python does the same.
+      targets = await dohTargetAddresses(url, signal);
+    } catch (error) {
+      // A target the check refuses is still a protocol error; a lookup the deadline cut is
+      // a tool result, like every other stage the deadline ends.
+      if (!dohTimedOut(error, signal)) throw error;
+      return { tool: 'doh_test', url: input, status: 'error', error: dohTimeoutMessage(), timestamp: timestamp() };
+    }
+    if (!targets) {
+      // No checked address to dial: resolving the name again at connect time is the
+      // unchecked second lookup the pin exists to remove.
+      return { tool: 'doh_test', url: input, status: 'error', error: DNS_NO_ANSWER, timestamp: timestamp() };
+    }
+    try {
       const response = await requestDoh(url, targets, signal);
       // Stop reading at the cap so a remote endpoint cannot make this process
       // buffer an unbounded body; the over-cap case is a tool result, not a
@@ -342,10 +400,7 @@ class DiagnosticServer {
       const ok = response.statusCode >= 200 && response.statusCode < 300;
       return { tool: 'doh_test', url: input, status: ok ? 'ok' : 'error', statusCode: response.statusCode, response: parseDohBody(body), timestamp: timestamp() };
     } catch (error) {
-      // A timer that fired, a socket the guard closed and a stream destroyed by the abort
-      // all mean the same thing: the deadline ended the request, not the endpoint.
-      const timedOut = signal.aborted || ['TimeoutError', 'AbortError'].includes(error?.name) || error?.code === 'ABORT_ERR';
-      return { tool: 'doh_test', url: input, status: 'error', error: timedOut ? dohTimeoutMessage() : error.message, timestamp: timestamp() };
+      return { tool: 'doh_test', url: input, status: 'error', error: dohTimedOut(error, signal) ? dohTimeoutMessage() : error.message, timestamp: timestamp() };
     }
   }
 

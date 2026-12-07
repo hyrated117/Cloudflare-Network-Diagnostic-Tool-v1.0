@@ -18,6 +18,10 @@ and one the pinning itself introduced: `urllib`'s `create_connection` tried ever
 its IPv4 answer. Pinning to one address lost that fallback, so the request now tries the
 accepted answers in resolver order inside the same deadline.
 
+The lookup itself is bounded now too: `getaddrinfo` has no timeout of its own and used to
+run before the deadline started, so a resolver that never answered held the request — and
+the synchronous server with it — for the resolver's own timeout.
+
 Nothing here reaches the network: the fixture is a loopback HTTP server, and resolution is
 stubbed in the loaded module, so `pinned.test` answers from this file alone.
 
@@ -36,6 +40,7 @@ from pathlib import Path
 SERVER = Path(__file__).resolve().parent.parent / "server" / "index.py"
 PINNED_NAME = "pinned.test"
 FALLBACK_NAME = "fallback.test"
+SLOW_NAME = "slow.test"
 
 failures = []
 
@@ -127,6 +132,33 @@ class Resolution:
         socket.getaddrinfo = self.original
 
 
+class SlowResolution:
+    """Answers `slow.test` only long after the deadline has passed.
+
+    The sleep runs in the server's resolver thread, which is a daemon: the request must
+    stop waiting at the deadline rather than join it.
+    """
+
+    def __init__(self, seconds):
+        self.seconds = seconds
+        self.calls = 0
+        self.original = socket.getaddrinfo
+
+    def __enter__(self):
+        def getaddrinfo(host, port, *args, **kwargs):
+            if str(host) != SLOW_NAME:
+                return self.original(host, port, *args, **kwargs)
+            self.calls += 1
+            time.sleep(self.seconds)
+            return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("127.0.0.1", port))]
+
+        socket.getaddrinfo = getaddrinfo
+        return self
+
+    def __exit__(self, *exception):
+        socket.getaddrinfo = self.original
+
+
 def with_origin(origin):
     """Set the fixture switch for one call, and unset it whatever the call does."""
 
@@ -209,6 +241,27 @@ def check_address_fallback(module, port):
     )
 
 
+def check_lookup_deadline(module, port):
+    """A resolver that never answers is cut at the deadline, not waited out."""
+    budget = 0.5
+    module.DOH_TIMEOUT_SECONDS = budget
+    try:
+        with SlowResolution(3) as resolution, with_origin(f"http://{SLOW_NAME}:{port}"):
+            elapsed, error, result = timed(module, f"http://{SLOW_NAME}:{port}/host")
+    finally:
+        module.DOH_TIMEOUT_SECONDS = 5
+    expect(error is None, "a resolver that never answers is a tool result, not an exception", repr(error))
+    result = result or {}
+    expect(result.get("status") == "error", "a resolver that never answers is an error result", json.dumps(result)[:200])
+    expect(
+        result.get("error") == f"DoH request exceeded {budget} seconds",
+        "the lookup cut carries the shared timeout message",
+        repr(result.get("error")),
+    )
+    expect(elapsed < 2, "the lookup wait ends at the deadline, not at the resolver", f"{elapsed:.2f}s")
+    expect(resolution.calls == 1, "the lookup is started once", f"{resolution.calls} lookups")
+
+
 def check_blocked_name(module, port):
     """A name resolving to loopback is still refused when it is not the named origin."""
     with Resolution(port) as resolution, with_origin(f"http://127.0.0.1:{port}"):
@@ -268,6 +321,7 @@ def main():
     try:
         check_pin(module, port)
         check_address_fallback(module, port)
+        check_lookup_deadline(module, port)
         check_blocked_name(module, port)
         check_header_deadline(module, port)
         check_error_body_deadline(module, port)

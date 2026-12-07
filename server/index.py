@@ -251,18 +251,49 @@ def doh_test_origin():
     return (parts.scheme, parts.hostname.lower(), port)
 
 
-def doh_target_addresses(scheme, host, port):
+def resolve_with_deadline(host, port, deadline):
+    """Resolve `host` without letting the resolver outlive the request's deadline.
+
+    `getaddrinfo` has no timeout of its own, so it used to be the one network operation in
+    `doh_test` the five seconds did not bound: a resolver that never answered held the
+    synchronous server for the resolver's own timeout. The lookup runs in a daemon thread
+    and the caller stops waiting for it at the deadline; a lookup cannot be cancelled, so
+    the thread is left to finish on its own and the request is reported as timed out.
+
+    Raises TimeoutError(DOH_TIMEOUT_MESSAGE) at the deadline, or the resolver's own error.
+    """
+    outcome = {}
+
+    def resolve():
+        try:
+            outcome["answers"] = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+        except BaseException as exc:  # noqa: BLE001 - a resolver error is the caller's answer
+            outcome["error"] = exc
+
+    worker = threading.Thread(target=resolve, daemon=True)
+    worker.start()
+    worker.join(max(0.0, deadline - time.monotonic()))
+    if worker.is_alive():
+        raise TimeoutError(doh_timeout_message())
+    if "error" in outcome:
+        raise outcome["error"]
+    return outcome["answers"]
+
+
+def doh_target_addresses(scheme, host, port, deadline):
     """The addresses the request may dial, in resolver order.
 
     One resolution decides both questions: every answer must be public, and the request
     dials only these answers — in this order — so the addresses that were checked are the
     addresses that are dialed and a later, different answer cannot redirect it (CWE-918).
-    A literal address is its own answer. A name that does not resolve returns no addresses, and the request
-    reports its own failure. The exact origin a test fixture declared in
-    `CNDT_DOH_TEST_ORIGIN` is the only exception; see `doh_test_origin` and
-    docs/Modules.md.
+    A literal address is its own answer. A name that does not resolve returns no addresses
+    and the request reports `domain does not resolve` without dialing, instead of trying
+    the name again at connect time. `deadline` bounds the lookup, which has no timeout of
+    its own. The exact origin a test fixture declared in `CNDT_DOH_TEST_ORIGIN` is the only
+    exception; see `doh_test_origin` and docs/Modules.md.
 
-    Raises ValueError(DOH_BLOCKED_MESSAGE) when an answer is one the tool must not reach.
+    Raises ValueError(DOH_BLOCKED_MESSAGE) when an answer is one the tool must not reach,
+    and TimeoutError(DOH_TIMEOUT_MESSAGE) when the resolver outlives the deadline.
     """
     fixture = doh_test_origin() == (scheme, host.lower(), port)
     try:
@@ -276,9 +307,13 @@ def doh_target_addresses(scheme, host, port):
             return [(socket.AF_INET6, (str(literal), port, 0, 0))]
         return [(socket.AF_INET, (str(literal), port))]
     try:
-        answers = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+        answers = resolve_with_deadline(host, port, deadline)
+    except TimeoutError:
+        # `TimeoutError` is an `OSError`: report the deadline rather than a name without
+        # an answer, which `doh_test` turns into the shared timeout message.
+        raise
     except (OSError, UnicodeError):
-        # Unresolvable, or a name the resolver cannot encode: the request reports it.
+        # Unresolvable, or a name the resolver cannot encode: no address to dial.
         return []
     if not fixture and any(blocked_doh_address(answer[4][0]) for answer in answers):
         raise ValueError(DOH_BLOCKED_MESSAGE)
@@ -563,20 +598,32 @@ class DiagnosticServer:
         # space is a space once decoded, and `http.client` refuses the control character
         # in it as an invalid URL rather than asking the resolver about the encoded form.
         host = urllib.parse.unquote(parsed.hostname)
-        addresses = doh_target_addresses(parsed.scheme, host, port if port is not None else default_port)
+        # The deadline starts before the lookup: `getaddrinfo` has no timeout of its own,
+        # and the five seconds this tool reports cover resolution as well as the request.
         deadline = time.monotonic() + DOH_TIMEOUT_SECONDS
+        try:
+            addresses = doh_target_addresses(parsed.scheme, host, port if port is not None else default_port, deadline)
+        except TimeoutError as exc:
+            # The resolver outlived the deadline; nothing has been dialed.
+            return {"tool": "doh_test", "url": url, "status": "error", "error": str(exc), "timestamp": now()}
         guard = DeadlineGuard(deadline)
         connection = None
         try:
             connection_class = PinnedHTTPSConnection if parsed.scheme == "https" else PinnedHTTPConnection
+            if not addresses:
+                # Nothing the check accepted is dialable, so this request is a tool result
+                # and no second, unchecked lookup happens at connect time. The constructor
+                # still runs, so `http.client` refuses a host it cannot put on the wire (a
+                # space in it, an empty label) as the invalid URL the Node parser refuses.
+                connection_class(host, port if port is not None else default_port, timeout=max(guard.remaining(), 0.001)).close()
+                return {"tool": "doh_test", "url": url, "status": "error", "error": DNS_NO_ANSWER, "timestamp": now()}
             # Try the addresses the check accepted in resolver order, as urllib's
             # create_connection did: a dual-stack name whose first answer cannot be dialed
             # (an IPv6 address with no route, say) still reaches the next one. Each attempt
             # gets what is left of the one deadline, so falling back cannot extend it, and
-            # the name is never resolved again. No addresses is one unpinned attempt, which
-            # reports the resolver's own failure.
+            # the name is never resolved again.
             failure = None
-            for pinned in addresses or [None]:
+            for pinned in addresses:
                 # The timeout is what is left of the deadline, so the connect is bounded by
                 # it too rather than by a window of its own.
                 connection = connection_class(host, port if port is not None else default_port, timeout=max(guard.remaining(), 0.001))

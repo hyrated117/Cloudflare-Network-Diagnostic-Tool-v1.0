@@ -121,13 +121,19 @@ PIN_REBOUND = "127.0.0.1"
 PIN_MARKER = "conformance-pin:"
 PIN_ID = 37
 PIN_PING_ID = 38
+# A resolver that never answers: only a lookup bounded by the request's own deadline can
+# end the call. It used to run before the deadline started, so it held the server for the
+# resolver's timeout.
+SLOW_HOST = "slow.conformance.test"
+SLOW_ID = 39
+SLOW_PING_ID = 40
 # A dual-stack name: its first answer cannot be dialed (nothing listens on `::1`), so only
 # a server that tries the next accepted answer reaches the fixture. Pinning the dial to one
 # answer dropped the fallback `create_connection` used to make.
 FALLBACK_HOST = "fallback.conformance.test"
 FALLBACK_MARKER = "conformance-fallback:"
-FALLBACK_ID = 39
-FALLBACK_PING_ID = 40
+FALLBACK_ID = 41
+FALLBACK_PING_ID = 42
 # Neither case may hold a session past the five second deadline; this leaves room for the
 # process to start and stop around it.
 DOH_BOUNDED_SECONDS = 8
@@ -274,6 +280,7 @@ PIN_PYTHON_STUB = '''\
 
 import socket
 import sys
+import time
 
 _calls = 0
 _fallback_calls = 0
@@ -282,6 +289,9 @@ _original = socket.getaddrinfo
 
 def getaddrinfo(host, port, *args, **kwargs):
     global _calls, _fallback_calls
+    if str(host) == "slow.conformance.test":
+        # Never answers: only a lookup bounded by the request's deadline can end this.
+        time.sleep(30)
     if str(host) == "fallback.conformance.test":
         # Two answers in resolver order: nothing listens on ::1, so a server that dials only
         # the first one never sees the second, and both are reached from this one lookup.
@@ -308,7 +318,16 @@ PIN_NODE_STUB = """\
 const dns = require('node:dns');
 let calls = 0;
 let fallbackCalls = 0;
+const pinLookup = () => {
+  calls += 1;
+  process.stderr.write(`conformance-pin: lookup ${calls}\\n`);
+  return calls === 1 ? '192.0.2.9' : '127.0.0.1';
+};
 dns.promises.lookup = async (host, options) => {
+  if (host === 'slow.conformance.test') {
+    // Never answers: only a lookup raced against the request's deadline can end this.
+    return new Promise(() => {});
+  }
   if (host === 'fallback.conformance.test') {
     fallbackCalls += 1;
     process.stderr.write(`conformance-fallback: lookup ${fallbackCalls}\\n`);
@@ -316,11 +335,25 @@ dns.promises.lookup = async (host, options) => {
     return options && options.all ? answers : answers[0];
   }
   if (host !== 'rebind.conformance.test') throw new Error(`pin stub: unexpected lookup ${host}`);
-  calls += 1;
-  process.stderr.write(`conformance-pin: lookup ${calls}\\n`);
-  const address = calls === 1 ? '192.0.2.9' : '127.0.0.1';
+  const address = pinLookup();
   const answers = [{ address, family: 4 }];
   return options && options.all ? answers : answers[0];
+};
+// The connection-time resolver. If the request ever stops using its pinned `lookup`, this
+// is what answers, so the extra resolution is recorded and the pin check fails instead of
+// passing on a request that never dialed the checked address.
+dns.lookup = (host, options, callback) => {
+  if (typeof options === 'function') {
+    callback = options;
+    options = {};
+  }
+  if (host !== 'rebind.conformance.test') {
+    callback(Object.assign(new Error(`pin stub: unexpected lookup ${host}`), { code: 'ENOTFOUND' }));
+    return;
+  }
+  const address = pinLookup();
+  if (options && options.all) callback(null, [{ address, family: 4 }]);
+  else callback(null, address, 4);
 };
 """
 
@@ -818,6 +851,43 @@ def check_doh_fallback(label, command, workdir, doh_port):
         fail(f"{label}: the session did not answer ping after an address fallback")
 
 
+def lookup_deadline_payload(doh_port):
+    requests = [
+        {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}},
+        {"jsonrpc": "2.0", "id": SLOW_ID, "method": "tools/call", "params": {"name": "doh_test", "arguments": {"url": f"http://{SLOW_HOST}:{doh_port}/pinned"}}},
+        {"jsonrpc": "2.0", "id": SLOW_PING_ID, "method": "ping", "params": {}},
+    ]
+    return "\n".join(json.dumps(request) for request in requests) + "\n"
+
+
+def lookup_deadline_env(workdir, doh_port):
+    """The slow origin is named, so the address check is not what ends the request."""
+    env = pin_env(workdir, doh_port)
+    env["CNDT_DOH_TEST_ORIGIN"] = f"http://{SLOW_HOST}:{doh_port}"
+    return env
+
+
+def check_doh_lookup_deadline(label, command, workdir, doh_port):
+    """A resolver that never answers must end at the deadline, not hold the session.
+
+    The deadline used to start after the target lookup, so a name the resolver never
+    answered held the synchronous server for the resolver's own timeout. The lookup now
+    shares the request's deadline: the call comes back with the shared timeout message and
+    the session answers the ping after it.
+    """
+    started = time.monotonic()
+    completed = run(command, lookup_deadline_env(workdir, doh_port), lookup_deadline_payload(doh_port))
+    elapsed = time.monotonic() - started
+    answers = {response.get("id"): response for response in responses(completed)}
+    structured = ((answers.get(SLOW_ID) or {}).get("result") or {}).get("structuredContent") or {}
+    if structured.get("status") != "error" or structured.get("error") != DOH_TIMEOUT_MESSAGE:
+        fail(f"{label}: a resolver that never answers returned {json.dumps(structured)[:200]}, expected {DOH_TIMEOUT_MESSAGE!r}")
+    if elapsed > DOH_BOUNDED_SECONDS:
+        fail(f"{label}: a resolver that never answers held the server {elapsed:.1f}s, expected the five second deadline")
+    if "result" not in (answers.get(SLOW_PING_ID) or {}):
+        fail(f"{label}: the session did not answer ping after a lookup deadline")
+
+
 def live_trace(destination):
     requests = LIVE_TRACE_REQUESTS + [{"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "trace_route", "arguments": {"destination": destination}}}]
     stdin = "\n".join(json.dumps(request) for request in requests) + "\n"
@@ -873,11 +943,13 @@ def main():
             check_doh_stall("server/index.py", PYTHON_SERVER, workdir, doh_port)
             check_doh_pin("server/index.py", PYTHON_SERVER, workdir, doh_port)
             check_doh_fallback("server/index.py", PYTHON_SERVER, workdir, doh_port)
+            check_doh_lookup_deadline("server/index.py", PYTHON_SERVER, workdir, doh_port)
             if NODE_SERVER is not None:
                 check_doh_blocks("server/index.js", NODE_SERVER, workdir, doh_port)
                 check_doh_stall("server/index.js", NODE_SERVER, workdir, doh_port)
                 check_doh_pin("server/index.js", NODE_SERVER, workdir, doh_port)
                 check_doh_fallback("server/index.js", NODE_SERVER, workdir, doh_port)
+                check_doh_lookup_deadline("server/index.js", NODE_SERVER, workdir, doh_port)
     finally:
         doh_fixture.shutdown()
         doh_fixture.server_close()

@@ -2126,15 +2126,21 @@ entries have been removed. The first version in this repository is `1.0.0`.
   only the addresses that check accepted — `PinnedHTTPConnection` in Python, the pinned
   `lookup` in Node, with the URL's name kept for the Host header and the TLS check — so a
   name that answers with a public address to the check and a private one to the dial (DNS
-  rebinding) no longer reaches the private target. Those addresses are tried in resolver
-  order until one connects, so a dual-stack name whose first answer has no route still
-  reaches the next, as `create_connection` did, without a second lookup; neither server
-  consults an environment proxy, which would
-  dial the target where this check cannot hold. Both run the whole request — connect,
-  status line, headers and body — inside one 5 second deadline, so an endpoint that drips
-  header or body bytes, or a connect that never answers, cannot hold the synchronous
-  server open (CWE-400), and a body read that times out on an error status is a tool
-  result rather than an exception out of the handler.
+  rebinding) no longer   reaches the private target. Those addresses are tried in resolver order until one
+  connects, so a dual-stack name whose first answer has no route still reaches the next,
+  as `create_connection` did. A name with no answer is a `domain does not resolve` tool
+  result: neither server falls back to resolving it again at connect time, which was a
+  second, unchecked lookup. Neither server consults an environment proxy, which would dial
+  the target where this check cannot hold, and Node opens a fresh connection for each
+  request, so a socket pooled for the origin cannot carry it to an address that call did
+  not choose. Both run the whole request — the name lookup, connect, status line, headers
+  and body — inside one 5 second deadline: the lookup used to run before the deadline
+  started, so a resolver that never answered held the synchronous server for the
+  resolver's own timeout. Python stops waiting for the uncancellable `getaddrinfo` at the
+  deadline, Node races the lookup against the request's abort signal, and an endpoint that
+  drips header or body bytes, or a connect that never answers, cannot hold the server open
+  either (CWE-400); a body read that times out on an error status is a tool result rather
+  than an exception out of the handler.
   A body nesting objects or arrays past 100 levels is not parsed by either server: it
   comes back as the same `raw` text, where Python's `json.loads` used to raise
   `RecursionError` out of the handler and end the session while Node answered raw
@@ -2146,11 +2152,16 @@ entries have been removed. The first version in this repository is `1.0.0`.
   ping after it, a second session run without the switch, a stalled header phase answered
   with the shared timeout message inside the deadline, and a rebinding name a second
   lookup would point at the fixture: one lookup, no fixture body, and the session still
-  answering, and a dual-stack name whose first answer cannot be dialed answered from the
-  next one. `Tools/test_doh_pinned_address.py` pins the pin itself without a second
-  process: one lookup for both the check and the dial, the Host header, the dialled
-  addresses tried in resolver order after the first one is refused, a header phase cut at
-  a half-second deadline, and a timed-out error-status body answered as a result.
+  answering, a dual-stack name whose first answer cannot be dialed answered from the next
+  one, and a resolver that never answers ending at the deadline with the shared message
+  while the session answers the ping after it; the Node stub now counts the
+  connection-time resolver too, so a request that stops using its pinned `lookup` fails
+  the pin check instead of passing without dialing the checked address.
+  `Tools/test_doh_pinned_address.py` pins the pin itself without a second process: one
+  lookup for both the check and the dial, the Host header, the dialled addresses tried in
+  resolver order after the first one is refused, a resolver thread the request stops
+  waiting for at a half-second deadline, a header phase cut at the same deadline, and a
+  timed-out error-status body answered as a result.
 
 ## [1.0.1] - 2026-11-25
 

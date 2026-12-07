@@ -757,7 +757,7 @@ class Pin(NoSummary):
             [line for line in written.splitlines() if check.MARK in line],
             [f"-Changed {number}.{check.MARK}" for number in range(unheld, 26)],
         )
-        self.assertIn(f"a `-` line marked `{check.MARK.strip()}`", written)
+        self.assertIn(f"`{check.MARK.strip()}` marks a doc line no annotation holds", written)
 
     def test_the_mark_follows_the_hunk_headers_not_the_line_order(self):
         """The lines the copies share split the diff, so a mark's line comes from its hunk."""

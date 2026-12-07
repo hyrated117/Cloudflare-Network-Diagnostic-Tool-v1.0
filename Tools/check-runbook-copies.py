@@ -397,26 +397,24 @@ def difference(before, after, before_name=DOC, after_name=RECORD):
 def marked(diff, unmarked):
     """The diff with the doc lines no annotation holds marked beside their text.
 
-    The log prints the diff whole, and the summary is where a reader of the run page sees
-    every divergent line; neither says which of them a pull request's annotations already
-    name, since the cap is the step's and not the page's. Each `-` line whose doc line is
-    in `unmarked` gets `MARK` appended, so a wide divergence is still readable line by
-    line in one run. The record's `+` lines are never marked: they are the text to copy,
-    and a mark past their last character would be copied too. A `-` line's doc line is
-    read from the hunk header that opens its run, not counted from the top of the diff,
-    because a hunk starts wherever the lines the two texts share leave off.
+    Each `-` line whose doc line is in `unmarked` gets `MARK` appended, so the page says
+    which of the lines it prints a pull request does not already name. The record's `+`
+    lines are never marked: they are the text to copy, and a mark past their last
+    character would be copied too. A `-` line's number is read from the hunk header that
+    opens its run, not taken from `compare`'s faults: `unified_diff` lines the two texts
+    up with a matcher of its own, and on a long doc its `-` lines are not the faults in
+    order — a doc changed on every other line is read there as one run of lines.
     """
     drawn, numbers, number = [], set(unmarked), None
     for line in diff:
-        start = HUNK.match(line)
-        if start:
-            number = int(start.group("start"))
+        header = HUNK.match(line)
+        if header:
+            number = int(header.group("start"))
         elif number is not None and line.startswith("-"):
             if number in numbers:
-                numbers.discard(number)
                 line += MARK
             number += 1
-        elif number is not None and not line.startswith(("+", "\\")):
+        elif number is not None and line.startswith(" "):
             number += 1
         drawn.append(line)
     return drawn
@@ -907,11 +905,12 @@ def main(root=ROOT, live=None, revision=None, outline=None, today=None):
     for fault in noticed:
         annotate(fault.path, fault.line, fault.message, level="notice")
     left_out = len(faults) - len(annotated) - len(noticed)
-    # The doc's lines that reached neither level: the summary marks them, since a pull
-    # request names them nowhere and the page is the one place they are still readable.
-    held = {fault.line for fault in annotated} | {fault.line for fault in noticed}
+    # The doc's lines past both levels: the summary marks them, since a pull request names
+    # them nowhere and the page is the one place they are still readable.
     unmarked = [
-        fault.line for fault in faults if fault.path == DOC and fault.line not in held
+        fault.line
+        for fault in faults[len(annotated) + len(noticed) :]
+        if fault.path == DOC
     ]
     if noticed:
         print(
@@ -931,10 +930,7 @@ def main(root=ROOT, live=None, revision=None, outline=None, today=None):
     if comparison.diff:
         caption = f"The whole difference between {DOC} and {RECORD}"
         if unmarked:
-            caption += (
-                f"; a `-` line marked `{MARK.strip()}` is one of the doc's lines that "
-                "no annotation holds"
-            )
+            caption += f"; `{MARK.strip()}` marks a doc line no annotation holds"
         diffs.append((caption, marked(comparison.diff, unmarked)))
     if live_diff:
         diffs.append(

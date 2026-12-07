@@ -98,6 +98,21 @@ def valid_hostname(name):
     )
 
 
+# A cell a spreadsheet would evaluate as a formula starts with one of these. The payload
+# is caller-supplied, so an export opened in Excel or LibreOffice must not run it
+# (CWE-1236); both servers prefix the same apostrophe so the documents stay identical.
+FORMULA_PREFIXES = ("=", "+", "-", "@", "\t", "\r")
+
+
+def csv_text(text):
+    """A string cell with a formula-shaped start defused for a spreadsheet reader.
+
+    Only strings are guarded: a number is rendered by `js_number`, and a negative number
+    is a value the reader should keep as one rather than a formula to evaluate.
+    """
+    return "'" + text if text.startswith(FORMULA_PREFIXES) else text
+
+
 def csv_cell(text):
     """A CSV cell quoted exactly as the Node server quotes it, on every Python version.
 
@@ -352,9 +367,11 @@ class DiagnosticServer:
         else:
             rows = ["name,value"]
             for key, value in results.items():
-                # Strings verbatim, every other value as compact JSON, matching the Node server.
-                cell = value if isinstance(value, str) else js_json(value)
-                rows.append(f"{csv_cell(key)},{csv_cell(cell)}")
+                # A string is guarded against a formula shape and every other value is
+                # compact JSON, matching the Node server. A nested string sits inside JSON
+                # text in its cell, where a spreadsheet reads no formula.
+                cell = csv_text(value) if isinstance(value, str) else js_json(value)
+                rows.append(f"{csv_cell(csv_text(key))},{csv_cell(cell)}")
             content = "\n".join(rows)
         return {"tool": "export_results", "format": format, "status": "ok", "content": content, "timestamp": now()}
 

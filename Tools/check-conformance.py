@@ -64,6 +64,25 @@ EXPECTED_DOH_OVER_CAP = {"status": "error", "statusCode": 200, "error": "DoH res
 # by position in REQUESTS, and every check above selects its result by id.
 CSV_NUMBERS_ID = 25
 CSV_SURROGATE_ID = 29
+CSV_FORMULA_ID = 30
+# What `check_csv_formula` requires: an apostrophe before the formula trigger, then the
+# usual quoting. Written down rather than only compared, since both servers shared the
+# vulnerable text before the guard and would share an omission again.
+CSV_FORMULA_EXPECTED = {
+    # The guarded key: a caller's key becomes a cell too.
+    "'=cmd": "v",
+    "equals": "'=1+1",
+    "plus": "'+1",
+    "minus": "'-1",
+    "at": "'@SUM(A1)",
+    # Tab is a trigger too, and quoting does not touch it, so it stays a bare text cell.
+    "tab": "'\t=1+1",
+    "safe": "a=b",
+    "quoted": "\"'=a, b\"",
+}
+# A guarded carriage return is quoted as well, so it sits inside one CSV line and
+# `splitlines()` cannot be used to read it back: the whole quoted cell is asserted.
+CSV_FORMULA_GUARDED_CR = "\"'\r=1+1\""
 
 # Both servers stamp results the same way: UTC, milliseconds, `Z`. The value differs on
 # every call and between the servers; the shape must not, so it is compared.
@@ -105,6 +124,11 @@ REQUESTS = [
     # servers copy a string verbatim, while a nested one goes through each runtime's JSON
     # writer, where Python needs `JSON.stringify`'s escape to match.
     {"jsonrpc": "2.0", "id": CSV_SURROGATE_ID, "method": "tools/call", "params": {"name": "export_results", "arguments": {"format": "csv", "results": {"surrogate": {"lone": "\ud800"}}}}},
+    # An exported cell a spreadsheet would evaluate as a formula is prefixed with an
+    # apostrophe (CWE-1236), whether it is a key or a value and whichever trigger starts
+    # it, while a string that only holds one further in is untouched and the row is still
+    # quoted for its comma. `check_csv_formula` asserts every one of them.
+    {"jsonrpc": "2.0", "id": CSV_FORMULA_ID, "method": "tools/call", "params": {"name": "export_results", "arguments": {"format": "csv", "results": {"=cmd": "v", "equals": "=1+1", "plus": "+1", "minus": "-1", "at": "@SUM(A1)", "tab": "\t=1+1", "cr": "\r=1+1", "safe": "a=b", "quoted": "=a, b"}}}},
     # Served by the loopback fixture in main(); the port is filled in by payload().
     {"jsonrpc": "2.0", "id": 26, "method": "tools/call", "params": {"name": "doh_test", "arguments": {"url": f"http://127.0.0.1:{DOH_PORT_PLACEHOLDER}/doh/{DOH_CAP}"}}},
     {"jsonrpc": "2.0", "id": 27, "method": "tools/call", "params": {"name": "doh_test", "arguments": {"url": f"http://127.0.0.1:{DOH_PORT_PLACEHOLDER}/doh/{DOH_CAP + 1}"}}},
@@ -398,6 +422,23 @@ def check_csv_numbers(label, normalized):
             fail(f"{label}: CSV row {key!r} kept a trailing .0: {rows.get(key)!r}")
 
 
+def check_csv_formula(label, normalized):
+    """A formula-shaped cell must be prefixed, not passed through to a spreadsheet.
+
+    Both servers agreeing is not the assertion: they agreed on the unguarded text too,
+    so every expected row is written down here as well as compared.
+    """
+    response = next((item for item in normalized if item.get("id") == CSV_FORMULA_ID), None)
+    structured = ((response or {}).get("result") or {}).get("structuredContent") or {}
+    content = structured.get("content") or ""
+    rows = dict(line.partition(",")[::2] for line in content.splitlines()[1:])
+    for key, expected in CSV_FORMULA_EXPECTED.items():
+        if rows.get(key) != expected:
+            fail(f"{label}: CSV row {key!r} is {rows.get(key)!r}, expected {expected!r}")
+    if CSV_FORMULA_GUARDED_CR not in content:
+        fail(f"{label}: the guarded carriage-return cell {CSV_FORMULA_GUARDED_CR!r} is missing from {content!r}")
+
+
 def run_server(command, workdir, label, doh_port):
     completed = run(command, build_env(workdir), payload(doh_port))
     decoded = responses(completed)
@@ -415,6 +456,7 @@ def run_server(command, workdir, label, doh_port):
     check_doh_cap(label, normalized)
     check_hosts_name(label, normalized)
     check_csv_numbers(label, normalized)
+    check_csv_formula(label, normalized)
     return normalized
 
 

@@ -2017,6 +2017,16 @@ entries have been removed. The first version in this repository is `1.0.0`.
   to that app's id, and an unpinned context — or one pinned to another app — is reported
   with the id it needs
 
+### Security
+- `export_results` defuses CSV formula injection (CWE-1236) in both servers: a string cell
+  that starts with `=`, `+`, `-`, `@`, a tab or a carriage return is prefixed with an
+  apostrophe, so an export opened in Excel or LibreOffice reads it as text instead of
+  evaluating it as a formula. The payload is caller-supplied, and the two servers had
+  agreed on the unsafe form, so `Tools/check-conformance.py` carries a 31st case whose
+  rows are asserted against written-down text, not only compared server to server: it
+  pins a formula-shaped key and the tab and carriage-return triggers as well as the
+  `=`, `+`, `-` and `@` ones, so a guard dropped from both servers together still fails.
+
 ## [1.0.1] - 2026-11-25
 
 Patch release: the two servers now answer identically for the two remaining

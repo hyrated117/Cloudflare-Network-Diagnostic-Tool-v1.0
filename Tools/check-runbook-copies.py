@@ -31,7 +31,11 @@ A refused seal, a state line and a
 record that moved since it was pinned are annotated on the line that holds them, in
 `docs/Workers-Builds.artifact.md` and `docs/Workers-Builds.state`, so those failures point
 at the file to fix instead of only at this script. A state that pins no key is annotated on
-the file, since no line holds it. A doc that ends before the record has no line to point
+the file, since no line holds it. A copy that cannot be read at all — a symlink, a path that
+is not a file, bytes that are not UTF-8 — and a `--live` read without the revision it was
+read at are refused before anything is compared: each is annotated on the file that has to
+change, the guard itself where the command line is the fault, and written to the step
+summary, so a run that stops there is not one line on stderr and nothing on its page. A doc that ends before the record has no line to point
 at, and then only the log message names the place. A trailing
 blank line is not text, so
 the blank line the app leaves between the page and its seals is not a difference. The
@@ -605,6 +609,21 @@ def annotate(path, line, message, level="error"):
     print(f"::{level} {where}::{escaped(message)}", flush=True)
 
 
+def tool():
+    """This guard as the repository names it, for a failure that is a command line.
+
+    GitHub is given the file to fix, and the one failure with no copy behind it is a
+    `--live` read without its revision: the script that refused the command is what the
+    reader opens. The path is not assumed — a checkout renamed or moved still names the
+    file that is running — and only a script outside the repository falls back to its
+    name, since an absolute path there would point at a file the reader cannot open.
+    """
+    try:
+        return Path(__file__).resolve().relative_to(ROOT).as_posix()
+    except ValueError:
+        return Path(__file__).name
+
+
 def tallied(report):
     """The one sentence the summary and the log both carry: what was found, and how far the
     annotations reached.
@@ -682,6 +701,32 @@ def step_summary(report):
     )
 
 
+def failed(problem, path, line=None):
+    """A failure with nothing to diff: annotate where it is and put it on the step's page.
+
+    A symlinked, unreadable or non-UTF-8 copy, and a `--live` without the revision it was
+    read at, are refused before the comparison and the pin have said anything, so a run
+    that stops at one of them has no fault on a line to count and no diff to print. Each
+    is still the whole failure: it is written as an `::error` on the file that has to
+    change — the copy, or this guard where the command line is what is wrong — and the
+    step summary is given it as a problem no diff carries, because one line on stderr was
+    all the run page had. Returns the problem, so `main` can hand it back as its own.
+    """
+    annotate(path, line, problem)
+    step_summary(
+        Report(
+            problems=[problem],
+            others=[problem],
+            doc_lines=0,
+            faults=1,
+            annotated=1,
+            noticed=0,
+            diffs=[],
+        )
+    )
+    return problem
+
+
 def main(root=ROOT, live=None, revision=None, outline=None, today=None):
     """Compare the doc with the record and the record with its pin; 0 or a message.
 
@@ -695,6 +740,9 @@ def main(root=ROOT, live=None, revision=None, outline=None, today=None):
     the rest in one run. A warning about the pin is a level of its own and costs no error
     slot. A summary of the failure is appended to `$GITHUB_STEP_SUMMARY` when the step has
     one — for any failure, not only one with a diff to draw — since the summary is not capped.
+    A copy that cannot be read at all, and a `--live` read without its revision, are refused
+    before the comparison: each is annotated on the file that has to change and summarized
+    too, since such a run would otherwise show nothing at all on its page.
 
     With `live` and `revision`, the record and the pin are also held to a read of the doc
     itself — the one thing this tree cannot do for itself — and the command fails when the
@@ -707,25 +755,27 @@ def main(root=ROOT, live=None, revision=None, outline=None, today=None):
     """
     for name in (DOC, RECORD, STATE):
         if (root / name).is_symlink():
-            return (
+            return failed(
                 f"{name} is a symlink, so what this reads is whatever it points at: "
-                "commit the text itself"
+                "commit the text itself",
+                name,
             )
-    try:
-        doc_bytes = (root / DOC).read_bytes()
-        recorded = (root / RECORD).read_bytes()
-        state_bytes = (root / STATE).read_bytes()
-    except OSError as error:
-        return (
-            f"cannot read the runbook's copies: {error.filename or error}"
-            f" ({error.strerror or error})"
-        )
-    texts = {}
-    for name, data in ((DOC, doc_bytes), (RECORD, recorded), (STATE, state_bytes)):
+    data = {}
+    for name in (DOC, RECORD, STATE):
         try:
-            texts[name] = data.decode("utf-8")
+            data[name] = (root / name).read_bytes()
+        except OSError as error:
+            return failed(
+                f"cannot read the runbook's copies: {name} "
+                f"({error.strerror or error})",
+                name,
+            )
+    texts = {}
+    for name in (DOC, RECORD, STATE):
+        try:
+            texts[name] = data[name].decode("utf-8")
         except UnicodeDecodeError as error:
-            return f"{name} is not UTF-8 text: {error}"
+            return failed(f"{name} is not UTF-8 text: {error}", name)
     doc, record, state = texts[DOC], texts[RECORD], texts[STATE]
 
     comparison = compare(doc, record)
@@ -735,7 +785,7 @@ def main(root=ROOT, live=None, revision=None, outline=None, today=None):
     pinned, places, state_problems, faults = read_state(state)
     problems += state_problems
     faults = list(comparison.doc_faults) + list(comparison.faults) + faults
-    digest = hashlib.sha256(recorded).hexdigest()
+    digest = hashlib.sha256(data[RECORD]).hexdigest()
     pinned_digest = pinned.get("record", "")
     if DIGEST.match(pinned_digest) and pinned_digest != digest:
         detail = (
@@ -763,9 +813,10 @@ def main(root=ROOT, live=None, revision=None, outline=None, today=None):
     live_problems, live_diff = [], []
     if live is not None or revision is not None:
         if live is None or revision is None:
-            return (
+            return failed(
                 "pass --live and --revision together: the text is a read of the doc at "
-                "one revision"
+                "one revision",
+                tool(),
             )
         live_problems, live_diff = live_read(live, revision, record, pinned)
         problems += live_problems

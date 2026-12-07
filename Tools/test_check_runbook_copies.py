@@ -11,7 +11,10 @@ line's annotation quotes the record's line to copy, with the whitespace a reader
 marked. The line a failure points at is written as a GitHub `::error` annotation on that
 line — every divergent doc line, a refused seal in the record, a state line, and the line
 that pins the record that moved — escaped for the workflow parser and left out where no line
-holds the fault; GitHub keeps ten errors per step and the runner writes three of them, so the
+holds the fault; a copy that cannot be read at all — a symlink, a path that is not a file,
+bytes that are not UTF-8 — and a `--live` read without its revision are refused before the
+comparison, and each is annotated on the file that has to change and written to the step
+summary, which the pin cases hold for all four; GitHub keeps ten errors per step and the runner writes three of them, so the
 guard stops its errors three short and sends the doc lines past them out as `::notice`
 annotations under the ten notices GitHub counts apart from errors, and only what neither
 level holds is counted in the log. A `::warning` about the pin is a level of its own and
@@ -344,22 +347,72 @@ class Pin(NoSummary):
         self.write(check.STATE, state(SOUND) + "loose words here\n")
         self.assert_refused("is not `<key> <value>`")
 
-    def test_a_symlinked_copy_is_refused(self):
+    def link_record(self):
+        """The record replaced by a symlink to a file beside it, or a skip."""
         target = self.root / "target.md"
         target.write_bytes(SOUND.encode("utf-8"))
         link = self.root / check.RECORD
+        link.unlink()
         try:
-            link.unlink()
             link.symlink_to(target)
         except OSError as error:
             self.skipTest(f"this filesystem cannot make a symlink: {error}")
+
+    def test_a_symlinked_copy_is_refused(self):
+        self.link_record()
         self.write(check.STATE, state(SOUND))
         self.assert_refused("is a symlink")
+
+    def test_a_symlinked_copy_is_annotated_on_the_file(self):
+        """A link is refused before a line is read, so the copy itself is the place."""
+        self.link_record()
+        self.write(check.STATE, state(SOUND))
+        path = self.root / "summary.md"
+        with self.step_summary(path):
+            stdout, stderr, result = self.run_main()
+        self.assertIsInstance(result, str, result)
+        self.assertIn(f"::error file={check.RECORD}::", stdout)
+        self.assertIn("is a symlink", stdout)
+        written = path.read_text(encoding="utf-8")
+        self.assertIn("is a symlink", written)
+        self.assertIn("1 fault(s) in all: 1 annotated as errors", written)
+        self.assertIn("no diff", stderr)
 
     def test_a_doc_that_is_not_text_is_refused(self):
         (self.root / check.DOC).write_bytes(b"\xff")
         self.write(check.STATE, state(SOUND))
         self.assert_refused("is not UTF-8 text")
+
+    def test_a_copy_that_is_not_utf8_is_annotated_on_the_file(self):
+        """The bytes never became lines, so the file is named rather than one of them."""
+        (self.root / check.RECORD).write_bytes(b"\xff")
+        self.write(check.STATE, state(SOUND))
+        path = self.root / "summary.md"
+        with self.step_summary(path):
+            stdout, stderr, result = self.run_main()
+        self.assertIsInstance(result, str, result)
+        self.assertIn(f"::error file={check.RECORD}::", stdout)
+        self.assertIn("is not UTF-8 text", stdout)
+        written = path.read_text(encoding="utf-8")
+        self.assertIn("is not UTF-8 text", written)
+        self.assertIn("no diff", stderr)
+
+    def test_an_unreadable_copy_is_annotated_on_the_file(self):
+        """A path that is not a file has no line to point at, and still names itself."""
+        self.write(check.STATE, state(SOUND))
+        doc = self.root / check.DOC
+        doc.unlink()
+        doc.mkdir()
+        path = self.root / "summary.md"
+        with self.step_summary(path):
+            stdout, stderr, result = self.run_main()
+        self.assertIsInstance(result, str, result)
+        self.assertIn(f"::error file={check.DOC}::", stdout)
+        self.assertIn("cannot read the runbook's copies", stdout)
+        self.assertIn(check.DOC, stdout)
+        written = path.read_text(encoding="utf-8")
+        self.assertIn("cannot read the runbook's copies", written)
+        self.assertIn("no diff", stderr)
 
     def test_the_divergent_line_is_annotated(self):
         self.write(check.STATE, state(SOUND))
@@ -864,6 +917,22 @@ class Live(NoSummary):
             result = check.main(self.root, live=live)
         self.assertIsInstance(result, str, result)
         self.assertIn("together", result)
+
+    def test_a_live_read_without_its_revision_is_annotated_on_the_guard(self):
+        """No copy is wrong, so the file to open is the one that refused the command."""
+        live = str(self.write("live.md", SOUND))
+        path = self.root / "summary.md"
+        stdout, stderr = io.StringIO(), io.StringIO()
+        with self.step_summary(path), contextlib.redirect_stdout(
+            stdout
+        ), contextlib.redirect_stderr(stderr):
+            result = check.main(self.root, live=live)
+        self.assertIsInstance(result, str, result)
+        self.assertIn(f"::error file={check.tool()}::", stdout.getvalue())
+        self.assertIn("together", stdout.getvalue())
+        written = path.read_text(encoding="utf-8")
+        self.assertIn("together", written)
+        self.assertIn("no diff", stderr.getvalue())
 
     def test_a_live_read_that_cannot_be_read_is_named(self):
         stdout, stderr = io.StringIO(), io.StringIO()

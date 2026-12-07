@@ -389,7 +389,15 @@ def build_env(workdir):
 
 
 def run_server(command, stdin, env):
-    return subprocess.run(command, input=stdin, capture_output=True, text=True, env=env, timeout=180)
+    return subprocess.run(
+        command,
+        input=stdin,
+        capture_output=True,
+        encoding="utf-8",
+        text=True,
+        env=env,
+        timeout=180,
+    )
 
 
 def check_outcomes(label, normalized):

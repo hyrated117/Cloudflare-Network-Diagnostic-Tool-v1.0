@@ -1145,7 +1145,7 @@ class Nightly(unittest.TestCase):
             "FAIL: ci.yml: its `NIGHTLY_SINCE` entry records the cron '23 5 * * *'", err
         )
         self.assertIn("the file carries '0 9 * * *'", err)
-        self.assertIn("record the moment the new cron reached `main`", err)
+        self.assertIn("record the cron the file carries in `", err)
         self.assertIn(
             "1 recorded start(s) no longer date the cron their file carries", out
         )
@@ -1156,7 +1156,11 @@ class Nightly(unittest.TestCase):
         ), mock.patch.object(
             check_audit_runs,
             "NIGHTLY_SINCE",
-            ("2026-12-04T10:02:30Z", "0 9 * * *"),
+            (
+                "2026-12-04T10:02:30Z",
+                "0 9 * * *",
+                "1c3e6bedf6bef2aae063afadce56e585b95e3210",
+            ),
         ):
             status, out, err = run_main(request=replies(healthy()))
         self.assertEqual(status, 0)
@@ -1476,7 +1480,7 @@ class Weekly(unittest.TestCase):
             "codeql.yml", None, NOW, 192.0
         )
         self.assertEqual(unstarted, "unstarted")
-        self.assertIn("no start point is recorded", unstarted_line)
+        self.assertIn("no start point can be read", unstarted_line)
         missed, missed_line = check_audit_runs.weekly_verdict(
             "codeql.yml", {"updated_at": ago(200)}, NOW, 192.0
         )
@@ -1590,7 +1594,13 @@ class OtherSchedules(unittest.TestCase):
             check_audit_runs, "scheduled_workflows", lambda *a, **k: scheduled
         ), mock.patch.dict(
             check_audit_runs.SCHEDULE_SINCE,
-            {"codeql.yml": ("2026-11-22T08:43:44Z", "23 5 * * *")},
+            {
+                "codeql.yml": (
+                    "2026-11-22T08:43:44Z",
+                    "23 5 * * *",
+                    "ceb48bd56b11aa793ec6c900cb02d4eb1c056f24",
+                )
+            },
         ):
             status, _, err = run_main(
                 request=replies(
@@ -1675,7 +1685,7 @@ class Starts(unittest.TestCase):
             err,
         )
         self.assertIn("the file carries '0 9 * * *'", err)
-        self.assertIn("record the moment the new cron reached `main`", err)
+        self.assertIn("record the cron the file carries in `", err)
         self.assertIn(
             "1 recorded start(s) no longer date the cron their file carries", out
         )
@@ -1687,7 +1697,13 @@ class Starts(unittest.TestCase):
             check_audit_runs, "scheduled_workflows", lambda *a, **k: staged
         ), mock.patch.dict(
             check_audit_runs.SCHEDULE_SINCE,
-            {"macos.yml": ("2026-12-03T01:51:16Z", "0 9 * * *")},
+            {
+                "macos.yml": (
+                    "2026-12-03T01:51:16Z",
+                    "0 9 * * *",
+                    "7b7b7cc6ddaf03feafafbf1f4872be49aaa027d2",
+                )
+            },
         ):
             status, out, err = run_main(request=replies(healthy()))
         self.assertEqual(status, 0)
@@ -1792,8 +1808,8 @@ class Starts(unittest.TestCase):
             )
         self.assertEqual(status, 1)
         self.assertIn("FAIL: macos.yml: no run has ever been created", err)
-        self.assertIn("no start point is recorded for it", err)
-        self.assertIn("Record the moment its `schedule:` reached `main`", err)
+        self.assertIn("no start point can be read for it", err)
+        self.assertIn("record the cron the file carries in `SCHEDULE_SINCE`", err)
         self.assertNotIn("waiting macos.yml", out)
 
     def test_the_absence_states_are_named(self):
@@ -1819,7 +1835,7 @@ class Starts(unittest.TestCase):
             "macos.yml", None, NOW, 48.0
         )
         self.assertEqual(unstarted, "unstarted")
-        self.assertIn("no start point is recorded", unstarted_line)
+        self.assertIn("no start point can be read", unstarted_line)
 
 
 class Pins(unittest.TestCase):
@@ -1828,9 +1844,14 @@ class Pins(unittest.TestCase):
     The rest of this suite holds the pair to the tree; this is the half a shallow clone
     cannot answer. `SCHEDULE_SINCE` and `NIGHTLY_SINCE` also name the commit their moment
     was read from, and a date typed out by hand is a date only once that commit's own
-    committer date says so. `Validate`'s checkout fetches the full history for this, and a
-    shallow one fails here rather than skipping, so the pin cannot stop being checked
-    without saying so.
+    committer date says so. An entry may instead leave the moment and the commit out and
+    name only the cron: its date is then the committer date of the newest commit that set
+    that cron, read by `arrival`, which is how a cron moved by a squash merge is recorded —
+    the commit that sets it is the one the merge creates, so no record can name it while
+    the change is written. Both spellings are held here: the pinned one to the commit it
+    names, the derived one to the history that has to carry the cron at all. `Validate`'s
+    checkout fetches the full history for this, and a shallow one fails here rather than
+    skipping, so the pin cannot stop being checked without saying so.
     """
 
     def records(self):
@@ -1846,8 +1867,11 @@ class Pins(unittest.TestCase):
         for name, entry in self.records():
             self.assertEqual(len(entry), 3, name)
             moment, cron, commit = entry
-            self.assertIsNotNone(check_audit_runs.stamp_of(moment), name)
             self.assertEqual(len(cron.split()), 5, name)
+            self.assertEqual(moment is None, commit is None, name)
+            if moment is None:
+                continue
+            self.assertIsNotNone(check_audit_runs.stamp_of(moment), name)
             self.assertRegex(commit, r"^[0-9a-f]{40}$", name)
 
     def test_each_moment_is_the_commit_its_record_names(self):
@@ -1866,6 +1890,15 @@ class Pins(unittest.TestCase):
                 )
             self.skipTest("a shallow clone has no history to read the record pins from")
         for name, entry in self.records():
+            moment, cron, commit = entry
+            if moment is None:
+                # Nothing is typed here, so what there is to check is that the history the
+                # entry leans on still carries the cron: a derived entry with no arrival
+                # would leave the wait with no end.
+                self.assertIsNotNone(
+                    check_audit_runs.arrival(name, cron), f"{name} carries no arrival"
+                )
+                continue
             self.assertIsNone(pin_problem(name, entry), name)
 
     def repository(self, folder):
@@ -1900,11 +1933,11 @@ class Pins(unittest.TestCase):
             )
         return git("rev-parse", "HEAD", cwd=folder)[1].strip()
 
-    def landed(self, folder, cron, when, message):
-        """Commit `one.yml` carrying `cron`, dated `when`, and return the full sha."""
+    def landed(self, folder, cron, when, message, name="one.yml"):
+        """Commit `name` carrying `cron`, dated `when`, and return the full sha."""
         workflows = pathlib.Path(folder) / ".github" / "workflows"
         workflows.mkdir(parents=True, exist_ok=True)
-        (workflows / "one.yml").write_text(
+        (workflows / name).write_text(
             f"on:\n  schedule:\n    - cron: '{cron}'\n", encoding="utf-8"
         )
         return self.commit(folder, when, message)
@@ -2109,6 +2142,139 @@ class Pins(unittest.TestCase):
                 "one.yml", ("2026-12-05T09:30:00Z", "0 2 * * *", "deadbee"), history
             )
         self.assertIn("deadbee is not a commit in this checkout", problem)
+
+    @contextlib.contextmanager
+    def moved_schedule(self):
+        """A repository whose workflow cron moved a few days after it first landed."""
+        with tempfile.TemporaryDirectory() as folder:
+            history = self.repository(folder)
+            self.landed(
+                history, "0 1 * * *", "2026-11-28T09:00:00+00:00", "add the schedule"
+            )
+            moved = self.landed(
+                history, "0 2 * * *", "2026-12-01T09:30:00+00:00", "move the cron"
+            )
+            yield history, moved
+
+    def record(self, entry, name="one.yml"):
+        """`SCHEDULE_SINCE` as the tool reads it, carrying one entry for `name`."""
+        return mock.patch.dict(check_audit_runs.SCHEDULE_SINCE, {name: entry}, clear=True)
+
+    def test_a_cron_moved_onto_a_record_with_no_moment_lands_and_its_commit_dates_it(
+        self,
+    ):
+        # The reason the derived spelling exists: a cron change cannot name the commit that
+        # will set it, because a squash merge creates that commit. The record names the new
+        # cron, so it no longer drifts, and the commit that carried it supplies the date.
+        with self.moved_schedule() as (history, moved), self.record(
+            (None, "0 2 * * *", None)
+        ):
+            self.assertIsNone(check_audit_runs.record_drift("one.yml", ["0 2 * * *"]))
+            found = check_audit_runs.arrival("one.yml", "0 2 * * *", history)
+            since, due = check_audit_runs.schedule_start(
+                "one.yml", ["0 2 * * *"], history
+            )
+        self.assertEqual(found[0], moved)
+        self.assertEqual(since, datetime(2026, 12, 1, 9, 30, tzinfo=timezone.utc))
+        self.assertEqual(due, datetime(2026, 12, 2, 2, 0, tzinfo=timezone.utc))
+
+    def test_a_derived_start_is_the_latest_commit_that_set_the_cron(self):
+        # A cron removed and restored has two arrivals, and the wait starts at the one the
+        # file runs now: the first arrival's date would end the wait before the restore had
+        # its first slot.
+        with tempfile.TemporaryDirectory() as folder:
+            history = self.repository(folder)
+            self.landed(
+                history, "0 1 * * *", "2026-11-28T09:00:00+00:00", "add the schedule"
+            )
+            path = pathlib.Path(folder) / ".github" / "workflows" / "one.yml"
+            path.write_text("on:\n  push:\n", encoding="utf-8")
+            self.commit(history, "2026-11-29T09:00:00+00:00", "drop the schedule")
+            restored = self.landed(
+                history, "0 1 * * *", "2026-12-01T09:30:00+00:00", "restore it"
+            )
+            arrived = check_audit_runs.arrival("one.yml", "0 1 * * *", history)
+            with self.record((None, "0 1 * * *", None)):
+                since, _ = check_audit_runs.schedule_start(
+                    "one.yml", ["0 1 * * *"], history
+                )
+        self.assertEqual(arrived[0], restored)
+        self.assertEqual(since, datetime(2026, 12, 1, 9, 30, tzinfo=timezone.utc))
+
+    def test_a_cron_no_commit_carried_leaves_the_derived_start_unreadable(self):
+        # The other half of the claim: a derived entry leans on history, so a checkout with
+        # no commit carrying the cron — a shallow clone, or a file edited and not committed —
+        # has no date for it and says so rather than aging the wait from a guess.
+        with self.moved_schedule() as (history, _):
+            path = pathlib.Path(history) / ".github" / "workflows" / "one.yml"
+            path.write_text(
+                "on:\n  schedule:\n    - cron: '0 4 * * *'\n", encoding="utf-8"
+            )
+            with self.record((None, "0 4 * * *", None)):
+                self.assertIsNone(
+                    check_audit_runs.arrival("one.yml", "0 4 * * *", history)
+                )
+                self.assertEqual(
+                    check_audit_runs.schedule_start("one.yml", ["0 4 * * *"], history),
+                    (None, None),
+                )
+
+    def test_a_record_that_names_one_half_of_the_pin_is_refused(self):
+        # A moment with no commit is a date nothing checks, and a commit with no moment is a
+        # pin with nothing claimed in it: an entry carries both or neither.
+        with self.record(("2026-12-01T09:30:00Z", "0 2 * * *")):
+            moment_only = check_audit_runs.record_drift("one.yml", ["0 2 * * *"])
+        with self.record((None, "0 2 * * *", "0" * 40)):
+            commit_only = check_audit_runs.record_drift("one.yml", ["0 2 * * *"])
+        self.assertIn("names the moment without the other", moment_only)
+        self.assertIn("`SCHEDULE_SINCE`", moment_only)
+        self.assertIn("names the commit without the other", commit_only)
+
+    def test_the_judged_run_ages_a_moved_cron_from_the_commit_that_carried_it(self):
+        # End to end, with both halves at once: the file carries the new cron, the record
+        # names it with no date, and the run states the wait from the commit the checkout
+        # has. Read without the derived spelling the record cannot be aged at all, and the
+        # run fails with no start point instead of waiting.
+        with tempfile.TemporaryDirectory() as folder:
+            history = self.repository(folder)
+            self.landed(
+                history,
+                "17 5 * * *",
+                "2026-11-28T09:00:00+00:00",
+                "add the schedule",
+                name="macos.yml",
+            )
+            self.landed(
+                history,
+                "0 2 * * *",
+                "2026-12-01T09:30:00+00:00",
+                "move the cron",
+                name="macos.yml",
+            )
+            staged = dict(check_audit_runs.scheduled_workflows())
+            staged["macos.yml"] = ["0 2 * * *"]
+            with mock.patch.object(
+                check_audit_runs, "scheduled_workflows", lambda *a, **k: staged
+            ), self.record((None, "0 2 * * *", None), "macos.yml"), mock.patch.object(
+                check_audit_runs, "ROOT", history
+            ):
+                status, out, err = run_main(
+                    request=replies(
+                        healthy(
+                            **{
+                                "macos.yml/runs?event=schedule": (
+                                    {"total_count": 0, "workflow_runs": []},
+                                    None,
+                                )
+                            }
+                        )
+                    )
+                )
+        self.assertEqual(status, 0)
+        self.assertEqual(err, "")
+        self.assertIn("waiting macos.yml: no run has ever been created", out)
+        self.assertIn("The schedule reached `main` at 2026-12-01T09:30:00Z", out)
+        self.assertIn("`waiting` ends at 2026-12-04T02:00:00Z", out)
 
 
 class Startable(unittest.TestCase):
@@ -3057,7 +3223,13 @@ class Dispatching(unittest.TestCase):
         empty = {"total_count": 0, "workflow_runs": []}
         with mock.patch.dict(
             check_audit_runs.SCHEDULE_SINCE,
-            {"macos.yml": ("2026-11-01T00:00:00Z", "17 5 * * *")},
+            {
+                "macos.yml": (
+                    "2026-11-01T00:00:00Z",
+                    "17 5 * * *",
+                    "7b7b7cc6ddaf03feafafbf1f4872be49aaa027d2",
+                )
+            },
         ):
             status, out, _, sent = self.repair(
                 ages=self.fresh_audits(),
@@ -3088,7 +3260,7 @@ class Dispatching(unittest.TestCase):
         self.assertEqual(status, 0)
         self.assertEqual(sent, [])
         self.assertIn("unknown macos.yml: no run has ever been created", out)
-        self.assertIn("no start point is recorded", out)
+        self.assertIn("no start point can be read", out)
         self.assertIn("1 unknown", out)
 
     def test_a_scheduled_workflow_that_cannot_be_read_is_unknown(self):

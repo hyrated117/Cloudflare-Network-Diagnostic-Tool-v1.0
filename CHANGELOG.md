@@ -1132,6 +1132,21 @@ entries have been removed. The first version in this repository is `1.0.0`.
   `Validate` and the entries that described them are gone
 
 ### Changed
+- `Tools/check-audit-runs.py` accepts a recorded start that names only its cron, and dates it
+  from the commit that carried it: the newest commit whose parsed `schedule:` gained that
+  cron, read from the checkout's history, with that commit's own committer date as the
+  moment. A watched cron can be moved again. A pinned date alone could not carry a move —
+  the commit that sets a new cron is the one a squash merge creates, so it does not exist
+  while the change is written, and a record naming the old one already failed `Validate` on
+  the drift — and the two spellings claim the same thing: a pinned entry is still held to
+  its commit's date and to the history that set its cron, a derived one has no date to type
+  at all, and an entry naming one half without the other fails rather than aging from a date
+  nothing checks. A checkout whose history cannot answer leaves the wait unstarted rather
+  than dating it from a guess, which is why `dispatch-stale-audits.yml` fetches the full
+  history as `Validate` does. `Tools/test_check_audit_runs.py` (207 → 212 tests) pins a moved
+  cron landing on the derived entry and being aged from its commit, the latest arrival being
+  the one a restored cron is dated by, a cron no commit carried leaving the start unreadable,
+  a half-written entry being refused, and the judged run stating the wait end to end.
 - The failures a scheduled audit prints for a dropped cron or a dropped dispatch no longer
   restate the trigger their lead-in just named. A missing cron now reads "… has no schedule
   cron, so a moved tag goes unnoticed until the next merge to `main` or a hand dispatch",

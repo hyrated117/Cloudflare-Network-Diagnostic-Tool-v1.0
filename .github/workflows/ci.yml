@@ -97,9 +97,10 @@ jobs:
         uses: &checkout actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         # The recorded starts in `Tools/check-audit-runs.py` name the commit each moment
         # was read from, and `Tools/test_check_audit_runs.py` holds them to that commit's
-        # own committer date and to the history that set the cron. A depth-1 clone has
-        # neither, so this leg fetches the history: the test fails on a shallow checkout
-        # rather than skipping, which is what would turn the pins into notes.
+        # own committer date and to the history that set the cron; a record written without
+        # a moment is dated by that history at run time. A depth-1 clone has none of it, so
+        # this leg fetches the history: the test fails on a shallow checkout rather than
+        # skipping, which is what would turn the pins into notes.
         with:
           fetch-depth: 0
 

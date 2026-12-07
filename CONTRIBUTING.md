@@ -513,14 +513,18 @@ moment re-recorded fails `Validate` rather than being aged from a start that lan
 different one, and `Tools/test_check_audit_runs.py` reads the commit's own committer date
 and the history that set the cron, each record spelling that commit out in full rather than
 as a prefix another object in the checkout can share, so a moment typed out by hand is a
-failure rather than a quiet shift of the wait. Because that commit has to be in the history
-of the branch the record is checked on, a watched cron cannot be moved by a squash or
-rebase merge: the new cron needs a record naming the commit that set it, but that commit is
-the one the merge creates, so its sha does not exist while the change is written, and the
-pull request that moves the cron without re-recording it already fails `Validate` on the
-drift. A pinned cron is therefore moved by a change that keeps the commit that set it, the
-record and the cron landing together in a commit whose identity survives; a squash merge of
-a cron change is the one case this pin cannot express. A scheduled workflow with no
+failure rather than a quiet shift of the wait. An entry may instead leave the moment and
+the commit out — `(None, cron, None)` — and then the wait is dated by the commit that
+carried the cron: the newest commit whose parsed `schedule:` gained it, and that commit's
+own committer date, read from the checkout's history. That is how a cron is moved. A pinned
+date alone could not carry a move, because the commit that sets the new cron is the one a
+squash merge creates: it does not exist while the change is written, and naming it
+afterwards is a second change no pull request carries. Both spellings make the moment a
+claim rather than a note — a pinned one is held to its commit's own committer date and to
+the history that set its cron, a derived one has no date to type at all — and a checkout
+whose history cannot answer leaves the wait unstarted, which fails rather than aging a cron
+from a guess, which is why `Validate` and `dispatch-stale-audits.yml` both fetch the full
+history. A scheduled workflow with no
 record there fails at once and names the constant to add it to, because an absence nothing
 can age is a schedule nobody watches. A cron no bound can be read from — a day of the month or a month
 in it — fails `Validate` rather than being aged against a number nobody derived.

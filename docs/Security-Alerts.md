@@ -12,16 +12,22 @@ Readings here are dated. This one was taken on **2026-12-07**, with `main` at `c
 | Property | Value |
 | --- | --- |
 | Open alerts | 10 (`#4`–`#13`) |
-| Tool | `AI Scan` (one analysis, `security-generic`) |
+| Tool | `AI Scan`, category `security-generic` |
 | Analysed commit | `47b5f93` — "Harden release workflow and update actions", 2026-11-20 |
 | Ref | `refs/heads/main` |
+| `AI Scan` analyses of this repository, ever | **1** — `2223577728`, 10 results at `47b5f93` |
+| Commits on `main` since that analysis | 420 (`47b5f93..cd8c2a3`) |
+| CodeQL, for comparison | 493 `codeql.yml` runs; 0 open alerts, 3 fixed (`#1`–`#3`) |
 | Created / last updated | 2026-11-22T08:29:02Z (both, on every alert) |
 | Linked pull requests | none, on any of the ten |
 | `fixed_at` | null, on every alert |
 
-No analysis of `main` has been recorded since 2026-11-22. Every alert therefore still
-carries `47b5f93`, including the four whose fixes landed afterwards — the list is a
-reading of a tree from before those fixes.
+The tool behind these ten has analysed this repository exactly once. That analysis is
+`2223577728`, created 2026-11-22T08:29:02Z against the 2026-11-20 tree, and it reported
+the ten alerts below; no second analysis has followed it in the 420 commits `main` has
+taken since. Every alert therefore still carries a `47b5f93` instance, including the four
+whose fixes landed afterwards — the list is a reading of a tree from before those fixes,
+kept current by nothing.
 
 ## Register
 
@@ -60,10 +66,11 @@ server-parity stack into main", 2026-12-02). `261a4f3` is on `main` too, its com
 dated 2026-12-02. None of the three has a pull request recorded against it, so the
 register names the commit rather than a number.
 
-**Why they are still open:** a code-scanning alert closes when an analysis of `main` no
-longer finds it (or when it is dismissed). Nothing about a merge moves the alert. The
-last recorded analysis is the 2026-11-20 tree, so these four remain listed with a
-`47b5f93` instance until a scan of `main` runs after the fixes.
+**Why they are still open:** a code-scanning alert closes when an analysis of `main` by
+the same tool no longer finds it (or when it is dismissed). Nothing about a merge moves
+the alert. The tool's only analysis is the 2026-11-20 tree, so these four remain listed
+with a `47b5f93` instance until a new `AI Scan` upload lands on `main` — which is also
+true of the six below.
 
 ## Open, with the fix in review
 
@@ -84,6 +91,29 @@ Six alerts describe behaviour still on `main`, fixed by the two stacked pull req
 Merge order matters: #215 is the base of #220, so merge #215 first and retarget #220 to
 `main`; the other order drags the CSV diff into #220 or conflicts.
 
+## Why no other scan can close these
+
+Code scanning closes an alert per tool: it closes when a newer analysis by the tool that
+raised it no longer reports the finding, and the rule set is part of that identity, so a
+different tool's clean upload says nothing about an `ai-scan/*` alert.
+
+- **CodeQL cannot close any of the ten.** `codeql.yml` is healthy — 493 runs, newest
+  analyses 2026-12-07T04:09–04:10Z at `d26ef82`, `results_count: 0` for `actions` (17
+  rules), `javascript-typescript` (87) and `python` (43) — and it holds no open alert of
+  its own. Its three ever (`#1`–`#3`, `actions/missing-workflow-permissions`) closed as
+  `fixed` on 2026-11-17 and 2026-12-02, which is the mechanism working when a tool does
+  re-analyse; it does not reach `ai-scan/cwe-918`, `-1236`, `-400`, `-248` or `-88`.
+- **A new `AI Scan` analysis is the only thing that moves a row.** It would close `#6`,
+  `#9`, `#10` and `#13` on its own, then `#5`/`#12` once #215 merges and
+  `#4`/`#11`/`#7`/`#8` once #220 does. Merging either pull request changes nothing on the
+  Security tab until that upload exists.
+- **The uploader may be dormant or may have been a single upload.** The API shows one
+  analysis and no successor either way; which it is lives in the repository's Security
+  settings, not in the alert data.
+- **Deleting the analysis is not the exit.** It is marked deletable, and deleting it would
+  remove all ten alerts at once — six findings whose fixes are still in unmerged pull
+  requests, and the only record that they were raised.
+
 ## The alert's depth figure
 
 `#8` says 2000 nested arrays trigger `RecursionError`. On CPython 3.12 they do not — the
@@ -96,7 +126,8 @@ well below either figure.
 
 1. After a merge that changes any of the code above, re-read **Security → Code scanning**.
    If the instances still name `47b5f93`, no new analysis has run and this register has
-   not moved.
+   not moved. `/repos/{owner}/{repo}/code-scanning/analyses?tool_name=AI Scan` settles it
+   in one call: a second entry there is the event that flips rows.
 2. Record the new reading date and the analysis commit at the top, then update `State`
    for each alert whose fix has landed. An alert GitHub now marks fixed can be deleted
    from the register's open list; a vanished instance with no fix means the finding moved
@@ -108,5 +139,6 @@ well below either figure.
 
 This register is hand-maintained; nothing checks its dates. The repository's scheduled
 CodeQL workflow covers the `actions`, `javascript-typescript` and `python` query packs on
-its own cadence, and those alerts are not the ones listed here: all ten come from the
-`AI Scan` tool, which has produced one analysis.
+its own cadence, and those alerts are not the ones listed here: CodeQL reports none open,
+and all ten come from the `AI Scan` tool, whose one analysis of 2026-11-22 is the only
+one this repository has.

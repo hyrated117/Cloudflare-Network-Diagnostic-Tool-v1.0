@@ -94,8 +94,13 @@
 
 - Document only what exists. Planned work belongs in `ROADMAP.md`,
   `docs/ROADMAP.md`, or an explicitly labelled "Planned (not implemented)" section.
-- Run `python3 Tools/run-tests.py` after editing Markdown; the link check it runs fails
-  on a broken relative link and on an unsupported scheme such as `ca://`.
+- Run `python3 Tools/run-tests.py` after editing Markdown. It fails on a broken relative
+  link and on an unsupported scheme such as `ca://`, and it also fails when
+  `docs/Workers-Builds.md` no longer matches the record beside it in
+  `docs/Workers-Builds.artifact.md` or when that record does not match the digest pinned
+  in `docs/Workers-Builds.state`. A docs-only edit there is not enough on its own: the
+  same text goes into the record and the revision, digest and date are re-pinned with it,
+  or both required `Validate` jobs go red.
 - Keep paths, timeouts, command lines and example output accurate — quote real output
   rather than inventing it.
 - Keep `README.md`, `CONTRIBUTING.md`, both roadmaps and the `docs/` pages consistent

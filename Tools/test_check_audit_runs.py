@@ -143,6 +143,7 @@ import importlib.util
 import io
 import os
 import pathlib
+import subprocess
 import tempfile
 import unittest
 import urllib.parse
@@ -157,6 +158,73 @@ SPEC.loader.exec_module(check_audit_runs)
 
 NOW = datetime(2026, 12, 3, 12, 0, 0, tzinfo=timezone.utc)
 STAMP = "%Y-%m-%dT%H:%M:%SZ"
+REPO = TOOLS.parent
+
+
+def git(*args, cwd=None):
+    """(status, stdout) for one git command, or (None, "") when git cannot run at all."""
+    try:
+        done = subprocess.run(
+            ["git", "--no-pager", *args],
+            cwd=str(cwd or REPO),
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            universal_newlines=True,
+            check=False,
+        )
+    except OSError:
+        return None, ""
+    return done.returncode, done.stdout
+
+
+def pin_problem(workflow, entry, folder=REPO):
+    """Why a `(moment, cron, commit)` record is not that commit's own date, or None.
+
+    `folder` is the repository to read, so a test can build one whose history it knows.
+    Three facts make a moment a pin rather than a note: the commit is in this checkout, the
+    workflow at that commit carries the cron the entry names, and it is the newest commit
+    that set that cron (`git log -S`, so a move counts and a rewrite that leaves the line
+    alone does not). The fourth is the date: the commit's own committer date, in UTC, has
+    to be the moment recorded.
+    """
+    moment, cron, commit = entry
+    path = f".github/workflows/{workflow}"
+    status, shown = git("show", f"{commit}:{path}", cwd=folder)
+    if status != 0:
+        return (
+            f"{workflow}: {commit} is not a commit in this checkout carrying the workflow, "
+            "so the record names a commit this cannot read"
+        )
+    if cron not in shown:
+        return (
+            f"{workflow}: the workflow at {commit} carries no cron {cron!r}, so that commit "
+            "is not where the entry's cron landed"
+        )
+    status, history = git("log", "-S", cron, "--format=%H", "--", path, cwd=folder)
+    if status != 0:
+        return f"{workflow}: the commits that set {cron!r} could not be read"
+    rows = [row.strip() for row in history.splitlines() if row.strip()]
+    if not rows or not rows[0].startswith(commit):
+        newest = rows[0][:7] if rows else "no commit"
+        return (
+            f"{workflow}: {commit} is not the newest commit that set the cron {cron!r}; "
+            f"{newest} is"
+        )
+    status, date = git("show", "-s", "--format=%cI", commit, cwd=folder)
+    landed = None
+    if status == 0 and date.strip():
+        try:
+            landed = datetime.fromisoformat(date.strip()).astimezone(timezone.utc)
+        except ValueError:
+            landed = None
+    if landed is None:
+        return f"{workflow}: {commit} carries no readable committer date"
+    if check_audit_runs.stamp_of(moment) != landed:
+        return (
+            f"{workflow}: {commit} landed at {landed.strftime(STAMP)}, but the record says "
+            f"{moment}"
+        )
+    return None
 
 
 def ago(hours):
@@ -1445,7 +1513,7 @@ class Starts(unittest.TestCase):
     LANDED = {
         "codeql.yml": datetime(2026, 11, 22, 8, 43, 44, tzinfo=timezone.utc),
         "macos.yml": datetime(2026, 12, 3, 1, 51, 16, tzinfo=timezone.utc),
-        "security-scan.yml": datetime(2026, 6, 18, 19, 26, 12, tzinfo=timezone.utc),
+        "security-scan.yml": datetime(2026, 6, 18, 20, 15, 30, tzinfo=timezone.utc),
     }
     MACOS_DUE = datetime(2026, 12, 3, 5, 17, tzinfo=timezone.utc)
     CODEQL_DUE = datetime(2026, 11, 27, 21, 37, tzinfo=timezone.utc)
@@ -1473,7 +1541,8 @@ class Starts(unittest.TestCase):
         # has to name one trigger: `record_drift` holds each shipped pair to its file, and an
         # edit to either half alone is what it fails.
         staged = check_audit_runs.scheduled_workflows()
-        for name, (moment, cron) in check_audit_runs.SCHEDULE_SINCE.items():
+        for name, entry in check_audit_runs.SCHEDULE_SINCE.items():
+            cron = entry[1]
             self.assertEqual(tuple(staged[name]), (cron,), name)
             self.assertIsNone(check_audit_runs.record_drift(name, staged[name]), name)
 
@@ -1638,6 +1707,139 @@ class Starts(unittest.TestCase):
         )
         self.assertEqual(unstarted, "unstarted")
         self.assertIn("no start point is recorded", unstarted_line)
+
+
+class Pins(unittest.TestCase):
+    """Each record's moment, cron and commit agree with the history that set them.
+
+    The rest of this suite holds the pair to the tree; this is the half a shallow clone
+    cannot answer. `SCHEDULE_SINCE` and `NIGHTLY_SINCE` also name the commit their moment
+    was read from, and a date typed out by hand is a date only once that commit's own
+    committer date says so. `Validate`'s checkout fetches the full history for this, and a
+    shallow one fails here rather than skipping, so the pin cannot stop being checked
+    without saying so.
+    """
+
+    def records(self):
+        """(workflow, entry) for every recorded start, the nightly included."""
+        return list(check_audit_runs.SCHEDULE_SINCE.items()) + [
+            (check_audit_runs.NIGHTLY_WORKFLOW, check_audit_runs.NIGHTLY_SINCE)
+        ]
+
+    def test_every_record_names_a_moment_a_cron_and_a_commit(self):
+        for name, entry in self.records():
+            self.assertEqual(len(entry), 3, name)
+            moment, cron, commit = entry
+            self.assertIsNotNone(check_audit_runs.stamp_of(moment), name)
+            self.assertEqual(len(cron.split()), 5, name)
+            self.assertRegex(commit, r"^[0-9a-f]{7,40}$", name)
+
+    def test_each_moment_is_the_commit_its_record_names(self):
+        status, shallow = git("rev-parse", "--is-shallow-repository")
+        in_ci = bool(os.environ.get("CI") or os.environ.get("GITHUB_ACTIONS"))
+        if status != 0:
+            if in_ci:
+                self.fail("git is not readable here, so the record pins cannot be checked")
+            self.skipTest("git is not installed here")
+        if shallow.strip() == "true":
+            if in_ci:
+                self.fail(
+                    "this checkout is shallow, so the record pins cannot be read: "
+                    "`Validate` fetches the full history for them (`fetch-depth: 0`), and "
+                    "a shallow clone here would leave every moment unchecked"
+                )
+            self.skipTest("a shallow clone has no history to read the record pins from")
+        for name, entry in self.records():
+            self.assertIsNone(pin_problem(name, entry), name)
+
+    def repository(self, folder):
+        """A repository with a workflow whose cron moved on its second commit."""
+        subprocess.run(
+            ["git", "init", "-q", str(folder)],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            check=True,
+        )
+        return pathlib.Path(folder)
+
+    def landed(self, folder, cron, when, message):
+        """Commit `one.yml` carrying `cron`, dated `when`, and return the full sha."""
+        workflows = pathlib.Path(folder) / ".github" / "workflows"
+        workflows.mkdir(parents=True, exist_ok=True)
+        (workflows / "one.yml").write_text(
+            f"on:\n  schedule:\n    - cron: '{cron}'\n", encoding="utf-8"
+        )
+        dated = {
+            **os.environ,
+            "GIT_AUTHOR_DATE": when,
+            "GIT_COMMITTER_DATE": when,
+            "GIT_AUTHOR_NAME": "Test",
+            "GIT_AUTHOR_EMAIL": "test@example.com",
+            "GIT_COMMITTER_NAME": "Test",
+            "GIT_COMMITTER_EMAIL": "test@example.com",
+        }
+        for command in (["add", "-A"], ["commit", "-qm", message]):
+            subprocess.run(
+                ["git", "-c", "commit.gpgsign=false", *command],
+                cwd=str(folder),
+                env=dated,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                check=True,
+            )
+        return git("rev-parse", "HEAD", cwd=folder)[1].strip()
+
+    @contextlib.contextmanager
+    def moved_cron(self):
+        """A repository whose second commit moves a workflow's cron."""
+        with tempfile.TemporaryDirectory() as folder:
+            history = self.repository(folder)
+            added = self.landed(
+                history, "0 1 * * *", "2026-12-01T09:00:00+00:00", "add the schedule"
+            )
+            moved = self.landed(
+                history, "0 2 * * *", "2026-12-05T11:30:00+02:00", "move the cron"
+            )
+            yield history, added, moved
+
+    def test_a_pin_that_agrees_is_read_in_utc(self):
+        with self.moved_cron() as (history, _, moved):
+            # 11:30 at +02:00 is 09:30 UTC, and a record is written in UTC.
+            self.assertIsNone(
+                pin_problem(
+                    "one.yml", ("2026-12-05T09:30:00Z", "0 2 * * *", moved[:7]), history
+                )
+            )
+
+    def test_a_moment_that_is_not_its_commits_date_is_refused(self):
+        with self.moved_cron() as (history, _, moved):
+            problem = pin_problem(
+                "one.yml", ("2026-12-05T09:31:00Z", "0 2 * * *", moved[:7]), history
+            )
+        self.assertIn("landed at 2026-12-05T09:30:00Z", problem)
+        self.assertIn("the record says 2026-12-05T09:31:00Z", problem)
+
+    def test_a_commit_that_did_not_carry_the_cron_is_refused(self):
+        with self.moved_cron() as (history, added, _):
+            problem = pin_problem(
+                "one.yml", ("2026-12-01T09:00:00Z", "0 2 * * *", added[:7]), history
+            )
+        self.assertIn("carries no cron '0 2 * * *'", problem)
+
+    def test_a_cron_a_later_commit_moved_off_is_not_credited_to_its_own(self):
+        with self.moved_cron() as (history, added, moved):
+            problem = pin_problem(
+                "one.yml", ("2026-12-01T09:00:00Z", "0 1 * * *", added[:7]), history
+            )
+        self.assertIn("is not the newest commit that set the cron '0 1 * * *'", problem)
+        self.assertIn(moved[:7], problem)
+
+    def test_a_commit_this_checkout_does_not_have_is_refused(self):
+        with self.moved_cron() as (history, _, _):
+            problem = pin_problem(
+                "one.yml", ("2026-12-05T09:30:00Z", "0 2 * * *", "deadbee"), history
+            )
+        self.assertIn("deadbee is not a commit in this checkout", problem)
 
 
 class Startable(unittest.TestCase):

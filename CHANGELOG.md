@@ -1064,6 +1064,20 @@ entries have been removed. The first version in this repository is `1.0.0`.
   cron the wait counts to and the cron the record is held against cannot differ.
   `Tools/test_check_audit_runs.py` (190 → 193 tests) pins the shipped pair, a moved cron
   failing the judged run with its summary clause, and a re-recorded pair passing.
+- The recorded starts name the commit their moment came from, so the moment is a pinned
+  claim rather than the one number nothing checked: `SCHEDULE_SINCE` and `NIGHTLY_SINCE`
+  entries are now `(moment, cron, commit)`, and `Tools/test_check_audit_runs.py` holds each
+  to that commit's own committer date and to the newest commit that set the cron, using
+  `git log -S` and `git show`, so a date typed a minute out or a commit that did not set
+  the cron fails instead of moving the wait. `ci.yml`'s `Validate` checkout fetches the full
+  history for this, and a shallow checkout fails there rather than skipping, so the pin
+  cannot quietly stop being checked. The check found one record already stale:
+  `security-scan.yml`'s moment was the file's first commit, which carried a daily cron the
+  next day replaced with the weekly one the entry names, so it now dates `4706cc0`
+  (2026-06-18T20:15:30Z) instead of `bb01c0d`. `Tools/test_check_audit_runs.py` (193 → 200
+  tests) pins the shipped triples, the check's verdict on a known history, and a wrong
+  moment, a commit that did not carry the cron, a cron a later commit moved off and a commit
+  the checkout does not have.
 
 ### Removed
 - `.github/workflows/schedule-probe.yml`, the temporary probe whose own note said to remove

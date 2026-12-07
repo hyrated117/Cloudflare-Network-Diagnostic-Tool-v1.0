@@ -20,16 +20,18 @@ see, so a pull request's annotations point at the runbook text rather than only 
 script; GitHub keeps ten errors, ten warnings and ten notices per step, counted apart, and
 this guard stops its errors three short of them, so the runner's lines naming the guard and
 the self-test that re-runs it, and the step's own failure line, are not the ones dropped.
-The doc lines past that error budget go out as `::notice` annotations under the ten notices
-of their own, so a runbook changed on seventeen lines still points at every one of them, and
-only what neither level has room for is counted in the log. The log also carries the whole
-divergence as a unified diff, and a summary of every failure — a state line on its own, a pin
-that moved, a live read with no diff in it — is appended to `$GITHUB_STEP_SUMMARY` when
-GitHub gives the step one, neither of which the annotation caps touch, so a doc with more
-changes than the annotations can name is still all readable in one run.
-A refused seal, a state line and a
-record that moved since it was pinned are annotated on the line that holds them, in
-`docs/Workers-Builds.artifact.md` and `docs/Workers-Builds.state`, so those failures point
+A refused seal, a state line and a moved pin are annotated before any doc line, so a
+divergence wide enough to fill the budget cannot leave the fault that says the record is not
+the artifact's text unannotated. The doc lines past that error budget go out as `::notice`
+annotations under the ten notices of their own, so a runbook changed on seventeen lines
+still points at every one of them, and only what neither level has room for is counted in
+the log. The log also carries the whole divergence as a unified diff, and a summary of every
+failure — a state line on its own, a pin that moved, a live read with no diff in it — is
+appended to `$GITHUB_STEP_SUMMARY` when GitHub gives the step one, neither of which the
+annotation caps touch, so a doc with more changes than the annotations can name is still all
+readable in one run.
+Those faults are annotated on the line that holds them, in
+`docs/Workers-Builds.artifact.md` and `docs/Workers-Builds.state`, so they point
 at the file to fix instead of only at this script. A state that pins no key is annotated on
 the file, since no line holds it. A copy that cannot be read at all — a symlink, a path that
 is not a file, bytes that are not UTF-8 — and a `--live` read without the revision it was
@@ -732,8 +734,10 @@ def main(root=ROOT, live=None, revision=None, outline=None, today=None):
 
     Every fault that sits on one line is annotated there, in the file that holds it: each
     doc line that differs, a refused seal in the record, a state line, and the record pin
-    that moved. GitHub keeps ten errors per step and the runner writes three of them, so this
-    guard stops its errors short of the cap and sends the doc lines past them out as
+    that moved. The copies' own faults come first in the budget and the doc's lines after
+    them, so a wide divergence spends what is left rather than all of it. GitHub keeps ten
+    errors per step and the runner writes three of them, so this guard stops its errors
+    short of the cap and sends the doc lines past them out as
     `::notice` annotations, which GitHub counts apart: only what neither level holds is
     counted in the log, and the whole divergence is printed there as a unified diff, since a
     doc changed on more lines than the annotations can name would otherwise say nothing about
@@ -784,7 +788,12 @@ def main(root=ROOT, live=None, revision=None, outline=None, today=None):
     problems = list(comparison.problems)
     pinned, places, state_problems, faults = read_state(state)
     problems += state_problems
-    faults = list(comparison.doc_faults) + list(comparison.faults) + faults
+    # The copies' own faults are spent first: a refused seal, a state line and a moved pin
+    # are what says the record is not the artifact's text, and a divergence wide enough to
+    # fill the error budget would otherwise leave every one of them unannotated — only the
+    # doc's lines have the notice level behind the budget, and a notice would understate
+    # these. The doc's lines are appended below, just before the budget is cut.
+    faults = list(comparison.faults) + faults
     digest = hashlib.sha256(data[RECORD]).hexdigest()
     pinned_digest = pinned.get("record", "")
     if DIGEST.match(pinned_digest) and pinned_digest != digest:
@@ -842,6 +851,9 @@ def main(root=ROOT, live=None, revision=None, outline=None, today=None):
                 "<doc> --revision <n>` and record today's date there"
             )
 
+    # Last, so the doc's lines spend what the copies' own faults left: a runbook changed on
+    # more lines than the step holds still names the faults that are not its lines.
+    faults += list(comparison.doc_faults)
     # The pin's warning is a `::warning`, a level GitHub counts apart from errors, so it
     # takes none of this budget: HEADROOM is the runner's own error lines and nothing else.
     annotated = faults[:ANNOTATION_BUDGET]

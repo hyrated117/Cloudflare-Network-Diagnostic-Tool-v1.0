@@ -2,7 +2,7 @@
 
 Two check runs appear on most commits to `hyrated117/Cloudflare-Network-Diagnostic-Tool-v1.0` — of the last twenty on `main` at the time of writing, eighteen carried both and two carried only one — and every run sampled failed within the same second it started. Nothing in this repository deploys a Worker, so the failures come from Cloudflare's Git integration, not from repo code. This runbook turns those two connections off and then proves two things: the checks stop firing, and the live Worker deployments are untouched.
 
-It was written on 2026-12-04 from GitHub API data on this repository. No Cloudflare dashboard access was available, so every dashboard detail the documentation does not state is marked **[unconfirmed]**.
+It was written on 2026-12-04 from GitHub API data on this repository. No Cloudflare dashboard access was available, so every dashboard detail the documentation does not state is marked **[unconfirmed]**. It was read a second time on 2026-12-07, on four commits including the register merge; the build IDs, timings and access attempts from that reading are recorded under **Reading, 2026-12-07** below.
 
 **Markers.** A detail followed by **[unconfirmed]** is dashboard chrome that Cloudflare's documentation does not state: where a button, the account switcher or a section sits, whether a dialog appears, whether there is a save step, and what a card looks like after a click. The documented parts are the menu names, the **Workers & Pages** page, **Settings**, **Builds**, the **Git Repository** card, **Manage**, **Disconnect**, and **Connect**. If an **[unconfirmed]** detail differs on your screen, follow the documented label and ignore the described position, dialog or save step.
 
@@ -30,6 +30,23 @@ Two things worth knowing before you start:
 
 - **These checks are not required.** Ruleset `27486599` on `main` requires exactly eight checks and none of them are `Workers Builds`. PR #53 merged while both were red. Nothing here blocks a merge.
 - **You are disconnecting builds, not deleting Workers.** `Disconnect` removes the link between the repository and the Worker; Cloudflare states that previous deployments continue to be hosted, and no documented step deletes the Worker or its versions. Never use the Worker's own **Delete** action while following this runbook.
+
+## Reading, 2026-12-07: the same failure on four more commits
+
+Read again after the register merge, to see whether anything had changed. Nothing had: both Workers still fail on every commit sampled, and every build still starts and finishes within the same second.
+
+| Commit | `cloudflarediagnostictool-v1` build, started to completed | `cloudflare-network-diagnostic-tool-v1-0` build, started to completed |
+| --- | --- | --- |
+| `168525c` (the register squash merge) | `a66ab9e2-0f9b-4a5d-83ed-cecf17c5ae82`, 06:55:29Z to 06:55:29Z | `e91383d4-42e9-4621-ae8a-10c7a5c754ad`, 06:55:29Z to 06:55:29Z |
+| `9aac580` | `0bb77d46-aa69-42a5-b493-68ac80936130`, 04:48:57Z to 04:48:57Z | `0e835bef-d0fd-48ee-ac58-4b173380b263`, 04:48:59Z to 04:48:59Z |
+| `6da3fce` | `7b94aa89-f97f-4892-b1a5-aa222b5d74a7`, 04:48:15Z to 04:48:15Z | `89441502-6cbd-40f7-9a41-6d2807c5cf06`, 04:48:15Z to 04:48:15Z |
+| `c953223` | `6fc72550-7700-476e-b37d-e331892a63d4`, 02:23:04Z to 02:23:04Z | `90c850bb-f6a1-42c7-a9fc-6db2a158b5e7`, 02:23:05Z to 02:23:05Z |
+
+In all eight runs `started_at` equals `completed_at` to the second, so GitHub records no build that lasted even a second. Two commits' pairs begin in the same second as each other — `168525c` at 06:55:29Z and `6da3fce` at 04:48:15Z — while on `9aac580` and `c953223` the second Worker's run starts two seconds and one second later. All eight are `failure`, and all eight carry `output.text: null` with `annotations_count: 0`, so the check itself says nothing about what went wrong. **[unconfirmed: the actual build error — the same tag as above, because this reading adds no log text either]**
+
+**Why the log still is not quoted here.** Each build ID's detail link is a dashboard page under `dash.cloudflare.com`, and requesting one without a signed-in Cloudflare session returns `403`. The matching API route, `GET https://api.cloudflare.com/client/v4/accounts/<account id>/builds/builds/<build id>`, returns `400` with error `9106`, `Missing X-Auth-Key, X-Auth-Email or Authorization headers`, so it needs an API token scoped to Workers Builds for that account. Neither is available from this repository, which is why the error text stays with whoever opens the dashboard and why the checklist at the end still lists it as unanswered.
+
+**What is not affected.** The deployments answering today are the ones that answered on 2026-12-04. `https://cloudflarediagnostictool-v1.hyrated117.workers.dev/` still returns `200` with `content-type: application/json` and the identical endpoint index — `GET /api/health`, `POST /api/dns`, `POST /api/ssl`, `POST /api/http`, `POST /api/ai`, `GET /api/r2`, `GET /api/history`, `GET /api/kv/:key`, `POST /api/kv`, `POST /api/full` — and `https://cloudflare-network-diagnostic-tool-v1-0.hyrated117.workers.dev/` still returns `404` with `error code: 1042`. A build that fails in under a second never reaches a deploy step, so nothing either Worker serves changed when these checks went red. **[unconfirmed: that no build in either account deployed anything since 2026-12-04 — only each Worker's Deployments tab can show that]**
 
 ## Step 0: record the baseline first
 
@@ -225,6 +242,7 @@ Every tag in this runbook, grouped by the page that answers it, so one signed-in
 - [ ] Whether reconnecting later reproduces the same failure. *Part F*
 
 [//]: # "fb-suggestion: eyJpZCI6ImItMW50cDN3NCIsImtpbmQiOiJpZCIsImhhc2giOiIwaGEzY2MyIn0"
+[//]: # "fb-suggestion: eyJpZCI6ImItMG9jeTRkYSIsImtpbmQiOiJpZCIsImhhc2giOiIwZGc1bTBmIn0"
 [//]: # "fb-suggestion: eyJpZCI6ImItMGdrOGo3diIsImtpbmQiOiJpZCIsImhhc2giOiIxZ3FvODlmIn0"
 [//]: # "fb-suggestion: eyJpZCI6ImItMWp4YXR6ciIsImtpbmQiOiJpZCIsImhhc2giOiIxMGVsZG9lIn0"
 [//]: # "fb-suggestion: eyJpZCI6ImItMTlwYTF1dCIsImtpbmQiOiJpZCIsImhhc2giOiIwZnJ1MzV0In0"

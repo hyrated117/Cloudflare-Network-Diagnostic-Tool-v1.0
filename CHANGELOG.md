@@ -1081,10 +1081,13 @@ entries have been removed. The first version in this repository is `1.0.0`.
   header (`git cat-file commit`) rather than from a `--format` of `git show`, so a checkout
   that answers with a header of its own leaves a missing object to report rather than a
   date that cannot be parsed, and a pin that fails now says what git said.
-  `Tools/test_check_audit_runs.py` (193 → 201 tests) pins the shipped triples, the check's
+  The commit that set a cron is also read from its own diff rather than from the newest
+  `git log -S` row alone, because `-S` matches the string anywhere in the file and a
+  comment quoting a cron would otherwise be credited with setting it.
+  `Tools/test_check_audit_runs.py` (193 → 202 tests) pins the shipped triples, the check's
   verdict on a known history, and a wrong moment, a commit that did not carry the cron, a
-  cron a later commit moved off, a commit the checkout does not have, and the same pin
-  spelled out and shortened.
+  cron a later commit moved off, a commit the checkout does not have, a comment quoting the
+  cron, and the same pin spelled out and shortened.
 
 ### Removed
 - `.github/workflows/schedule-probe.yml`, the temporary probe whose own note said to remove

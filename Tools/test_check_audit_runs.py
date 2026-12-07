@@ -202,6 +202,34 @@ def committer_date(body):
     return None
 
 
+def sets_cron(folder, commit, path, cron):
+    """Whether one commit's diff of `path` adds or removes a `cron:` line for `cron`.
+
+    `git log -S` matches the string anywhere in the file, so a comment quoting a cron and
+    the commit that adds that trigger both come back from it; this is the second read that
+    tells them apart, and what makes the newest row the commit that set the cron rather
+    than the last one to mention it. None when the commit's diff cannot be read.
+    """
+    status, diff, complaint = git(
+        "show", "--format=", "--unified=0", commit, "--", path, cwd=folder
+    )
+    if status != 0:
+        return None
+    for line in diff.splitlines():
+        if not line.startswith(("+", "-")) or line.startswith(("+++", "---")):
+            continue
+        entry = line[1:].strip()
+        if entry.startswith("-"):
+            entry = entry.lstrip("-").strip()
+        if not entry.startswith("cron:"):
+            continue
+        # A schedule may carry a comment after the value, as `security-scan.yml`'s does.
+        value = entry[len("cron:") :].split("#", 1)[0].strip().strip("'\"").strip()
+        if value == cron:
+            return True
+    return False
+
+
 def pin_problem(workflow, entry, folder=REPO):
     """Why a `(moment, cron, commit)` record is not that commit's own date, or None.
 
@@ -245,11 +273,19 @@ def pin_problem(workflow, entry, folder=REPO):
     if status != 0:
         return f"{workflow}: the commits that set {cron!r} could not be read"
     rows = [row.strip() for row in history.splitlines() if row.strip()]
-    if not rows or rows[0] != full:
-        newest = rows[0][:7] if rows else "no commit"
+    newest = None
+    for row in rows:
+        touched = sets_cron(folder, row, path, cron)
+        if touched is None:
+            return f"{workflow}: the commits that set {cron!r} could not be read"
+        if touched:
+            newest = row
+            break
+    if newest != full:
+        named = newest[:7] if newest else "no commit"
         return (
             f"{workflow}: {commit} is not the newest commit that set the cron {cron!r}; "
-            f"{newest} is"
+            f"{named} is"
         )
     status, body, complaint = git("cat-file", "commit", full, cwd=folder)
     landed = committer_date(body) if status == 0 else None
@@ -1544,8 +1580,8 @@ class Starts(unittest.TestCase):
 
     EMPTY = {"total_count": 0, "workflow_runs": []}
 
-    # The shipped records, in UTC, as `git log -S'schedule:'` gave them: the commit that
-    # added the trigger is the day the cron reached `main`.
+    # The shipped records, in UTC, as `git log -S'<cron>'` gave them: each is the newest
+    # commit that set that cron, which is the day the cron reached `main`.
     LANDED = {
         "codeql.yml": datetime(2026, 11, 22, 8, 43, 44, tzinfo=timezone.utc),
         "macos.yml": datetime(2026, 12, 3, 1, 51, 16, tzinfo=timezone.utc),
@@ -1801,13 +1837,8 @@ class Pins(unittest.TestCase):
         )
         return pathlib.Path(folder)
 
-    def landed(self, folder, cron, when, message):
-        """Commit `one.yml` carrying `cron`, dated `when`, and return the full sha."""
-        workflows = pathlib.Path(folder) / ".github" / "workflows"
-        workflows.mkdir(parents=True, exist_ok=True)
-        (workflows / "one.yml").write_text(
-            f"on:\n  schedule:\n    - cron: '{cron}'\n", encoding="utf-8"
-        )
+    def commit(self, folder, when, message):
+        """Commit whatever is in the tree at `when`, and return the full sha."""
         dated = {
             **os.environ,
             "GIT_AUTHOR_DATE": when,
@@ -1828,6 +1859,24 @@ class Pins(unittest.TestCase):
             )
         return git("rev-parse", "HEAD", cwd=folder)[1].strip()
 
+    def landed(self, folder, cron, when, message):
+        """Commit `one.yml` carrying `cron`, dated `when`, and return the full sha."""
+        workflows = pathlib.Path(folder) / ".github" / "workflows"
+        workflows.mkdir(parents=True, exist_ok=True)
+        (workflows / "one.yml").write_text(
+            f"on:\n  schedule:\n    - cron: '{cron}'\n", encoding="utf-8"
+        )
+        return self.commit(folder, when, message)
+
+    def comment(self, folder, cron, when, message):
+        """Commit a comment quoting `cron` above `one.yml`'s schedule, and return its sha."""
+        path = pathlib.Path(folder) / ".github" / "workflows" / "one.yml"
+        path.write_text(
+            f"# idle until '{cron}' fires\n" + path.read_text(encoding="utf-8"),
+            encoding="utf-8",
+        )
+        return self.commit(folder, when, message)
+
     @contextlib.contextmanager
     def moved_cron(self):
         """A repository whose second commit moves a workflow's cron."""
@@ -1840,6 +1889,34 @@ class Pins(unittest.TestCase):
                 history, "0 2 * * *", "2026-12-05T11:30:00+02:00", "move the cron"
             )
             yield history, added, moved
+
+    @contextlib.contextmanager
+    def quoted_cron(self):
+        """A repository where a comment quoting the cron lands after the commit that set it."""
+        with tempfile.TemporaryDirectory() as folder:
+            history = self.repository(folder)
+            triggers = self.landed(
+                history, "0 1 * * *", "2026-12-01T09:00:00+00:00", "add the schedule"
+            )
+            quoted = self.comment(
+                history, "0 1 * * *", "2026-12-05T11:30:00+02:00", "note the hour"
+            )
+            yield history, triggers, quoted
+
+    def test_a_comment_quoting_the_cron_is_not_the_commit_that_set_it(self):
+        # `git log -S` matches the string anywhere, so the comment is the newest row for
+        # that cron; a moment dated to it would date the note rather than the trigger.
+        with self.quoted_cron() as (history, triggers, quoted):
+            self.assertIsNone(
+                pin_problem(
+                    "one.yml", ("2026-12-01T09:00:00Z", "0 1 * * *", triggers), history
+                )
+            )
+            problem = pin_problem(
+                "one.yml", ("2026-12-05T09:30:00Z", "0 1 * * *", quoted), history
+            )
+        self.assertIn("is not the newest commit that set the cron '0 1 * * *'", problem)
+        self.assertIn(triggers[:7], problem)
 
     def test_a_pin_that_agrees_is_read_in_utc(self):
         with self.moved_cron() as (history, _, moved):

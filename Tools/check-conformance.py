@@ -121,6 +121,13 @@ PIN_REBOUND = "127.0.0.1"
 PIN_MARKER = "conformance-pin:"
 PIN_ID = 37
 PIN_PING_ID = 38
+# A dual-stack name: its first answer cannot be dialed (nothing listens on `::1`), so only
+# a server that tries the next accepted answer reaches the fixture. Pinning the dial to one
+# answer dropped the fallback `create_connection` used to make.
+FALLBACK_HOST = "fallback.conformance.test"
+FALLBACK_MARKER = "conformance-fallback:"
+FALLBACK_ID = 39
+FALLBACK_PING_ID = 40
 # Neither case may hold a session past the five second deadline; this leaves room for the
 # process to start and stop around it.
 DOH_BOUNDED_SECONDS = 8
@@ -269,11 +276,21 @@ import socket
 import sys
 
 _calls = 0
+_fallback_calls = 0
 _original = socket.getaddrinfo
 
 
 def getaddrinfo(host, port, *args, **kwargs):
-    global _calls
+    global _calls, _fallback_calls
+    if str(host) == "fallback.conformance.test":
+        # Two answers in resolver order: nothing listens on ::1, so a server that dials only
+        # the first one never sees the second, and both are reached from this one lookup.
+        _fallback_calls += 1
+        print("conformance-fallback: lookup %d" % _fallback_calls, file=sys.stderr)
+        return [
+            (socket.AF_INET6, socket.SOCK_STREAM, 6, "", ("::1", port, 0, 0)),
+            (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("127.0.0.1", port)),
+        ]
     if str(host) != "rebind.conformance.test":
         return _original(host, port, *args, **kwargs)
     _calls += 1
@@ -290,7 +307,14 @@ PIN_NODE_STUB = """\
 'use strict';
 const dns = require('node:dns');
 let calls = 0;
+let fallbackCalls = 0;
 dns.promises.lookup = async (host, options) => {
+  if (host === 'fallback.conformance.test') {
+    fallbackCalls += 1;
+    process.stderr.write(`conformance-fallback: lookup ${fallbackCalls}\\n`);
+    const answers = [{ address: '::1', family: 6 }, { address: '127.0.0.1', family: 4 }];
+    return options && options.all ? answers : answers[0];
+  }
   if (host !== 'rebind.conformance.test') throw new Error(`pin stub: unexpected lookup ${host}`);
   calls += 1;
   process.stderr.write(`conformance-pin: lookup ${calls}\\n`);
@@ -451,6 +475,15 @@ class DohFixtureHandler(BaseHTTPRequestHandler):
             # Accept the connection and write nothing: only a deadline covering the status
             # line and the headers can end this request.
             time.sleep(30)
+            return
+        if self.path == "/fallback":
+            # Reached only if the second address the name returned was tried.
+            body = b'{"fallback":"reached"}'
+            self.send_response(200)
+            self.send_header("Content-Type", "application/dns-json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
             return
         if self.path == "/pinned":
             # Reached only by a server that resolved the rebinding name a second time.
@@ -748,6 +781,43 @@ def check_doh_pin(label, command, workdir, doh_port):
         fail(f"{label}: the session did not answer ping after a pinned target")
 
 
+def fallback_payload(doh_port):
+    requests = [
+        {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}},
+        {"jsonrpc": "2.0", "id": FALLBACK_ID, "method": "tools/call", "params": {"name": "doh_test", "arguments": {"url": f"http://{FALLBACK_HOST}:{doh_port}/fallback"}}},
+        {"jsonrpc": "2.0", "id": FALLBACK_PING_ID, "method": "ping", "params": {}},
+    ]
+    return "\n".join(json.dumps(request) for request in requests) + "\n"
+
+
+def fallback_env(workdir, doh_port):
+    """The fixture's own origin is named, so the check accepts both of its answers."""
+    env = pin_env(workdir, doh_port)
+    env["CNDT_DOH_TEST_ORIGIN"] = f"http://{FALLBACK_HOST}:{doh_port}"
+    return env
+
+
+def check_doh_fallback(label, command, workdir, doh_port):
+    """An answer that cannot be dialed must not cost the next one the check accepted.
+
+    The name answers with `::1` first — nothing listens there, so the connect fails before
+    the request is sent — and with the fixture's loopback address second. A server that
+    dials only one answer answers an error; one that tries them in order reaches the
+    fixture's body, from a single resolution.
+    """
+    completed = run(command, fallback_env(workdir, doh_port), fallback_payload(doh_port))
+    answers = {response.get("id"): response for response in responses(completed)}
+    structured = ((answers.get(FALLBACK_ID) or {}).get("result") or {}).get("structuredContent") or {}
+    body = structured.get("response") or {}
+    if structured.get("status") != "ok" or body.get("fallback") != "reached":
+        fail(f"{label}: a dual-stack name whose first answer cannot be dialed returned {json.dumps(structured)[:220]}")
+    lookups = completed.stderr.count(FALLBACK_MARKER)
+    if lookups != 1:
+        fail(f"{label}: the fallback target was resolved {lookups} times, expected once (a fallback re-resolved the name)")
+    if "result" not in (answers.get(FALLBACK_PING_ID) or {}):
+        fail(f"{label}: the session did not answer ping after an address fallback")
+
+
 def live_trace(destination):
     requests = LIVE_TRACE_REQUESTS + [{"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "trace_route", "arguments": {"destination": destination}}}]
     stdin = "\n".join(json.dumps(request) for request in requests) + "\n"
@@ -802,10 +872,12 @@ def main():
             check_doh_blocks("server/index.py", PYTHON_SERVER, workdir, doh_port)
             check_doh_stall("server/index.py", PYTHON_SERVER, workdir, doh_port)
             check_doh_pin("server/index.py", PYTHON_SERVER, workdir, doh_port)
+            check_doh_fallback("server/index.py", PYTHON_SERVER, workdir, doh_port)
             if NODE_SERVER is not None:
                 check_doh_blocks("server/index.js", NODE_SERVER, workdir, doh_port)
                 check_doh_stall("server/index.js", NODE_SERVER, workdir, doh_port)
                 check_doh_pin("server/index.js", NODE_SERVER, workdir, doh_port)
+                check_doh_fallback("server/index.js", NODE_SERVER, workdir, doh_port)
     finally:
         doh_fixture.shutdown()
         doh_fixture.server_close()

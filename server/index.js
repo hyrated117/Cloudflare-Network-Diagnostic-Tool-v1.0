@@ -126,12 +126,13 @@ const dohTestOrigin = () => {
   }
 };
 
-// The address the request dials, decided once and checked before the request: every
+// The addresses the request may dial, decided once and checked before the request: every
 // answer the name has must be public, and the connection is pinned to one of them rather
 // than resolving the name again, so a name that answers with a different address a moment
-// later (DNS rebinding) cannot reach a private target. `null` means the name does not
-// resolve; the request reports that on its own, as it did before.
-const dohTargetAddress = async (url) => {
+// later (DNS rebinding) cannot reach a private target. They are returned in resolver order
+// so the request can try the next one when an address cannot be dialed. `null` means the
+// name does not resolve; the request reports that on its own, as it did before.
+const dohTargetAddresses = async (url) => {
   const host = url.hostname.replace(/^\[|\]$/g, '');
   const fixture = url.origin === dohTestOrigin();
   const family = net.isIP(host);
@@ -148,31 +149,48 @@ const dohTargetAddress = async (url) => {
   if (!fixture && answers.some((answer) => isBlockedDohAddress(answer.address))) {
     throw new TypeError(DOH_BLOCKED_MESSAGE);
   }
-  return answers.length ? { address: answers[0].address, family: answers[0].family } : null;
+  return answers.length ? answers.map((answer) => ({ address: answer.address, family: answer.family })) : null;
 };
 
-// One request, dialed at the address the check accepted: `lookup` answers the connect
-// with that address, while Node keeps the URL's name for the Host header and for the TLS
+// One request, dialed at an address the check accepted: `lookup` answers the connect with
+// that address, while Node keeps the URL's name for the Host header and for the TLS
 // certificate check. The signal covers connect, status line, headers and body, and a
 // redirect is never followed, so the 3xx comes back as the result.
-const requestDoh = (url, target, signal) => new Promise((resolve, reject) => {
+const requestDoh = (url, targets, signal) => new Promise((resolve, reject) => {
   const transport = url.protocol === 'https:' ? https : http;
-  const request = transport.request({
-    hostname: url.hostname.replace(/^\[|\]$/g, ''),
-    port: url.port || undefined,
-    path: `${url.pathname || '/'}${url.search}`,
-    method: 'GET',
-    headers: { Accept: 'application/dns-json', 'User-Agent': 'Cloudflare-Diagnostic-Tool/1.0' },
-    signal,
-    ...(target && {
-      lookup: (_hostname, options, callback) => {
-        if (options && options.all) callback(null, [{ address: target.address, family: target.family }]);
-        else callback(null, target.address, target.family);
-      },
-    }),
-  }, resolve);
-  request.on('error', reject);
-  request.end();
+  const hostname = url.hostname.replace(/^\[|\]$/g, '');
+  // Try the accepted addresses in resolver order, as urllib's create_connection did: a
+  // dual-stack name whose first answer cannot be dialed still reaches the next one. Only a
+  // dial that never completed falls back — nothing is retried once a connection carried
+  // the request — and the shared signal bounds every attempt by the one deadline.
+  const attempt = (index) => {
+    const target = targets ? targets[index] : null;
+    let connected = false;
+    const request = transport.request({
+      hostname,
+      port: url.port || undefined,
+      path: `${url.pathname || '/'}${url.search}`,
+      method: 'GET',
+      headers: { Accept: 'application/dns-json', 'User-Agent': 'Cloudflare-Diagnostic-Tool/1.0' },
+      signal,
+      ...(target && {
+        lookup: (_hostname, options, callback) => {
+          if (options && options.all) callback(null, [{ address: target.address, family: target.family }]);
+          else callback(null, target.address, target.family);
+        },
+      }),
+    }, resolve);
+    request.on('socket', (socket) => socket.once('connect', () => { connected = true; }));
+    request.on('error', (error) => {
+      if (!connected && !signal.aborted && targets && index + 1 < targets.length) {
+        attempt(index + 1);
+        return;
+      }
+      reject(error);
+    });
+    request.end();
+  };
+  attempt(0);
 });
 // The same ASCII label rules the Python server applies, so both refuse the same names:
 // before resolution for a converted name, and on a resolver rejection for an ASCII one.
@@ -300,13 +318,13 @@ class DiagnosticServer {
     if (typeof input === 'string' && /[\x00-\x1F\x7F]/.test(input)) {
       throw new TypeError('url must be a valid HTTP(S) URL');
     }
-    const target = await dohTargetAddress(url);
+    const targets = await dohTargetAddresses(url);
     const signal = AbortSignal.timeout(DOH_TIMEOUT_MS);
     try {
       // One deadline for the whole request, connect and headers included. A 3xx is
       // returned as the result instead of being followed, so an allowed endpoint cannot
       // redirect the server at a private target; Python does the same.
-      const response = await requestDoh(url, target, signal);
+      const response = await requestDoh(url, targets, signal);
       // Stop reading at the cap so a remote endpoint cannot make this process
       // buffer an unbounded body; the over-cap case is a tool result, not a
       // protocol error, the same way a timeout is.

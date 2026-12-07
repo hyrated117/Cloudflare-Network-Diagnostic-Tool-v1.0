@@ -2123,10 +2123,13 @@ entries have been removed. The first version in this repository is `1.0.0`.
   metadata address (CWE-918). Both servers apply the same list of ranges, kept per address
   family: Node's `BlockList` matched the IPv4-mapped range against every IPv4 check, so it
   had been refusing public targets too. The name is resolved once and the request dials
-  that same address — `PinnedHTTPConnection` in Python, the pinned `lookup` in Node, with
-  the URL's name kept for the Host header and the TLS check — so a name that answers with
-  a public address to the check and a private one to the dial (DNS rebinding) no longer
-  reaches the private target; neither server consults an environment proxy, which would
+  only the addresses that check accepted — `PinnedHTTPConnection` in Python, the pinned
+  `lookup` in Node, with the URL's name kept for the Host header and the TLS check — so a
+  name that answers with a public address to the check and a private one to the dial (DNS
+  rebinding) no longer reaches the private target. Those addresses are tried in resolver
+  order until one connects, so a dual-stack name whose first answer has no route still
+  reaches the next, as `create_connection` did, without a second lookup; neither server
+  consults an environment proxy, which would
   dial the target where this check cannot hold. Both run the whole request — connect,
   status line, headers and body — inside one 5 second deadline, so an endpoint that drips
   header or body bytes, or a connect that never answers, cannot hold the synchronous
@@ -2143,9 +2146,11 @@ entries have been removed. The first version in this repository is `1.0.0`.
   ping after it, a second session run without the switch, a stalled header phase answered
   with the shared timeout message inside the deadline, and a rebinding name a second
   lookup would point at the fixture: one lookup, no fixture body, and the session still
-  answering. `Tools/test_doh_pinned_address.py` pins the pin itself without a second
-  process: one lookup for both the check and the dial, the Host header, a header phase
-  cut at a half-second deadline, and a timed-out error-status body answered as a result.
+  answering, and a dual-stack name whose first answer cannot be dialed answered from the
+  next one. `Tools/test_doh_pinned_address.py` pins the pin itself without a second
+  process: one lookup for both the check and the dial, the Host header, the dialled
+  addresses tried in resolver order after the first one is refused, a header phase cut at
+  a half-second deadline, and a timed-out error-status body answered as a result.
 
 ## [1.0.1] - 2026-11-25
 

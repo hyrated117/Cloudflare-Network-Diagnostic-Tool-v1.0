@@ -97,9 +97,11 @@ Sends a GET request to a caller-supplied DNS-over-HTTPS endpoint.
   covers `127.0.0.0/8`, `::1`, `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`,
   `100.64.0.0/10`, `169.254.0.0/16`, `fc00::/7`, `fe80::/10`, `0.0.0.0/8`, `::`,
   IPv4-mapped addresses, and a name that resolves to any of them. The name is resolved
-  once, before the request: every answer must be public, and the request connects to one
-  of those answers rather than resolving the name again, so a name that answers with a
-  different address a moment later (DNS rebinding) cannot reach the private target. The
+  once, before the request: every answer must be public, and the request dials only those
+  answers, in resolver order, until one connects — so a dual-stack name whose first
+  answer cannot be routed still reaches the next one — rather than resolving the name
+  again, so a name that answers with a different address a moment later (DNS rebinding)
+  cannot reach the private target. Every attempt shares the one deadline. The
   Host header, and over TLS the certificate check, stay the URL's name. The request does
   not go through an environment proxy: a proxy dials the target itself, where this check
   cannot hold.

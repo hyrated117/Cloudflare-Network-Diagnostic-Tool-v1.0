@@ -11,7 +11,12 @@ Three findings from the DoH review this pins:
   drip could outlive it. `DeadlineGuard` closes the socket at the deadline, and the connect
   gets whatever time is left;
 - a body read that timed out on an error status escaped the handler. `http.client` does
-  not raise on 4xx/5xx, and every failure is a tool result.
+  not raise on 4xx/5xx, and every failure is a tool result;
+
+and one the pinning itself introduced: `urllib`'s `create_connection` tried every answer
+`getaddrinfo` returned, so a dual-stack name whose IPv6 answer had no route still reached
+its IPv4 answer. Pinning to one address lost that fallback, so the request now tries the
+accepted answers in resolver order inside the same deadline.
 
 Nothing here reaches the network: the fixture is a loopback HTTP server, and resolution is
 stubbed in the loaded module, so `pinned.test` answers from this file alone.
@@ -30,6 +35,7 @@ from pathlib import Path
 
 SERVER = Path(__file__).resolve().parent.parent / "server" / "index.py"
 PINNED_NAME = "pinned.test"
+FALLBACK_NAME = "fallback.test"
 
 failures = []
 
@@ -90,19 +96,29 @@ def start_fixture():
 
 
 class Resolution:
-    """Answers `pinned.test` from the fixture, and counts every lookup the server makes."""
+    """Answers this file's names, and counts every lookup the server makes."""
 
     def __init__(self, port):
         self.port = port
         self.calls = []
+        # Every accepted answer, in resolver order. The fallback name answers with an IPv6
+        # loopback address first: nothing listens there, so the connect fails before the
+        # request is sent, and only the next answer reaches the fixture.
+        self.answers = {
+            PINNED_NAME: [(socket.AF_INET, ("127.0.0.1", port))],
+            FALLBACK_NAME: [(socket.AF_INET6, ("::1", port, 0, 0)), (socket.AF_INET, ("127.0.0.1", port))],
+        }
         self.original = socket.getaddrinfo
 
     def __enter__(self):
         def getaddrinfo(host, port, *args, **kwargs):
-            if str(host) != PINNED_NAME:
+            if str(host) not in self.answers:
                 return self.original(host, port, *args, **kwargs)
             self.calls.append(str(host))
-            return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("127.0.0.1", port))]
+            return [
+                (family, socket.SOCK_STREAM, 6, "", sockaddr)
+                for family, sockaddr in self.answers[str(host)]
+            ]
 
         socket.getaddrinfo = getaddrinfo
         return self
@@ -148,6 +164,47 @@ def check_pin(module, port):
     expect(
         resolution.calls == [PINNED_NAME],
         "the name is resolved once, for the check the dial then uses",
+        f"{len(resolution.calls)} lookups",
+    )
+
+
+def check_address_fallback(module, port):
+    """An answer that cannot be dialed must not cost the next answer the fixture.
+
+    The name answers with `::1` first and nothing listens there, so the connect fails
+    before a byte of the request is sent; the loopback answer after it must still be tried,
+    as `create_connection` would have. Every dial is recorded, so a server that quietly
+    skipped the first answer could not pass by reaching the fixture on the first try.
+    """
+    attempts = []
+    original_dial = module.PinnedHTTPConnection.dial
+
+    def dial(self):
+        attempts.append(self.pinned)
+        return original_dial(self)
+
+    module.PinnedHTTPConnection.dial = dial
+    try:
+        with Resolution(port) as resolution, with_origin(f"http://{FALLBACK_NAME}:{port}"):
+            elapsed, error, result = timed(module, f"http://{FALLBACK_NAME}:{port}/host")
+    finally:
+        module.PinnedHTTPConnection.dial = original_dial
+    expect(error is None, "an address that cannot be dialed is not an exception", repr(error))
+    result = result or {}
+    expect(result.get("status") == "ok", "the answer after it completes the request", json.dumps(result)[:200])
+    expect(
+        (result.get("response") or {}).get("host") == f"{FALLBACK_NAME}:{port}",
+        "the Host header stays the URL's name after the fallback",
+        json.dumps(result.get("response")),
+    )
+    expect(
+        [pinned[0] for pinned in attempts if pinned] == [socket.AF_INET6, socket.AF_INET],
+        "the addresses are tried in resolver order, the undialable one first",
+        repr(attempts),
+    )
+    expect(
+        resolution.calls == [FALLBACK_NAME],
+        "the fallback still resolves the name once",
         f"{len(resolution.calls)} lookups",
     )
 
@@ -210,6 +267,7 @@ def main():
     port = fixture.server_address[1]
     try:
         check_pin(module, port)
+        check_address_fallback(module, port)
         check_blocked_name(module, port)
         check_header_deadline(module, port)
         check_error_body_deadline(module, port)

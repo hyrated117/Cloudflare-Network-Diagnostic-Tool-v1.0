@@ -255,9 +255,9 @@ def doh_target_addresses(scheme, host, port):
     """The addresses the request may dial, in resolver order.
 
     One resolution decides both questions: every answer must be public, and the request
-    connects to the first of them, so the address that was checked is the address that is
-    dialed and a later, different answer cannot redirect it (CWE-918). A literal address
-    is its own answer. A name that does not resolve returns no addresses, and the request
+    dials only these answers — in this order — so the addresses that were checked are the
+    addresses that are dialed and a later, different answer cannot redirect it (CWE-918).
+    A literal address is its own answer. A name that does not resolve returns no addresses, and the request
     reports its own failure. The exact origin a test fixture declared in
     `CNDT_DOH_TEST_ORIGIN` is the only exception; see `doh_test_origin` and
     docs/Modules.md.
@@ -569,11 +569,32 @@ class DiagnosticServer:
         connection = None
         try:
             connection_class = PinnedHTTPSConnection if parsed.scheme == "https" else PinnedHTTPConnection
-            # The timeout is what is left of the deadline, so the lookup and connect are
-            # bounded by it too rather than by a window of their own.
-            connection = connection_class(host, port if port is not None else default_port, timeout=max(guard.remaining(), 0.001))
-            connection.pinned = addresses[0] if addresses else None
-            connection.connect()
+            # Try the addresses the check accepted in resolver order, as urllib's
+            # create_connection did: a dual-stack name whose first answer cannot be dialed
+            # (an IPv6 address with no route, say) still reaches the next one. Each attempt
+            # gets what is left of the one deadline, so falling back cannot extend it, and
+            # the name is never resolved again. No addresses is one unpinned attempt, which
+            # reports the resolver's own failure.
+            failure = None
+            for pinned in addresses or [None]:
+                # The timeout is what is left of the deadline, so the connect is bounded by
+                # it too rather than by a window of its own.
+                connection = connection_class(host, port if port is not None else default_port, timeout=max(guard.remaining(), 0.001))
+                connection.pinned = pinned
+                try:
+                    connection.connect()
+                except OSError as exc:
+                    # Refused, unreachable or out of time on this address: close it and try
+                    # the next, unless the deadline is what ended it.
+                    failure = exc
+                    connection.close()
+                    connection = None
+                    if guard.expired:
+                        break
+                    continue
+                break
+            if connection is None:
+                raise failure if failure is not None else OSError("no address to connect to")
             # Connect, status line, headers and body share one deadline: the guard closes
             # the socket when it passes, so a drip cannot extend it past the deadline.
             guard.watch(connection.sock)

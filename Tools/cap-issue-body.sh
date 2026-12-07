@@ -11,8 +11,8 @@
 #     ... | sh Tools/cap-issue-body.sh
 #
 # It reads the detail on stdin and writes the capped detail to stdout. The three reporters
-# share it — `.github/workflows/pin-audit.yml`, `.github/workflows/main-health-audit.yml`
-# and `Tools/ruleset-audit-issue.sh` — so one audit's body cannot keep a cap another one
+# share it — `.github/workflows/pin-audit.yml`, `Tools/ruleset-audit-issue.sh` and
+# `Tools/main-health-issue.sh` — so one audit's body cannot keep a cap another one
 # lost. It exits 0 even when it cuts nothing, because the reporters run under
 # `set -o errexit`: an exit status that said "nothing was cut" would kill the step and file
 # no issue at all.

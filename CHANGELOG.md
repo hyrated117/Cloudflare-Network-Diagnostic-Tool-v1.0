@@ -22,6 +22,17 @@ entries have been removed. The first version in this repository is `1.0.0`.
   quote cannot contradict the list above it. `Tools/ruleset-audit-issue.sh` derives the list
   from the flags it already receives, and `Tools/test_ruleset_audit_issue.py` pins a
   two-input run naming both while still printing only the first matching branch's wording.
+- The main-health audit's issue body is composed in `Tools/main-health-issue.sh`, the way
+  the ruleset audit's already was, so `Tools/test_main_health_issue.py` runs its four
+  branches against fake logs on every `Tools/run-tests.py` instead of leaving three of
+  them to a dispatch. The script derives the drill list from the flags it is handed,
+  so a dispatch that ticks `simulate_failure` and `simulate_drift` names both in the
+  opening and closing sentences, and one that adds `simulate_partial` names that too;
+  the failure drill's sentence stays first, with the check-shaped drill's wording
+  after it in the branch a real finding prints. The step keeps a body of its own for
+  the run a failed checkout leaves no script at all, and `Tools/check-workflows.py`
+  holds the invocation, its arguments, that fallback and each drill's sentence inside
+  the branch it reaches.
 - `Tools/check-runbook-copies.py` marks, in the step summary's diff, each of the doc's lines
   that no annotation holds: those lines are the only ones a pull request names nowhere, and
   the page printed them beside the annotated ones without saying which was which. Each

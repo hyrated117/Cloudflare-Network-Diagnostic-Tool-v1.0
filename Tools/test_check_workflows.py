@@ -3884,13 +3884,37 @@ class MainHealthAuditRule(unittest.TestCase):
 
     AUDIT = check_workflows.SCHEDULED_AUDITS[2]
     LABEL = ".github/workflows/main-health-audit.yml"
+    BODY = "Tools/main-health-issue.sh"
+    TEST = "Tools/test_main_health_issue.py"
 
     def setUp(self):
         check_workflows.problems.clear()
 
-    def failures(self, data):
-        quiet(check_workflows.check_scheduled_audit, self.LABEL, data, self.AUDIT)
+    def failures(self, data, body=None, test=True):
+        quiet(
+            check_workflows.check_scheduled_audit,
+            self.LABEL,
+            data,
+            self.AUDIT,
+            sources=self.sources(body, test),
+        )
         return check_workflows.problems
+
+    def body(self):
+        return (pathlib.Path(__file__).resolve().parent / "main-health-issue.sh").read_text(
+            encoding="utf-8"
+        )
+
+    def sources(self, body=None, test=True):
+        """The shipped body and self-test, or a mutated body the rule reads instead."""
+        paths = {self.BODY: self.body() if body is None else body}
+        if test is True:
+            paths[self.TEST] = (
+                pathlib.Path(__file__).resolve().parent / "test_main_health_issue.py"
+            ).read_text(encoding="utf-8")
+        else:
+            paths[self.TEST] = test
+        return paths
 
     def shipped(self):
         """The workflow as GitHub reads it, with the `on:` key spelled the way YAML 1.1 does."""
@@ -4013,47 +4037,44 @@ class MainHealthAuditRule(unittest.TestCase):
     @unittest.skipUnless(HAVE_YAML, "check-workflows.py imports PyYAML inside main()")
     def test_drift_wording_ahead_of_the_claim_fails(self):
         # A guard of its own ahead of the claim would pass a dispatch and never print the
-        # wording the drill exists to exercise.
-        data = self.shipped()
-        step = self.reporter_step(data)
-        claim = (
-            "opening=$(printf 'The %s main health audit failed on run %s: "
-            "%s problem(s) with the tip of main.'"
-        )
-        self.assertIn(claim, step["run"])
-        step["run"] = step["run"].replace(
-            claim,
-            'if [ "${{ inputs.simulate_drift }}" = \'true\' ]; then echo x; fi\n' + claim,
+        # wording the drill exists to exercise. The guard lives in the body script now, so
+        # the case lifts it out of that branch and puts it ahead of it.
+        body = self.body()
+        start = body.index('    if [ "$simulate_drift" = true ]; then')
+        end = body.index("\n    fi\n", start) + len("\n    fi\n")
+        guard = body[start:end]
+        body = (body[:start] + body[end:]).replace(
+            "else\n    opening=$(printf 'The %s main health audit failed",
+            guard + "else\n    opening=$(printf 'The %s main health audit failed",
             1,
         )
-        problems = self.failures(data)
+        problems = self.failures(self.shipped(), body=body)
         self.assertEqual(len(problems), 1, problems)
-        self.assertIn("before the claim", problems[0])
+        self.assertIn("never reads $simulate_drift", problems[0])
 
     @unittest.skipUnless(HAVE_YAML, "check-workflows.py imports PyYAML inside main()")
     def test_a_dropped_drift_sentence_fails(self):
-        data = self.shipped()
-        step = self.reporter_step(data)
-        step["run"] = step["run"].replace(
-            "was drilled with a check-shaped failure", "was drilled", 1
+        # The replacement must not read as the failure drill's sentence ("was drilled on
+        # run"), or the case would trip that guard instead of this one.
+        body = self.body().replace(
+            "was drilled with a check-shaped failure", "was asked with a check-shaped failure", 1
         )
-        problems = self.failures(data)
+        problems = self.failures(self.shipped(), body=body)
         self.assertEqual(len(problems), 1, problems)
-        self.assertIn("no longer prints", problems[0])
+        self.assertIn("does not print 'was drilled with a check-shaped failure'", problems[0])
 
     @unittest.skipUnless(HAVE_YAML, "check-workflows.py imports PyYAML inside main()")
     def test_a_dropped_drift_anchor_fails(self):
         # The anchor is the phrase only the branch this drill reaches holds; without it the
         # ordering falls back to a claim the earlier branches open with too, and a guard
-        # ahead of the branch would read as one after it.
-        data = self.shipped()
-        step = self.reporter_step(data)
-        step["run"] = step["run"].replace(
+        # ahead of the branch would read as one after it. It is also the text `branch`
+        # selects, so a body that lost it no longer has a branch to judge.
+        body = self.body().replace(
             "problem(s) with the tip of main", "problems on the tip", 1
         )
-        problems = self.failures(data)
+        problems = self.failures(self.shipped(), body=body)
         self.assertEqual(len(problems), 1, problems)
-        self.assertIn("no longer prints", problems[0])
+        self.assertIn("no longer selects a branch", problems[0])
         self.assertIn("problem(s) with the tip of main", problems[0])
 
     @unittest.skipUnless(HAVE_YAML, "check-workflows.py imports PyYAML inside main()")
@@ -4484,9 +4505,28 @@ class DrillIssueRule(unittest.TestCase):
             data["on"] = data.pop(True)
         return data
 
-    def failures(self, data):
-        quiet(check_workflows.check_scheduled_audit, self.LABEL, data, self.AUDIT)
+    def failures(self, data, sources=None):
+        quiet(
+            check_workflows.check_scheduled_audit,
+            self.LABEL,
+            data,
+            self.AUDIT,
+            sources=sources,
+        )
         return check_workflows.problems
+
+    def body(self):
+        return (pathlib.Path(__file__).resolve().parent / "main-health-issue.sh").read_text(
+            encoding="utf-8"
+        )
+
+    def sources(self, body):
+        return {
+            "Tools/main-health-issue.sh": body,
+            "Tools/test_main_health_issue.py": (
+                pathlib.Path(__file__).resolve().parent / "test_main_health_issue.py"
+            ).read_text(encoding="utf-8"),
+        }
 
     def steps(self, data):
         return next(iter(data["jobs"].values()))["steps"]
@@ -4616,36 +4656,32 @@ class DrillIssueRule(unittest.TestCase):
     @unittest.skipUnless(HAVE_YAML, "check-workflows.py imports PyYAML inside main()")
     def test_a_drill_body_promising_a_run_without_the_input_fails(self):
         # The staged pass carries an input and closes the drill's issue, so the old promise
-        # named a run that may never come.
-        data = self.shipped()
-        step = self.reporter(data)
-        run = step["run"]
-        self.assertIn("and the next run that passes closes it.", run)
-        self.assertIn("A run that passes closes this issue.", run)
-        step["run"] = run.replace(
+        # named a run that may never come. The sentences live in the body script.
+        body = self.body()
+        self.assertIn("and the next run that passes closes it.", body)
+        self.assertIn("A run that passes closes this issue.", body)
+        body = body.replace(
             "and the next run that passes closes it.",
             "and the next run without the input closes it.",
         ).replace(
             "A run that passes closes this issue.",
             "The next run without it closes this issue.",
         )
-        problems = self.failures(data)
+        problems = self.failures(self.shipped(), sources=self.sources(body))
         self.assertEqual(len(problems), 1, problems)
         self.assertIn("carries an input and closes it too", problems[0])
 
     @unittest.skipUnless(HAVE_YAML, "check-workflows.py imports PyYAML inside main()")
     def test_a_drill_body_that_stops_naming_a_passing_run_fails(self):
-        data = self.shipped()
-        step = self.reporter(data)
-        run = step["run"]
-        self.assertIn("and the next run that passes closes it.", run)
-        self.assertIn("A run that passes closes this issue.", run)
-        step["run"] = run.replace(
+        body = self.body()
+        self.assertIn("and the next run that passes closes it.", body)
+        self.assertIn("A run that passes closes this issue.", body)
+        body = body.replace(
             "and the next run that passes closes it.", "and a later run closes it."
         ).replace(
             "A run that passes closes this issue.", "A later run closes this issue."
         )
-        problems = self.failures(data)
+        problems = self.failures(self.shipped(), sources=self.sources(body))
         self.assertEqual(len(problems), 1, problems)
         self.assertIn("does not say that a passing run closes", problems[0])
 
@@ -4653,18 +4689,12 @@ class DrillIssueRule(unittest.TestCase):
     def test_a_comment_carrying_the_sentence_does_not_stand_in_for_the_body(self):
         # The words in a comment or another branch must not satisfy the check for the
         # branch that composes the drill's body.
-        data = self.shipped()
-        step = self.reporter(data)
-        run = step["run"]
-        self.assertIn("A run that passes closes this issue.", run)
-        step["run"] = run.replace(
+        body = self.body()
+        self.assertIn("A run that passes closes this issue.", body)
+        body = "# A run that passes closes this issue.\n" + body.replace(
             "A run that passes closes this issue.", "A later run closes this issue."
-        ).replace(
-            "set -euo pipefail",
-            "# A run that passes closes this issue.\n          set -euo pipefail",
-            1,
         )
-        problems = self.failures(data)
+        problems = self.failures(self.shipped(), sources=self.sources(body))
         self.assertEqual(len(problems), 1, problems)
         self.assertIn("does not say that a passing run closes", problems[0])
 

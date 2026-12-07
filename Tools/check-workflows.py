@@ -268,14 +268,15 @@ drill input tested for `'true'` and joined by `||`, so a guard flipped to `'fals
 joined to an always-true test fails instead of filing every real failure under the drill's
 title.
 
-The ruleset audit's body is composed in `Tools/ruleset-audit-issue.sh` rather than in the
-step, so those branches are not reachable only by dispatch: the rule holds the step to
-running the script and passing each drill input, and the script to a branch per drill with
-its sentence inside it and the claim still printed, while
-`Tools/test_ruleset_audit_issue.py` feeds the script a log per shape on every
-`Tools/run-tests.py` run. The cap it applies to what the body quotes is
-`Tools/cap-issue-body.sh`, the same script the pin and main-health reporters run, so the
-four cannot cut differently.
+The ruleset and main-health audits compose their bodies in
+`Tools/ruleset-audit-issue.sh` and `Tools/main-health-issue.sh` rather than in the step, so
+those branches are not reachable only by dispatch: the rule holds the step to running the
+script and passing each drill input, and the script to a branch per drill with its
+sentence inside it and the claim still printed, while
+`Tools/test_ruleset_audit_issue.py` and `Tools/test_main_health_issue.py` feed each script a
+log per shape on every `Tools/run-tests.py` run. The cap they apply to what the body quotes
+is `Tools/cap-issue-body.sh`, the same script the pin reporter runs, so all three cannot cut
+differently.
 
 Pin review: `.github/workflows/pin-review.yml` runs the same audit on pull requests that
 change a workflow, because the daily run answers at 06:43 and a pin merged before it would
@@ -742,6 +743,21 @@ SCHEDULED_AUDITS = (
             "marker": "canned main-health drill",
             "log": "main-health.log",
             "claim": "main health audit failed",
+            # The issue body is composed in a Tools script rather than in the step, so the
+            # branches a dispatch is the only way to reach on real GitHub are still run on
+            # every `Tools/run-tests.py`: `script` is the body, `test` the self-test that
+            # feeds it a fake log per shape. `branch` is the shell test that selects the
+            # branch the failure drill reaches, and `honest` the sentence that branch
+            # prints; the drift drill carries the same pair.
+            "branch": '[ "$simulate_failure" = true ]',
+            "honest": "was drilled on run",
+            "body": {
+                "script": "Tools/main-health-issue.sh",
+                "test": "Tools/test_main_health_issue.py",
+                # The sentence the step writes itself when a failed checkout left no
+                # script to run; the rule holds it in place in the step.
+                "fallback": "the checkout, or the workflow itself",
+            },
             # A second drill writes a failure shaped like a finding, so the branch that
             # reports a check red on the tip — and the closing text it carries — runs on a
             # real dispatch too: the first drill's issue must not read as a fault, so it
@@ -757,8 +773,10 @@ SCHEDULED_AUDITS = (
                 # The two branches before the real one open with the same sentence a finding
                 # does, so `claim` alone would find the first of those and read a guard
                 # sitting before the branch this drill reaches as one after it. The count
-                # phrase is only in the branch that reports a finding.
+                # phrase is only in the branch that reports a finding, and it is both the
+                # anchor the ordering is judged against and the text `branch` selects.
                 "anchor": "problem(s) with the tip of main",
+                "branch": "problem(s) with the tip of main",
             },
             # The closer's weaker sentence needs a state a settled `main` cannot produce on
             # demand: a passing run while a required context is still queued or has no run
@@ -942,8 +960,9 @@ ISSUE_LOOKUP = (
 # width, and says what it left out, because a body past 65,536 characters is refused with a
 # 422 and `gh issue create` then files nothing at all. The guard is part of the pin: a
 # failed checkout leaves no script, and the step that reports that failure must still file a
-# body. The ruleset audit's body is composed in `Tools/ruleset-audit-issue.sh`, which applies
-# the same cap, and `Tools/test_ruleset_audit_issue.py` holds it there.
+# body. The ruleset and main-health audits' bodies are composed in `Tools/ruleset-audit-issue.sh`
+# and `Tools/main-health-issue.sh`, which apply the same cap, and their self-tests hold them
+# there.
 ISSUE_CAP = "Tools/cap-issue-body.sh"
 ISSUE_CAP_LINES = (
     f"if [ -f {ISSUE_CAP} ]; then",
@@ -3918,9 +3937,16 @@ past 65,536 characters is refused with a 422 that files nothing.
                 # Read the branch that composes the drill's body, not the whole script: a
                 # comment or another branch carrying the words must not stand in for the
                 # sentence the drill's issue actually says.
-                drilled = " ".join(
-                    branch_bodies(reporter_script, "inputs." + drill["input"])
-                )
+                body = drill.get("body")
+                if body:
+                    # The drill's body is composed in a Tools script, so its branch is the
+                    # one that script selects, not a branch the step keeps.
+                    text = body_source(body["script"], sources) or ""
+                    drilled = branch_body(text, drill["branch"]) or ""
+                else:
+                    drilled = " ".join(
+                        branch_bodies(reporter_script, "inputs." + drill["input"])
+                    )
                 # A guard that names no branch is the drill-title rule's finding; there is
                 # no body here to read.
                 if drilled:

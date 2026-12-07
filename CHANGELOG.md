@@ -1095,7 +1095,6 @@ entries have been removed. The first version in this repository is `1.0.0`.
   now UTF-8, and `ci.yml` runs the suite a second time under `LC_ALL=C` with
   `PYTHONCOERCECLOCALE=0` and `PYTHONUTF8=0`, so this class of bug fails in CI instead of
   only in a manual strict-locale run.
-  CI included — would never show it.
 - `Tools/check-audit-runs.py` fails when a scheduled workflow's cron changes without its
   recorded start: each `SCHEDULE_SINCE` entry now holds the moment a `schedule:` reached
   `main` beside the cron that landed with it, because the wait a schedule with no run is

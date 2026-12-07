@@ -175,6 +175,7 @@ def git(*args, cwd=None):
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             universal_newlines=True,
+            encoding="utf-8",
             check=False,
         )
     except OSError:

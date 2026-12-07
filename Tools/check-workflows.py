@@ -275,8 +275,8 @@ script and passing each drill input, and the script to a branch per drill with i
 sentence inside it and the claim still printed, while
 `Tools/test_ruleset_audit_issue.py` and `Tools/test_main_health_issue.py` feed each script a
 log per shape on every `Tools/run-tests.py` run. The cap they apply to what the body quotes
-is `Tools/cap-issue-body.sh`, the same script the pin reporter runs, so all three cannot cut
-differently.
+is `Tools/cap-issue-body.sh`, the same script the pin and main-health reporters run, so the
+four cannot cut differently.
 
 Pin review: `.github/workflows/pin-review.yml` runs the same audit on pull requests that
 change a workflow, because the daily run answers at 06:43 and a pin merged before it would

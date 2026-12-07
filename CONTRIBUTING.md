@@ -1046,7 +1046,7 @@ so the shell inside every `run:` block is checked, including the release steps â
 `shellcheck` 0.11.0 at its default severity over `installers/*.sh` and `Tools/*.sh`.
 The job installs both from their pinned, checksum-verified release tarballs rather than
 from the runner image or a container, so the findings only change when someone bumps a
-`*_VERSION` and its `*_SHA256` together. The seven scripts are
+`*_VERSION` and its `*_SHA256` together. The eight scripts are
 clean today, so a finding there is something you just introduced; suppress it with a
 `# shellcheck disable=SCXXXX` comment and a reason only when the warning is genuinely
 wrong.

@@ -2933,12 +2933,18 @@ def audit_body_script(label, body, entry, drill, drift, sources):
         offered.append((drift, "the drift drill"))
     for shape in (drill.get("shapes") or {}).values():
         offered.append((shape, f"the {shape['what']}"))
+    # The partial drill has no branch in the body: its sentence is the closer's, and the
+    # composer only names it in the drill list a dispatch's issue prints. It is still one of
+    # the inputs the step hands over, so dropping it would leave a partial ticked beside a
+    # failure missing from the issue.
+    if drill.get("partial"):
+        offered.append((drill["partial"], "the partial drill"))
     for spec, what in offered:
         if block and not passes_flag(block, "--" + spec["input"], spec["input"]):
             fail(
                 f"{label}: the step that reports a failure does not pass "
                 f"inputs.{spec['input']} to {script} as --{spec['input']}, so {what}'s "
-                "issue would not say the failure was asked for"
+                "issue would not name it among the inputs the dispatch set"
             )
     text = body_source(script, sources) if call else ""
     if call and not text:

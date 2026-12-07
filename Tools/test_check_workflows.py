@@ -4078,6 +4078,22 @@ class MainHealthAuditRule(unittest.TestCase):
         self.assertIn("problem(s) with the tip of main", problems[0])
 
     @unittest.skipUnless(HAVE_YAML, "check-workflows.py imports PyYAML inside main()")
+    def test_a_step_that_stops_passing_the_partial_drill_fails(self):
+        # The partial drill's sentence is the closer's, so the body script only names it in
+        # the drill list; the flag is still one of the inputs the step hands over, and a
+        # row ticked beside a failure would otherwise vanish from the issue.
+        data = self.shipped()
+        step = self.reporter_step(data)
+        flag = '--simulate_partial "${{ inputs.simulate_partial }}"'
+        self.assertIn(flag, step["run"])
+        step["run"] = "\n".join(
+            line for line in step["run"].splitlines() if flag not in line
+        )
+        problems = self.failures(data)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("does not pass inputs.simulate_partial", problems[0])
+
+    @unittest.skipUnless(HAVE_YAML, "check-workflows.py imports PyYAML inside main()")
     def test_a_drift_input_defaulting_to_true_fails(self):
         data = self.shipped()
         data["on"]["workflow_dispatch"]["inputs"]["simulate_drift"]["default"] = True

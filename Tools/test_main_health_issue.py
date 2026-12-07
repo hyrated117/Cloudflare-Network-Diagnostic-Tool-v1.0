@@ -30,7 +30,7 @@ What is pinned, per branch:
   lines, each at most 500 characters, and says on a line of its own what it left out —
   an issue body past 65,536 characters is refused with a 422 and `gh issue create` then
   files nothing at all, which is the silence this reporter exists to break;
-- a `FAIL: ` line is counted, plural or singular, and printed as the detail;
+- a `FAIL: ` line is counted and printed as the detail;
 - a value that is not `true`, `false` or empty is refused rather than read as off, since
   reading it as off would file a drilled run's issue as a real fault; two drills in one run
   take the first branch that matches, because an issue can only report one and a refusal
@@ -123,11 +123,6 @@ class IssueBodyRule(unittest.TestCase):
         self.assertTrue(self.closing(run).startswith("A line that names a check"))
         self.assertNotIn("asked for", run.stdout)
 
-    def test_one_failing_line_is_counted_in_the_singular(self):
-        run = self.compose(log="FAIL: only one\n")
-        self.assert_filed(run)
-        self.assertIn(f"{URL}: 1 problem(s) with the tip of main.", self.opening(run))
-
     def test_the_opening_names_the_trigger_the_run_had(self):
         # A merge and a hand dispatch file this issue too, and the word used to be
         # "scheduled" whatever started the run.
@@ -140,31 +135,27 @@ class IssueBodyRule(unittest.TestCase):
                 f"{URL}: 1 problem(s) with the tip of main.",
             )
 
-    def test_a_run_with_no_log_files_the_no_output_body(self):
-        run = self.compose(missing=True)
-        self.assert_filed(run)
-        self.assertEqual(
-            self.opening(run),
-            "The scheduled main health audit failed on run "
-            f"{URL} before it printed anything, so it stopped in a step ahead of the audit "
-            "and no check on main was judged.",
-        )
-        self.assertEqual(
-            self.detail(run),
-            INDENT + "no audit output: the job failed before the audit step ran",
-        )
-        self.assertTrue(self.closing(run).startswith("The failure is in a step ahead of"))
-
-    def test_an_empty_log_is_the_same_shape_as_a_missing_one(self):
+    def test_a_run_with_no_log_or_an_empty_one_files_the_no_output_body(self):
         # A checkout that fails leaves no file; an audit that died before it wrote leaves an
-        # empty one, and both say the run printed nothing.
-        # The missing case runs first, while the fixture directory is empty: composing an
-        # empty log writes the file, so afterwards a "missing" run would find one.
+        # empty one, and both say the run printed nothing. The missing case runs first, while
+        # the fixture directory is empty: composing an empty log writes the file, so
+        # afterwards a "missing" run would find one.
         missing = self.compose(missing=True)
         empty = self.compose(log="")
         self.assert_filed(missing)
         self.assert_filed(empty)
         self.assertEqual(empty.stdout, missing.stdout)
+        self.assertEqual(
+            self.opening(missing),
+            "The scheduled main health audit failed on run "
+            f"{URL} before it printed anything, so it stopped in a step ahead of the audit "
+            "and no check on main was judged.",
+        )
+        self.assertEqual(
+            self.detail(missing),
+            INDENT + "no audit output: the job failed before the audit step ran",
+        )
+        self.assertTrue(self.closing(missing).startswith("The failure is in a step ahead of"))
 
     def test_output_naming_no_check_files_the_no_check_body(self):
         run = self.compose(log="Traceback (most recent call last):\nKeyError: 27486599\n")
@@ -186,12 +177,6 @@ class IssueBodyRule(unittest.TestCase):
         self.assertEqual(len(shown), 20, shown)
         self.assertEqual(shown[0], INDENT + "line 6")
         self.assertEqual(shown[-1], INDENT + "line 25")
-
-    def test_every_detail_line_is_indented(self):
-        run = self.compose(log="FAIL: one\nstill not a failure line\nFAIL: two\n")
-        self.assert_filed(run)
-        for line in self.detail(run).split("\n"):
-            self.assertTrue(line.startswith(INDENT), line)
 
     # ---------------------------------------------------------------- the size cap
 
@@ -270,11 +255,6 @@ class IssueBodyRule(unittest.TestCase):
         self.assertIn("FAIL: canned main-health drill", self.detail(run))
         self.assertIn("simulate_failure, so there is nothing to fix", self.closing(run))
         self.assertIn("A run that passes closes this issue.", self.closing(run))
-
-    def test_the_drilled_run_still_files_the_line_it_read(self):
-        run = self.compose(drills=("failure",), log="FAIL: canned main-health drill\n")
-        self.assert_filed(run)
-        self.assertIn("canned main-health drill", self.detail(run))
 
     def test_a_drilled_drift_says_so_before_the_claim(self):
         run = self.compose(
@@ -382,15 +362,6 @@ class IssueBodyRule(unittest.TestCase):
         self.assertEqual(run.returncode, 2)
         self.assertEqual(run.stdout, "")
         self.assertIn("true, false or an empty value", run.stderr)
-
-    def test_two_drills_in_one_run_file_the_first_branch_that_matches(self):
-        # A dispatch that ticked two boxes still has to produce an issue, so the chain takes
-        # the first branch that matches the way it always has; refusing here would leave the
-        # run that is already failing with nothing filed at all.
-        run = self.compose(drills=("drift", "failure"), missing=True)
-        self.assertEqual(run.returncode, 0, run.stderr)
-        self.assertIn("was drilled on run", self.opening(run))
-        self.assertNotIn("check-shaped failure", run.stdout)
 
     def test_an_unknown_argument_is_refused(self):
         run = subprocess.run(

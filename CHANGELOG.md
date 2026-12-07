@@ -1084,6 +1084,40 @@ entries have been removed. The first version in this repository is `1.0.0`.
   cron the wait counts to and the cron the record is held against cannot differ.
   `Tools/test_check_audit_runs.py` (190 → 193 tests) pins the shipped pair, a moved cron
   failing the judged run with its summary clause, and a re-recorded pair passing.
+- The recorded starts name the commit their moment came from, so the moment is a pinned
+  claim rather than the one number nothing checked: `SCHEDULE_SINCE` and `NIGHTLY_SINCE`
+  entries are now `(moment, cron, commit)`, and `Tools/test_check_audit_runs.py` holds each
+  to that commit's own committer date and to the newest commit that set the cron, using
+  `git log -S` and `git show`, so a date typed a minute out or a commit that did not set
+  the cron fails instead of moving the wait. `ci.yml`'s `Validate` checkout fetches the full
+  history for this, and a shallow checkout fails there rather than skipping, so the pin
+  cannot quietly stop being checked. The check found one record already stale:
+  `security-scan.yml`'s moment was the file's first commit, which carried a daily cron the
+  next day replaced with the weekly one the entry names, so it now dates the commit that
+  set it (2026-06-18T20:15:30Z) instead of `bb01c0d`. Each record spells that commit out in
+  full rather than as a prefix, which names the commit only while nothing else in the
+  checkout shares it, and the check resolves it once with `rev-parse --verify^{commit}` so
+  the rest of the reads are of that identity. The date is read from the commit object's own
+  header (`git cat-file commit`) rather than from a `--format` of `git show`, so a checkout
+  that answers with a header of its own leaves a missing object to report rather than a
+  date that cannot be parsed, and a pin that fails now says what git said.
+  Which commit set a cron is read by comparing the `schedule:` block each commit that
+  touched the file declares with the revision before it, rather than by counting how often
+  the cron appears in the file: a count cannot tell a comment quoting the cron from the
+  trigger, does not change when a move lands on a value the old cron's text already
+  contains (`10 2 * * *` to `0 2 * * *`), and can be held steady by a commit that drops the
+  cron while quoting it, so each of those credited the wrong commit or rejected the right
+  one. A restored cron is a second arrival, so it belongs to the commit that restored it.
+  Because the pinned commit has to survive in the history being read, `CONTRIBUTING.md` and
+  the tool's repair text now also say what moving a watched cron costs: a squash or rebase
+  merge makes a commit nobody can name beforehand, and a change that moves the cron without
+  re-recording it fails `Validate` on the drift, so a pinned cron is moved by a change that
+  keeps the commit that set it.
+  `Tools/test_check_audit_runs.py` (193 → 206 tests) pins the shipped triples, the check's
+  verdict on a known history, and a wrong moment, a commit that did not carry the cron, a
+  cron no later commit restored, a commit the checkout does not have, a comment quoting the
+  cron, a cron whose text another cron contains, a move that quotes the cron it moved off,
+  a restored cron, and the same pin spelled out and shortened.
 
 ### Removed
 - `.github/workflows/schedule-probe.yml`, the temporary probe whose own note said to remove
@@ -1704,6 +1738,13 @@ entries have been removed. The first version in this repository is `1.0.0`.
   the server does not speak
 
 ### Fixed
+- `Tools/check-audit-runs.py` reads a workflow's `schedule:` past a comment-only line
+  instead of ending the block there. A `#` line is not a key, but read as the first
+  unindented line it closed the schedule before its `- cron:` entries, so a workflow that
+  declared a cron with a comment above or between its entries was judged as carrying none
+  and its pin failed on a tree that was correct. `Tools/test_check_audit_runs.py` pins both
+  directions: a comment inside the block leaves the entries read, and one below it cannot
+  swallow the key that really ends it.
 - `Tools/check-audit-runs.py --dispatch-stale` reads a held run's `status` only when the
   listing gave it as a non-empty string, and calls the run `open` otherwise. The status is
   prose in the `queued` line, so a listing that answered with an object or a number put its

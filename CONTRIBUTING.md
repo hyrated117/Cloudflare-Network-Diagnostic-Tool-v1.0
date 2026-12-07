@@ -503,13 +503,24 @@ Which schedules it watches is read from the tree as well: every workflow carryin
 scan are watched without being named in the tool, and a cron that lands on a new workflow
 is aged by its own cron on the next run. Each of those schedules is also aged from a
 recorded start, and so is the nightly: `NIGHTLY_SINCE` holds the moment `ci.yml`'s
-`schedule:` reached `main` beside the daily cron that landed with it, and each
-`SCHEDULE_SINCE` entry holds the same pair for its own file. The first slot of that cron is
-read forward from the moment, and a schedule that has never produced a run fails `Validate`
-once that slot and the bound have passed, instead of sitting in `waiting` for good. The
-moment and the cron are one entry because the wait means something only while both describe
-the same trigger: a cron edited without its moment re-recorded fails `Validate` rather than
-being aged from a start that landed with a different one. A scheduled workflow with no
+`schedule:` reached `main` beside the daily cron that landed with it and the commit that set
+that cron, and each `SCHEDULE_SINCE` entry holds the same three for its own file. The first
+slot of that cron is read forward from the moment, and a schedule that has never produced a
+run fails `Validate` once that slot and the bound have passed, instead of sitting in
+`waiting` for good. The moment, the cron and the commit are one entry because the wait means
+something only while the first two describe the same trigger: a cron edited without its
+moment re-recorded fails `Validate` rather than being aged from a start that landed with a
+different one, and `Tools/test_check_audit_runs.py` reads the commit's own committer date
+and the history that set the cron, each record spelling that commit out in full rather than
+as a prefix another object in the checkout can share, so a moment typed out by hand is a
+failure rather than a quiet shift of the wait. Because that commit has to be in the history
+of the branch the record is checked on, a watched cron cannot be moved by a squash or
+rebase merge: the new cron needs a record naming the commit that set it, but that commit is
+the one the merge creates, so its sha does not exist while the change is written, and the
+pull request that moves the cron without re-recording it already fails `Validate` on the
+drift. A pinned cron is therefore moved by a change that keeps the commit that set it, the
+record and the cron landing together in a commit whose identity survives; a squash merge of
+a cron change is the one case this pin cannot express. A scheduled workflow with no
 record there fails at once and names the constant to add it to, because an absence nothing
 can age is a schedule nobody watches. A cron no bound can be read from — a day of the month or a month
 in it — fails `Validate` rather than being aged against a number nobody derived.

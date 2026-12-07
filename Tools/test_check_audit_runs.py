@@ -28,7 +28,7 @@ audit at all is a failure in its own right, because watching nothing would other
 
 The second half is the merge: every audit carries a push-to-`main` trigger, and GitHub
 creates no run at all for a commit whose message carries the skip token, so a squash
-merge can land with none of the three asked. Pinned here: a tip of `main` that an audit
+merge can land with none of the four asked. Pinned here: a tip of `main` that an audit
 has no run at fails and is named by its short sha, and a run at the tip passes whatever
 event created it, because a dispatch there audits the same state. Two runs do not judge
 the tip — the push that landed it, which is still creating the runs the check looks for,
@@ -40,7 +40,7 @@ reason the success lookup's failures do not, and `--dispatch-stale` does not jud
 tip at all, since a missing run there is not a stale audit it can dispatch.
 
 The window is pinned too. A tip whose merge landed seconds ago is passed over as
-`waiting`, because GitHub writes the three audit runs just after the push and another
+`waiting`, because GitHub writes the four audit runs just after the push and another
 `Validate` can read the new tip before they exist; the same tip is judged once it is older
 than the grace, and `--grace-minutes` moves that bound, so the young tip is not a gap that
 slips through for good. A tip that lands while a failure is being confirmed is left the

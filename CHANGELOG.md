@@ -13,6 +13,14 @@ entries have been removed. The first version in this repository is `1.0.0`.
 ## [Unreleased]
 
 ### Added
+- The scheduled audits are four everywhere the prose counts them, not three: the set
+  `SCHEDULED_AUDITS` and the `*-audit.yml` files the watchdog reads include the
+  verify-release audit, and `CONTRIBUTING.md`, `docs/Architecture.md`,
+  `Tools/check-audit-runs.py`, `Tools/check-workflows.py`, `ci.yml`,
+  `dispatch-stale-audits.yml` and their tests now say so. `Tools/check-counts.py` measures
+  that number from `SCHEDULED_AUDITS`, so a fifth audit or a reworded sentence cannot put
+  it back out of step, and the failures for a dropped cron or a dropped dispatch name the
+  merge to `main` as the start that still runs the audit.
 - `Tools/check-workflows.py` no longer says a dropped `schedule` or `workflow_dispatch`
   leaves a scheduled audit with no run at all: the audits also run on a push to `main`, so
   the header, `check_scheduled_audit`'s docstring and the failure it prints for a missing

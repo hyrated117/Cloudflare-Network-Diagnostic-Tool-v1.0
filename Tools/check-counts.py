@@ -13,7 +13,8 @@ count cannot hide a stale second statement behind a correct first one; a pattern
 matches nothing fails too, so rewording cannot quietly retire the claim.
 
 Every subject is measured from the code instead of written down a second time: the
-conformance cases, version sites and required checks by importing their modules, the tool
+conformance cases, version sites, required checks and scheduled audits by importing their
+modules, the tool
 count from a `tools/list` request to `server/index.py`, the workflow-rule count from the
 rule functions in `Tools/check-workflows.py`, and the shell-script count from the paths on
 disk. The required checks are the tuple `Tools/check-workflows.py` recomputes the names
@@ -85,6 +86,24 @@ CLAIMS = [
     ("CHANGELOG.md", r"asserting the (\w+) rules", "workflow checks"),
     ("CHANGELOG.md", r"count (?:from \w+ )?to (\w+)", "workflow checks"),
     ("CONTRIBUTING.md", r"asserts (\w+) things", "workflow checks"),
+    ("CONTRIBUTING.md", r"(four) audits", "scheduled audits"),
+    ("CONTRIBUTING.md", r"starts all (four)", "scheduled audits"),
+    ("CONTRIBUTING.md", r"one of the (four) has no run", "scheduled audits"),
+    ("CONTRIBUTING.md", r"creating the (four) runs", "scheduled audits"),
+    ("docs/Architecture.md", r"the (four) audits cut", "scheduled audits"),
+    ("Tools/check-audit-runs.py", r"(four) audits", "scheduled audits"),
+    ("Tools/check-audit-runs.py", r"(four) audit runs", "scheduled audits"),
+    ("Tools/check-audit-runs.py", r"(four) runs", "scheduled audits"),
+    ("Tools/check-audit-runs.py", r"none of the (four)", "scheduled audits"),
+    ("Tools/check-audit-runs.py", r"once for all (four)", "scheduled audits"),
+    ("Tools/check-workflows.py", r"(four) audits", "scheduled audits"),
+    ("Tools/check-workflows.py", r"(four) cannot cut", "scheduled audits"),
+    (".github/workflows/ci.yml", r"one of the (four) has no run", "scheduled audits"),
+    (
+        ".github/workflows/dispatch-stale-audits.yml",
+        r"(four) (?:are started|started)",
+        "scheduled audits",
+    ),
     ("README.md", r"The (\w+) checks `ci\.yml` reports", "required checks"),
     ("CHANGELOG.md", r"reports all (\w+)", "required checks"),
     ("CONTRIBUTING.md", r"recomputes all (\w+)", "required checks"),
@@ -130,6 +149,7 @@ def measure(root):
     sites, problems = load_module(root / "Tools" / "version_sites.py").collect()
     if problems:
         raise LookupError("; ".join(problems))
+    rules = load_module(root / "Tools" / "check-workflows.py")
     workflows = (root / "Tools" / "check-workflows.py").read_text(encoding="utf-8")
     scripts = list(root.glob("Tools/*.sh")) + list(root.glob("installers/*.sh"))
     return {
@@ -138,9 +158,8 @@ def measure(root):
         "version literals": sum(len(values) for values in sites.values()),
         "tools": tool_count(root),
         "workflow checks": len(re.findall(r"^def check_", workflows, re.MULTILINE)),
-        "required checks": len(
-            load_module(root / "Tools" / "check-workflows.py").REQUIRED_CONTEXTS
-        ),
+        "scheduled audits": len(rules.SCHEDULED_AUDITS),
+        "required checks": len(rules.REQUIRED_CONTEXTS),
         "shell scripts": len(scripts),
     }
 

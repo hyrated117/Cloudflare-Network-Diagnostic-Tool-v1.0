@@ -2414,7 +2414,12 @@ class ScheduledAuditRule:
     def test_missing_schedule_fails(self):
         data = self.workflow(env=self.token())
         del data["on"]["schedule"]
-        self.assert_fails(data, "no schedule cron")
+        # Without the cron a merge still runs the audit, so the failure names that
+        # remaining start instead of leaving the reader to wait for a slot that is gone.
+        problems = self.failures(data)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("no schedule cron", problems[0])
+        self.assertIn("until the next merge to `main` or a hand dispatch", problems[0])
 
     def test_a_weekly_cron_fails(self):
         data = self.workflow(env=self.token())
@@ -2424,7 +2429,12 @@ class ScheduledAuditRule:
     def test_missing_dispatch_fails(self):
         data = self.workflow(env=self.token())
         del data["on"]["workflow_dispatch"]
-        self.assert_fails(data, "no longer triggers on workflow_dispatch")
+        # The schedule is not the only start left: a merge to `main` runs it too, so the
+        # failure names both rather than sending the reader to wait for the cron.
+        problems = self.failures(data)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("no longer triggers on workflow_dispatch", problems[0])
+        self.assertIn("the schedule or a merge to `main`", problems[0])
 
     def test_missing_push_trigger_fails(self):
         data = self.workflow(env=self.token(), push=False)

@@ -238,7 +238,7 @@ say here still runs, and a check added tomorrow needs no entry here to run.
   capped at what GitHub accepts, since an issue past 65,536 characters is refused with a 422
   and nothing is filed: `Tools/cap-issue-body.sh` keeps at most twenty lines of at most 500
   characters and names what was cut, and the pin and main-health reporters run that same
-  script, so the three audits cut the same way; the rule holds each reporter that writes its
+  script, so the four audits cut the same way; the rule holds each reporter that writes its
   own body to the guarded call and the composer to the same script. Each claim also names
   the trigger the run had — `scheduled`, `push-triggered` or `dispatch-triggered`, derived
   once from `github.event_name` and handed to the body script as `--trigger` — rather than

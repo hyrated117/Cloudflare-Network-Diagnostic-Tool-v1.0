@@ -51,10 +51,13 @@ scheduler is the repository's. Another workflow's cron firing means the
 silence is this workflow's; nothing firing anywhere leaves the question one level out.
 That reading only covers the length of the wait, because a `waiting` with no end is a
 check that certifies nothing. `NIGHTLY_SINCE` records the moment `ci.yml`'s `schedule`
-reached `main`, the cron is read from the workflow itself, and the first slot after that
-moment is the first time GitHub could have created the run; the same bound is measured
-from there, so a schedule that has had a slot and then the bound past it and has still
-produced nothing fails. That is two opportunities missed rather than the first one
+reached `main` and the daily cron that landed with it, the cron is read from the workflow
+itself, and the first slot after that moment is the first time GitHub could have created
+the run; the same bound is measured from there, so a schedule that has had a slot and then
+the bound past it and has still produced nothing fails. Recording the cron beside the
+moment is what makes that moment a date for a trigger: a daily cron moved without its
+moment re-recorded fails the run, as a moved `SCHEDULE_SINCE` entry does, instead of aging
+the wait from a start that landed with a different hour. That is two opportunities missed rather than the first one
 accusing a cron on the day it arrives, and it is generous because the scheduler here is
 sparse rather than slow: every cron added to this repository had its first slot skipped and
 its first run arrive between ten and forty hours after the file landed, and one that has
@@ -286,14 +289,18 @@ MAX_AGE_HOURS = 36.0
 # `Tools/test_check_audit_runs.py` holds this name to the workflow the rules name their
 # required checks in, so the two cannot part.
 NIGHTLY_WORKFLOW = "ci.yml"
-# When `ci.yml`'s `schedule` reached `main` (commit 1c3e6be, the merge of #109). A `schedule`
-# that has never produced a run is only decidable against a start: a cron added a moment ago
-# and one GitHub has stopped creating runs for look the same in the run list, and without a
-# recorded start the first would read as the second's failure forever — or, as `waiting`, as
-# nothing at all forever. This is the day, not the slot: the first slot is read forward from
-# it with the cron the workflow carries now, so a schedule moved to another hour moves its
-# own first opportunity with it. Updated only if the schedule is removed and re-added.
-NIGHTLY_SINCE = "2026-12-04T10:02:30Z"
+# When `ci.yml`'s `schedule` reached `main`, and the daily cron that landed with it (commit
+# 1c3e6be, the merge of #109). A `schedule` that has never produced a run is only decidable
+# against a start: a cron added a moment ago and one GitHub has stopped creating runs for
+# look the same in the run list, and without a recorded start the first would read as the
+# second's failure forever — or, as `waiting`, as nothing at all forever. This is the day,
+# not the slot: the first slot is read forward from it with the cron the workflow carries
+# now, so a schedule moved to another hour moves its own first opportunity with it. The
+# cron is recorded beside the moment for the reason `SCHEDULE_SINCE`'s entries are: the pair
+# names one trigger, and `nightly_drift` fails the run when the workflow carries another
+# rather than aging from a start that landed with a different hour. Updated when the
+# schedule is removed and re-added or its cron moved.
+NIGHTLY_SINCE = ("2026-12-04T10:02:30Z", "23 5 * * *")
 # When each other schedule reached `main`, the record `NIGHTLY_SINCE` keeps for the
 # nightly, one per file because the tree's schedules come and go independently. Each entry
 # is the moment and the cron that landed with it: the commit that added the `schedule:`
@@ -552,14 +559,16 @@ def verdict(name, run, now, bound):
     return True, f"{name} last succeeded {age:.1f}h ago ({stamp}{by})"
 
 
-def nightly_cron(directory=WORKFLOWS):
-    """(minute, hour) of the daily cron `ci.yml` carries, or None when it cannot be read.
+def nightly_cron_text(directory=WORKFLOWS):
+    """The daily cron `ci.yml` carries, as `23 5 * * *`, or None when it cannot be read.
 
-    Read from the workflow rather than recorded beside `NIGHTLY_SINCE`, so the day the
-    schedule landed and the hour it fires at cannot part: an edit that moves the cron moves
-    the first slot this counts to. Which is why an unreadable cron is not a failure here —
-    `Tools/check-workflows.py` is what holds that schedule to a daily cron in the first
-    place, and this only needs the hour to say when its wait ends.
+    Read from the workflow rather than from `NIGHTLY_SINCE`, because the moment in that
+    record is a start only for the cron the file carries: an edit that moves the cron moves
+    the first slot the wait counts to, and `nightly_drift` is what fails the run when the
+    file and the record no longer name the same trigger. Spacing is normalised rather than
+    matched, so a cron written `23  5 * * *` is the same schedule. Which is why an unreadable
+    cron is not a failure here — `Tools/check-workflows.py` is what holds that schedule to a
+    daily cron in the first place, and this only needs the hour to say when its wait ends.
     """
     try:
         text = (Path(directory) / NIGHTLY_WORKFLOW).read_text(encoding="utf-8")
@@ -569,7 +578,18 @@ def nightly_cron(directory=WORKFLOWS):
     if match is None:
         return None
     minute, hour = int(match.group(1)), int(match.group(2))
-    return (minute, hour) if minute < 60 and hour < 24 else None
+    if minute >= 60 or hour >= 24:
+        return None
+    return f"{minute} {hour} * * *"
+
+
+def nightly_cron(directory=WORKFLOWS):
+    """(minute, hour) the daily cron `ci.yml` carries fires at, or None when unreadable."""
+    clock = nightly_cron_text(directory)
+    if clock is None:
+        return None
+    minute, hour = clock.split()[:2]
+    return int(minute), int(hour)
 
 
 def weekday(token):
@@ -675,10 +695,10 @@ def first_slot(since, minute, hour):
 def nightly_start():
     """(since, due) for the nightly's `schedule`, or None in either place it cannot be read.
 
-    `since` is `NIGHTLY_SINCE` as a moment and `due` the first slot after it, so the two
-    halves of the start point are one read rather than two that can disagree.
+    `since` is the moment `NIGHTLY_SINCE` records and `due` the first slot after it, so the
+    two halves of the start point are one read rather than two that can disagree.
     """
-    since = stamp_of(NIGHTLY_SINCE)
+    since = stamp_of(NIGHTLY_SINCE[0])
     if since is None:
         return None, None
     clock = nightly_cron()
@@ -740,40 +760,62 @@ def schedule_start(name, crons):
     return since, min(slots) if slots else None
 
 
-def record_drift(name, crons):
-    """Why `SCHEDULE_SINCE`'s entry no longer dates the cron its file carries, or None.
+def record_problem(name, entry, crons, constant):
+    """The failure line for a `(moment, cron)` record the file no longer matches.
 
-    Each entry is the moment a `schedule:` reached `main` and the cron that landed with it,
-    because the wait a schedule with no run is given is measured from that moment: the first
-    slot of that cron, read forward from the start. The two halves are worth nothing apart,
-    so a cron edited after the moment was recorded has to re-record the moment as well. A
-    wait measured from a start that landed with a different trigger ends before the new
-    cron has had its first slot, or after it, and neither says whether this schedule has
-    stopped — which is a failure and not another `waiting`, for the same reason a missing
-    record is: a wait that certifies nothing is not a watch.
+    `entry` is the record, `crons` what `crons_in()` read from the file, and `constant` the
+    name a reader is sent to. The two halves are worth nothing apart: a wait measured from
+    a moment that landed with a different trigger ends before the new cron has had its
+    first slot, or after it, and neither says whether this schedule has stopped — which is
+    a failure and not another `waiting`, for the same reason a missing record is: a wait
+    that certifies nothing is not a watch.
 
-    `crons` is what `crons_in()` read from the file. A name with no entry is not this
-    function's failure, since a schedule nothing has recorded yet is reported where its
-    absence is judged, and neither is a file with no cron this can read, which the bound
-    reader fails on its own.
+    A file with no cron this can read is not this function's failure; the bound reader and
+    the `waiting` line name it, and `Tools/check-workflows.py` holds it in place.
     """
-    entry = SCHEDULE_SINCE.get(name)
-    if entry is None:
-        return None
     since, recorded = entry
     carried = tuple(cron.strip() for cron in crons if cron.strip())
     if not carried or carried == (recorded.strip(),):
         return None
     return (
-        f"{name}: its `SCHEDULE_SINCE` entry records the cron {recorded!r} at {since}, but "
-        f"the file carries {', '.join(repr(cron) for cron in carried)}. The wait a "
-        "schedule that has produced no run is given is measured from that moment — the "
-        "first slot of the cron the file carries, read forward from it — so a cron changed "
-        "after its moment was recorded leaves the wait ending before the new cron's first "
-        "slot, or after it, and neither says whether this schedule has stopped: record the "
-        "moment the new cron reached `main`, and the cron beside it, in `SCHEDULE_SINCE` in "
+        f"{name}: its `{constant}` entry records the cron {recorded!r} at {since}, but the "
+        f"file carries {', '.join(repr(cron) for cron in carried)}. The wait a schedule "
+        "that has produced no run is given is measured from that moment — the first slot "
+        "of the cron the file carries, read forward from it — so a cron changed after its "
+        "moment was recorded leaves the wait ending before the new cron's first slot, or "
+        "after it, and neither says whether this schedule has stopped: record the moment "
+        f"the new cron reached `main`, and the cron beside it, in `{constant}` in "
         "`Tools/check-audit-runs.py`"
     )
+
+
+def record_drift(name, crons):
+    """Why `SCHEDULE_SINCE`'s entry no longer dates the cron its file carries, or None.
+
+    Each entry is the moment a `schedule:` reached `main` and the cron that landed with it,
+    because the wait a schedule with no run is given is measured from that moment: the first
+    slot of that cron, read forward from the start. A name with no entry is not this
+    function's failure, since a schedule nothing has recorded yet is reported where its
+    absence is judged.
+    """
+    entry = SCHEDULE_SINCE.get(name)
+    if entry is None:
+        return None
+    return record_problem(name, entry, crons, "SCHEDULE_SINCE")
+
+
+def nightly_drift():
+    """Why `NIGHTLY_SINCE` no longer dates the cron `ci.yml` carries, or None.
+
+    The nightly's record is one entry rather than a mapping, and it is compared with the
+    daily cron the wait is read from rather than with every cron the file lists: that is
+    the one `nightly_start` counts to. A file with no daily cron this can read is left to
+    `Tools/check-workflows.py` and to the `waiting` line, which name it.
+    """
+    clock = nightly_cron_text()
+    if clock is None:
+        return None
+    return record_problem(NIGHTLY_WORKFLOW, NIGHTLY_SINCE, [clock], "NIGHTLY_SINCE")
 
 
 def never_verdict(name, now, bound, since, due):
@@ -815,7 +857,8 @@ def never_verdict(name, now, bound, since, due):
             "slot — most of them here — with no row left to say so. Re-enable the "
             "workflow's schedule in the Actions tab and "
             "confirm its cron is unchanged; if the schedule was removed and re-added since, "
-            "record the moment it landed in `NIGHTLY_SINCE` so this ages from it"
+            "record the moment it landed, and the cron beside it, in `NIGHTLY_SINCE` so "
+            "this ages from it"
         )
     return "never", (
         f"{name}: no run has ever been created by its `schedule` event, so nothing has "
@@ -907,8 +950,9 @@ def absence_verdict(name, now, bound, since, due, elsewhere):
             "nothing to age, and no start point is recorded for it: a cron whose first "
             "slot has not come round and one GitHub is dropping look the same from here, "
             "so this cannot say when the wait ends. Record the moment its `schedule:` "
-            "reached `main` in `SCHEDULE_SINCE` in `Tools/check-audit-runs.py`, so the "
-            "wait that computes ends in a failure rather than sitting in `waiting` for good"
+            "reached `main`, and the cron beside it, in `SCHEDULE_SINCE` in "
+            "`Tools/check-audit-runs.py`, so the wait that computes ends in a failure "
+            "rather than sitting in `waiting` for good"
         )
     if due is None:
         return "unstarted", (
@@ -1653,6 +1697,14 @@ def main(argv=None, request=None, send=None, now=None, pause=None):
         if problem:
             drifted += 1
             say(f"FAIL: {problem}", problem=True)
+    # The nightly's record is one entry rather than a mapping, so it is read beside them
+    # rather than in them. The press does not age `ci.yml`, but it reports this all the
+    # same: a record that no longer describes its file is wrong in either mode, and a press
+    # that stayed quiet about it would be the one run that did.
+    problem = nightly_drift()
+    if problem:
+        drifted += 1
+        say(f"FAIL: {problem}", problem=True)
 
     if args.dispatch_stale and args.max_age_hours < MAX_AGE_HOURS:
         overdue = []

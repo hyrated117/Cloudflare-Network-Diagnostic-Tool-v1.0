@@ -502,8 +502,9 @@ Which schedules it watches is read from the tree as well: every workflow carryin
 `schedule:` is judged, so `macos.yml`'s daily macOS checks and `security-scan.yml`'s weekly
 scan are watched without being named in the tool, and a cron that lands on a new workflow
 is aged by its own cron on the next run. Each of those schedules is also aged from a
-recorded start, the way the nightly is: each `SCHEDULE_SINCE` entry holds the moment its
-`schedule:` reached `main` and the cron that landed with it, the first slot of that cron is
+recorded start, and so is the nightly: `NIGHTLY_SINCE` holds the moment `ci.yml`'s
+`schedule:` reached `main` beside the daily cron that landed with it, and each
+`SCHEDULE_SINCE` entry holds the same pair for its own file. The first slot of that cron is
 read forward from the moment, and a schedule that has never produced a run fails `Validate`
 once that slot and the bound have passed, instead of sitting in `waiting` for good. The
 moment and the cron are one entry because the wait means something only while both describe

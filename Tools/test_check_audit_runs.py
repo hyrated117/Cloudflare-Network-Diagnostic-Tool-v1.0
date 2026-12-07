@@ -2258,6 +2258,37 @@ class Dispatching(unittest.TestCase):
         self.assertNotIn("{", out)
         self.assertNotIn("42", out)
 
+    def test_a_malformed_listing_names_only_the_runs_it_can_read(self):
+        # A listing is whatever the API answered: an entry that is not a run names nothing,
+        # a run without a status still held the dispatch, and an `html_url` that is not a
+        # string is read as its id's page rather than printed or dropped.
+        status, out, err, sent = self.repair(
+            open_body={
+                "workflow_runs": [
+                    "queued",
+                    None,
+                    {
+                        "id": 78,
+                        "html_url": "https://github.com/owner/name/actions/runs/78",
+                    },
+                    {"id": 77, "status": "queued", "html_url": 77},
+                ]
+            }
+        )
+        self.assertEqual(status, 0)
+        self.assertEqual(err, "")
+        self.assertEqual(sent, [])
+        self.assertIn(
+            "queued pin-audit.yml: it last succeeded 40.0h ago (2026-12-01T20:00:00Z), "
+            "past the 36h bound, and runs are already open and queued on main, so "
+            "nothing was dispatched for it; the runs holding it are "
+            "https://github.com/owner/name/actions/runs/78 and "
+            "https://github.com/owner/name/actions/runs/77",
+            out,
+        )
+        self.assertNotIn("one the API gave no address for", out)
+        self.assertIn("0 left stale, 0 dispatched, 1 held by a run", out)
+
     def test_a_completed_run_beside_an_open_one_is_not_named(self):
         status, out, _, _ = self.repair(
             open_body={

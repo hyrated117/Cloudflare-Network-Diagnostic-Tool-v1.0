@@ -1777,6 +1777,16 @@ entries have been removed. The first version in this repository is `1.0.0`.
   the server does not speak
 
 ### Fixed
+- `Tools/check-runbook-copies.py` counts the doc lines it marks in the step summary from the
+  doc's own faults, not by skipping `len(noticed)` positions in the fault list. A notice is
+  only ever a doc line, so a refused seal or a state line that fell in the notice range
+  started the marks that many faults too early and re-marked doc lines that already had a
+  notice: with eight unreadable state lines ahead of a twenty-five-line divergence, the
+  eighth was left to the log and the page marked sixteen lines, doc line 10 among them,
+  while only the fifteen past the notices were unannotated. The count sentence above the
+  diff named that same inflated number. `Tools/test_check_runbook_copies.py` (103 → 104
+  tests) pins the ordering: seven errors, ten notices, sixteen faults left to the log, and
+  exactly the fifteen doc lines past the notices marked.
 - `Tools/check-audit-runs.py` reads a workflow's `schedule:` past a comment-only line
   instead of ending the block there. A `#` line is not a key, but read as the first
   unindented line it closed the schedule before its `- cron:` entries, so a workflow that

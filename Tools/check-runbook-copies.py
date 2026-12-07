@@ -909,19 +909,17 @@ def main(root=ROOT, live=None, revision=None, outline=None, today=None):
     # level of their own, so the rest go out there rather than being dropped. Only doc lines —
     # a refused seal or a moved pin keeps its place in the log and the summary, since a notice
     # would read as the milder finding it is not.
-    noticed = [fault for fault in faults[len(annotated):] if fault.path == DOC][
-        :NOTICE_LIMIT
-    ]
+    doc_past_errors = [fault for fault in faults[len(annotated):] if fault.path == DOC]
+    noticed = doc_past_errors[:NOTICE_LIMIT]
     for fault in noticed:
         annotate(fault.path, fault.line, fault.message, level="notice")
     left_out = len(faults) - len(annotated) - len(noticed)
     # The doc's lines past both levels: the summary marks them, since a pull request names
-    # them nowhere and the page is the one place they are still readable.
-    unmarked = [
-        fault.line
-        for fault in faults[len(annotated) + len(noticed) :]
-        if fault.path == DOC
-    ]
+    # them nowhere and the page is the one place they are still readable. They are taken
+    # from the doc's own faults, never by skipping `len(noticed)` positions in `faults`: a
+    # refused seal or a state line in the notice range holds no notice, so a skip by count
+    # would start the marks on doc lines that already have one.
+    unmarked = [fault.line for fault in doc_past_errors[len(noticed) :]]
     if noticed:
         print(
             f"{len(noticed)} doc line(s) past this guard's {ANNOTATION_BUDGET} errors were "

@@ -765,6 +765,39 @@ class Pin(NoSummary):
             f"{left} left to the log, {left} of them marked in the summary's diff", written
         )
 
+    def test_a_fault_the_notices_cannot_hold_does_not_shift_the_marks(self):
+        """The marks start after the notices, not seven-plus-ten of the guard's faults."""
+        body = "".join(f"Step {number}.\n" for number in range(1, 26))
+        sound = record(body, seal("b-1", "aaa"))
+        # Eight state lines the guard cannot read: seven take the errors, and the eighth
+        # sits in the notice range where no notice can hold it, since only doc lines are
+        # promoted there. Counting the marks from that position would start them on the
+        # tenth doc line, which already has a notice.
+        loose = "".join(f"loose words {number}\n" for number in range(1, 9))
+        self.write(check.STATE, state(sound) + loose)
+        self.write(check.RECORD, sound)
+        self.write(check.DOC, "".join(f"Changed {number}.\n" for number in range(1, 26)))
+        path = self.root / "summary.md"
+        with self.step_summary(path):
+            stdout, stderr, _ = self.run_main()
+        written = path.read_text(encoding="utf-8")
+        self.assertEqual(stdout.count("::error"), check.ANNOTATION_BUDGET)
+        self.assertEqual(stdout.count("::notice"), check.NOTICE_LIMIT)
+        # The ten notices hold doc lines 1 to 10, so the marks start on line 11.
+        unheld = check.NOTICE_LIMIT + 1
+        self.assertEqual(
+            [line for line in written.splitlines() if check.MARK in line],
+            [f"-Changed {number}.{check.MARK}" for number in range(unheld, 26)],
+        )
+        # Eight state faults and twenty-five doc lines: seven errors, ten notices, sixteen
+        # left to the log, and the fifteen doc lines among them are the ones marked.
+        self.assertIn(
+            f"16 left to the log, {25 - check.NOTICE_LIMIT} of them marked in the "
+            "summary's diff",
+            written,
+        )
+        self.assertIn("16 fault(s) left out of the annotations", stderr)
+
     def test_the_mark_follows_the_hunk_headers_not_the_line_order(self):
         """The lines the copies share split the diff, so a mark's line comes from its hunk."""
         body = "".join(f"Step {number}.\n" for number in range(1, 41))

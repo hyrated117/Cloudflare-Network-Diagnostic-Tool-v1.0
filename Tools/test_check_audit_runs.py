@@ -573,6 +573,26 @@ class Watched(unittest.TestCase):
         )
         self.assertEqual(check_audit_runs.crons_in(text), ["0 4 * * 1"])
 
+    def test_a_comment_does_not_end_the_schedule_block(self):
+        # A `#` line is not a key, so it cannot be the first unindented line: read that
+        # way it ended the block before its entries, and the pin was judged against a
+        # workflow that appeared to carry no cron where the file declared two.
+        text = (
+            "on:\n  schedule:\n# the nightly run\n    - cron: '0 2 * * *'\n"
+            "    # a note between the entries\n    - cron: '23 5 * * *'\n"
+        )
+        self.assertEqual(
+            check_audit_runs.crons_in(text), ["0 2 * * *", "23 5 * * *"]
+        )
+        # It runs the other way too: a comment below the block must not swallow the key
+        # that really ends it, or a `run:` step's output could be read as a schedule.
+        text = (
+            "on:\n  schedule:\n    - cron: '0 2 * * *'\n# between the triggers\n"
+            "jobs:\n  probe:\n    steps:\n      - run: |\n"
+            "          echo '- cron: 0 0 * * *'\n"
+        )
+        self.assertEqual(check_audit_runs.crons_in(text), ["0 2 * * *"])
+
     def test_finding_no_audit_fails_instead_of_passing_empty(self):
         with mock.patch.object(check_audit_runs, "audits", lambda: []):
             status, out, err = run_main()

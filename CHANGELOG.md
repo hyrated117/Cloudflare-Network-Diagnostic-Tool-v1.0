@@ -1718,6 +1718,13 @@ entries have been removed. The first version in this repository is `1.0.0`.
   the server does not speak
 
 ### Fixed
+- `Tools/check-audit-runs.py` reads a workflow's `schedule:` past a comment-only line
+  instead of ending the block there. A `#` line is not a key, but read as the first
+  unindented line it closed the schedule before its `- cron:` entries, so a workflow that
+  declared a cron with a comment above or between its entries was judged as carrying none
+  and its pin failed on a tree that was correct. `Tools/test_check_audit_runs.py` pins both
+  directions: a comment inside the block leaves the entries read, and one below it cannot
+  swallow the key that really ends it.
 - `Tools/check-audit-runs.py --dispatch-stale` reads a held run's `status` only when the
   listing gave it as a non-empty string, and calls the run `open` otherwise. The status is
   prose in the `queued` line, so a listing that answered with an object or a number put its

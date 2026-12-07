@@ -414,6 +414,9 @@ def crons_in(text):
 
     Found by its key and ended by the first line that is not indented under it, so a
     `cron:` written inside a `run:` block, or in a comment, is not read as a schedule.
+    A comment is not a key either, so a `#` line at any indentation leaves the block open:
+    read as the first unindented line it ended the schedule before its entries, and a pin
+    was judged against a workflow with no cron where the file declared one.
     """
     lines = text.splitlines()
     for index, line in enumerate(lines):
@@ -424,7 +427,9 @@ def crons_in(text):
         crons = []
         for following in lines[index + 1 :]:
             stripped = following.strip()
-            if stripped and len(following) - len(following.lstrip()) <= indent:
+            if not stripped or stripped.startswith("#"):
+                continue
+            if len(following) - len(following.lstrip()) <= indent:
                 break
             entry = CRON_ENTRY.match(following)
             if entry is not None:

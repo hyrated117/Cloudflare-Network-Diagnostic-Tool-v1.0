@@ -1798,6 +1798,16 @@ entries have been removed. The first version in this repository is `1.0.0`.
   the server does not speak
 
 ### Fixed
+- `Tools/check-audit-runs.py` dates a moved cron from the commit that actually carried it on
+  the checked first-parent line. An ordinary merge that integrates a branch's cron move no
+  longer takes the credit from the branch commit that set it; a merge that puts an older
+  cron back, which no branch commit set, is itself where the cron came back; a branch that
+  changed and restored a cron before integration never reached the checked line and is not
+  an arrival; and a workflow absent from a readable commit is a commit carrying no cron,
+  not an unreadable history. The pinned records are held to the same walk, so a record
+  naming the branch commit of an ordinary merge passes and one naming the merge fails, and
+  `Tools/test_check_audit_runs.py` (214 → 219 tests) pins all four shapes plus fixture
+  assertions that a conflict merge really started (`MERGE_HEAD`, two parents).
 - `Tools/check-runbook-copies.py` counts the doc lines it marks in the step summary from the
   doc's own faults, not by skipping `len(noticed)` positions in the fault list. A notice is
   only ever a doc line, so a refused seal or a state line that fell in the notice range

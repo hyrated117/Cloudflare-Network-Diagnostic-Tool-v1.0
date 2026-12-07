@@ -516,7 +516,12 @@ as a prefix another object in the checkout can share, so a moment typed out by h
 failure rather than a quiet shift of the wait. An entry may instead leave the moment and
 the commit out — `(None, cron, None)` — and then the wait is dated by the commit that
 carried the cron: the newest commit whose parsed `schedule:` gained it, and that commit's
-own committer date, read from the checkout's history. That is how a cron is moved. A pinned
+own committer date, read from the checkout's history. That is how a cron is moved. The
+commit that carried it is read along the checked first-parent line: an ordinary merge that
+integrates a branch's move leaves the credit with the branch commit, a merge that puts an
+older cron back — where no branch commit set it — is itself where the cron came back, and
+a side-branch change undone before integration never reached the line and is not an
+arrival at all. A pinned
 date alone could not carry a move, because the commit that sets the new cron is the one a
 squash merge creates: it does not exist while the change is written, and naming it
 afterwards is a second change no pull request carries. Both spellings make the moment a

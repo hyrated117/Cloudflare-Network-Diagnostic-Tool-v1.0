@@ -101,7 +101,16 @@ is read forward from the moment, and a cron that has produced nothing by that sl
 bound fails rather than sitting in `waiting` for good. The moment and the cron are one entry because the wait means
 something only while both describe the same trigger, so a cron edited without its moment
 re-recorded fails the run instead of being aged from a start that landed with a different
-one. A scheduled workflow with no record fails at once, because an absence nothing can age
+one. That entry can also be written without a date at all — `(None, cron, None)` — and then
+the newest commit whose parsed `schedule:` gained that cron dates the wait, by its own
+committer date read from the checkout's history. That is what keeps a cron change landable:
+the commit that sets a new cron is the one the merge creates, so it does not exist while the
+change is written and a squash merge names it something else again, which is a claim no pull
+request can write. A derived entry is no weaker than a pinned one — nothing about its date
+can be typed, a pinned one is still held to its commit's own date and to the history that set
+its cron, and a checkout whose history cannot answer leaves the wait unstarted rather than
+aging a cron from a guess.
+A scheduled workflow with no record fails at once, because an absence nothing can age
 is a schedule nobody watches. A minute field this does not evaluate — `*`, a range, a list
 or a step — falls back to one full period, so a shape the bound reader accepts cannot leave
 the wait unjudged either. `Tools/check-workflows.py` still holds the audits' and
@@ -266,6 +275,7 @@ import argparse
 import json
 import os
 import re
+import subprocess
 import sys
 import math
 import time
@@ -307,7 +317,11 @@ NIGHTLY_WORKFLOW = "ci.yml"
 # committer date says so, and `Tools/test_check_audit_runs.py` reads both, so a hand-typed
 # date is a pinned claim rather than the one number nothing checked. The commit is spelled
 # out in full rather than shortened: a prefix names it only while no other object in the
-# checkout shares it, and the checkout that reads this is whatever history CI fetched.
+# checkout shares it, and the checkout that reads this is whatever history CI fetched. The
+# moment and the commit are written together or not at all: an entry of `(None, cron, None)`
+# names only the cron, and the newest commit whose `schedule:` gained it dates it by its own
+# committer date, read from history by `arrival` — the spelling a moved cron is recorded in,
+# since the commit that sets a new one is the one the merge creates.
 # Updated when the schedule is removed and re-added or its cron moved.
 NIGHTLY_SINCE = (
     "2026-12-04T10:02:30Z",
@@ -329,7 +343,11 @@ NIGHTLY_SINCE = (
 # the cron without re-recording the moment leaves nothing the wait can be measured from, so
 # `record_drift` fails it, and a moment that is not the recorded commit's own committer date,
 # or a commit that did not set that cron, fails `Tools/test_check_audit_runs.py` — which is
-# what keeps a hand-typed date from being the one thing nothing checks. Updated when a
+# what keeps a hand-typed date from being the one thing nothing checks. An entry may also
+# name only the cron, writing no moment and no commit: `arrival` then finds the newest commit
+# whose `schedule:` gained that cron and reads that commit's own committer date, which is how
+# a cron moved by a squash merge is recorded without naming a commit that does not exist yet.
+# Updated when a
 # schedule is removed and re-added or its cron changed, and a scheduled workflow with no
 # entry here fails rather than waits: an absence nothing can age is a schedule watched by
 # nothing.
@@ -436,6 +454,125 @@ def crons_in(text):
                 crons.append(entry.group(1).strip())
         return crons
     return []
+
+
+def spelled(entry):
+    """(moment, cron, commit) for a record, with the halves it leaves out as None.
+
+    An entry is written either with all three — the moment a `schedule:` reached `main`,
+    the cron that landed with it and the commit that set it — or with the moment and the
+    commit both None, which names only the cron and leaves its date to the commit that
+    carried it, read from the checkout's history when the wait is measured. A half-written
+    one is neither claim, and `record_problem` is what fails it.
+    """
+    moment = entry[0] if len(entry) > 0 else None
+    cron = entry[1] if len(entry) > 1 else None
+    commit = entry[2] if len(entry) > 2 else None
+    return moment, cron, commit
+
+
+def git_out(*args, root=ROOT):
+    """What one git command printed, or None when it could not answer at all.
+
+    A checkout this cannot read is not evidence about a schedule: every caller treats None
+    as no answer and leaves the wait unstarted rather than aging a cron from a moment
+    nobody read. `--no-pager` because a caller inside `Validate` has no terminal, and
+    stderr is dropped for the same reason: what is wanted here is a sha and a date, or
+    nothing.
+    """
+    try:
+        done = subprocess.run(
+            ["git", "--no-pager", *args],
+            cwd=str(root),
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            encoding="utf-8",
+            check=False,
+        )
+    except OSError:
+        return None
+    return done.stdout if done.returncode == 0 else None
+
+
+def schedule_at(commit, name, root=ROOT):
+    """The `schedule:` crons one workflow declares at one commit, or None when unreadable.
+
+    Parsed with `crons_in` rather than matched as text, so a cron quoted in a comment or
+    printed by a step is not an arrival, and spacing is collapsed so `0  9 * * *` and
+    `0 9 * * *` are one schedule. None means the file is not in that commit, which is a
+    different answer from a file that declares no cron.
+    """
+    shown = git_out("show", f"{commit}:.github/workflows/{name}", root=root)
+    if shown is None:
+        return None
+    return [" ".join(cron.split()) for cron in crons_in(shown)]
+
+
+def committer_date(body):
+    """The UTC moment a commit object's `committer` line dates, or None.
+
+    Read from the object's own header rather than from a `--format` of `git show`: the
+    header is one line per fact and ends at the first blank line, so a commit message that
+    quotes a `committer` line is not read as the date, and a date this cannot read is a
+    missing object rather than a shape it did not expect.
+    """
+    for line in body.splitlines():
+        if not line.strip():
+            break
+        if line.startswith("committer "):
+            try:
+                return datetime.fromtimestamp(int(line.split()[-2]), timezone.utc)
+            except (IndexError, ValueError, OSError, OverflowError):
+                return None
+    return None
+
+
+def arrival(name, cron, root=ROOT):
+    """(full sha, moment) of the newest commit whose `schedule:` gained `cron`, or None.
+
+    This is the date a record written without a moment is aged from, and it is why a cron
+    can be moved at all: the commit that sets a new cron is the one the merge creates, so
+    no record can name it while the change is written, but it is in the history the branch
+    is checked in — as the branch's own commit before the merge and as the squash commit
+    after it. The newest commit that gained the cron is the one that set it, which is the
+    rule the pinned records are held to as well, so a comment quoting the cron is not one,
+    a move is, and a cron restored after a removal belongs to the commit that restored it.
+    None when the history cannot be read, or when no commit carries the cron at all —
+    including every commit in a shallow checkout, whose oldest row has its parent outside
+    the clone: the cron may have arrived before that boundary, so reading the boundary as
+    the arrival would date the wait from a commit that did not set it. The parent's own
+    `schedule:` is read for the same reason rather than trusted as absent when `git show`
+    cannot produce it.
+    """
+    shallow = git_out("rev-parse", "--is-shallow-repository", root=root)
+    if shallow is None or shallow.strip() == "true":
+        return None
+    wanted = " ".join(cron.split())
+    rows = git_out("log", "--format=%H", "--", f".github/workflows/{name}", root=root)
+    if rows is None:
+        return None
+    for row in rows.split():
+        here = schedule_at(row, name, root)
+        if here is None or wanted not in here:
+            continue
+        parents = git_out("rev-list", "--parents", "-n", "1", row, root=root)
+        if parents is None:
+            return None
+        fields = parents.split()
+        if len(fields) > 1:
+            before = schedule_at(fields[1], name, root)
+            if before is None:
+                # The parent's tree is not in this checkout, so whether the cron arrived
+                # here or earlier cannot be told: an answer invented for it would date the
+                # wait from a commit that may not be the one that set the cron.
+                return None
+            if wanted in before:
+                continue
+        # A root commit has no revision to differ from: it is where the cron first landed.
+        body = git_out("cat-file", "commit", row, root=root)
+        moment = committer_date(body) if body is not None else None
+        return (row, moment) if moment is not None else None
+    return None
 
 
 def scheduled_workflows(directory=WORKFLOWS):
@@ -730,13 +867,19 @@ def first_slot(since, minute, hour):
     return slot
 
 
-def nightly_start():
+def nightly_start(root=None):
     """(since, due) for the nightly's `schedule`, or None in either place it cannot be read.
 
-    `since` is the moment `NIGHTLY_SINCE` records and `due` the first slot after it, so the
-    two halves of the start point are one read rather than two that can disagree.
+    `since` is the moment `NIGHTLY_SINCE` records — or, for an entry written without one,
+    the committer date of the commit that carried the cron it names, read by `arrival` —
+    and `due` the first slot after it, so the two halves of the start point are one read
+    rather than two that can disagree.
     """
-    since = stamp_of(NIGHTLY_SINCE[0])
+    moment, recorded, commit = spelled(NIGHTLY_SINCE)
+    since = stamp_of(moment) if moment is not None else None
+    if since is None and moment is None and isinstance(recorded, str) and recorded.strip():
+        found = arrival(NIGHTLY_WORKFLOW, recorded, ROOT if root is None else root)
+        since = found[1] if found else None
     if since is None:
         return None, None
     clock = nightly_cron()
@@ -778,7 +921,7 @@ def cron_slot(since, cron):
     return None
 
 
-def schedule_start(name, crons):
+def schedule_start(name, crons, root=None):
     """(since, due) for one of the other schedules, or None in either place it is missing.
 
     `since` is when its `schedule:` reached `main`, as `NIGHTLY_SINCE` is for the nightly,
@@ -786,12 +929,21 @@ def schedule_start(name, crons):
     halves of the start point are one read rather than two that can disagree. The entry
     also records the cron that landed with the moment and the commit that set it, so the
     wait is measured from a start that describes the file rather than from one that predates
-    it: `record_drift` is what fails the tree when the two have parted. A name with no record, and a cron no slot can
-    be read from, leave their half None: the caller fails on that rather than waiting,
-    because a `waiting` with no end is a check that certifies nothing.
+    it: `record_drift` is what fails the tree when the two have parted. An entry written
+    without a moment is dated instead by `arrival`, the newest commit whose `schedule:`
+    gained the cron the entry names, read from the checkout's history. A name with no record,
+    a start no commit can date, and a cron no slot can be read from, leave their half None:
+    the caller fails on that rather than waiting, because a `waiting` with no end is a check
+    that certifies nothing.
     """
     entry = SCHEDULE_SINCE.get(name)
-    since = stamp_of(entry[0] if entry else "")
+    if entry is None:
+        return None, None
+    moment, recorded, commit = spelled(entry)
+    since = stamp_of(moment) if moment is not None else None
+    if since is None and moment is None and isinstance(recorded, str) and recorded.strip():
+        found = arrival(name, recorded, ROOT if root is None else root)
+        since = found[1] if found else None
     if since is None:
         return None, None
     slots = [slot for slot in (cron_slot(since, cron) for cron in crons) if slot]
@@ -811,29 +963,50 @@ def record_problem(name, entry, crons, constant):
     A file with no cron this can read is not this function's failure; the bound reader and
     the `waiting` line name it, and `Tools/check-workflows.py` holds it in place.
     """
-    since, recorded = entry[0], entry[1]
+    if len(entry) != 3:
+        return (
+            f"{name}: its `{constant}` entry carries {len(entry)} field(s), so it records no "
+            "start this can read: write the cron the file carries on its own — the commit "
+            "that carried it dates it from the history — or the moment, that cron and the "
+            "full sha of the commit that landed it, with that commit's own UTC committer "
+            "date as the moment"
+        )
+    moment, recorded, commit = spelled(entry)
+    recorded = recorded.strip() if isinstance(recorded, str) else ""
     carried = tuple(cron.strip() for cron in crons if cron.strip())
-    if not carried or carried == (recorded.strip(),):
+    if (moment is None) != (commit is None):
+        written = "the moment" if commit is None else "the commit"
+        return (
+            f"{name}: its `{constant}` entry names {written} without the other, so nothing "
+            f"dates the cron {recorded!r} it records: write both halves of the pin — the "
+            "moment and the full sha of the commit that landed it, with that commit's own "
+            "UTC committer date as the moment — or neither, and leave the cron alone so the "
+            "commit that carried it dates it from history"
+        )
+    if not carried or carried == (recorded,):
         return None
+    at = f"at {moment}" if moment is not None else ", with no moment of its own"
     return (
-        f"{name}: its `{constant}` entry records the cron {recorded!r} at {since}, but the "
-        f"file carries {', '.join(repr(cron) for cron in carried)}. The wait a schedule "
-        "that has produced no run is given is measured from that moment — the first slot "
-        "of the cron the file carries, read forward from it — so a cron changed after its "
-        "moment was recorded leaves the wait ending before the new cron's first slot, or "
-        "after it, and neither says whether this schedule has stopped: record the moment "
-        f"the new cron reached `main`, the cron beside it and the full sha of the commit "
-        f"that landed it in `{constant}` in `Tools/check-audit-runs.py`, with that "
-        "commit's own UTC committer date as the moment"
+        f"{name}: its `{constant}` entry records the cron {recorded!r}{at}, but the file "
+        f"carries {', '.join(repr(cron) for cron in carried)}. The wait a schedule that "
+        "has produced no run is given is measured from that cron's arrival — the first "
+        "slot of the cron the file carries, read forward from it — so a cron changed "
+        "after it was recorded leaves the wait ending before the new cron's first slot, or "
+        "after it, and neither says whether this schedule has stopped: record the cron the "
+        f"file carries in `{constant}` in `Tools/check-audit-runs.py` on its own, and the "
+        "commit that landed it dates it — or write the moment and the full sha of the "
+        "commit that landed it there too, that commit's own UTC committer date as the "
+        "moment"
     )
 
 
 def record_drift(name, crons):
     """Why `SCHEDULE_SINCE`'s entry no longer dates the cron its file carries, or None.
 
-    Each entry is the moment a `schedule:` reached `main` and the cron that landed with it,
-    because the wait a schedule with no run is given is measured from that moment: the first
-    slot of that cron, read forward from the start. A name with no entry is not this
+    Each entry is the moment a `schedule:` reached `main` and the cron that landed with it —
+    or, for an entry written without one, only the cron, dated by the commit that carried
+    it — because the wait a schedule with no run is given is measured from that moment: the
+    first slot of that cron, read forward from the start. A name with no entry is not this
     function's failure, since a schedule nothing has recorded yet is reported where its
     absence is judged.
     """
@@ -872,7 +1045,8 @@ def never_verdict(name, now, bound, since, due):
     """
     if since is None or due is None:
         missing = (
-            "`NIGHTLY_SINCE` carries no readable date"
+            "`NIGHTLY_SINCE` carries no readable date, and no commit in this checkout's "
+            "history carries the cron it names"
             if since is None
             else f"no daily `cron:` could be read from .github/workflows/{NIGHTLY_WORKFLOW}"
         )
@@ -896,9 +1070,11 @@ def never_verdict(name, now, bound, since, due):
             "slot — most of them here — with no row left to say so. Re-enable the "
             "workflow's schedule in the Actions tab and "
             "confirm its cron is unchanged; if the schedule was removed and re-added since, "
-            "record the moment it landed, and the cron beside it, in `NIGHTLY_SINCE` so "
-            "this ages from it: the moment is the committer date of the commit that landed "
-            "the cron, in UTC, and the crossing names that commit's full sha too"
+            "record the cron the file carries in `NIGHTLY_SINCE` on its own — the commit "
+            "that landed it dates it, read from the history — or record the moment it "
+            "landed, and the cron beside it, in `NIGHTLY_SINCE` so this ages from it: the "
+            "moment is the committer date of the commit that landed the cron, in UTC, and "
+            "the crossing names that commit's full sha too"
         )
     return "never", (
         f"{name}: no run has ever been created by its `schedule` event, so nothing has "
@@ -977,23 +1153,28 @@ def absence_verdict(name, now, bound, since, due, elsewhere):
 
     An absence is only decidable against a start, so this reads the one `schedule_start`
     computed: `waiting` until the first slot its own cron allows plus the bound, and
-    `overdue` past it, exactly as the nightly's wait ends. `unstarted` is the half that
-    cannot be read — no record in `SCHEDULE_SINCE`, or no slot from the crons — and it is a
-    failure rather than another wait: a start that cannot be computed is not evidence that
-    GitHub dropped anything, and a `waiting` with no end is a check that certifies nothing.
+    `overdue` past it, exactly as the nightly's wait ends.     `unstarted` is the half that
+    cannot be read — no record in `SCHEDULE_SINCE`, a derived record whose cron no commit in
+    this checkout's history carries, or no slot from the crons — and it is a failure rather
+    than another wait: a start that cannot be computed is not evidence that GitHub dropped
+    anything, and a `waiting` with no end is a check that certifies nothing.
     `elsewhere` says what the workflow does without its cron, so the line does not read as
     though a silent schedule left its jobs unrun when a push or pull request runs them.
     """
     if since is None:
         return "unstarted", (
             f"{name}: no run has ever been created by its `schedule` event, so there is "
-            "nothing to age, and no start point is recorded for it: a cron whose first "
+            "nothing to age, and no start point can be read for it: a cron whose first "
             "slot has not come round and one GitHub is dropping look the same from here, "
-            "so this cannot say when the wait ends. Record the moment its `schedule:` "
-            "reached `main`, the cron beside it and the full sha of the commit that "
-            "landed it in `SCHEDULE_SINCE` in `Tools/check-audit-runs.py`, with that "
-            "commit's own UTC committer date as the moment, so the wait that computes "
-            "ends in a failure rather than sitting in `waiting` for good"
+            "so this cannot say when the wait ends. A start is the cron's own arrival: "
+            "record the cron the file carries in `SCHEDULE_SINCE` in "
+            "`Tools/check-audit-runs.py` on its own, so the commit that carried it dates it "
+            "from the history of `main` — a shallow clone has none to read it from, which "
+            "is why both checkouts that run this fetch it — or record the moment its "
+            "`schedule:` reached `main`, the cron beside it and the full sha of the commit "
+            "that landed it, with that commit's own UTC committer date as the moment, so "
+            "the wait that computes ends in a failure rather than sitting in `waiting` for "
+            "good"
         )
     if due is None:
         return "unstarted", (

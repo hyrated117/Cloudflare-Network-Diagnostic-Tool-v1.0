@@ -65,6 +65,12 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        # A recorded start written without a moment is dated by the commit that carried the
+        # cron, read from the history: a depth-1 clone has no arrival to read, which would
+        # leave the wait unstarted and the press unable to say when it ends. `Validate`
+        # fetches it for the same reason.
+        with:
+          fetch-depth: 0
 
       # The interpreter is pinned the way `ci.yml` pins it, because the script's output and
       # its `--max-age-hours` default are what decide which audits are started.

@@ -218,7 +218,7 @@ def payload(doh_port):
 
 
 def run(command, env, stdin):
-    return subprocess.run(command, input=stdin, capture_output=True, text=True, env=env, timeout=180)
+    return subprocess.run(command, input=stdin, capture_output=True, encoding="utf-8", text=True, env=env, timeout=180)
 
 
 def responses(completed):

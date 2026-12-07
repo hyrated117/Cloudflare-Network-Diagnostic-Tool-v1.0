@@ -243,7 +243,7 @@ def main():
         ):
             trace_log = workdir / f"trace-{label.replace('/', '-')}.jsonl"
             dns_log = workdir / f"dns-{label.replace('/', '-')}.jsonl"
-            completed = subprocess.run(command, input=stdin, capture_output=True, text=True, env=build_env(workdir, trace_log, dns_log), timeout=120)
+            completed = subprocess.run(command, input=stdin, capture_output=True, encoding="utf-8", text=True, env=build_env(workdir, trace_log, dns_log), timeout=120)
             problems += check_server(label, completed, trace_log, dns_log, marker)
 
     for problem in problems:

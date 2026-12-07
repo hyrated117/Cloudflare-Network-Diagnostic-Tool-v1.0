@@ -159,6 +159,7 @@ class PublishStep(unittest.TestCase):
             cwd=self.work,
             env=env,
             capture_output=True,
+            encoding="utf-8",
             text=True,
         )
         return proc, self.log.read_text(encoding="utf-8").splitlines()

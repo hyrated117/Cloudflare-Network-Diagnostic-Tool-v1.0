@@ -291,7 +291,7 @@ entries have been removed. The first version in this repository is `1.0.0`.
   the job's `always()` or its two guards, either verification from `needs`,
   `issues: write`, the title, the tag, a token or repository, pipefail, either asset, the
   digest comparison, the pinned lookup, the cap or the closer fails `Validate`; it takes
-  the workflow-check count from twenty to 23.
+  the workflow-check count from twenty to 24.
 - `verify-release.yml` carries a `simulate_failure` drill, so its report and close steps run
   on GitHub instead of waiting for a broken release. Both steps are the half a passing
   verification never reaches, and the only other way to reach them is a release whose
@@ -911,7 +911,7 @@ entries have been removed. The first version in this repository is `1.0.0`.
   which are clean today so any finding fails the job. `shellcheck` is installed in the
   job from its pinned release tarball and checked against the asset's SHA-256, so the
   runner image cannot move it
-- `Tools/check-workflows.py` plus a `Validate` step, asserting the 23 rules that
+- `Tools/check-workflows.py` plus a `Validate` step, asserting the 24 rules that
   fail silently on GitHub. It fails when `ci.yml`, `codeql.yml`,
   `dependency-review.yml` or `security-scan.yml` puts a `branches`/`branches-ignore`
   filter back on `pull_request` or drops the trigger (a filter only matches a listed
@@ -1084,6 +1084,13 @@ entries have been removed. The first version in this repository is `1.0.0`.
   decision to stop expecting a daily run would have to move
   `Tools/check-audit-runs.py`'s bound with it, since a bound of a day and a half assumes the
   cron carries the cadence
+- Subprocess captures in `Tools/` decode as UTF-8 instead of the locale's encoding, so a
+  non-ASCII byte no longer raises `UnicodeDecodeError` under `LC_ALL=C`: the issue bodies'
+  ellipsis, the cap test's multi-byte feed, the installers' emoji and the parity fixtures
+  each carry one. `Tools/check-workflows.py` gains `check_subprocess_text_encoding`, which
+  reads every `Tools/*.py` with `ast` and fails a `subprocess` call that asks for text
+  without naming an encoding, so a new capture cannot reintroduce the flaw where a UTF-8
+  machine — CI included — would never show it.
 - `Tools/check-audit-runs.py` fails when a scheduled workflow's cron changes without its
   recorded start: each `SCHEDULE_SINCE` entry now holds the moment a `schedule:` reached
   `main` beside the cron that landed with it, because the wait a schedule with no run is

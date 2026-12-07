@@ -799,6 +799,64 @@ class ToolsAreRun(unittest.TestCase):
         self.assertEqual(check_workflows.problems, [])
 
 
+class SubprocessTextEncoding(unittest.TestCase):
+    """A text-mode subprocess call in Tools/ names the encoding it decodes with."""
+
+    def setUp(self):
+        check_workflows.problems.clear()
+
+    def failures(self, body):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        tools = pathlib.Path(directory.name) / "Tools"
+        tools.mkdir()
+        (tools / "test_a.py").write_text(body, encoding="utf-8")
+        quiet(check_workflows.check_subprocess_text_encoding, pathlib.Path(directory.name))
+        return check_workflows.problems
+
+    def test_text_without_an_encoding_fails(self):
+        # The shape a UTF-8 machine hides: the call decodes with the locale, and only a
+        # non-UTF-8 one raises before the test reaches its assertion.
+        problems = self.failures("import subprocess\nsubprocess.run(['ls'], text=True)\n")
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("Tools/test_a.py:2", problems[0])
+        self.assertIn('encoding="utf-8"', problems[0])
+
+    def test_text_with_an_encoding_passes(self):
+        self.assertEqual(
+            self.failures(
+                "import subprocess\n"
+                "subprocess.run(['ls'], text=True, encoding='utf-8')\n"
+            ),
+            [],
+        )
+
+    def test_universal_newlines_is_text_mode_too(self):
+        problems = self.failures(
+            "import subprocess\nsubprocess.run(['ls'], universal_newlines=True)\n"
+        )
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("asks for text without naming an encoding", problems[0])
+
+    def test_a_binary_call_passes(self):
+        # No text, no decoding: `capture_output=True` alone returns bytes.
+        self.assertEqual(
+            self.failures("import subprocess\nsubprocess.run(['ls'], capture_output=True)\n"),
+            [],
+        )
+
+    def test_text_false_is_not_text_mode(self):
+        self.assertEqual(
+            self.failures("import subprocess\nsubprocess.run(['ls'], text=False)\n"), []
+        )
+
+    def test_the_shipped_tree_passes(self):
+        root = pathlib.Path(__file__).resolve().parent.parent
+        check_workflows.problems.clear()
+        quiet(check_workflows.check_subprocess_text_encoding, root)
+        self.assertEqual(check_workflows.problems, [])
+
+
 class EveryRuleIsWired(unittest.TestCase):
     def test_every_check_function_is_called_from_main(self):
         # A rule defined and never called reads like coverage and is none: the suite stays
@@ -5399,6 +5457,7 @@ class ScriptOnACopy(unittest.TestCase):
             run = subprocess.run(
                 [sys.executable, str(copy / "Tools" / "check-workflows.py")],
                 capture_output=True,
+                encoding="utf-8",
                 text=True,
                 timeout=120,
                 cwd=str(copy),
@@ -5420,6 +5479,7 @@ class ScriptOnACopy(unittest.TestCase):
             run = subprocess.run(
                 [sys.executable, str(copy / "Tools" / "check-workflows.py")],
                 capture_output=True,
+                encoding="utf-8",
                 text=True,
                 timeout=120,
                 cwd=str(copy),
@@ -5443,6 +5503,7 @@ class ScriptOnACopy(unittest.TestCase):
             run = subprocess.run(
                 [sys.executable, str(copy / "Tools" / "check-workflows.py")],
                 capture_output=True,
+                encoding="utf-8",
                 text=True,
                 timeout=120,
                 cwd=str(copy),
@@ -5472,6 +5533,7 @@ class ScriptOnACopy(unittest.TestCase):
             run = subprocess.run(
                 [sys.executable, str(copy / "Tools" / "check-workflows.py")],
                 capture_output=True,
+                encoding="utf-8",
                 text=True,
                 timeout=120,
                 cwd=str(copy),
@@ -5502,6 +5564,7 @@ class ScriptOnACopy(unittest.TestCase):
             run = subprocess.run(
                 [sys.executable, str(copy / "Tools" / "check-workflows.py")],
                 capture_output=True,
+                encoding="utf-8",
                 text=True,
                 timeout=120,
                 cwd=str(copy),
@@ -5527,6 +5590,7 @@ class ScriptOnACopy(unittest.TestCase):
             run = subprocess.run(
                 [sys.executable, str(copy / "Tools" / "check-workflows.py")],
                 capture_output=True,
+                encoding="utf-8",
                 text=True,
                 timeout=120,
                 cwd=str(copy),
@@ -5556,6 +5620,7 @@ class ScriptOnACopy(unittest.TestCase):
             run = subprocess.run(
                 [sys.executable, str(copy / "Tools" / "check-workflows.py")],
                 capture_output=True,
+                encoding="utf-8",
                 text=True,
                 timeout=120,
                 cwd=str(copy),

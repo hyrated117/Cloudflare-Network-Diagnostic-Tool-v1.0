@@ -91,6 +91,7 @@ class ArchiveCase(unittest.TestCase):
         completed = subprocess.run(
             [sys.executable, str(TOOL), *map(str, arguments)],
             capture_output=True,
+            encoding="utf-8",
             text=True,
             timeout=60,
         )

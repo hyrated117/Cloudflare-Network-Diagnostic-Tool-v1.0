@@ -14,6 +14,9 @@ Guidelines for contributing to the project.
 ### [SECURITY.md](../SECURITY.md)
 Security policies, vulnerability reporting, and best practices.
 
+### [Security-Alerts.md](./Security-Alerts.md)
+Register of the open code-scanning alerts: the fix for each, and when it was last scanned.
+
 ## Feature Documentation
 
 ### [Modules.md](./Modules.md)

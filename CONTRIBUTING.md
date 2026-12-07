@@ -536,7 +536,7 @@ clock and `$GITHUB_EVENT_NAME`. Seven slots came due (03:55 through 04:25Z) and 
 API returned no run for any of them, `total_count: 0` at 04:28:17Z, while the workflow read
 `state: active`; it stayed on `main` until its own run had answered the question, and was
 removed the same day, once that answer was recorded. Two things follow. The
-three audits' crons are not misconfigured: a valid `cron` on the default branch, in a
+four audits' crons are not misconfigured: a valid `cron` on the default branch, in a
 repository that is neither a fork nor sixty days idle, is all a schedule needs, and there is
 nothing in those files to repair. And putting the file on `main` — GitHub's own remedy for a
 schedule it has stopped reading — did not revive the trigger within the afternoon it was
@@ -619,7 +619,7 @@ in `Tools/test_check_workflows.py` against the file GitHub reads. The dispatch t
 `max_age_hours` input, defaulting to the script's 36 hours, so a press that is not stale
 today can still be judged: passing `0` makes every audit stale, and the run then reaches
 the dedupe lookup and the dispatch POST that a fresh tree never gets to, which is how both
-were first seen working on GitHub. The `0` is not free: it starts all three, and each
+were first seen working on GitHub. The `0` is not free: it starts all four, and each
 success is a fresh success to the watchdog, so a fault that appears inside the next 36
 hours — the bound a default press and the required check share — is reported only once
 the drill's own successes pass it. So the script refuses a press whose bound is below its
@@ -629,7 +629,7 @@ a half. The refusal is in the press rather than in the watchdog because those ru
 be told apart afterwards — a drill's audit run and a repair's are the same
 `workflow_dispatch` of the same workflow on the same ref by the same bot, and the inputs a
 dispatch carries are not on the run it creates, so leaving the drill's rows out of the
-last-success lookup would need a `run-name` in each of the three audits naming an input the
+last-success lookup would need a `run-name` in each of the four audits naming an input the
 dispatcher passes, changing every run's name on GitHub to hide one press's rows. A drill
 therefore runs on a tree the watchdog calls fresh, which is the only tree it is for. Two
 presses take turns instead of overlapping: one
@@ -637,7 +637,7 @@ concurrency group is shared by every press, so a second one waits for the first 
 lookup then skips the runs the first started that are still queued or working; one that
 concluded while it waited is dispatched again, as main-health was after finishing in nine
 seconds during the drill, and `cancel-in-progress` is false so no press is stopped with
-part of the three audits dispatched.
+part of the four audits dispatched.
 
 The press starts the other schedules too. `codeql.yml`'s weekly scan and every workflow the
 tree schedules that is not an audit — `macos.yml` and `security-scan.yml` today — are judged
@@ -652,7 +652,7 @@ fresh, and the line names the press while saying the cron's question is still op
 is not in the set: the press does not judge the tip of `main`, and the nightly's line is that
 watch's own failure.
 
-All three audits also run on a push to `main`. A schedule GitHub does not create at its
+All four audits also run on a push to `main`. A schedule GitHub does not create at its
 minute is what turned that watchdog into a red required check for a fault only a hand
 dispatch could clear. What their crons have produced is not written down here, because the
 number goes stale the first time one fires — as it did on 2026-12-04: the header of
@@ -664,10 +664,10 @@ on its own push,
 and `main-health-audit.yml` has carried one since it landed — and
 `Tools/check-workflows.py` holds it to staying and to reaching `main`, beside the cron it
 already required. `Tools/check-audit-runs.py` holds the runtime to it as well: it reads
-the tip of `main` and fails the required `Validate` job when one of the three has no run
+the tip of `main` and fails the required `Validate` job when one of the four has no run
 there, which is what a merge whose message carries `[skip ci]` leaves behind, since GitHub
-creates no run at all for that commit. A dispatch of the three audits at that tip closes
-it; the push that landed the tip is not judged, since it is still creating the three runs
+creates no run at all for that commit. A dispatch of the four audits at that tip closes
+it; the push that landed the tip is not judged, since it is still creating the four runs
 the check looks for, and neither is a tag build — `release.yml` calls `ci.yml`, a called
 workflow receives its caller's event, so that arrives as a push on a tag ref and only
 the ref says the commit being released is not `main`'s tip. A failure is confirmed from a

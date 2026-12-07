@@ -145,7 +145,7 @@ jobs:
       # ran this morning. So each
       # audit's own last success is checked here, in a required check, and a run older than
       # a day and a half fails it. So is the run a merge creates: the same script reads the
-      # tip of `main` and fails when one of the three has no run there, which is what a
+      # tip of `main` and fails when one of the four has no run there, which is what a
       # merge whose message carries GitHub's skip token leaves behind — GitHub creates no
       # run at all for that commit, so nothing at that tip can report it. The push that
       # landed the tip is not judged, because it is still creating the runs the step looks

@@ -275,7 +275,7 @@ its sentence inside it and the claim still printed, while
 `Tools/test_ruleset_audit_issue.py` feeds the script a log per shape on every
 `Tools/run-tests.py` run. The cap it applies to what the body quotes is
 `Tools/cap-issue-body.sh`, the same script the pin and main-health reporters run, so the
-three cannot cut differently.
+four cannot cut differently.
 
 Pin review: `.github/workflows/pin-review.yml` runs the same audit on pull requests that
 change a workflow, because the daily run answers at 06:43 and a pin merged before it would
@@ -320,7 +320,7 @@ shares it and takes turns, because the dedupe lookup is a read and the dispatch 
 write: two presses that overlap both see no run queued and both post, while a second press
 that waits finds the first one's runs still queued or working and skips those, though one
 that concluded while it waited is started again. `cancel-in-progress`
-stays false, since a press stopped midway would leave some of the three audits started and
+stays false, since a press stopped midway would leave some of the four audits started and
 the rest stale.
 
 Shared checks: `core-checks.yml` is the one copy of the six commands, called by the Linux
@@ -504,11 +504,14 @@ SCHEDULED_AUDITS = (
             "nothing would audit a pin against the release its comment names, and every "
             "run would stay green"
         ),
-        "unscheduled": "a moved tag goes unnoticed until they do",
+        "unscheduled": (
+            "a moved tag goes unnoticed until the next merge to `main` or a hand "
+            "dispatch"
+        ),
         "not_daily": "so a tag that moved could go unnoticed until the next run",
         "undispatched": (
-            "so the audit cannot be asked for after a pin changes without waiting for "
-            "the schedule"
+            "so it can no longer be asked for on demand, and a run reaches it only "
+            "from the schedule or a merge to `main`"
         ),
         "nopush": (
             "so merges would not refresh it and the watchdog in `Validate` would go red "
@@ -564,11 +567,14 @@ SCHEDULED_AUDITS = (
             "nothing would audit the ruleset that makes the required checks block, and "
             "every run would stay green"
         ),
-        "unscheduled": "a drifted ruleset goes unnoticed until they do",
+        "unscheduled": (
+            "a drifted ruleset goes unnoticed until the next merge to `main` or a "
+            "hand dispatch"
+        ),
         "not_daily": "so a ruleset that drifted could go unnoticed until the next run",
         "undispatched": (
-            "so the audit cannot be asked for after the ruleset is edited without "
-            "waiting for the schedule"
+            "so the stored ruleset can no longer be read on demand, and a run reaches "
+            "it only from the schedule or a merge to `main`"
         ),
         "nopush": (
             "so merges would not refresh it and the watchdog in `Validate` would go red "
@@ -690,11 +696,14 @@ SCHEDULED_AUDITS = (
             "nothing would judge the checks required on `main` against its tip, and a red "
             "`main` would sit there until a reader of the Actions tab noticed"
         ),
-        "unscheduled": "a red tip goes unnoticed until they do",
+        "unscheduled": (
+            "a red tip goes unnoticed until the next merge to `main` or a hand "
+            "dispatch"
+        ),
         "not_daily": "so a red tip could go unnoticed until the next run",
         "undispatched": (
-            "so the audit cannot be asked for after a red tip without waiting for the "
-            "schedule"
+            "so a red tip can no longer be judged on demand, and a run reaches it "
+            "only from the schedule or a merge to `main`"
         ),
         "nopush": (
             "so merges would not judge the new tip and the watchdog in `Validate` would "
@@ -808,13 +817,16 @@ SCHEDULED_AUDITS = (
             "whose verifier run was refused, red, or never asked would stay live with the "
             "bytes nobody checked"
         ),
-        "unscheduled": "a release that ships unverified goes unnoticed until they do",
+        "unscheduled": (
+            "a release that ships unverified goes unnoticed until the next merge to "
+            "`main` or a hand dispatch"
+        ),
         "not_daily": (
             "so a release could ship unverified and go unnoticed until the next run"
         ),
         "undispatched": (
-            "so the audit cannot be asked for after a release is dispatched again without "
-            "waiting for the schedule"
+            "so a release can no longer be read back on demand, and a run reaches it "
+            "only from the schedule or a merge to `main`"
         ),
         "nopush": (
             "so merges would not refresh it and the watchdog in `Validate` would go red "
@@ -3139,8 +3151,8 @@ past 65,536 characters is refused with a 422 that files nothing.
             ]
             if "schedule" not in mapping or not crons:
                 fail(
-                    f"{label} has no schedule cron, so it runs only on a push to `main` "
-                    f"or a hand dispatch, and {audit['unscheduled']}"
+                    f"{label} has no schedule cron, so it no longer runs daily, and "
+                    f"{audit['unscheduled']}"
                 )
             elif not any(is_daily(cron) for cron in crons):
                 fail(
@@ -4202,7 +4214,7 @@ def check_dispatch_stale(label, data, loaded):
     `Tools/check-audit-runs.py` declares, read from the file rather than copied here, so
     the rule cannot agree with a literal the script has left behind.
 
-    The `0` that proves those requests also pays for them: all three audits are started,
+    The `0` that proves those requests also pays for them: all four audits are started,
     and each success is a fresh success to the watchdog, so a real fault in the following
     36 hours waits for the drill's successes to age past the bound.
     `Tools/check-audit-runs.py` therefore refuses a press below its own bound while an
@@ -4216,7 +4228,7 @@ def check_dispatch_stale(label, data, loaded):
     and both post. One group every press shares makes the second wait, and by then the runs
     the first started answer its lookup. It is the one group here that is not keyed on
     `github.run_id`, so the rule checks for that key's absence and for
-    `cancel-in-progress` staying false; a cancelled press would leave some of the three
+    `cancel-in-progress` staying false; a cancelled press would leave some of the four
     audits started and the rest stale.
     """
     if not isinstance(data, dict):
@@ -4312,7 +4324,7 @@ def check_dispatch_stale(label, data, loaded):
         if cancel:
             fail(
                 f"{label}: concurrency.cancel-in-progress cancels the press that is "
-                "running, so a click arrives while some of the three audits are already "
+                "running, so a click arrives while some of the four audits are already "
                 "dispatched and the rest are not"
             )
     else:

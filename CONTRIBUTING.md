@@ -521,10 +521,11 @@ date alone could not carry a move, because the commit that sets the new cron is 
 squash merge creates: it does not exist while the change is written, and naming it
 afterwards is a second change no pull request carries. Both spellings make the moment a
 claim rather than a note — a pinned one is held to its commit's own committer date and to
-the history that set its cron, a derived one has no date to type at all — and a checkout
-whose history cannot answer leaves the wait unstarted, which fails rather than aging a cron
-from a guess, which is why `Validate` and `dispatch-stale-audits.yml` both fetch the full
-history. A scheduled workflow with no
+the history that set its cron, a derived one has no date to type at all. A checkout whose
+history cannot answer has no date for a derived entry rather than a guessed one: the other
+schedules fail with no start point, and the nightly stays `waiting` with its line naming
+what could not be read, exactly as it already did when `NIGHTLY_SINCE` carried no readable
+date. That is why `Validate` and `dispatch-stale-audits.yml` both fetch the full history. A scheduled workflow with no
 record there fails at once and names the constant to add it to, because an absence nothing
 can age is a schedule nobody watches. A cron no bound can be read from — a day of the month or a month
 in it — fails `Validate` rather than being aged against a number nobody derived.

@@ -2223,13 +2223,59 @@ class Pins(unittest.TestCase):
     def test_a_record_that_names_one_half_of_the_pin_is_refused(self):
         # A moment with no commit is a date nothing checks, and a commit with no moment is a
         # pin with nothing claimed in it: an entry carries both or neither.
-        with self.record(("2026-12-01T09:30:00Z", "0 2 * * *")):
+        with self.record(("2026-12-01T09:30:00Z", "0 2 * * *", None)):
             moment_only = check_audit_runs.record_drift("one.yml", ["0 2 * * *"])
         with self.record((None, "0 2 * * *", "0" * 40)):
             commit_only = check_audit_runs.record_drift("one.yml", ["0 2 * * *"])
         self.assertIn("names the moment without the other", moment_only)
         self.assertIn("`SCHEDULE_SINCE`", moment_only)
         self.assertIn("names the commit without the other", commit_only)
+        self.assertIn("write both halves of the pin", commit_only)
+
+    def test_a_record_too_short_to_name_a_cron_fails_rather_than_crashing(self):
+        # An entry is hand-written, so a typo is a failure this reports rather than a
+        # traceback out of a check that runs inside a required job.
+        with self.record(("2026-12-01T09:30:00Z",)):
+            short = check_audit_runs.record_drift("one.yml", ["0 2 * * *"])
+        with self.record((None,)):
+            empty = check_audit_runs.record_drift("one.yml", ["0 2 * * *"])
+        self.assertIn("carries 1 field(s)", short)
+        self.assertIn("records no start this can read", short)
+        self.assertIn("`SCHEDULE_SINCE`", empty)
+
+    def test_a_shallow_checkout_cannot_date_a_record_with_no_moment(self):
+        # The boundary commit of a shallow clone has its parent outside the clone, so
+        # whether the cron arrived there or earlier cannot be told: reading it as the
+        # arrival would date the wait from a commit that may not have set the cron, which
+        # is the one thing this must not do from a guess.
+        with tempfile.TemporaryDirectory() as folder:
+            history = self.repository(folder)
+            self.landed(
+                history, "0 1 * * *", "2026-11-28T09:00:00+00:00", "add the schedule"
+            )
+            self.landed(
+                history, "0 2 * * *", "2026-12-01T09:30:00+00:00", "move the cron"
+            )
+            self.assertIsNotNone(check_audit_runs.arrival("one.yml", "0 2 * * *", history))
+            with tempfile.TemporaryDirectory() as elsewhere:
+                clone = pathlib.Path(elsewhere) / "shallow"
+                done = subprocess.run(
+                    ["git", "clone", "-q", "--depth", "1", f"file://{history}", str(clone)],
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    check=False,
+                )
+                self.assertEqual(done.returncode, 0, "git could not make a shallow clone")
+                with self.record((None, "0 2 * * *", None)):
+                    self.assertIsNone(
+                        check_audit_runs.arrival("one.yml", "0 2 * * *", clone)
+                    )
+                    self.assertEqual(
+                        check_audit_runs.schedule_start(
+                            "one.yml", ["0 2 * * *"], clone
+                        ),
+                        (None, None),
+                    )
 
     def test_the_judged_run_ages_a_moved_cron_from_the_commit_that_carried_it(self):
         # End to end, with both halves at once: the file carries the new cron, the record

@@ -465,7 +465,8 @@ def spelled(entry):
     carried it, read from the checkout's history when the wait is measured. A half-written
     one is neither claim, and `record_problem` is what fails it.
     """
-    moment, cron = entry[0], entry[1]
+    moment = entry[0] if len(entry) > 0 else None
+    cron = entry[1] if len(entry) > 1 else None
     commit = entry[2] if len(entry) > 2 else None
     return moment, cron, commit
 
@@ -536,8 +537,16 @@ def arrival(name, cron, root=ROOT):
     after it. The newest commit that gained the cron is the one that set it, which is the
     rule the pinned records are held to as well, so a comment quoting the cron is not one,
     a move is, and a cron restored after a removal belongs to the commit that restored it.
-    None when the history cannot be read, or when no commit carries the cron at all.
+    None when the history cannot be read, or when no commit carries the cron at all —
+    including every commit in a shallow checkout, whose oldest row has its parent outside
+    the clone: the cron may have arrived before that boundary, so reading the boundary as
+    the arrival would date the wait from a commit that did not set it. The parent's own
+    `schedule:` is read for the same reason rather than trusted as absent when `git show`
+    cannot produce it.
     """
+    shallow = git_out("rev-parse", "--is-shallow-repository", root=root)
+    if shallow is None or shallow.strip() == "true":
+        return None
     wanted = " ".join(cron.split())
     rows = git_out("log", "--format=%H", "--", f".github/workflows/{name}", root=root)
     if rows is None:
@@ -546,10 +555,20 @@ def arrival(name, cron, root=ROOT):
         here = schedule_at(row, name, root)
         if here is None or wanted not in here:
             continue
-        parent = git_out("rev-parse", "--verify", f"{row}^", root=root)
-        before = schedule_at(parent.strip(), name, root) if parent and parent.strip() else None
-        if before is not None and wanted in before:
-            continue
+        parents = git_out("rev-list", "--parents", "-n", "1", row, root=root)
+        if parents is None:
+            return None
+        fields = parents.split()
+        if len(fields) > 1:
+            before = schedule_at(fields[1], name, root)
+            if before is None:
+                # The parent's tree is not in this checkout, so whether the cron arrived
+                # here or earlier cannot be told: an answer invented for it would date the
+                # wait from a commit that may not be the one that set the cron.
+                return None
+            if wanted in before:
+                continue
+        # A root commit has no revision to differ from: it is where the cron first landed.
         body = git_out("cat-file", "commit", row, root=root)
         moment = committer_date(body) if body is not None else None
         return (row, moment) if moment is not None else None
@@ -944,6 +963,14 @@ def record_problem(name, entry, crons, constant):
     A file with no cron this can read is not this function's failure; the bound reader and
     the `waiting` line name it, and `Tools/check-workflows.py` holds it in place.
     """
+    if len(entry) != 3:
+        return (
+            f"{name}: its `{constant}` entry carries {len(entry)} field(s), so it records no "
+            "start this can read: write the cron the file carries on its own — the commit "
+            "that carried it dates it from the history — or the moment, that cron and the "
+            "full sha of the commit that landed it, with that commit's own UTC committer "
+            "date as the moment"
+        )
     moment, recorded, commit = spelled(entry)
     recorded = recorded.strip() if isinstance(recorded, str) else ""
     carried = tuple(cron.strip() for cron in crons if cron.strip())

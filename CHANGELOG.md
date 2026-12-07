@@ -13,6 +13,15 @@ entries have been removed. The first version in this repository is `1.0.0`.
 ## [Unreleased]
 
 ### Added
+- `Tools/check-runbook-copies.py` annotates and summarizes the failures that stop before the
+  comparison: a symlinked, unreadable or non-UTF-8 copy, and a `--live` read without the
+  revision it was read at. Each was refused with one line on stderr and nothing on the run
+  page — no `::error`, no step summary — because the refusal returned before either was
+  built, so the run could fail with an empty annotations list and no summary at all. Each is
+  now annotated on the file that has to change — the copy, or the guard itself where the
+  command line is the fault — and written to the step summary as a problem no diff carries.
+  `Tools/test_check_runbook_copies.py` (94 → 98 tests) pins all four, annotation and summary
+  both, including the path the guard names for its own command line.
 - The scheduled audits are four everywhere the prose counts them, not three: the set
   `SCHEDULED_AUDITS` and the `*-audit.yml` files the watchdog reads include the
   verify-release audit, and `CONTRIBUTING.md`, `docs/Architecture.md`,

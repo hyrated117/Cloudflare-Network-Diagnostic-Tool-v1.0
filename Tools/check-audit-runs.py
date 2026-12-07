@@ -819,8 +819,7 @@ def record_problem(name, entry, crons, constant):
         "after it, and neither says whether this schedule has stopped: record the moment "
         f"the new cron reached `main`, the cron beside it and the full sha of the commit "
         f"that landed it in `{constant}` in `Tools/check-audit-runs.py`, with that "
-        "commit's own UTC committer date as the moment — a squash or rebase merge makes a "
-        "commit no one can name beforehand, so the cron lands first and is pinned second"
+        "commit's own UTC committer date as the moment"
     )
 
 

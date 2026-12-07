@@ -278,14 +278,13 @@ def pin_problem(workflow, entry, folder=REPO):
             f"so the record names a commit this cannot read ({said})"
         )
     full = resolved.strip()
-    status, shown, complaint = git("show", f"{full}:{path}", cwd=folder)
-    if status != 0:
-        return (
-            f"{workflow}: {full} carries no {path}, so the record names a commit that "
-            "cannot be where its cron landed"
-        )
     wanted = " ".join(cron.split())
-    carried = [" ".join(entry.split()) for entry in check_audit_runs.crons_in(shown)]
+    carried = schedule_at(folder, full, path)
+    if carried is None:
+        return (
+            f"{workflow}: {full} carries no readable {path}, so the record names a commit "
+            "that cannot be where its cron landed"
+        )
     if wanted not in carried:
         return (
             f"{workflow}: the workflow at {commit} carries no cron {cron!r}, so that commit "
@@ -1972,7 +1971,7 @@ class Pins(unittest.TestCase):
         # count unchanged, so a count is not what tells the trigger from the note.
         with tempfile.TemporaryDirectory() as folder:
             history = self.repository(folder)
-            self.landed(
+            added = self.landed(
                 history, "0 1 * * *", "2026-12-01T09:00:00+00:00", "add the schedule"
             )
             path = pathlib.Path(folder) / ".github" / "workflows" / "one.yml"
@@ -1986,6 +1985,26 @@ class Pins(unittest.TestCase):
                     "one.yml", ("2026-12-05T09:30:00Z", "0 2 * * *", moved), history
                 )
             )
+            # The comment is not a `schedule:` entry, so the cron it quotes did not land
+            # here even though this is the newest commit whose text mentions it.
+            quoted = pin_problem(
+                "one.yml", ("2026-12-05T09:30:00Z", "0 1 * * *", moved), history
+            )
+            self.assertIn("carries no cron '0 1 * * *'", quoted)
+            # Restoring the cron while dropping the comment leaves the old value's count
+            # in the file at one, so only the parsed schedule can say where it came back.
+            path.write_text("on:\n  schedule:\n    - cron: '0 1 * * *'\n", encoding="utf-8")
+            back = self.commit(history, "2026-12-06T09:00:00+00:00", "restore the cron")
+            self.assertIsNone(
+                pin_problem(
+                    "one.yml", ("2026-12-06T09:00:00Z", "0 1 * * *", back), history
+                )
+            )
+            stale = pin_problem(
+                "one.yml", ("2026-12-01T09:00:00Z", "0 1 * * *", added), history
+            )
+        self.assertIn("is not the newest commit that set the cron '0 1 * * *'", stale)
+        self.assertIn(back[:7], stale)
 
     def test_restoring_a_removed_cron_is_the_commit_that_set_it(self):
         # A revert reintroduces the cron, so the restore is the newest commit whose
@@ -2015,7 +2034,7 @@ class Pins(unittest.TestCase):
     def test_the_repair_text_names_the_commit_behind_the_moment(self):
         line = check_audit_runs.record_drift("macos.yml", ["0 9 * * *"])
         self.assertIn("full sha of the commit that landed it", line)
-        self.assertIn("squash or rebase merge makes a commit no one can name beforehand", line)
+        self.assertIn("that commit's own UTC committer date as the moment", line)
 
     def test_a_pin_that_agrees_is_read_in_utc(self):
         with self.moved_cron() as (history, _, moved):

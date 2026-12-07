@@ -514,11 +514,13 @@ different one, and `Tools/test_check_audit_runs.py` reads the commit's own commi
 and the history that set the cron, each record spelling that commit out in full rather than
 as a prefix another object in the checkout can share, so a moment typed out by hand is a
 failure rather than a quiet shift of the wait. Because that commit has to be in the history
-of the branch the record is checked on, a cron change and its pin land in two steps: the
-change reaches `main` first, and the record then names the commit the merge produced, dated
-by that commit's own UTC committer date — a squash or rebase merge makes a commit whose sha
-nobody can write down beforehand, so a pin taken on the topic branch would name a commit
-`main` does not have. A scheduled workflow with no
+of the branch the record is checked on, a watched cron cannot be moved by a squash or
+rebase merge: the new cron needs a record naming the commit that set it, but that commit is
+the one the merge creates, so its sha does not exist while the change is written, and the
+pull request that moves the cron without re-recording it already fails `Validate` on the
+drift. A pinned cron is therefore moved by a change that keeps the commit that set it, the
+record and the cron landing together in a commit whose identity survives; a squash merge of
+a cron change is the one case this pin cannot express. A scheduled workflow with no
 record there fails at once and names the constant to add it to, because an absence nothing
 can age is a schedule nobody watches. A cron no bound can be read from — a day of the month or a month
 in it — fails `Validate` rather than being aged against a number nobody derived.

@@ -1082,15 +1082,17 @@ entries have been removed. The first version in this repository is `1.0.0`.
   that answers with a header of its own leaves a missing object to report rather than a
   date that cannot be parsed, and a pin that fails now says what git said.
   Which commit set a cron is read by comparing the `schedule:` block each commit that
-  touched the file declares with the revision before it, not from a `git log -S` row: `-S`
-  counts the string's occurrences, so a comment quoting the cron is mistaken for the
-  trigger, a move onto a value the old cron's text contains (`10 2 * * *` to `0 2 * * *`)
-  changes no count at all, and a commit that drops the cron from the schedule while quoting
-  it in a comment hides itself — each of which credited the wrong commit or rejected the
-  right one. A restored cron is a second arrival, so it belongs to the commit that restored
-  it, and the moment a cron that lands by squash needs is the date of the commit the merge
-  made, which is why `CONTRIBUTING.md` and the tool's repair text now say a cron change
-  lands first and is pinned second.
+  touched the file declares with the revision before it, rather than by counting how often
+  the cron appears in the file: a count cannot tell a comment quoting the cron from the
+  trigger, does not change when a move lands on a value the old cron's text already
+  contains (`10 2 * * *` to `0 2 * * *`), and can be held steady by a commit that drops the
+  cron while quoting it, so each of those credited the wrong commit or rejected the right
+  one. A restored cron is a second arrival, so it belongs to the commit that restored it.
+  Because the pinned commit has to survive in the history being read, `CONTRIBUTING.md` and
+  the tool's repair text now also say what moving a watched cron costs: a squash or rebase
+  merge makes a commit nobody can name beforehand, and a change that moves the cron without
+  re-recording it fails `Validate` on the drift, so a pinned cron is moved by a change that
+  keeps the commit that set it.
   `Tools/test_check_audit_runs.py` (193 → 206 tests) pins the shipped triples, the check's
   verdict on a known history, and a wrong moment, a commit that did not carry the cron, a
   cron no later commit restored, a commit the checkout does not have, a comment quoting the

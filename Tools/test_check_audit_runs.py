@@ -128,11 +128,10 @@ drill, and it is refused before anything is started when an audit is already pas
 bound, since the success such a press would start would stand in for that finding for the
 next day and a half; the press on a tree the watchdog calls fresh still starts every audit,
 an unreadable lookup does not turn that refusal into a failure, and a success exactly as
-old as the bound does not trigger it. What the press printed is appended to
-`$GITHUB_STEP_SUMMARY` too, so the record outlives the log: the line for each audit, the
-counts, and the refusal that started nothing — inside a fence one backtick longer than any
-the lines carry, with a summary that cannot be written warning rather than failing the
-press.
+old as the bound does not trigger it. Every line the press printed is appended to
+`$GITHUB_STEP_SUMMARY` too, in the same order and with nothing between them, so the record
+outlives the log — inside a fence one backtick longer than any the lines carry, with a
+summary that cannot be written warning rather than failing the press.
 
     python3 Tools/test_check_audit_runs.py
 
@@ -2289,15 +2288,23 @@ class Dispatching(unittest.TestCase):
         # started twice.
         audit_run = {"id": 101, "html_url": "https://github.com/owner/name/actions/runs/101"}
         cron_run = {"id": 102, "html_url": "https://github.com/owner/name/actions/runs/102"}
-        status, out, err, sent = self.repair(
-            schedule_ages={"macos.yml": 60.0},
-            started_by_name={
-                ("pin-audit.yml", "main"): ({"workflow_runs": [audit_run]}, None),
-                ("macos.yml", "main"): ({"workflow_runs": [cron_run]}, None),
-            },
-        )
+        with tempfile.TemporaryDirectory() as folder:
+            path = pathlib.Path(folder) / "summary.md"
+            status, out, err, sent = self.repair(
+                schedule_ages={"macos.yml": 60.0},
+                started_by_name={
+                    ("pin-audit.yml", "main"): ({"workflow_runs": [audit_run]}, None),
+                    ("macos.yml", "main"): ({"workflow_runs": [cron_run]}, None),
+                },
+                summary=str(path),
+            )
+            body = path.read_text(encoding="utf-8")
         self.assertEqual(status, 0)
         self.assertEqual(err, "")
+        # Both kinds' lines and both counts lines, in the order the press printed them:
+        # the summary of a two-kind press is the whole log, not the audit lines only.
+        fenced = body.split("```\n", 1)[1].rsplit("\n```\n", 1)[0]
+        self.assertEqual(fenced.splitlines(), out.splitlines())
         self.assertEqual(len(sent), 2)
         self.assertIn("/workflows/pin-audit.yml/dispatches", sent[0][0])
         self.assertIn("/workflows/macos.yml/dispatches", sent[1][0])
@@ -2633,25 +2640,28 @@ class Dispatching(unittest.TestCase):
             "every open run is returned, in the order the listing gave them",
         )
     def test_a_press_writes_its_lines_to_the_step_summary(self):
+        # The summary is the log's lines, in the same order and with nothing else: whoever
+        # finds the run afterwards reads its own page rather than the log, so a line only
+        # one of the two carries is a record that disagrees with itself. The head around
+        # them is pinned too, so nothing can drift in beside them.
         with tempfile.TemporaryDirectory() as folder:
             path = pathlib.Path(folder) / "summary.md"
             status, out, err, _ = self.repair(summary=str(path))
             body = path.read_text(encoding="utf-8")
         self.assertEqual(status, 0, err)
-        self.assertIn("## Audits dispatched by a press", body)
-        self.assertIn("A press at a 36h bound on main.", body)
-        dispatched = (
-            "dispatched pin-audit.yml on main: it last succeeded 40.0h ago "
-            "(2026-12-01T20:00:00Z), past the 36h bound; the run it started is "
-            "https://github.com/owner/name/actions/runs/99"
+        self.assertEqual(err, "")
+        head, _, rest = body.partition("```\n")
+        fenced, closing, tail = rest.partition("\n```\n")
+        self.assertEqual(
+            head,
+            "## Audits dispatched by a press\n"
+            "\n"
+            "A press at a 36h bound on main. What it printed, in order:\n"
+            "\n",
         )
-        self.assertIn(dispatched, out)
-        self.assertIn(dispatched, body)
-        self.assertIn(
-            "3 of 4 audit(s) fresh, 0 left stale, 1 dispatched, 0 held by a run, 0 unknown",
-            body,
-        )
-        self.assertIn("\n```\n", body)
+        self.assertEqual(fenced.splitlines(), out.splitlines())
+        self.assertEqual(closing, "\n```\n")
+        self.assertEqual(tail, "\n")
 
     def test_a_held_audit_is_named_in_the_step_summary_too(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -2672,12 +2682,16 @@ class Dispatching(unittest.TestCase):
     def test_a_refused_press_writes_the_refusal_and_its_finding(self):
         with tempfile.TemporaryDirectory() as folder:
             path = pathlib.Path(folder) / "summary.md"
-            status, _, _, sent = self.repair(
+            status, out, err, sent = self.repair(
                 argv=("--max-age-hours", "0"), summary=str(path)
             )
             body = path.read_text(encoding="utf-8")
         self.assertEqual(status, 1)
         self.assertEqual(sent, [])
+        # The findings go to stderr and the refusal to stdout, and the summary still holds
+        # the log in order: each finding, then the line saying nothing was started.
+        fenced = body.split("```\n", 1)[1].rsplit("\n```\n", 1)[0]
+        self.assertEqual(fenced.splitlines(), err.splitlines() + out.splitlines())
         self.assertIn("FAIL: pin-audit.yml last succeeded 40.0h ago", body)
         self.assertIn("nothing was dispatched", body)
         self.assertIn("refused: 1 audit(s) already past the 36h bound", body)

@@ -44,6 +44,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -106,6 +107,23 @@ DOH_SCOPE_ID = 34
 DOH_DEEP_DEPTH = 20000
 EXPECTED_DOH_DEEP_RAW = "[" * 4096
 DOH_SCOPE_URL = "http://10.0.0.1/dns-query"
+# A status line and headers that never arrive, then a ping: only a deadline covering them
+# can end the request, and the session must still answer after it.
+DOH_STALL_ID = 35
+DOH_STALL_PING_ID = 36
+DOH_TIMEOUT_MESSAGE = "DoH request exceeded 5 seconds"
+# A name that rebinds: the address check is answered with a public address, and only a
+# second resolution would get the fixture's loopback address. The servers must dial the
+# address they checked, so the fixture is never reached and the name is looked up once.
+PIN_HOST = "rebind.conformance.test"
+PIN_CHECKED = "192.0.2.9"
+PIN_REBOUND = "127.0.0.1"
+PIN_MARKER = "conformance-pin:"
+PIN_ID = 37
+PIN_PING_ID = 38
+# Neither case may hold a session past the five second deadline; this leaves room for the
+# process to start and stop around it.
+DOH_BOUNDED_SECONDS = 8
 # Targets a second session, run without the fixture switch, must refuse before connecting.
 BLOCKED_DOH_TARGETS = (
     f"http://127.0.0.1:{DOH_PORT_PLACEHOLDER}/doh/1",
@@ -239,6 +257,46 @@ net.createConnection = function createConnection(options, ...rest) {
     else socket.emit('error', new Error('conformance check: probe blocked'));
   });
   return socket;
+};
+"""
+
+# Prepended to PYTHONPATH for the pinning session; answers the rebinding name differently
+# on the second lookup, which is what a rebinding endpoint does.
+PIN_PYTHON_STUB = '''\
+"""Answer the rebinding name for Tools/check-conformance.py."""
+
+import socket
+import sys
+
+_calls = 0
+_original = socket.getaddrinfo
+
+
+def getaddrinfo(host, port, *args, **kwargs):
+    global _calls
+    if str(host) != "rebind.conformance.test":
+        return _original(host, port, *args, **kwargs)
+    _calls += 1
+    print("conformance-pin: lookup %d" % _calls, file=sys.stderr)
+    address = "192.0.2.9" if _calls == 1 else "127.0.0.1"
+    return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", (address, port))]
+
+
+socket.getaddrinfo = getaddrinfo
+'''
+
+# Loaded with `node --require` for the same session, and answers the name the same way.
+PIN_NODE_STUB = """\
+'use strict';
+const dns = require('node:dns');
+let calls = 0;
+dns.promises.lookup = async (host, options) => {
+  if (host !== 'rebind.conformance.test') throw new Error(`pin stub: unexpected lookup ${host}`);
+  calls += 1;
+  process.stderr.write(`conformance-pin: lookup ${calls}\\n`);
+  const address = calls === 1 ? '192.0.2.9' : '127.0.0.1';
+  const answers = [{ address, family: 4 }];
+  return options && options.all ? answers : answers[0];
 };
 """
 
@@ -389,6 +447,20 @@ class DohFixtureHandler(BaseHTTPRequestHandler):
     """Answer `/doh/<bytes>` with a JSON body of exactly that many bytes."""
 
     def do_GET(self):
+        if self.path == "/stall":
+            # Accept the connection and write nothing: only a deadline covering the status
+            # line and the headers can end this request.
+            time.sleep(30)
+            return
+        if self.path == "/pinned":
+            # Reached only by a server that resolved the rebinding name a second time.
+            body = b'{"pinned":true}'
+            self.send_response(200)
+            self.send_header("Content-Type", "application/dns-json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
         if self.path == "/deep":
             # Brackets only: valid JSON nested past both servers' parse depth.
             body = b"[" * DOH_DEEP_DEPTH + b"]" * DOH_DEEP_DEPTH
@@ -604,6 +676,78 @@ def check_doh_blocks(label, command, workdir, doh_port):
             fail(f"{label}: {url} was not refused with {DOH_BLOCKED_MESSAGE!r}: {json.dumps(response)[:220]}")
 
 
+def stall_payload(doh_port):
+    requests = [
+        {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}},
+        {"jsonrpc": "2.0", "id": DOH_STALL_ID, "method": "tools/call", "params": {"name": "doh_test", "arguments": {"url": f"http://127.0.0.1:{doh_port}/stall"}}},
+        {"jsonrpc": "2.0", "id": DOH_STALL_PING_ID, "method": "ping", "params": {}},
+    ]
+    return "\n".join(json.dumps(request) for request in requests) + "\n"
+
+
+def check_doh_stall(label, command, workdir, doh_port):
+    """A status line and headers that never arrive must be cut at the deadline.
+
+    A socket timeout cannot do this on its own: each byte that never comes is one blocking
+    read inside its own window. One deadline covers the whole request, so the answer comes
+    back in five seconds with the shared message, and the session answers the ping after it.
+    """
+    started = time.monotonic()
+    completed = run(command, build_env(workdir, doh_port), stall_payload(doh_port))
+    elapsed = time.monotonic() - started
+    answers = {response.get("id"): response for response in responses(completed)}
+    structured = ((answers.get(DOH_STALL_ID) or {}).get("result") or {}).get("structuredContent") or {}
+    if structured.get("status") != "error" or structured.get("error") != DOH_TIMEOUT_MESSAGE:
+        fail(f"{label}: a stalled header phase returned {json.dumps(structured)[:200]}, expected {DOH_TIMEOUT_MESSAGE!r}")
+    if elapsed > DOH_BOUNDED_SECONDS:
+        fail(f"{label}: a stalled header phase held the server {elapsed:.1f}s, expected the five second deadline")
+    # `ping` answers with an empty result object, which is falsy: presence is the test.
+    if "result" not in (answers.get(DOH_STALL_PING_ID) or {}):
+        fail(f"{label}: the session did not answer ping after a stalled header phase")
+
+
+def pin_payload(doh_port):
+    requests = [
+        {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}},
+        {"jsonrpc": "2.0", "id": PIN_ID, "method": "tools/call", "params": {"name": "doh_test", "arguments": {"url": f"http://{PIN_HOST}:{doh_port}/pinned"}}},
+        {"jsonrpc": "2.0", "id": PIN_PING_ID, "method": "ping", "params": {}},
+    ]
+    return "\n".join(json.dumps(request) for request in requests) + "\n"
+
+
+def pin_env(workdir, doh_port):
+    """The fixture switch is off, so the address check judges the name itself."""
+    env = build_env(workdir, doh_port)
+    env.pop("CNDT_DOH_TEST_ORIGIN", None)
+    env["PYTHONPATH"] = str(workdir / "pin-python")
+    env["NODE_OPTIONS"] = f'--require "{(workdir / "pin-node.cjs").as_posix()}"'
+    return env
+
+
+def check_doh_pin(label, command, workdir, doh_port):
+    """The dial must be the address the check accepted, not a second lookup of the name.
+
+    The stub answers the name with a public address first and with the fixture's loopback
+    address after that, which is DNS rebinding. A server that resolves again reaches the
+    fixture and answers its body; one that dials the checked address has to fail, with one
+    lookup and inside the deadline.
+    """
+    started = time.monotonic()
+    completed = run(command, pin_env(workdir, doh_port), pin_payload(doh_port))
+    elapsed = time.monotonic() - started
+    answers = {response.get("id"): response for response in responses(completed)}
+    structured = ((answers.get(PIN_ID) or {}).get("result") or {}).get("structuredContent") or {}
+    if structured.get("status") != "error" or structured.get("response"):
+        fail(f"{label}: a rebinding name reached an address the check refused: {json.dumps(structured)[:220]}")
+    lookups = completed.stderr.count(PIN_MARKER)
+    if lookups != 1:
+        fail(f"{label}: the target was resolved {lookups} times, expected once (the dial resolved it again)")
+    if elapsed > DOH_BOUNDED_SECONDS:
+        fail(f"{label}: a pinned address that never answers held the server {elapsed:.1f}s, expected the deadline")
+    if "result" not in (answers.get(PIN_PING_ID) or {}):
+        fail(f"{label}: the session did not answer ping after a pinned target")
+
+
 def live_trace(destination):
     requests = LIVE_TRACE_REQUESTS + [{"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "trace_route", "arguments": {"destination": destination}}}]
     stdin = "\n".join(json.dumps(request) for request in requests) + "\n"
@@ -644,6 +788,9 @@ def main():
             (workdir / "python").mkdir()
             (workdir / "python" / "sitecustomize.py").write_text(PYTHON_PROBE_STUB, encoding="utf-8")
             (workdir / "node-probe-stub.cjs").write_text(NODE_PROBE_STUB, encoding="utf-8")
+            (workdir / "pin-python").mkdir()
+            (workdir / "pin-python" / "sitecustomize.py").write_text(PIN_PYTHON_STUB, encoding="utf-8")
+            (workdir / "pin-node.cjs").write_text(PIN_NODE_STUB, encoding="utf-8")
             doh_port = doh_fixture.server_address[1]
 
             expected = run_server(PYTHON_SERVER, workdir, "server/index.py", doh_port)
@@ -653,8 +800,12 @@ def main():
                 compare(expected, run_server(NODE_SERVER, workdir, "server/index.js", doh_port))
 
             check_doh_blocks("server/index.py", PYTHON_SERVER, workdir, doh_port)
+            check_doh_stall("server/index.py", PYTHON_SERVER, workdir, doh_port)
+            check_doh_pin("server/index.py", PYTHON_SERVER, workdir, doh_port)
             if NODE_SERVER is not None:
                 check_doh_blocks("server/index.js", NODE_SERVER, workdir, doh_port)
+                check_doh_stall("server/index.js", NODE_SERVER, workdir, doh_port)
+                check_doh_pin("server/index.js", NODE_SERVER, workdir, doh_port)
     finally:
         doh_fixture.shutdown()
         doh_fixture.server_close()

@@ -3,6 +3,8 @@
 /** Cloudflare network diagnostics over newline-delimited JSON-RPC on stdio. */
 import { spawnSync } from 'node:child_process';
 import dns from 'node:dns';
+import http from 'node:http';
+import https from 'node:https';
 import net from 'node:net';
 import { domainToASCII, pathToFileURL } from 'node:url';
 
@@ -18,6 +20,10 @@ const MAX_RAW_CHARS = 4096;
 // deeply nested document cannot exhaust the parser's stack (both servers cap it, so the
 // same body gets the same answer).
 const MAX_DOH_JSON_DEPTH = 100;
+// The whole request, connect and headers included; the same deadline server/index.py runs.
+const DOH_TIMEOUT_MS = 5000;
+// One message, and the same string in server/index.py, for a request over its deadline.
+const dohTimeoutMessage = () => `DoH request exceeded ${DOH_TIMEOUT_MS / 1000} seconds`;
 const timestamp = () => new Date().toISOString();
 const DNS_INVALID = 'domain is not a valid hostname';
 // c-ares words "no addresses" as `queryA ENOTFOUND …` where Python's getaddrinfo says
@@ -46,16 +52,21 @@ const BLOCKED_DOH_RANGES = [
   ['fc00::', 7, 'ipv6'],
   ['fe80::', 10, 'ipv6'],
 ];
-const blockedDohAddresses = new net.BlockList();
+// One list per family: `BlockList` matches an IPv6 subnet against an IPv4 `check(…,
+// 'ipv4')`, so the IPv4-mapped range (`::ffff:0:0/96`) in a shared list refused every
+// IPv4 target, public ones included.
+const blockedDohV4 = new net.BlockList();
+const blockedDohV6 = new net.BlockList();
 for (const [address, prefix, family] of BLOCKED_DOH_RANGES) {
-  blockedDohAddresses.addSubnet(address, prefix, family);
+  (family === 'ipv4' ? blockedDohV4 : blockedDohV6).addSubnet(address, prefix, family);
 }
 const DOH_BLOCKED_MESSAGE = 'url must not target a loopback, private or link-local address';
 
 const isBlockedDohAddress = (address) => {
   const family = net.isIP(address);
   // An address `net.isIP` cannot read is refused rather than guessed at.
-  return family === 0 || blockedDohAddresses.check(address, family === 4 ? 'ipv4' : 'ipv6');
+  if (family === 0) return true;
+  return family === 4 ? blockedDohV4.check(address, 'ipv4') : blockedDohV6.check(address, 'ipv6');
 };
 
 // How deeply brackets nest in `text`, counting only outside string literals. A document
@@ -115,23 +126,54 @@ const dohTestOrigin = () => {
   }
 };
 
-// A name that does not resolve is left to the request, which reports its own failure.
-const assertPublicDohTarget = async (url) => {
-  if (url.origin === dohTestOrigin()) return;
+// The address the request dials, decided once and checked before the request: every
+// answer the name has must be public, and the connection is pinned to one of them rather
+// than resolving the name again, so a name that answers with a different address a moment
+// later (DNS rebinding) cannot reach a private target. `null` means the name does not
+// resolve; the request reports that on its own, as it did before.
+const dohTargetAddress = async (url) => {
   const host = url.hostname.replace(/^\[|\]$/g, '');
-  const port = url.port || (url.protocol === 'https:' ? '443' : '80');
-  let addresses;
-  if (net.isIP(host)) {
-    addresses = [host];
-  } else {
-    try {
-      addresses = (await dns.promises.lookup(host, { all: true, verbatim: true })).map((answer) => answer.address);
-    } catch {
-      return;
-    }
+  const fixture = url.origin === dohTestOrigin();
+  const family = net.isIP(host);
+  if (family) {
+    if (!fixture && isBlockedDohAddress(host)) throw new TypeError(DOH_BLOCKED_MESSAGE);
+    return { address: host, family };
   }
-  if (addresses.some(isBlockedDohAddress)) throw new TypeError(DOH_BLOCKED_MESSAGE);
+  let answers;
+  try {
+    answers = await dns.promises.lookup(host, { all: true, verbatim: true });
+  } catch {
+    return null;
+  }
+  if (!fixture && answers.some((answer) => isBlockedDohAddress(answer.address))) {
+    throw new TypeError(DOH_BLOCKED_MESSAGE);
+  }
+  return answers.length ? { address: answers[0].address, family: answers[0].family } : null;
 };
+
+// One request, dialed at the address the check accepted: `lookup` answers the connect
+// with that address, while Node keeps the URL's name for the Host header and for the TLS
+// certificate check. The signal covers connect, status line, headers and body, and a
+// redirect is never followed, so the 3xx comes back as the result.
+const requestDoh = (url, target, signal) => new Promise((resolve, reject) => {
+  const transport = url.protocol === 'https:' ? https : http;
+  const request = transport.request({
+    hostname: url.hostname.replace(/^\[|\]$/g, ''),
+    port: url.port || undefined,
+    path: `${url.pathname || '/'}${url.search}`,
+    method: 'GET',
+    headers: { Accept: 'application/dns-json', 'User-Agent': 'Cloudflare-Diagnostic-Tool/1.0' },
+    signal,
+    ...(target && {
+      lookup: (_hostname, options, callback) => {
+        if (options && options.all) callback(null, [{ address: target.address, family: target.family }]);
+        else callback(null, target.address, target.family);
+      },
+    }),
+  }, resolve);
+  request.on('error', reject);
+  request.end();
+});
 // The same ASCII label rules the Python server applies, so both refuse the same names:
 // before resolution for a converted name, and on a resolver rejection for an ASCII one.
 const validHostname = (name) =>
@@ -258,32 +300,34 @@ class DiagnosticServer {
     if (typeof input === 'string' && /[\x00-\x1F\x7F]/.test(input)) {
       throw new TypeError('url must be a valid HTTP(S) URL');
     }
-    await assertPublicDohTarget(url);
+    const target = await dohTargetAddress(url);
+    const signal = AbortSignal.timeout(DOH_TIMEOUT_MS);
     try {
-      const response = await fetch(url, {
-        headers: { Accept: 'application/dns-json', 'User-Agent': 'Cloudflare-Diagnostic-Tool/1.0' },
-        signal: AbortSignal.timeout(5000),
-        // A 3xx is returned as the result instead of being followed, so an allowed
-        // endpoint cannot redirect the server at a private target. Python disables its
-        // redirect handler for the same reason, and both then report the status code.
-        redirect: 'manual',
-      });
+      // One deadline for the whole request, connect and headers included. A 3xx is
+      // returned as the result instead of being followed, so an allowed endpoint cannot
+      // redirect the server at a private target; Python does the same.
+      const response = await requestDoh(url, target, signal);
       // Stop reading at the cap so a remote endpoint cannot make this process
       // buffer an unbounded body; the over-cap case is a tool result, not a
       // protocol error, the same way a timeout is.
       const chunks = [];
       let size = 0;
-      for await (const chunk of response.body ?? []) {
+      for await (const chunk of response) {
         size += chunk.length;
         if (size > MAX_DOH_BYTES) {
-          return { tool: 'doh_test', url: input, status: 'error', statusCode: response.status, error: 'DoH response exceeded 64 KiB limit', timestamp: timestamp() };
+          response.destroy();
+          return { tool: 'doh_test', url: input, status: 'error', statusCode: response.statusCode, error: 'DoH response exceeded 64 KiB limit', timestamp: timestamp() };
         }
         chunks.push(chunk);
       }
       const body = Buffer.concat(chunks, size).toString('utf8');
-      return { tool: 'doh_test', url: input, status: response.ok ? 'ok' : 'error', statusCode: response.status, response: parseDohBody(body), timestamp: timestamp() };
+      const ok = response.statusCode >= 200 && response.statusCode < 300;
+      return { tool: 'doh_test', url: input, status: ok ? 'ok' : 'error', statusCode: response.statusCode, response: parseDohBody(body), timestamp: timestamp() };
     } catch (error) {
-      return { tool: 'doh_test', url: input, status: 'error', error: error.message, timestamp: timestamp() };
+      // A timer that fired, a socket the guard closed and a stream destroyed by the abort
+      // all mean the same thing: the deadline ended the request, not the endpoint.
+      const timedOut = signal.aborted || ['TimeoutError', 'AbortError'].includes(error?.name) || error?.code === 'ABORT_ERR';
+      return { tool: 'doh_test', url: input, status: 'error', error: timedOut ? dohTimeoutMessage() : error.message, timestamp: timestamp() };
     }
   }
 

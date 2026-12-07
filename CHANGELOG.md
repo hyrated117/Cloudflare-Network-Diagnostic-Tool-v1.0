@@ -2120,9 +2120,18 @@ entries have been removed. The first version in this repository is `1.0.0`.
 - `doh_test` refuses a target that is, or resolves to, a loopback, private or link-local
   address, and no longer follows a redirect: the 3xx comes back as the result, so an
   allowed endpoint cannot point the server at `localhost`, a LAN service or a cloud
-  metadata address (CWE-918). Both servers apply the same list of ranges. Python also
-  reads the body against one overall deadline instead of `urlopen`'s per-socket timeout,
-  so an endpoint that drips bytes cannot hold the synchronous server open (CWE-400).
+  metadata address (CWE-918). Both servers apply the same list of ranges, kept per address
+  family: Node's `BlockList` matched the IPv4-mapped range against every IPv4 check, so it
+  had been refusing public targets too. The name is resolved once and the request dials
+  that same address — `PinnedHTTPConnection` in Python, the pinned `lookup` in Node, with
+  the URL's name kept for the Host header and the TLS check — so a name that answers with
+  a public address to the check and a private one to the dial (DNS rebinding) no longer
+  reaches the private target; neither server consults an environment proxy, which would
+  dial the target where this check cannot hold. Both run the whole request — connect,
+  status line, headers and body — inside one 5 second deadline, so an endpoint that drips
+  header or body bytes, or a connect that never answers, cannot hold the synchronous
+  server open (CWE-400), and a body read that times out on an error status is a tool
+  result rather than an exception out of the handler.
   A body nesting objects or arrays past 100 levels is not parsed by either server: it
   comes back as the same `raw` text, where Python's `json.loads` used to raise
   `RecursionError` out of the handler and end the session while Node answered raw
@@ -2131,7 +2140,12 @@ entries have been removed. The first version in this repository is `1.0.0`.
   every target. `Tools/check-conformance.py` pins the refusal message, a second private
   target refused while the fixture origin is named, the 302 of a redirect that is not
   followed, a 2000-deep body answered as raw text with the session still answering the
-  ping after it, and a second session run without the switch.
+  ping after it, a second session run without the switch, a stalled header phase answered
+  with the shared timeout message inside the deadline, and a rebinding name a second
+  lookup would point at the fixture: one lookup, no fixture body, and the session still
+  answering. `Tools/test_doh_pinned_address.py` pins the pin itself without a second
+  process: one lookup for both the check and the dial, the Host header, a header phase
+  cut at a half-second deadline, and a timed-out error-status body answered as a result.
 
 ## [1.0.1] - 2026-11-25
 

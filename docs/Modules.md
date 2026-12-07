@@ -82,9 +82,12 @@ Sends a GET request to a caller-supplied DNS-over-HTTPS endpoint.
   rejected with `url must be a valid HTTP(S) URL` rather than stripped or percent-encoded,
   and so is a port that is not a number or is above 65535.
 - Sends `Accept: application/dns-json` and `User-Agent: Cloudflare-Diagnostic-Tool/1.0`.
-- 5 second overall timeout, body included. Python reads against a deadline rather than
-  the per-socket window `urlopen` sets, so an endpoint that drips a byte at a time cannot
-  hold the synchronous server open. The body is parsed as JSON; a non-JSON body is
+- 5 second overall deadline that starts before the connection and covers it, the status
+  line, the headers and the body. Python closes the socket when the deadline passes and
+  gives the connect only the time left; Node aborts the request. An endpoint that drips a
+  byte at a time — header or body — therefore cannot hold the synchronous server open, a
+  lookup or connect that outlives the deadline is cut the same way, and both report the
+  shared `DoH request exceeded 5 seconds`. The body is parsed as JSON; a non-JSON body is
   returned as a `raw` string, and both servers keep at most the first 4096 characters of
   it. A body nesting objects or arrays more than 100 levels deep is not parsed either: it
   comes back as that same `raw` text, so a hostile endpoint cannot exhaust the parser's
@@ -93,11 +96,16 @@ Sends a GET request to a caller-supplied DNS-over-HTTPS endpoint.
   rejected with `url must not target a loopback, private or link-local address`. That
   covers `127.0.0.0/8`, `::1`, `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`,
   `100.64.0.0/10`, `169.254.0.0/16`, `fc00::/7`, `fe80::/10`, `0.0.0.0/8`, `::`,
-  IPv4-mapped addresses, and a name that resolves to any of them. The address is checked
-  before the request, so a name that answers with a different address to the lookup the
-  connection makes is outside what this check can catch.
+  IPv4-mapped addresses, and a name that resolves to any of them. The name is resolved
+  once, before the request: every answer must be public, and the request connects to one
+  of those answers rather than resolving the name again, so a name that answers with a
+  different address a moment later (DNS rebinding) cannot reach the private target. The
+  Host header, and over TLS the certificate check, stay the URL's name. The request does
+  not go through an environment proxy: a proxy dials the target itself, where this check
+  cannot hold.
 - A redirect is not followed: the 3xx comes back as a result carrying its `statusCode`
-  and an empty body, so an allowed endpoint cannot point the server at a private target.
+  and the body the redirect carried (empty in the checks' fixtures), so an allowed
+  endpoint cannot point the server at a private target.
 - `CNDT_DOH_TEST_ORIGIN=http://127.0.0.1:PORT` names the single origin the loopback
   fixtures the checks run against are reached at. It opens that origin only: the same
   origin with another scheme, host or port, and every other private address, is still

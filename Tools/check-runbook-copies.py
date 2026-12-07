@@ -29,7 +29,8 @@ the log. The log also carries the whole divergence as a unified diff, and a summ
 failure — a state line on its own, a pin that moved, a live read with no diff in it — is
 appended to `$GITHUB_STEP_SUMMARY` when GitHub gives the step one, neither of which the
 annotation caps touch, so a doc with more changes than the annotations can name is still all
-readable in one run.
+readable in one run, and each doc line that no annotation holds is marked beside its text
+there, so the page itself says which of its lines a pull request does not name.
 Those faults are annotated on the line that holds them, in
 `docs/Workers-Builds.artifact.md` and `docs/Workers-Builds.state`, so they point
 at the file to fix instead of only at this script. A state that pins no key is annotated on
@@ -120,6 +121,12 @@ ARTIFACT = re.compile(
     r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
 )
 DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+# One hunk header of the diff `difference` builds: `@@ -12,7 +12,7 @@` names the doc line the
+# hunk starts at, which is how a `-` line in the summary is traced back to its doc line.
+HUNK = re.compile(r"@@ -(?P<start>\d+)(?:,\d+)? \+\d+(?:,\d+)? @@")
+# The mark the step summary puts beside a doc line no annotation holds: that page is not
+# capped, so it can say which of the lines it prints a pull request does not already name.
+MARK = "  ← no annotation"
 STATE_KEYS = ("artifact", "revision", "record", "recorded")
 # Days a pin may go unread before the check asks for a live read again. The pin is a claim
 # about a doc this repository cannot open, and the state says when that claim was last held
@@ -155,7 +162,8 @@ Comparison = namedtuple("Comparison", "problems doc_faults faults diff")
 
 # What a failed run asks the step summary to say: every problem it found, the ones no diff
 # carries, how many doc lines differ, how many faults there are and how many reached an
-# annotation at each level, and each whole divergence with the caption that names it.
+# annotation at each level, and each whole divergence with the caption that names it, the
+# doc lines no annotation holds marked beside their text.
 Report = namedtuple("Report", "problems others doc_lines faults annotated noticed diffs")
 
 
@@ -384,6 +392,32 @@ def difference(before, after, before_name=DOC, after_name=RECORD):
             before, after, fromfile=before_name, tofile=after_name, lineterm=""
         )
     )
+
+
+def marked(diff, unmarked):
+    """The diff with the doc lines no annotation holds marked beside their text.
+
+    Each `-` line whose doc line is in `unmarked` gets `MARK` appended, so the page says
+    which of the lines it prints a pull request does not already name. The record's `+`
+    lines are never marked: they are the text to copy, and a mark past their last
+    character would be copied too. A `-` line's number is read from the hunk header that
+    opens its run, not taken from `compare`'s faults: `unified_diff` lines the two texts
+    up with a matcher of its own, and on a long doc its `-` lines are not the faults in
+    order — a doc changed on every other line is read there as one run of lines.
+    """
+    drawn, numbers, number = [], set(unmarked), None
+    for line in diff:
+        header = HUNK.match(line)
+        if header:
+            number = int(header.group("start"))
+        elif number is not None and line.startswith("-"):
+            if number in numbers:
+                line += MARK
+            number += 1
+        elif number is not None and line.startswith(" "):
+            number += 1
+        drawn.append(line)
+    return drawn
 
 
 def compare(doc, record):
@@ -661,7 +695,9 @@ def step_summary(report):
     holds no such cap, so the count says how far the annotations reached, the problems a diff
     does not carry — the state's, the pin's, a live read's — are listed beside it, and the
     whole divergence follows in a fence taller than any backtick run inside it, so the lines
-    the caps left out are still readable in one place. Writing it is best effort: a summary
+    the caps left out are still readable in one place, each of them marked `MARK` beside its
+    text so the page says which lines a pull request already names and which only it
+    carries. Writing it is best effort: a summary
     that cannot be written is a warning in the log, not a second failure of a check that
     already failed.
 
@@ -869,6 +905,13 @@ def main(root=ROOT, live=None, revision=None, outline=None, today=None):
     for fault in noticed:
         annotate(fault.path, fault.line, fault.message, level="notice")
     left_out = len(faults) - len(annotated) - len(noticed)
+    # The doc's lines past both levels: the summary marks them, since a pull request names
+    # them nowhere and the page is the one place they are still readable.
+    unmarked = [
+        fault.line
+        for fault in faults[len(annotated) + len(noticed) :]
+        if fault.path == DOC
+    ]
     if noticed:
         print(
             f"{len(noticed)} doc line(s) past this guard's {ANNOTATION_BUDGET} errors were "
@@ -885,9 +928,10 @@ def main(root=ROOT, live=None, revision=None, outline=None, today=None):
     covered = set(comparison.problems)
     diffs = []
     if comparison.diff:
-        diffs.append(
-            (f"The whole difference between {DOC} and {RECORD}", comparison.diff)
-        )
+        caption = f"The whole difference between {DOC} and {RECORD}"
+        if unmarked:
+            caption += f"; `{MARK.strip()}` marks a doc line no annotation holds"
+        diffs.append((caption, marked(comparison.diff, unmarked)))
     if live_diff:
         diffs.append(
             (f"The whole difference from {RECORD} to the live read", live_diff)

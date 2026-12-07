@@ -13,6 +13,17 @@ entries have been removed. The first version in this repository is `1.0.0`.
 ## [Unreleased]
 
 ### Added
+- `Tools/check-runbook-copies.py` marks, in the step summary's diff, each of the doc's lines
+  that no annotation holds: those lines are the only ones a pull request names nowhere, and
+  the page printed them beside the annotated ones without saying which was which. Each
+  `-` line past the step's ten errors and ten notices now ends in `← no annotation`, and the
+  caption says what the mark means, so a divergence wider than the annotations can still be
+  read line by line in one run. The mark is read off the hunk header that opens each run, so
+  it stays on its own doc line where the unchanged lines split the diff, and the record's
+  `+` lines are never marked — they are the text to copy.
+  `Tools/test_check_runbook_copies.py` (101 → 103 tests) pins the eight marks of a
+  twenty-five-line divergence, the marks of the second hunk of a forty-line one, and that a
+  fully annotated divergence carries no mark at all.
 - `Tools/check-runbook-copies.py` spends its seven error annotations on a refused seal, a state
   line and a moved pin before any divergent doc line, so a divergence wide enough to fill the
   budget can no longer leave the fault that says the record is not the artifact's text

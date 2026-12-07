@@ -738,6 +738,54 @@ class Pin(NoSummary):
         self.assertIn("```diff", written)
         self.assertEqual(written.count("-Changed "), 15)
         self.assertIn("+Step 15.", written)
+        # Every line reached an annotation, so there is nothing to mark.
+        self.assertNotIn(check.MARK, written)
+
+    def test_the_doc_lines_no_annotation_holds_are_marked_in_the_step_summary(self):
+        """Eight lines past the errors and the notices: the page says which of them they are."""
+        body = "".join(f"Step {number}.\n" for number in range(1, 26))
+        sound = record(body, seal("b-1", "aaa"))
+        self.write(check.STATE, state(sound))
+        self.write(check.RECORD, sound)
+        self.write(check.DOC, "".join(f"Changed {number}.\n" for number in range(1, 26)))
+        path = self.root / "summary.md"
+        with self.step_summary(path):
+            self.run_main()
+        written = path.read_text(encoding="utf-8")
+        unheld = check.ANNOTATION_BUDGET + check.NOTICE_LIMIT + 1
+        self.assertEqual(
+            [line for line in written.splitlines() if check.MARK in line],
+            [f"-Changed {number}.{check.MARK}" for number in range(unheld, 26)],
+        )
+        self.assertIn(f"`{check.MARK.strip()}` marks a doc line no annotation holds", written)
+
+    def test_the_mark_follows_the_hunk_headers_not_the_line_order(self):
+        """The lines the copies share split the diff, so a mark's line comes from its hunk."""
+        body = "".join(f"Step {number}.\n" for number in range(1, 41))
+        sound = record(body, seal("b-1", "aaa"))
+        self.write(check.STATE, state(sound))
+        self.write(check.RECORD, sound)
+        self.write(
+            check.DOC,
+            "".join(
+                f"Step {number}.\n" if 21 <= number <= 28 else f"Changed {number}.\n"
+                for number in range(1, 41)
+            ),
+        )
+        path = self.root / "summary.md"
+        with self.step_summary(path):
+            self.run_main()
+        written = path.read_text(encoding="utf-8")
+        changed = [number for number in range(1, 41) if not 21 <= number <= 28]
+        held = check.ANNOTATION_BUDGET + check.NOTICE_LIMIT
+        self.assertEqual(
+            [line for line in written.splitlines() if check.MARK in line],
+            [f"-Changed {number}.{check.MARK}" for number in changed[held:]],
+        )
+        # Eight shared lines split the diff, so lines 29 to 40 sit in a second hunk that
+        # starts at doc line 26 rather than where the diff's earlier lines left off.
+        self.assertIn("@@ -26,", written)
+        self.assertIn(f"-Changed 29.{check.MARK}", written)
 
     def test_the_log_says_what_the_step_summary_got(self):
         """One plain line, so the log alone shows the write happened and what it holds."""

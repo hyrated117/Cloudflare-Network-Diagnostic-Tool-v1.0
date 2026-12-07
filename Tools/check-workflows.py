@@ -3,7 +3,7 @@
 unpinned code, drop half of a command without saying so, discard a command's failure, or
 cancel a run that is waiting for a runner.
 
-All 24 checks are about failures GitHub reports as nothing at all.
+All 25 checks are about failures GitHub reports as nothing at all.
 Triggers: a `branches:` filter on `pull_request` only matches a pull request whose base
 branch is listed. `main` is the only long-lived branch, so the filter looks harmless,
 but a pull request from a fork targets the fork's own branch, and the filter skips
@@ -356,6 +356,12 @@ them — raises `UnicodeDecodeError` in place of the assertion the file exists t
 UTF-8 developer machine and CI both hide that, so a test carrying it stays green where
 anyone looks and red under `LC_ALL=C`; naming the encoding is what the suite needs to
 pass wherever it runs.
+
+Strict locale: `ci.yml` runs `Tools/run-tests.py` and the three server tests a second time
+with `LC_ALL=C`, `PYTHONCOERCECLOCALE=0` and `PYTHONUTF8=0`, because a UTF-8 host hides a
+missing encoding behind a default that happens to be UTF-8. A dropped step, a dropped
+variable, or a server test left out of it fails here, so the second run cannot be quietly
+removed while every run stays green on a UTF-8 machine.
 """
 
 import ast
@@ -4702,6 +4708,21 @@ NOT_CHECKS = {
 SUBPROCESS_CALLS = ("run", "call", "check_call", "check_output", "Popen")
 # The `Path` methods that always read or write text, so the same default decides how.
 TEXT_FILE_METHODS = ("read_text", "write_text")
+# The environment that makes Python's default text encoding ASCII: the C locale, with
+# PEP 538's coercion and the UTF-8 mode both off, since either would put it back on UTF-8.
+STRICT_LOCALE_ENV = {
+    "LC_ALL": "C",
+    "PYTHONCOERCECLOCALE": "0",
+    "PYTHONUTF8": "0",
+}
+# The suite files the runner leaves to `core-checks.yml`: they drive a server process, and
+# a server that encodes its argv or decodes its child with the locale's preferred encoding
+# fails there rather than here.
+STRICT_SERVER_TESTS = (
+    "test_parity.py",
+    "test_injection.py",
+    "test_session_survival.py",
+)
 
 
 # What a `NOT_HERE` that is not a plain dict literal looks like, for the failure message:
@@ -4850,6 +4871,65 @@ def check_suite_runner(loaded, root=None):
             f"ok Tools/{RUNNER}: {len(found) - skipped} of {len(found)} tool file(s) run "
             "by discovery, the rest named with what they need, and the documents that "
             "describe the suite point at the runner"
+        )
+
+
+def strict_locale_env(step):
+    """Whether a step carries the C locale with Python's two UTF-8 fallbacks off."""
+    env = step.get("env")
+    if not isinstance(env, dict):
+        return False
+    return all(
+        str(env.get(key, "")).strip() == value
+        for key, value in STRICT_LOCALE_ENV.items()
+    )
+
+
+def check_strict_locale(label, data):
+    """`ci.yml` repeats the suite and the three server tests under an ASCII default.
+
+    A UTF-8 host hides a deliberately missing `encoding` because the locale's preferred
+    encoding happens to be UTF-8. The C locale, with `PYTHONCOERCECLOCALE=0` and
+    `PYTHONUTF8=0` so neither puts Python back on UTF-8, makes the default ASCII. Dropping
+    the step, dropping one of the three variables, or leaving one of the three server tests
+    out of it removes the coverage while every run on a UTF-8 machine stays green, so each
+    is a failure here rather than a silent simplification.
+    """
+    before = len(problems)
+    runner = False
+    covered = set()
+    for job_name, job in (data.get("jobs") or {}).items():
+        if not isinstance(job, dict):
+            continue
+        for number, step in enumerate(job.get("steps") or [], 1):
+            if not isinstance(step, dict) or not isinstance(step.get("run"), str):
+                continue
+            if not strict_locale_env(step):
+                continue
+            shell = shell_of(step, job, data)
+            for line in masked_lines(step["run"].splitlines(), shell):
+                if f"Tools/{RUNNER}" in line:
+                    runner = True
+                for name in STRICT_SERVER_TESTS:
+                    if f"Tools/{name}" in line:
+                        covered.add(name)
+    if not runner:
+        fail(
+            f"{label}: no step runs Tools/{RUNNER} with LC_ALL=C, "
+            "PYTHONCOERCECLOCALE=0 and PYTHONUTF8=0, so a read or capture that relies on "
+            "the locale being UTF-8 is never exercised where it is not"
+        )
+    for name in STRICT_SERVER_TESTS:
+        if name not in covered:
+            fail(
+                f"{label}: no step runs Tools/{name} with LC_ALL=C, "
+                "PYTHONCOERCECLOCALE=0 and PYTHONUTF8=0, so the server's own "
+                "locale dependence is only found by a manual strict-locale run"
+            )
+    if len(problems) == before:
+        print(
+            f"ok {label}: the suite and the three server tests run a second time under "
+            "LC_ALL=C with Python's UTF-8 fallbacks off"
         )
 
 
@@ -5205,6 +5285,8 @@ def main():
         )
 
     check_suite_runner(loaded)
+    if CI_WORKFLOW in loaded:
+        check_strict_locale(f".github/workflows/{CI_WORKFLOW}", loaded[CI_WORKFLOW])
     check_skipped_are_run(loaded)
     check_every_tool_is_run()
     check_text_encoding()

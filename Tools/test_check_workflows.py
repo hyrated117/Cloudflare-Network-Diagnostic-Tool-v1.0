@@ -891,6 +891,104 @@ class TextEncoding(unittest.TestCase):
         self.assertEqual(check_workflows.problems, [])
 
 
+class StrictLocaleRun(unittest.TestCase):
+    """The C-locale run covers the suite and the three server tests, and cannot vanish."""
+
+    ENV = {
+        "LC_ALL": "C",
+        "PYTHONCOERCECLOCALE": "0",
+        "PYTHONUTF8": "0",
+    }
+
+    def step(self, run, env=None):
+        return {
+            "name": "probe",
+            "run": run,
+            "env": dict(self.ENV if env is None else env),
+        }
+
+    def runner(self):
+        return self.step("python Tools/run-tests.py")
+
+    def server_tests(self, omit=()):
+        return self.step(
+            "\n".join(
+                f"python Tools/{name}"
+                for name in check_workflows.STRICT_SERVER_TESTS
+                if name not in omit
+            )
+        )
+
+    def failures(self, steps):
+        check_workflows.problems.clear()
+        quiet(
+            check_workflows.check_strict_locale,
+            ".github/workflows/ci.yml",
+            {"jobs": {"validate": {"runs-on": "ubuntu-latest", "steps": steps}}},
+        )
+        return check_workflows.problems
+
+    def test_the_shipped_shape_passes(self):
+        self.assertEqual(self.failures([self.runner(), self.server_tests()]), [])
+
+    def test_one_step_covering_everything_passes(self):
+        run = "\n".join(
+            ["python Tools/run-tests.py"]
+            + [f"python Tools/{name}" for name in check_workflows.STRICT_SERVER_TESTS]
+        )
+        self.assertEqual(self.failures([self.step(run)]), [])
+
+    def test_a_missing_runner_step_fails(self):
+        problems = self.failures([self.server_tests()])
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("no step runs Tools/run-tests.py", problems[0])
+
+    def test_a_missing_variable_fails(self):
+        # A step that looks strict but leaves one of the three switches alone is the
+        # locale this run exists to avoid, and a green run says nothing about it.
+        for missing in self.ENV:
+            env = dict(self.ENV)
+            del env[missing]
+            problems = self.failures(
+                [self.step("python Tools/run-tests.py", env), self.server_tests()]
+            )
+            self.assertEqual(len(problems), 1, (missing, problems))
+            self.assertIn("no step runs Tools/run-tests.py", problems[0])
+
+    def test_a_wrong_variable_value_fails(self):
+        env = dict(self.ENV, PYTHONUTF8="1")
+        problems = self.failures(
+            [self.step("python Tools/run-tests.py", env), self.server_tests()]
+        )
+        self.assertEqual(len(problems), 1, problems)
+
+    def test_a_step_without_env_fails(self):
+        problems = self.failures(
+            [{"name": "probe", "run": "python Tools/run-tests.py"}, self.server_tests()]
+        )
+        self.assertEqual(len(problems), 1, problems)
+
+    def test_each_missing_server_test_fails(self):
+        for missing in check_workflows.STRICT_SERVER_TESTS:
+            problems = self.failures([self.runner(), self.server_tests(omit={missing})])
+            self.assertEqual(len(problems), 1, (missing, problems))
+            self.assertIn(f"no step runs Tools/{missing}", problems[0])
+
+    def test_a_comment_naming_a_test_does_not_cover_it(self):
+        problems = self.failures(
+            [
+                self.runner(),
+                self.step(
+                    "# python Tools/test_parity.py\n"
+                    "python Tools/test_injection.py\n"
+                    "python Tools/test_session_survival.py"
+                ),
+            ]
+        )
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("no step runs Tools/test_parity.py", problems[0])
+
+
 class EveryRuleIsWired(unittest.TestCase):
     def test_every_check_function_is_called_from_main(self):
         # A rule defined and never called reads like coverage and is none: the suite stays

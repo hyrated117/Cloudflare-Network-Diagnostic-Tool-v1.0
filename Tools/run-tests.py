@@ -63,15 +63,15 @@ NOT_HERE = {
     ),
     "test_injection.py": (
         "drives the MCP servers; core-checks.yml runs it on both runtimes and, called "
-        "with a macOS runner, on macOS"
+        "with a macOS runner, on macOS, and ci.yml runs it with the C locale"
     ),
     "test_parity.py": (
         "diffs the two servers; core-checks.yml runs it on both runtimes and, called "
-        "with a macOS runner, on macOS"
+        "with a macOS runner, on macOS, and ci.yml runs it with the C locale"
     ),
     "test_session_survival.py": (
         "drives the MCP servers; core-checks.yml runs it on both runtimes and, called "
-        "with a macOS runner, on macOS"
+        "with a macOS runner, on macOS, and ci.yml runs it with the C locale"
     ),
     "validate-json.py": (
         "validates the JSON under a path given on the command line; ci.yml runs it as "

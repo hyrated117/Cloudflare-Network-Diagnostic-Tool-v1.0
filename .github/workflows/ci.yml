@@ -158,6 +158,20 @@ jobs:
           PYTHONUTF8: '0'
         run: python Tools/run-tests.py
 
+      # The runner leaves these three to `core-checks.yml`, because they drive a server
+      # process rather than import a module. They are the ones whose failures moved with
+      # the locale — a server that encodes its argv or decodes its child with the locale's
+      # preferred encoding — so the C locale run has to reach them too.
+      - name: Run the server tests in the C locale
+        env:
+          LC_ALL: C
+          PYTHONCOERCECLOCALE: '0'
+          PYTHONUTF8: '0'
+        run: |
+          python Tools/test_parity.py
+          python Tools/test_injection.py
+          python Tools/test_session_survival.py
+
       # Nothing gates on the two scheduled audits: their runs are rows in the Actions tab,
       # and the one failure they cannot report is their own schedule stopping. GitHub
       # disables a `schedule` in a public repository after sixty days without activity and

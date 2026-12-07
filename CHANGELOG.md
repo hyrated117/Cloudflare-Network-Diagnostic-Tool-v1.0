@@ -291,7 +291,7 @@ entries have been removed. The first version in this repository is `1.0.0`.
   the job's `always()` or its two guards, either verification from `needs`,
   `issues: write`, the title, the tag, a token or repository, pipefail, either asset, the
   digest comparison, the pinned lookup, the cap or the closer fails `Validate`; it takes
-  the workflow-check count from twenty to 24.
+  the workflow-check count from twenty to 25.
 - `verify-release.yml` carries a `simulate_failure` drill, so its report and close steps run
   on GitHub instead of waiting for a broken release. Both steps are the half a passing
   verification never reaches, and the only other way to reach them is a release whose
@@ -911,7 +911,7 @@ entries have been removed. The first version in this repository is `1.0.0`.
   which are clean today so any finding fails the job. `shellcheck` is installed in the
   job from its pinned release tarball and checked against the asset's SHA-256, so the
   runner image cannot move it
-- `Tools/check-workflows.py` plus a `Validate` step, asserting the 24 rules that
+- `Tools/check-workflows.py` plus a `Validate` step, asserting the 25 rules that
   fail silently on GitHub. It fails when `ci.yml`, `codeql.yml`,
   `dependency-review.yml` or `security-scan.yml` puts a `branches`/`branches-ignore`
   filter back on `pull_request` or drops the trigger (a filter only matches a listed
@@ -1094,7 +1094,13 @@ entries have been removed. The first version in this repository is `1.0.0`.
   CI included — would never show it. It flagged `validate-json.py`'s `open(path, 'r')`,
   now UTF-8, and `ci.yml` runs the suite a second time under `LC_ALL=C` with
   `PYTHONCOERCECLOCALE=0` and `PYTHONUTF8=0`, so this class of bug fails in CI instead of
-  only in a manual strict-locale run.
+  only in a manual strict-locale run. The three server tests the runner leaves to
+  `core-checks.yml` run under the same locale in a step of their own: that caught the
+  Python server encoding its traceroute argv with the locale's filesystem encoding, which
+  cannot carry the U+FFFD it substitutes for a lone surrogate, so it answered an error
+  where Node answered `ok`. It now passes UTF-8 bytes and decodes the child as UTF-8, as
+  Node does. `check_strict_locale` is the 25th rule: it fails when the strict step, one of
+  its three variables, or one of the three server tests is dropped.
 - `Tools/check-audit-runs.py` fails when a scheduled workflow's cron changes without its
   recorded start: each `SCHEDULE_SINCE` entry now holds the moment a `schedule:` reached
   `main` beside the cron that landed with it, because the wait a schedule with no run is

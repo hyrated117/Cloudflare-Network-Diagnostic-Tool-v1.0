@@ -1091,6 +1091,10 @@ entries have been removed. The first version in this repository is `1.0.0`.
   which reads every `Tools/*.py` with `ast` and fails a `subprocess` call that asks for
   text, an `open()` without a binary mode, and a `Path.read_text`/`write_text` when none
   names an encoding, so a new capture cannot reintroduce the flaw where a UTF-8 machine —
+  CI included — would never show it. It flagged `validate-json.py`'s `open(path, 'r')`,
+  now UTF-8, and `ci.yml` runs the suite a second time under `LC_ALL=C` with
+  `PYTHONCOERCECLOCALE=0` and `PYTHONUTF8=0`, so this class of bug fails in CI instead of
+  only in a manual strict-locale run.
   CI included — would never show it.
 - `Tools/check-audit-runs.py` fails when a scheduled workflow's cron changes without its
   recorded start: each `SCHEDULE_SINCE` entry now holds the moment a `schedule:` reached

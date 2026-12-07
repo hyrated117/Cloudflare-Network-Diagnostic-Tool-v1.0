@@ -1084,13 +1084,14 @@ entries have been removed. The first version in this repository is `1.0.0`.
   decision to stop expecting a daily run would have to move
   `Tools/check-audit-runs.py`'s bound with it, since a bound of a day and a half assumes the
   cron carries the cadence
-- Subprocess captures in `Tools/` decode as UTF-8 instead of the locale's encoding, so a
-  non-ASCII byte no longer raises `UnicodeDecodeError` under `LC_ALL=C`: the issue bodies'
-  ellipsis, the cap test's multi-byte feed, the installers' emoji and the parity fixtures
-  each carry one. `Tools/check-workflows.py` gains `check_subprocess_text_encoding`, which
-  reads every `Tools/*.py` with `ast` and fails a `subprocess` call that asks for text
-  without naming an encoding, so a new capture cannot reintroduce the flaw where a UTF-8
-  machine — CI included — would never show it.
+- Subprocess captures and file reads in `Tools/` decode as UTF-8 instead of the locale's
+  encoding, so a non-ASCII byte no longer raises `UnicodeDecodeError` under `LC_ALL=C`:
+  the issue bodies' ellipsis, the cap test's multi-byte feed, the installers' emoji and the
+  parity fixtures each carry one. `Tools/check-workflows.py` gains `check_text_encoding`,
+  which reads every `Tools/*.py` with `ast` and fails a `subprocess` call that asks for
+  text, an `open()` without a binary mode, and a `Path.read_text`/`write_text` when none
+  names an encoding, so a new capture cannot reintroduce the flaw where a UTF-8 machine —
+  CI included — would never show it.
 - `Tools/check-audit-runs.py` fails when a scheduled workflow's cron changes without its
   recorded start: each `SCHEDULE_SINCE` entry now holds the moment a `schedule:` reached
   `main` beside the cron that landed with it, because the wait a schedule with no run is

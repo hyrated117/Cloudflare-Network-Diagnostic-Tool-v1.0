@@ -799,8 +799,8 @@ class ToolsAreRun(unittest.TestCase):
         self.assertEqual(check_workflows.problems, [])
 
 
-class SubprocessTextEncoding(unittest.TestCase):
-    """A text-mode subprocess call in Tools/ names the encoding it decodes with."""
+class TextEncoding(unittest.TestCase):
+    """A text-mode call in Tools/ names the encoding it reads or writes with."""
 
     def setUp(self):
         check_workflows.problems.clear()
@@ -811,7 +811,7 @@ class SubprocessTextEncoding(unittest.TestCase):
         tools = pathlib.Path(directory.name) / "Tools"
         tools.mkdir()
         (tools / "test_a.py").write_text(body, encoding="utf-8")
-        quiet(check_workflows.check_subprocess_text_encoding, pathlib.Path(directory.name))
+        quiet(check_workflows.check_text_encoding, pathlib.Path(directory.name))
         return check_workflows.problems
 
     def test_text_without_an_encoding_fails(self):
@@ -836,7 +836,7 @@ class SubprocessTextEncoding(unittest.TestCase):
             "import subprocess\nsubprocess.run(['ls'], universal_newlines=True)\n"
         )
         self.assertEqual(len(problems), 1, problems)
-        self.assertIn("asks for text without naming an encoding", problems[0])
+        self.assertIn("without naming an encoding", problems[0])
 
     def test_a_binary_call_passes(self):
         # No text, no decoding: `capture_output=True` alone returns bytes.
@@ -850,10 +850,44 @@ class SubprocessTextEncoding(unittest.TestCase):
             self.failures("import subprocess\nsubprocess.run(['ls'], text=False)\n"), []
         )
 
+    def test_open_without_an_encoding_fails(self):
+        # `open` has the same locale default, so a JSON file with one non-ASCII byte
+        # raises where a UTF-8 machine reads it without complaint.
+        problems = self.failures("open('data.json')\n")
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("open reads or writes text without naming an encoding", problems[0])
+
+    def test_open_with_a_binary_mode_passes(self):
+        self.assertEqual(self.failures("open('archive.tar', 'rb')\n"), [])
+
+    def test_open_with_an_encoding_passes(self):
+        self.assertEqual(self.failures("open('out.txt', 'w', encoding='utf-8')\n"), [])
+
+    def test_read_text_without_an_encoding_fails(self):
+        problems = self.failures(
+            "from pathlib import Path\nPath('notes.txt').read_text()\n"
+        )
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("read_text reads or writes text", problems[0])
+        self.assertIn("Tools/test_a.py:2", problems[0])
+
+    def test_write_text_with_an_encoding_passes(self):
+        self.assertEqual(
+            self.failures(
+                "from pathlib import Path\n"
+                "Path('notes.txt').write_text('hi', encoding='utf-8')\n"
+            ),
+            [],
+        )
+
+    def test_a_mode_this_check_cannot_read_is_left_alone(self):
+        # It might be binary, where no decoding happens and an encoding is refused.
+        self.assertEqual(self.failures("open('file', MODE)\n"), [])
+
     def test_the_shipped_tree_passes(self):
         root = pathlib.Path(__file__).resolve().parent.parent
         check_workflows.problems.clear()
-        quiet(check_workflows.check_subprocess_text_encoding, root)
+        quiet(check_workflows.check_text_encoding, root)
         self.assertEqual(check_workflows.problems, [])
 
 

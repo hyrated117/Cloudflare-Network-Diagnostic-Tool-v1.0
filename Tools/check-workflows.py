@@ -347,14 +347,15 @@ the other spelling cannot drop out with nothing to show it. The named rules stil
 their exact filenames, because `release.yml` calls `ci.yml` and both `ci.yml` and
 `macos.yml` call `core-checks.yml` by path.
 
-Text-mode subprocess: every `subprocess.run`, `call`, `check_call`, `check_output` and
-`Popen` in `Tools/` that asks for text must also name `encoding="utf-8"`. With `text=True`
-and no encoding, the child's output is decoded with the locale's preferred encoding, so
-the first non-ASCII character — an issue body's ellipsis, an installer's emoji, a parity
-fixture's `münchen` — raises `UnicodeDecodeError` in place of the assertion the file
-exists to make. A UTF-8 developer machine and CI both hide that, so a test carrying it
-stays green where anyone looks and red under `LC_ALL=C`; naming the encoding is what the
-suite needs to pass wherever it runs.
+Text mode: every `subprocess` call in `Tools/` that asks for text, every `open()` that is
+not given a binary mode, and every `Path.read_text` or `Path.write_text` must name
+`encoding="utf-8"`. Without it the child's output or the file's bytes are decoded with
+the locale's preferred encoding, so the first non-ASCII character — an issue body's
+ellipsis, an installer's emoji, a parity fixture's `münchen`, a JSON file holding any of
+them — raises `UnicodeDecodeError` in place of the assertion the file exists to make. A
+UTF-8 developer machine and CI both hide that, so a test carrying it stays green where
+anyone looks and red under `LC_ALL=C`; naming the encoding is what the suite needs to
+pass wherever it runs.
 """
 
 import ast
@@ -4699,6 +4700,8 @@ NOT_CHECKS = {
 # `text=True` or `universal_newlines=True` and no `encoding` decodes with the locale's
 # preferred encoding, which is ASCII under `LC_ALL=C`.
 SUBPROCESS_CALLS = ("run", "call", "check_call", "check_output", "Popen")
+# The `Path` methods that always read or write text, so the same default decides how.
+TEXT_FILE_METHODS = ("read_text", "write_text")
 
 
 # What a `NOT_HERE` that is not a plain dict literal looks like, for the failure message:
@@ -4994,16 +4997,29 @@ def check_every_tool_is_run(root=None):
         )
 
 
-def check_subprocess_text_encoding(root=None):
-    """Every text-mode `subprocess` call in `Tools/` names the encoding it decodes with.
+def reads_text(mode):
+    """Whether an `open` mode leaves the stream decoding text; `None` is its default."""
+    if mode is None:
+        return True
+    if isinstance(mode, ast.Constant) and isinstance(mode.value, str):
+        return "b" not in mode.value
+    # A mode this check cannot read might be binary, which needs no encoding; assuming
+    # text would report a call that is already correct, so it is left alone.
+    return False
 
-    `text=True` without `encoding` reads the child's output with the locale's preferred
-    encoding — ASCII under `LC_ALL=C` — so an issue body's ellipsis, the installer's emoji
-    or a parity fixture's `münchen` raises `UnicodeDecodeError` instead of reaching the
-    assertion the file exists to make. That failure is invisible on a UTF-8 machine, so a
-    test can carry it indefinitely; only a run under a non-UTF-8 locale shows it. A call
-    that passes `encoding` through `**kwargs` cannot be read here and is left alone, as is
-    one that asks for binary output, where no decoding happens at all.
+
+def check_text_encoding(root=None):
+    """Every text-mode call in `Tools/` names the encoding it reads or writes with.
+
+    A subprocess asked for text, an `open()` without a binary mode, and a `Path`'s
+    `read_text` or `write_text` all decode or encode with the locale's preferred encoding
+    unless they name one — ASCII under `LC_ALL=C` — so an issue body's ellipsis, the
+    installer's emoji, a parity fixture's `münchen` or a JSON file holding any of them
+    raises `UnicodeDecodeError` instead of reaching the assertion the file exists to make.
+    That failure is invisible on a UTF-8 machine, so a test can carry it indefinitely; only
+    a run under a non-UTF-8 locale shows it. A call that passes `encoding` through
+    `**kwargs` cannot be read here and is left alone, as is an `open` given a mode this
+    check cannot read, since it might be binary.
     """
     before = len(problems)
     tools = (root or ROOT) / "Tools"
@@ -5012,37 +5028,50 @@ def check_subprocess_text_encoding(root=None):
         try:
             tree = ast.parse(path.read_text(encoding="utf-8"))
         except (OSError, SyntaxError) as error:
-            fail(f"Tools/{path.name} cannot be parsed for its subprocess calls: {error}")
+            fail(f"Tools/{path.name} cannot be parsed for its text-mode calls: {error}")
             continue
         for node in ast.walk(tree):
             if not isinstance(node, ast.Call):
                 continue
             function = node.func
-            if not (
+            keywords = {
+                keyword.arg: keyword.value for keyword in node.keywords if keyword.arg
+            }
+            if (
                 isinstance(function, ast.Attribute)
                 and function.attr in SUBPROCESS_CALLS
                 and isinstance(function.value, ast.Name)
                 and function.value.id == "subprocess"
             ):
-                continue
-            keywords = {
-                keyword.arg: keyword.value for keyword in node.keywords if keyword.arg
-            }
-            text = keywords.get("text", keywords.get("universal_newlines"))
-            if text is None or (isinstance(text, ast.Constant) and not text.value):
+                text = keywords.get("text", keywords.get("universal_newlines"))
+                if text is None or (isinstance(text, ast.Constant) and not text.value):
+                    continue
+                call = f"subprocess.{function.attr}"
+                what = "output"
+            elif (
+                isinstance(function, ast.Attribute)
+                and function.attr in TEXT_FILE_METHODS
+            ):
+                call = function.attr
+                what = "text"
+            elif isinstance(function, ast.Name) and function.id == "open":
+                mode = node.args[1] if len(node.args) > 1 else keywords.get("mode")
+                if not reads_text(mode):
+                    continue
+                call = "open"
+                what = "text"
+            else:
                 continue
             checked += 1
             if "encoding" in keywords:
                 continue
             fail(
-                f"Tools/{path.name}:{node.lineno}: subprocess.{function.attr} asks for "
-                "text without naming an encoding, so non-ASCII output raises "
-                'UnicodeDecodeError under a non-UTF-8 locale; pass encoding="utf-8"'
+                f"Tools/{path.name}:{node.lineno}: {call} reads or writes {what} without "
+                "naming an encoding, so non-ASCII text raises UnicodeDecodeError under "
+                'a non-UTF-8 locale; pass encoding="utf-8"'
             )
     if len(problems) == before:
-        print(
-            f"ok {checked} text-mode subprocess call(s) in Tools/: each names its encoding"
-        )
+        print(f"ok {checked} text-mode call(s) in Tools/: each names its encoding")
 
 
 def main():
@@ -5178,7 +5207,7 @@ def main():
     check_suite_runner(loaded)
     check_skipped_are_run(loaded)
     check_every_tool_is_run()
-    check_subprocess_text_encoding()
+    check_text_encoding()
 
     if problems:
         for message in problems:

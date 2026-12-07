@@ -13,6 +13,11 @@ entries have been removed. The first version in this repository is `1.0.0`.
 ## [Unreleased]
 
 ### Added
+- `Tools/check-workflows.py` no longer says a dropped `schedule` or `workflow_dispatch`
+  leaves a scheduled audit with no run at all: the audits also run on a push to `main`, so
+  the header, `check_scheduled_audit`'s docstring and the failure it prints for a missing
+  cron now name the cron and the hand start as what the loss takes away, with the push that
+  keeps a run arriving either way.
 - The prose that still treated a schedule's absence as something only `waiting` says where
   the recorded start now ends it: `Tools/check-audit-runs.py`'s header and `silence_note`
   no longer call the repository-wide scheduler reading the one thing that can tell a cron

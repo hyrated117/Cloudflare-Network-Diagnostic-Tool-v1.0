@@ -162,19 +162,44 @@ REPO = TOOLS.parent
 
 
 def git(*args, cwd=None):
-    """(status, stdout) for one git command, or (None, "") when git cannot run at all."""
+    """(status, stdout, stderr) for one git command, or (None, "", "") if git cannot run.
+
+    stderr is kept rather than dropped: a pin this cannot read has to say what git said,
+    because that answer — an ambiguous prefix, a revision this checkout does not have — is
+    the whole of why the record could not be held to the history it names.
+    """
     try:
         done = subprocess.run(
             ["git", "--no-pager", *args],
             cwd=str(cwd or REPO),
             stdout=subprocess.PIPE,
-            stderr=subprocess.DEVNULL,
+            stderr=subprocess.PIPE,
             universal_newlines=True,
             check=False,
         )
     except OSError:
-        return None, ""
-    return done.returncode, done.stdout
+        return None, "", ""
+    return done.returncode, done.stdout, done.stderr
+
+
+def committer_date(body):
+    """The UTC moment a commit object's `committer` line dates, or None.
+
+    Read from `git cat-file commit` rather than from a `--format` of `git show`: the
+    object's own header is one line per fact, so what comes back cannot be a tag's header
+    or a second date, and a date that cannot be read here is a missing object rather than a
+    shape this did not expect. The header ends at the first blank line, so a commit message
+    that quotes a `committer` line is not read as the date.
+    """
+    for line in body.splitlines():
+        if not line.strip():
+            break
+        if line.startswith("committer "):
+            try:
+                return datetime.fromtimestamp(int(line.split()[-2]), timezone.utc)
+            except (IndexError, ValueError, OSError, OverflowError):
+                return None
+    return None
 
 
 def pin_problem(workflow, entry, folder=REPO):
@@ -186,39 +211,50 @@ def pin_problem(workflow, entry, folder=REPO):
     that set that cron (`git log -S`, so a move counts and a rewrite that leaves the line
     alone does not). The fourth is the date: the commit's own committer date, in UTC, has
     to be the moment recorded.
+
+    The entry's commit is resolved to a full one first, with `^{commit}` so a tag names the
+    commit it peels to and nothing else, and every read after that is of that full sha.
+    A short one is an address rather than an identity — it names this commit only while no
+    other object in the checkout shares it — so resolving it once, where git can say it is
+    ambiguous, is what keeps the rest of the check from reading another object's bytes.
     """
     moment, cron, commit = entry
     path = f".github/workflows/{workflow}"
-    status, shown = git("show", f"{commit}:{path}", cwd=folder)
-    if status != 0:
+    status, resolved, complaint = git(
+        "rev-parse", "--verify", f"{commit}^{{commit}}", cwd=folder
+    )
+    if status != 0 or not resolved.strip():
+        said = complaint.strip().splitlines()[-1] if complaint.strip() else "git said nothing"
         return (
             f"{workflow}: {commit} is not a commit in this checkout carrying the workflow, "
-            "so the record names a commit this cannot read"
+            f"so the record names a commit this cannot read ({said})"
+        )
+    full = resolved.strip()
+    status, shown, complaint = git("show", f"{full}:{path}", cwd=folder)
+    if status != 0:
+        return (
+            f"{workflow}: {full} carries no {path}, so the record names a commit that "
+            "cannot be where its cron landed"
         )
     if cron not in shown:
         return (
             f"{workflow}: the workflow at {commit} carries no cron {cron!r}, so that commit "
             "is not where the entry's cron landed"
         )
-    status, history = git("log", "-S", cron, "--format=%H", "--", path, cwd=folder)
+    status, history, complaint = git("log", "-S", cron, "--format=%H", "--", path, cwd=folder)
     if status != 0:
         return f"{workflow}: the commits that set {cron!r} could not be read"
     rows = [row.strip() for row in history.splitlines() if row.strip()]
-    if not rows or not rows[0].startswith(commit):
+    if not rows or rows[0] != full:
         newest = rows[0][:7] if rows else "no commit"
         return (
             f"{workflow}: {commit} is not the newest commit that set the cron {cron!r}; "
             f"{newest} is"
         )
-    status, date = git("show", "-s", "--format=%cI", commit, cwd=folder)
-    landed = None
-    if status == 0 and date.strip():
-        try:
-            landed = datetime.fromisoformat(date.strip()).astimezone(timezone.utc)
-        except ValueError:
-            landed = None
+    status, body, complaint = git("cat-file", "commit", full, cwd=folder)
+    landed = committer_date(body) if status == 0 else None
     if landed is None:
-        return f"{workflow}: {commit} carries no readable committer date"
+        return f"{workflow}: {full} carries no readable committer date"
     if check_audit_runs.stamp_of(moment) != landed:
         return (
             f"{workflow}: {commit} landed at {landed.strftime(STAMP)}, but the record says "
@@ -1727,15 +1763,18 @@ class Pins(unittest.TestCase):
         ]
 
     def test_every_record_names_a_moment_a_cron_and_a_commit(self):
+        # The commit is spelled out in full, not shortened: a prefix names this commit only
+        # while no other object in the checkout shares it, and the checkout that reads these
+        # records is whatever history CI fetched, so the record states the identity itself.
         for name, entry in self.records():
             self.assertEqual(len(entry), 3, name)
             moment, cron, commit = entry
             self.assertIsNotNone(check_audit_runs.stamp_of(moment), name)
             self.assertEqual(len(cron.split()), 5, name)
-            self.assertRegex(commit, r"^[0-9a-f]{7,40}$", name)
+            self.assertRegex(commit, r"^[0-9a-f]{40}$", name)
 
     def test_each_moment_is_the_commit_its_record_names(self):
-        status, shallow = git("rev-parse", "--is-shallow-repository")
+        status, shallow, _ = git("rev-parse", "--is-shallow-repository")
         in_ci = bool(os.environ.get("CI") or os.environ.get("GITHUB_ACTIONS"))
         if status != 0:
             if in_ci:
@@ -1810,6 +1849,18 @@ class Pins(unittest.TestCase):
                     "one.yml", ("2026-12-05T09:30:00Z", "0 2 * * *", moved[:7]), history
                 )
             )
+
+    def test_a_pin_says_the_same_thing_spelled_out_as_shortened(self):
+        # The shipped records carry the full sha; a prefix is still read, resolved to the
+        # commit it names once, so the check's answer does not depend on which was written.
+        with self.moved_cron() as (history, _, moved):
+            for commit in (moved, moved[:7]):
+                self.assertIsNone(
+                    pin_problem(
+                        "one.yml", ("2026-12-05T09:30:00Z", "0 2 * * *", commit), history
+                    ),
+                    commit,
+                )
 
     def test_a_moment_that_is_not_its_commits_date_is_refused(self):
         with self.moved_cron() as (history, _, moved):

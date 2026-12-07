@@ -511,8 +511,9 @@ run fails `Validate` once that slot and the bound have passed, instead of sittin
 something only while the first two describe the same trigger: a cron edited without its
 moment re-recorded fails `Validate` rather than being aged from a start that landed with a
 different one, and `Tools/test_check_audit_runs.py` reads the commit's own committer date
-and the history that set the cron, so a moment typed out by hand is a failure rather than a
-quiet shift of the wait. A scheduled workflow with no
+and the history that set the cron, each record spelling that commit out in full rather than
+as a prefix another object in the checkout can share, so a moment typed out by hand is a
+failure rather than a quiet shift of the wait. A scheduled workflow with no
 record there fails at once and names the constant to add it to, because an absence nothing
 can age is a schedule nobody watches. A cron no bound can be read from — a day of the month or a month
 in it — fails `Validate` rather than being aged against a number nobody derived.

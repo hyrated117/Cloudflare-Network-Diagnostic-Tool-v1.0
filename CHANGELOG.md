@@ -1073,11 +1073,18 @@ entries have been removed. The first version in this repository is `1.0.0`.
   history for this, and a shallow checkout fails there rather than skipping, so the pin
   cannot quietly stop being checked. The check found one record already stale:
   `security-scan.yml`'s moment was the file's first commit, which carried a daily cron the
-  next day replaced with the weekly one the entry names, so it now dates `4706cc0`
-  (2026-06-18T20:15:30Z) instead of `bb01c0d`. `Tools/test_check_audit_runs.py` (193 → 200
-  tests) pins the shipped triples, the check's verdict on a known history, and a wrong
-  moment, a commit that did not carry the cron, a cron a later commit moved off and a commit
-  the checkout does not have.
+  next day replaced with the weekly one the entry names, so it now dates the commit that
+  set it (2026-06-18T20:15:30Z) instead of `bb01c0d`. Each record spells that commit out in
+  full rather than as a prefix, which names the commit only while nothing else in the
+  checkout shares it, and the check resolves it once with `rev-parse --verify^{commit}` so
+  the rest of the reads are of that identity. The date is read from the commit object's own
+  header (`git cat-file commit`) rather than from a `--format` of `git show`, so a checkout
+  that answers with a header of its own leaves a missing object to report rather than a
+  date that cannot be parsed, and a pin that fails now says what git said.
+  `Tools/test_check_audit_runs.py` (193 → 201 tests) pins the shipped triples, the check's
+  verdict on a known history, and a wrong moment, a commit that did not carry the cron, a
+  cron a later commit moved off, a commit the checkout does not have, and the same pin
+  spelled out and shortened.
 
 ### Removed
 - `.github/workflows/schedule-probe.yml`, the temporary probe whose own note said to remove

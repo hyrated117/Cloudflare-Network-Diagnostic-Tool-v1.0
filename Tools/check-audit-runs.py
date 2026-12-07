@@ -293,8 +293,8 @@ MAX_AGE_HOURS = 36.0
 # `Tools/test_check_audit_runs.py` holds this name to the workflow the rules name their
 # required checks in, so the two cannot part.
 NIGHTLY_WORKFLOW = "ci.yml"
-# When `ci.yml`'s `schedule` reached `main`, and the daily cron that landed with it (commit
-# 1c3e6be, the merge of #109). A `schedule` that has never produced a run is only decidable
+# When `ci.yml`'s `schedule` reached `main`, and the daily cron that landed with it (the
+# merge of #109). A `schedule` that has never produced a run is only decidable
 # against a start: a cron added a moment ago and one GitHub has stopped creating runs for
 # look the same in the run list, and without a recorded start the first would read as the
 # second's failure forever — or, as `waiting`, as nothing at all forever. This is the day,
@@ -305,9 +305,15 @@ NIGHTLY_WORKFLOW = "ci.yml"
 # rather than aging from a start that landed with a different hour. The commit is the third
 # element for the reason it is there too: the moment is a date only if that commit's own
 # committer date says so, and `Tools/test_check_audit_runs.py` reads both, so a hand-typed
-# date is a pinned claim rather than the one number nothing checked. Updated when the
-# schedule is removed and re-added or its cron moved.
-NIGHTLY_SINCE = ("2026-12-04T10:02:30Z", "23 5 * * *", "1c3e6be")
+# date is a pinned claim rather than the one number nothing checked. The commit is spelled
+# out in full rather than shortened: a prefix names it only while no other object in the
+# checkout shares it, and the checkout that reads this is whatever history CI fetched.
+# Updated when the schedule is removed and re-added or its cron moved.
+NIGHTLY_SINCE = (
+    "2026-12-04T10:02:30Z",
+    "23 5 * * *",
+    "1c3e6bedf6bef2aae063afadce56e585b95e3210",
+)
 # When each other schedule reached `main`, the record `NIGHTLY_SINCE` keeps for the
 # nightly, one per file because the tree's schedules come and go independently. Each entry
 # is the moment, the cron that landed with it and the commit that set that cron: the moment
@@ -326,13 +332,25 @@ NIGHTLY_SINCE = ("2026-12-04T10:02:30Z", "23 5 * * *", "1c3e6be")
 # entry here fails rather than waits: an absence nothing can age is a schedule watched by
 # nothing.
 SCHEDULE_SINCE = {
-    # ceb48bd, whose CodeQL workflow carried this cron from its first commit.
-    "codeql.yml": ("2026-11-22T08:43:44Z", "37 21 * * 5", "ceb48bd"),
-    # 7b7b7cc, which moved the macOS checks out of the release gate onto a schedule.
-    "macos.yml": ("2026-12-03T01:51:16Z", "17 5 * * *", "7b7b7cc"),
-    # 4706cc0, which set the weekly cron this entry names: the file landed a day earlier on
+    # The commit whose CodeQL workflow carried this cron from its first commit.
+    "codeql.yml": (
+        "2026-11-22T08:43:44Z",
+        "37 21 * * 5",
+        "ceb48bd56b11aa793ec6c900cb02d4eb1c056f24",
+    ),
+    # The commit that moved the macOS checks out of the release gate onto a schedule.
+    "macos.yml": (
+        "2026-12-03T01:51:16Z",
+        "17 5 * * *",
+        "7b7b7cc6ddaf03feafafbf1f4872be49aaa027d2",
+    ),
+    # The commit that set the weekly cron this entry names: the file landed a day earlier on
     # a daily one, so its moment is the move rather than the file's first commit.
-    "security-scan.yml": ("2026-06-18T20:15:30Z", "0 2 * * 0", "4706cc0"),
+    "security-scan.yml": (
+        "2026-06-18T20:15:30Z",
+        "0 2 * * 0",
+        "4706cc090acd06c594929750b560a6d89d98182d",
+    ),
 }
 # The weekly CodeQL scan. Its `schedule` is not the only run of that workflow — every push
 # and pull request runs it — but it is the only run that re-reads unchanged code against

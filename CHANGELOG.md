@@ -1646,6 +1646,12 @@ entries have been removed. The first version in this repository is `1.0.0`.
   the server does not speak
 
 ### Fixed
+- `Tools/check-audit-runs.py --dispatch-stale` reads a held run's `status` only when the
+  listing gave it as a non-empty string, and calls the run `open` otherwise. The status is
+  prose in the `queued` line, so a listing that answered with an object or a number put its
+  repr there — `runs are already {'state': 'queued'} and 42 on main` — while the same
+  listing's addresses were still read through an id. `Tools/test_check_audit_runs.py` pins
+  that line for both shapes.
 - `Tools/test_check_runbook_copies.py` no longer posts the copy guard's annotations twice
   when the shipped pair parts. The repository case runs the guard with its output captured
   and puts the message in the assertion, so the guard's own stdout posts nothing — but

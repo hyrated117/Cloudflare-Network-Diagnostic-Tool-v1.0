@@ -1363,11 +1363,15 @@ class OtherSchedules(unittest.TestCase):
 
     def test_a_daily_weekly_cron_moves_the_weekly_bound(self):
         # The bound is the cron's own slot, so a daily weekly scan is two days, not eight:
-        # the watch cannot certify a cadence the file no longer has.
+        # the watch cannot certify a cadence the file no longer has. The record is re-written
+        # with the new cron beside its moment, so the bound is the only thing this moves.
         scheduled = dict(check_audit_runs.scheduled_workflows())
         scheduled["codeql.yml"] = ["23 5 * * *"]
         with mock.patch.object(
             check_audit_runs, "scheduled_workflows", lambda *a, **k: scheduled
+        ), mock.patch.dict(
+            check_audit_runs.SCHEDULE_SINCE,
+            {"codeql.yml": ("2026-11-22T08:43:44Z", "23 5 * * *")},
         ):
             status, _, err = run_main(
                 request=replies(
@@ -1425,6 +1429,64 @@ class Starts(unittest.TestCase):
             since, due = check_audit_runs.schedule_start(name, staged[name])
             self.assertEqual(since, landed, name)
             self.assertGreater(due, since, name)
+
+    def test_each_entry_dates_the_cron_its_file_carries(self):
+        # The wait is the first slot of that cron read forward from that moment, so an entry
+        # has to name one trigger: `record_drift` holds each shipped pair to its file, and an
+        # edit to either half alone is what it fails.
+        staged = check_audit_runs.scheduled_workflows()
+        for name, (moment, cron) in check_audit_runs.SCHEDULE_SINCE.items():
+            self.assertEqual(tuple(staged[name]), (cron,), name)
+            self.assertIsNone(check_audit_runs.record_drift(name, staged[name]), name)
+
+    def test_a_cron_changed_without_its_start_updated_fails(self):
+        # A daily cron here would have had its first slot a day after the recorded start,
+        # long before the edit, so the wait would end against a schedule the file no longer
+        # carries. Re-recording the moment is the fix, and until it is made this fails.
+        staged = dict(check_audit_runs.scheduled_workflows())
+        staged["macos.yml"] = ["0 9 * * *"]
+        with mock.patch.object(
+            check_audit_runs, "scheduled_workflows", lambda *a, **k: staged
+        ):
+            status, out, err = run_main(request=replies(healthy()))
+        self.assertEqual(status, 1)
+        self.assertIn(
+            "FAIL: macos.yml: its `SCHEDULE_SINCE` entry records the cron '17 5 * * *'",
+            err,
+        )
+        self.assertIn("the file carries '0 9 * * *'", err)
+        self.assertIn("record the moment the new cron reached `main`", err)
+        self.assertIn(
+            "1 recorded start(s) no longer date the cron their file carries", out
+        )
+
+    def test_a_re_recorded_start_with_the_new_cron_passes(self):
+        staged = dict(check_audit_runs.scheduled_workflows())
+        staged["macos.yml"] = ["0 9 * * *"]
+        with mock.patch.object(
+            check_audit_runs, "scheduled_workflows", lambda *a, **k: staged
+        ), mock.patch.dict(
+            check_audit_runs.SCHEDULE_SINCE,
+            {"macos.yml": ("2026-12-03T01:51:16Z", "0 9 * * *")},
+        ):
+            status, out, err = run_main(request=replies(healthy()))
+        self.assertEqual(status, 0)
+        self.assertEqual(err, "")
+
+    def test_the_press_reports_a_cron_changed_without_its_start_too(self):
+        # The press ages a schedule that never fired from the same record, so a record that
+        # no longer describes its file is its failure as well, and its summary counts it.
+        staged = dict(check_audit_runs.scheduled_workflows())
+        staged["macos.yml"] = ["0 9 * * *"]
+        with mock.patch.object(
+            check_audit_runs, "scheduled_workflows", lambda *a, **k: staged
+        ):
+            status, out, err = run_main(
+                ["--dispatch-stale"], request=replies(healthy())
+            )
+        self.assertEqual(status, 1)
+        self.assertIn("macos.yml: its `SCHEDULE_SINCE` entry records the cron", err)
+        self.assertIn("1 recorded start(s) no longer date their cron", out)
 
     def test_the_first_slot_is_read_from_the_crons_own_day_and_hour(self):
         # A daily cron landing before its own hour fires that morning; a weekly one waits
@@ -1498,8 +1560,8 @@ class Starts(unittest.TestCase):
 
     def test_a_schedule_with_no_recorded_start_fails_rather_than_waiting(self):
         kept = {
-            name: moment
-            for name, moment in check_audit_runs.SCHEDULE_SINCE.items()
+            name: entry
+            for name, entry in check_audit_runs.SCHEDULE_SINCE.items()
             if name != "macos.yml"
         }
         with mock.patch.dict(check_audit_runs.SCHEDULE_SINCE, kept, clear=True):
@@ -2485,7 +2547,8 @@ class Dispatching(unittest.TestCase):
         # the workflow's work and not its cron.
         empty = {"total_count": 0, "workflow_runs": []}
         with mock.patch.dict(
-            check_audit_runs.SCHEDULE_SINCE, {"macos.yml": "2026-11-01T00:00:00Z"}
+            check_audit_runs.SCHEDULE_SINCE,
+            {"macos.yml": ("2026-11-01T00:00:00Z", "17 5 * * *")},
         ):
             status, out, _, sent = self.repair(
                 ages=self.fresh_audits(),
@@ -2504,8 +2567,8 @@ class Dispatching(unittest.TestCase):
     def test_a_schedule_with_no_recorded_start_is_not_started(self):
         empty = {"total_count": 0, "workflow_runs": []}
         kept = {
-            name: moment
-            for name, moment in check_audit_runs.SCHEDULE_SINCE.items()
+            name: entry
+            for name, entry in check_audit_runs.SCHEDULE_SINCE.items()
             if name != "macos.yml"
         }
         with mock.patch.dict(check_audit_runs.SCHEDULE_SINCE, kept, clear=True):

@@ -1033,6 +1033,17 @@ entries have been removed. The first version in this repository is `1.0.0`.
   decision to stop expecting a daily run would have to move
   `Tools/check-audit-runs.py`'s bound with it, since a bound of a day and a half assumes the
   cron carries the cadence
+- `Tools/check-audit-runs.py` fails when a scheduled workflow's cron changes without its
+  recorded start: each `SCHEDULE_SINCE` entry now holds the moment a `schedule:` reached
+  `main` beside the cron that landed with it, because the wait a schedule with no run is
+  given is the first slot of that cron read forward from that moment. A cron edited alone
+  left that wait ending before the new cron had its first slot, or after it — before the
+  edit had a slot at all — so the run now names both crons and the moment, says which
+  constant to re-record, and fails rather than aging against a trigger the file no longer
+  carries. It is read once for both modes, so a press fails and counts the record in its
+  summary as the judged run does. `Tools/test_check_audit_runs.py` (186 → 190 tests) pins
+  each shipped pair to its file, the failure a cron edited alone prints in `Validate` and in
+  `--dispatch-stale`, and a re-recorded pair passing.
 
 ### Removed
 - `.github/workflows/schedule-probe.yml`, the temporary probe whose own note said to remove

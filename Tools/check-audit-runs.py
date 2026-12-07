@@ -88,10 +88,13 @@ guessed at, because a bound invented for a shape nobody checked is a schedule wa
 nothing.
 
 Every one of those schedules is also aged from a recorded start, as the nightly is from
-`NIGHTLY_SINCE`: `SCHEDULE_SINCE` holds the moment each `schedule:` reached `main`, the
-first slot of the cron the workflow carries now is read forward from it, and a cron that
-has produced nothing by that slot plus the bound fails rather than sitting in `waiting` for
-good. A scheduled workflow with no record fails at once, because an absence nothing can age
+`NIGHTLY_SINCE`: each `SCHEDULE_SINCE` entry holds the moment a `schedule:` reached `main`
+and the cron that landed with it, the first slot of that cron is read forward from the
+moment, and a cron that has produced nothing by that slot plus the bound fails rather than
+sitting in `waiting` for good. The moment and the cron are one entry because the wait means
+something only while both describe the same trigger, so a cron edited without its moment
+re-recorded fails the run instead of being aged from a start that landed with a different
+one. A scheduled workflow with no record fails at once, because an absence nothing can age
 is a schedule nobody watches. A minute field this does not evaluate — `*`, a range, a list
 or a step — falls back to one full period, so a shape the bound reader accepts cannot leave
 the wait unjudged either. `Tools/check-workflows.py` still holds the audits' and
@@ -292,21 +295,24 @@ NIGHTLY_WORKFLOW = "ci.yml"
 # own first opportunity with it. Updated only if the schedule is removed and re-added.
 NIGHTLY_SINCE = "2026-12-04T10:02:30Z"
 # When each other schedule reached `main`, the record `NIGHTLY_SINCE` keeps for the
-# nightly, one per file because the tree's schedules come and go independently. Each is the
-# commit that added the `schedule:` trigger, in UTC, found with
-# `git log -S'schedule:' -- .github/workflows/<file>`: the day the file landed is not that
-# day for a workflow that was scheduled later, and a start that predates its cron would end
-# the wait at once. The crons are read from the files themselves, so an edit that moves a
-# cron moves its own first slot with it. Updated only if a schedule is removed and re-added,
-# and a scheduled workflow with no entry here fails rather than waits: an absence nothing
-# can age is a schedule watched by nothing.
+# nightly, one per file because the tree's schedules come and go independently. Each entry
+# is the moment and the cron that landed with it: the commit that added the `schedule:`
+# trigger, in UTC, found with `git log -S'schedule:' -- .github/workflows/<file>`, beside
+# the `- cron:` line it added. The day the file landed is not that day for a workflow that
+# was scheduled later, and a start that predates its cron would end the wait at once. The
+# two are one entry rather than two that can disagree, because the wait a schedule with no
+# run is given is the first slot of that cron read forward from that moment: an edit that
+# changes the cron without re-recording the moment leaves nothing the wait can be measured
+# from, so `record_drift` fails it. Updated when a schedule is removed and re-added or its
+# cron changed, and a scheduled workflow with no entry here fails rather than waits: an
+# absence nothing can age is a schedule watched by nothing.
 SCHEDULE_SINCE = {
     # ceb48bd, the CodeQL workflow's first commit.
-    "codeql.yml": "2026-11-22T08:43:44Z",
+    "codeql.yml": ("2026-11-22T08:43:44Z", "37 21 * * 5"),
     # 7b7b7cc, which moved the macOS checks out of the release gate onto a schedule.
-    "macos.yml": "2026-12-03T01:51:16Z",
+    "macos.yml": ("2026-12-03T01:51:16Z", "17 5 * * *"),
     # bb01c0d, the file's first commit.
-    "security-scan.yml": "2026-06-18T19:26:12Z",
+    "security-scan.yml": ("2026-06-18T19:26:12Z", "0 2 * * 0"),
 }
 # The weekly CodeQL scan. Its `schedule` is not the only run of that workflow — every push
 # and pull request runs it — but it is the only run that re-reads unchanged code against
@@ -719,16 +725,55 @@ def schedule_start(name, crons):
 
     `since` is when its `schedule:` reached `main`, as `NIGHTLY_SINCE` is for the nightly,
     and `due` the first slot any of its crons could have fired in after that, so the two
-    halves of the start point are one read rather than two that can disagree. A name with
-    no record, and a cron no slot can be read from, leave their half None: the caller fails
-    on that rather than waiting, because a `waiting` with no end is a check that certifies
-    nothing.
+    halves of the start point are one read rather than two that can disagree. The entry
+    also records the cron that landed with the moment, so the wait is measured from a start
+    that describes the file rather than from one that predates it: `record_drift` is what
+    fails the tree when the two have parted. A name with no record, and a cron no slot can
+    be read from, leave their half None: the caller fails on that rather than waiting,
+    because a `waiting` with no end is a check that certifies nothing.
     """
-    since = stamp_of(SCHEDULE_SINCE.get(name) or "")
+    entry = SCHEDULE_SINCE.get(name)
+    since = stamp_of(entry[0] if entry else "")
     if since is None:
         return None, None
     slots = [slot for slot in (cron_slot(since, cron) for cron in crons) if slot]
     return since, min(slots) if slots else None
+
+
+def record_drift(name, crons):
+    """Why `SCHEDULE_SINCE`'s entry no longer dates the cron its file carries, or None.
+
+    Each entry is the moment a `schedule:` reached `main` and the cron that landed with it,
+    because the wait a schedule with no run is given is measured from that moment: the first
+    slot of that cron, read forward from the start. The two halves are worth nothing apart,
+    so a cron edited after the moment was recorded has to re-record the moment as well. A
+    wait measured from a start that landed with a different trigger ends before the new
+    cron has had its first slot, or after it, and neither says whether this schedule has
+    stopped — which is a failure and not another `waiting`, for the same reason a missing
+    record is: a wait that certifies nothing is not a watch.
+
+    `crons` is what `crons_in()` read from the file. A name with no entry is not this
+    function's failure, since a schedule nothing has recorded yet is reported where its
+    absence is judged, and neither is a file with no cron this can read, which the bound
+    reader fails on its own.
+    """
+    entry = SCHEDULE_SINCE.get(name)
+    if entry is None:
+        return None
+    since, recorded = entry
+    carried = tuple(cron.strip() for cron in crons if cron.strip())
+    if not carried or carried == (recorded.strip(),):
+        return None
+    return (
+        f"{name}: its `SCHEDULE_SINCE` entry records the cron {recorded!r} at {since}, but "
+        f"the file carries {', '.join(repr(cron) for cron in carried)}. The wait a "
+        "schedule that has produced no run is given is measured from that moment — the "
+        "first slot of the cron the file carries, read forward from it — so a cron changed "
+        "after its moment was recorded leaves the wait ending before the new cron's first "
+        "slot, or after it, and neither says whether this schedule has stopped: record the "
+        "moment the new cron reached `main`, and the cron beside it, in `SCHEDULE_SINCE` in "
+        "`Tools/check-audit-runs.py`"
+    )
 
 
 def never_verdict(name, now, bound, since, due):
@@ -1598,6 +1643,17 @@ def main(argv=None, request=None, send=None, now=None, pause=None):
         press.append(message)
         print(message, file=sys.stderr if problem else sys.stdout)
 
+    # A recorded start dates the cron that landed with it, and the wait a schedule with no
+    # run is given is measured from that moment, so an edit to either half alone leaves a
+    # wait that certifies nothing. Read once, before either mode judges anything: both age
+    # from these entries, and through `say` a press writes them to its summary too.
+    drifted = 0
+    for name in sorted(scheduled):
+        problem = record_drift(name, scheduled[name])
+        if problem:
+            drifted += 1
+            say(f"FAIL: {problem}", problem=True)
+
     if args.dispatch_stale and args.max_age_hours < MAX_AGE_HOURS:
         overdue = []
         for name in names:
@@ -2248,15 +2304,24 @@ def main(argv=None, request=None, send=None, now=None, pause=None):
         say(
             f"on {args.ref}: {fresh} of {len(names)} audit(s) fresh, {stale} left stale, "
             f"{dispatched} dispatched, {queued} held by a run, {unknown} unknown"
+            + (
+                f", and {drifted} recorded start(s) no longer date their cron"
+                if drifted
+                else ""
+            )
         )
         press_step_summary(press, args.max_age_hours, args.ref)
     else:
         clauses = [pushes, nightly_clause, codeql_clause, others_clause]
+        if drifted:
+            clauses.append(
+                f"{drifted} recorded start(s) no longer date the cron their file carries"
+            )
         print(
             f"{fresh} of {len(names)} audit(s) fresh, {stale} stale, {unknown} unknown; "
             + "; ".join(clause for clause in clauses if clause)
         )
-    return 1 if stale or uncovered or missed or sched_stale else 0
+    return 1 if stale or uncovered or missed or sched_stale or drifted else 0
 
 
 if __name__ == "__main__":

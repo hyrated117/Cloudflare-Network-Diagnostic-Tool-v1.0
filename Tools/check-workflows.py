@@ -182,8 +182,9 @@ checks, and `.github/workflows/verify-release-audit.yml` whether every published
 has a green `verify-release.yml` run created after it was published — the half
 `release.yml`'s dispatch cannot report, since `gh workflow run` only asks for a run. None is gated by any other run, and each asks GitHub rather than reading the tree,
 so any of them can stop working
-quietly in six ways: a dropped `schedule` or `workflow_dispatch` means it never runs, a
-dropped timeout lets a hung request hold a runner for six hours, a dropped `GITHUB_TOKEN`
+quietly in six ways: a dropped `schedule` or `workflow_dispatch` takes away the cron or the
+hand start, which the push to `main` hides by still producing green runs, a dropped
+timeout lets a hung request hold a runner for six hours, a dropped `GITHUB_TOKEN`
 puts the requests back on the unauthenticated quota, where each one fails with `HTTP 403`
 — an error that reads like a stale pin or a missing ruleset — a dropped issue step turns a
 failure into one red row in a list nobody watches, and a dropped close step leaves that
@@ -3003,9 +3004,11 @@ def check_scheduled_audit(label, data, audit, sources=None):
     its issue.
 
     Nothing gates on a scheduled audit, so each of those can go while every run stays
-    green. Without the schedule or the dispatch it never runs at all — and the cron is
-    required as the cadence the file promises rather than as evidence that a run arrives,
-    a `schedule` being best effort — and the fault each
+    green. Without the schedule the audit loses the cadence the file promises, and without
+    the dispatch it cannot be asked for by hand; the push a merge to `main` starts keeps a
+    run arriving either way, so neither loss shows in the runs — the cron is required as
+    that cadence rather than as evidence that a run arrives, a `schedule` being best
+    effort — and the fault each
     exists to catch — a release tag re-pointed under a commit that already passed, a
     stored ruleset edited so a check no longer blocks, or a required check that concluded
     red on the tip of `main` — changes nothing in the tree, so no other check can see it. Without `GITHUB_TOKEN` the requests fall back to the
@@ -3136,8 +3139,8 @@ past 65,536 characters is refused with a 422 that files nothing.
             ]
             if "schedule" not in mapping or not crons:
                 fail(
-                    f"{label} has no schedule cron, so the audit only runs when someone "
-                    f"dispatches it and {audit['unscheduled']}"
+                    f"{label} has no schedule cron, so it runs only on a push to `main` "
+                    f"or a hand dispatch, and {audit['unscheduled']}"
                 )
             elif not any(is_daily(cron) for cron in crons):
                 fail(

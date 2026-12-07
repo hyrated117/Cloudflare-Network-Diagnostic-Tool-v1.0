@@ -74,7 +74,7 @@ class IssueBodyRule(unittest.TestCase):
         ]
         for drill in drills:
             arguments += [f"--simulate_{drill}", "true"]
-        return subprocess.run(arguments, capture_output=True, text=True, timeout=60)
+        return subprocess.run(arguments, capture_output=True, encoding="utf-8", text=True, timeout=60)
 
     def paragraphs(self, run):
         """The body's blocks: the opening, the indented detail, the closing."""
@@ -335,7 +335,7 @@ class IssueBodyRule(unittest.TestCase):
                 value,
             ]
             self.log.write_text("FAIL: a real finding\n", encoding="utf-8")
-            run = subprocess.run(arguments, capture_output=True, text=True, timeout=60)
+            run = subprocess.run(arguments, capture_output=True, encoding="utf-8", text=True, timeout=60)
             self.assertEqual(run.returncode, 0, run.stderr)
             self.assertNotIn("asked for", run.stdout)
             self.assertIn("1 ruleset check(s) failed.", self.opening(run))
@@ -357,7 +357,7 @@ class IssueBodyRule(unittest.TestCase):
                 "yes",
             ],
             capture_output=True,
-            text=True,
+            encoding="utf-8", text=True,
             timeout=60,
         )
         self.assertEqual(run.returncode, 2)
@@ -372,6 +372,25 @@ class IssueBodyRule(unittest.TestCase):
         self.assertEqual(run.returncode, 0, run.stderr)
         self.assertIn("was drilled with no audit log at all", self.opening(run))
         self.assertNotIn("traceback output", run.stdout)
+
+    def test_a_two_drill_run_names_both_inputs_in_the_body(self):
+        # Only the branch that ran prints its own wording, but the issue says every input
+        # the dispatch set: a reader told simulate_drift would otherwise never learn that
+        # simulate_failure was ticked in the same run.
+        run = self.compose(
+            drills=("drift", "failure"),
+            log="FAIL: canned ruleset-audit drift: drifted\n",
+        )
+        self.assert_filed(run)
+        self.assertIn(
+            f"by workflow_dispatch (simulate_failure and simulate_drift).",
+            self.opening(run),
+        )
+        self.assertIn(
+            "asked for a drill by setting simulate_failure and simulate_drift, "
+            "so there is nothing to fix",
+            self.closing(run),
+        )
 
     def test_an_unknown_argument_is_refused(self):
         run = subprocess.run(
@@ -388,7 +407,7 @@ class IssueBodyRule(unittest.TestCase):
                 "x",
             ],
             capture_output=True,
-            text=True,
+            encoding="utf-8", text=True,
             timeout=60,
         )
         self.assertEqual(run.returncode, 2)
@@ -397,7 +416,7 @@ class IssueBodyRule(unittest.TestCase):
 
     def test_a_flag_without_a_value_is_refused(self):
         run = subprocess.run(
-            ["sh", str(SCRIPT), "--log"], capture_output=True, text=True, timeout=60
+            ["sh", str(SCRIPT), "--log"], capture_output=True, encoding="utf-8", text=True, timeout=60
         )
         self.assertEqual(run.returncode, 2)
         self.assertEqual(run.stdout, "")
@@ -407,7 +426,7 @@ class IssueBodyRule(unittest.TestCase):
         run = subprocess.run(
             ["sh", str(SCRIPT), "--run-url", URL, "--trigger", "scheduled"],
             capture_output=True,
-            text=True,
+            encoding="utf-8", text=True,
             timeout=60,
         )
         self.assertEqual(run.returncode, 2)
@@ -420,7 +439,7 @@ class IssueBodyRule(unittest.TestCase):
         run = subprocess.run(
             ["sh", str(SCRIPT), "--log", str(self.log), "--run-url", URL],
             capture_output=True,
-            text=True,
+            encoding="utf-8", text=True,
             timeout=60,
         )
         self.assertEqual(run.returncode, 2)

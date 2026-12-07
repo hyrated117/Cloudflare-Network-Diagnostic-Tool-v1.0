@@ -132,7 +132,7 @@ jobs:
       - name: Simulate a failed audit
         if: ${{ inputs.simulate_failure }}
         run: |
-          printf 'FAIL: canned ruleset-audit drill: this failure was asked for with workflow_dispatch (simulate_failure), not found in the ruleset; no check was judged and the stored ruleset was not changed\n' > ruleset-audit.log
+          printf 'FAIL: canned ruleset-audit drill: this failure was asked for with workflow_dispatch, not found in the ruleset; no check was judged and the stored ruleset was not changed\n' > ruleset-audit.log
           exit 1
 
       # The second drill, for the branch the one above can never reach: this line is shaped
@@ -143,7 +143,7 @@ jobs:
       - name: Simulate a drifted ruleset
         if: ${{ inputs.simulate_drift }}
         run: |
-          printf 'FAIL: canned ruleset-audit drift: ruleset 27486599 does not require "Validate (Node 20, Python 3.12)"; this failure was asked for with workflow_dispatch (simulate_drift), no check was judged and the stored ruleset was not changed\n' > ruleset-audit.log
+          printf 'FAIL: canned ruleset-audit drift: ruleset 27486599 does not require "Validate (Node 20, Python 3.12)"; this failure was asked for with workflow_dispatch, no check was judged and the stored ruleset was not changed\n' > ruleset-audit.log
           exit 1
 
       # The third drill reaches the one branch no `FAIL: ` line can reach: the reporter's
@@ -155,7 +155,7 @@ jobs:
       - name: Simulate a run that printed no audit log
         if: ${{ inputs.simulate_silence }}
         run: |
-          printf 'canned ruleset-audit silence: this failure was asked for with workflow_dispatch (simulate_silence); it writes nothing the reporter reads, no check was judged and the stored ruleset was not changed\n'
+          printf 'canned ruleset-audit silence: this failure was asked for with workflow_dispatch; it writes nothing the reporter reads, no check was judged and the stored ruleset was not changed\n'
           exit 1
 
       # The fourth drill reaches the other branch a `FAIL: ` line cannot: output with no
@@ -165,7 +165,7 @@ jobs:
       - name: Simulate an audit that stopped before naming a check
         if: ${{ inputs.simulate_traceback }}
         run: |
-          printf 'Traceback (most recent call last):\n  File "Tools/check-ruleset.py", line 383, in main\n    problems.extend(compare(data, expected_contexts()))\ncanned ruleset-audit traceback: this failure was asked for with workflow_dispatch (simulate_traceback); no check was judged\nKeyError: 27486599\n' > ruleset-audit.log
+          printf 'Traceback (most recent call last):\n  File "Tools/check-ruleset.py", line 383, in main\n    problems.extend(compare(data, expected_contexts()))\ncanned ruleset-audit traceback: this failure was asked for with workflow_dispatch; no check was judged\nKeyError: 27486599\n' > ruleset-audit.log
           exit 1
 
       # Stdlib only, so there is nothing to install: the script asks one URL. The output

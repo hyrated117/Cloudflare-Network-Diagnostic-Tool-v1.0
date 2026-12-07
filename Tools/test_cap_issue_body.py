@@ -44,7 +44,12 @@ class CapRule(unittest.TestCase):
 
     def run_cap(self, detail):
         return subprocess.run(
-            ["sh", str(SCRIPT)], input=detail, capture_output=True, text=True, timeout=60
+            ["sh", str(SCRIPT)],
+            input=detail,
+            capture_output=True,
+            encoding="utf-8",
+            text=True,
+            timeout=60,
         )
 
     def capped(self, detail):

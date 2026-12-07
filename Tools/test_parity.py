@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Differential test: both servers must answer a randomized corpus identically.
 
-`Tools/check-conformance.py` pins 30 hand-written cases. That catches drift in the
+`Tools/check-conformance.py` pins 31 hand-written cases. That catches drift in the
 behaviour someone thought to list, and nothing else. This drives both servers with a
 seeded random corpus plus a fixed set of edge cases and fails on any difference in the
 JSON-RPC responses, so validation rules, error wording, argument defaults, protocol
@@ -389,7 +389,15 @@ def build_env(workdir):
 
 
 def run_server(command, stdin, env):
-    return subprocess.run(command, input=stdin, capture_output=True, text=True, env=env, timeout=180)
+    return subprocess.run(
+        command,
+        input=stdin,
+        capture_output=True,
+        encoding="utf-8",
+        text=True,
+        env=env,
+        timeout=180,
+    )
 
 
 def check_outcomes(label, normalized):

@@ -145,6 +145,34 @@ jobs:
       - name: Run every tool check and self-test
         run: python Tools/run-tests.py
 
+      # The suite passes on a UTF-8 machine even when a file read or a subprocess capture
+      # omits its encoding, because the locale's preferred encoding happens to be UTF-8.
+      # The second run sets the C locale and turns off the two switches that would put
+      # Python back on UTF-8 — PEP 538's coercion and the UTF-8 mode — so the default is
+      # ASCII and a call that forgets `encoding="utf-8"` fails here rather than only in a
+      # strict-locale run somebody remembers to make. The ordinary run above is what a
+      # developer sees; this one is what a host with a non-UTF-8 locale does.
+      - name: Run every tool check and self-test in the C locale
+        env:
+          LC_ALL: C
+          PYTHONCOERCECLOCALE: '0'
+          PYTHONUTF8: '0'
+        run: python Tools/run-tests.py
+
+      # The runner leaves these three to `core-checks.yml`, because they drive a server
+      # process rather than import a module. They are the ones whose failures moved with
+      # the locale — a server that encodes its argv or decodes its child with the locale's
+      # preferred encoding — so the C locale run has to reach them too.
+      - name: Run the server tests in the C locale
+        env:
+          LC_ALL: C
+          PYTHONCOERCECLOCALE: '0'
+          PYTHONUTF8: '0'
+        run: |
+          python Tools/test_parity.py
+          python Tools/test_injection.py
+          python Tools/test_session_survival.py
+
       # Nothing gates on the two scheduled audits: their runs are rows in the Actions tab,
       # and the one failure they cannot report is their own schedule stopping. GitHub
       # disables a `schedule` in a public repository after sixty days without activity and
@@ -317,7 +345,7 @@ jobs:
       # The tarball carries no shellcheck, so it is installed separately and actionlint
       # picks it up from `PATH` to check the shell in every `run:` block. The runner
       # image's shellcheck moves with the image, so it is pinned here.
-      # The seven scripts are clean at the default severity, so a finding the pinned
+      # The eight scripts are clean at the default severity, so a finding the pinned
       # version reports is new.
       - name: Install shellcheck
         env:

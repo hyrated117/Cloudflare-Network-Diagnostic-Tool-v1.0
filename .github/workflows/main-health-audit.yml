@@ -114,6 +114,15 @@ name: Main health
 # behind does not outlive its drill. `Tools/check-workflows.py` holds both titles, both
 # choices and that second lookup in place, and `Tools/test_check_workflows.py` drops and
 # merges them to prove each way fails.
+#
+# The body those steps file is composed in `Tools/main-health-issue.sh` rather than in the
+# step, so `Tools/test_main_health_issue.py` can run its four branches against fake logs on
+# every `Tools/run-tests.py` — a dispatch is the only way to reach three of them on real
+# GitHub. The script builds the list of drill inputs from the flags it is handed, so a
+# dispatch that ticks more than one box is named in full even though the branch chain
+# reaches only the first, and the step keeps a body of its own for the run a failed checkout
+# leaves no script at all. `Tools/check-workflows.py` holds the invocation, the arguments,
+# the fallback and each drill's sentence inside the branch it reaches.
 on:
   # A merge is when the tip changes, and it is also the one run a brand-new audit can have
   # before that merge's required checks ask `Tools/check-audit-runs.py` whether it has ever
@@ -168,12 +177,12 @@ jobs:
 
       # The drill goes first so it fails the job on its own terms: the audit step below is
       # skipped on that run, nothing is read, and the reporter runs because this step
-      # failed. It writes the same file the audit step writes, with the one line the
-      # reporter counts, and says in that line that the failure was asked for.
+      # failed. It writes the same file the audit step writes, with the one line the body
+      # script counts, and says in that line that the failure was asked for.
       - name: Simulate a failed audit
         if: ${{ inputs.simulate_failure }}
         run: |
-          printf 'FAIL: canned main-health drill: this failure was asked for with workflow_dispatch (simulate_failure), not found on main; no check was judged and nothing was read\n' > main-health.log
+          printf 'FAIL: canned main-health drill: this failure was asked for with workflow_dispatch, not found on main; no check was judged and nothing was read\n' > main-health.log
           exit 1
 
       # The second drill, for the branch the one above can never reach: this line is shaped
@@ -184,7 +193,7 @@ jobs:
       - name: Simulate a finding on the tip of main
         if: ${{ inputs.simulate_drift }}
         run: |
-          printf 'FAIL: canned main-health drift: Lint workflows and shell concluded failure on the tip of main (canned); this failure was asked for with workflow_dispatch (simulate_drift), no check was judged and nothing was read\n' > main-health.log
+          printf 'FAIL: canned main-health drift: Lint workflows and shell concluded failure on the tip of main (canned); this failure was asked for with workflow_dispatch, no check was judged and nothing was read\n' > main-health.log
           exit 1
 
       # Stdlib only, so there is nothing to install: the script asks two URLs. The output
@@ -226,69 +235,53 @@ jobs:
           # page as the list fills: the lookup would read it as missing and file a second
           # one. The limit is far past any list this repository is likely to hold.
           run_url="${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
-          # The audit may never have run: a failed checkout fails this job with no log at
-          # all, and reading a missing file would kill this step under errexit, filing
-          # nothing for the failure that most needs reporting.
-          output=$(cat main-health.log 2>/dev/null || true)
-          failures=$(printf '%s\n' "$output" | grep '^FAIL' || true)
-          count=$(printf '%s\n' "$failures" | grep -c '^FAIL' || true)
           # The issue names the trigger this run actually had, so a merge and a hand dispatch
           # are not reported as a scheduled failure: the three triggers are read from
           # `github.event_name`, and any other event says its own name rather than borrowing
-          # one of theirs.
+          # one of theirs. The body script prints it, so it is passed on as it is.
           trigger=$(case "${{ github.event_name }}" in
             schedule) printf 'scheduled' ;;
             push) printf 'push-triggered' ;;
             workflow_dispatch) printf 'dispatch-triggered' ;;
             *) printf '%s-triggered' "${{ github.event_name }}" ;;
           esac)
-          # A drilled run is not a fault, so it must not read like one: this branch comes
-          # first, before any branch that claims the audit found something, and says that
-          # nothing was judged. The input is empty on a scheduled or pushed run, so neither
-          # claim below is ever reached by one.
-          if [ "${{ inputs.simulate_failure }}" = 'true' ]; then
-            opening=$(printf 'The main health audit was drilled on run %s by workflow_dispatch (simulate_failure). No check was judged, so nothing is known to be red on main: this issue exists to exercise these steps, and the next run that passes closes it.' "$run_url")
-            detail=$failures
-            closing='This run asked for the drill by setting simulate_failure, so there is nothing to fix. A run that passes closes this issue.'
-          elif [ -z "$output" ]; then
-            opening=$(printf 'The %s main health audit failed on run %s before it printed anything, so it stopped in a step ahead of the audit and no check on main was judged.' "$trigger" "$run_url")
-            detail='no audit output: the job failed before the audit step ran'
-            closing='The failure is in a step ahead of the audit, so the run log names it: checkout or the workflow itself.'
-          elif [ "$count" = '0' ]; then
-            opening=$(printf 'The %s main health audit failed on run %s before it could judge the tip of main; the tail of its output is below.' "$trigger" "$run_url")
-            detail=$(printf '%s\n' "$output" | tail -20)
-            closing='The audit stopped without naming a check, so the run log and the output above are where the cause is.'
-          else
-            opening=$(printf 'The %s main health audit failed on run %s: %s problem(s) with the tip of main.' "$trigger" "$run_url" "$count")
-            # A check-shaped failure is a drill too, and this is the branch it exists for:
-            # the sentence saying it was asked for goes first, and the wording below it is
-            # the one a real finding prints. A guard of its own ahead of the claim would
-            # leave that wording unexercised, which is the one thing this drill is for.
-            if [ "${{ inputs.simulate_drift }}" = 'true' ]; then
-              opening=$(printf 'The main health audit was drilled with a check-shaped failure on run %s by workflow_dispatch (simulate_drift). No check was judged, so nothing is known to be red on main: the failure below was asked for, and nothing was read from the tip.\n\n%s' "$run_url" "$opening")
-            fi
-            detail=$failures
-            closing='A line that names a check gives the conclusion it reached and the run that reported it, so a red check on main is repaired by pushing the fix or by re-running it if the failure was the runner. A line that says a check has no run, or was still queued, gives how long the tip has had: a required context nothing reports is repaired by restoring its name to the workflow that reported it. A line that says the API could not be read means main was not judged at all, and the run log has the cause. This body is replaced by every failing run, so it always names the newest one.'
+          # The body is composed in `Tools/main-health-issue.sh`: its four branches are run
+          # against fake logs by `Tools/test_main_health_issue.py` on every run, which a
+          # dispatch alone could never do, and it builds the list of drill inputs from the
+          # flags below rather than being handed one, so the issue cannot name a set that
+          # disagrees with the branch that ran. Each flag is the input of the same name,
+          # passed through rather than decided here — `true` only on the run that asked for
+          # that drill — so this file cannot pick a branch of its own.
+          #
+          # A checkout that fails leaves no tree, so it leaves no script, and that is the
+          # failure these steps exist for. The script is tried once the tree is there, and
+          # the body is written here whenever it composed nothing — no script, one that
+          # could not be read, or one that exited nonzero — so the failure is still filed,
+          # saying only that the body is missing rather than judging the tip for it. The
+          # rule holds that fallback in place beside the invocation and the file it writes.
+          if [ -f Tools/main-health-issue.sh ]; then
+            sh Tools/main-health-issue.sh \
+              --log main-health.log \
+              --run-url "$run_url" \
+              --trigger "$trigger" \
+              --simulate_failure "${{ inputs.simulate_failure }}" \
+              --simulate_drift "${{ inputs.simulate_drift }}" \
+              --simulate_partial "${{ inputs.simulate_partial }}" \
+              > main-health-issue.md || rm -f main-health-issue.md
           fi
-          # GitHub refuses a body past 65,536 characters with a 422 and files nothing, and
-          # the log quoted above is the one input whose size nobody controls: a single line
-          # can hold a whole HTTP response. The cap keeps the first lines, each cut to a
-          # width, and says what it left out. It is read from the tree, which a failed
-          # checkout may not have — and with no checkout there is no log either, so the body
-          # is already fixed wording and needs no cap.
-          if [ -f Tools/cap-issue-body.sh ]; then
-            detail=$(printf '%s\n' "$detail" | sh Tools/cap-issue-body.sh)
+          if [ ! -s main-health-issue.md ]; then
+            {
+              printf 'The %s main health audit failed on run %s and no issue body was composed for it, so no check on main is shown here.\n\n' "$trigger" "$run_url"
+              printf '%s\n\n' '    no audit body: the tree could not be read, or the body script stopped before writing one'
+              printf 'A drill this run asked for is not named here either. The failure is in a step ahead of the audit, so the run log names it: the checkout, or the workflow itself.\n'
+            } > main-health-issue.md
           fi
-          {
-            printf '%s\n\n' "$opening"
-            printf '%s\n' "$detail" | sed 's/^/    /'
-            printf '\n%s\n' "$closing"
-          } > main-health-issue.md
           # A drill is not a fault, and this step is the one a fault reaches: a drilled run
           # looks the drill's issue up instead, so the body of a real finding is never
-          # replaced by canned output. The choice sits after the wording above — the claims
-          # are what the drift drill exists to exercise — and before the lookup, which is
-          # what names the issue. Both inputs are empty on a scheduled or pushed run.
+          # replaced by canned output. The choice sits after the composition above — the
+          # claims are what the drift drill exists to exercise — and before the lookup,
+          # which is what names the issue. Both inputs are empty on a scheduled or pushed
+          # run.
           if [ "${{ inputs.simulate_failure }}" = 'true' ] || [ "${{ inputs.simulate_drift }}" = 'true' ]; then
             AUDIT_ISSUE="$AUDIT_DRILL_ISSUE"
           fi

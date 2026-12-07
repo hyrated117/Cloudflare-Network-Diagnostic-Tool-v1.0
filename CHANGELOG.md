@@ -13,6 +13,26 @@ entries have been removed. The first version in this repository is `1.0.0`.
 ## [Unreleased]
 
 ### Added
+- The ruleset and main-health audits' drill issues name every drill input the dispatch set,
+  not only the branch that ran. With both `simulate_drift` and `simulate_failure` ticked,
+  the issue used to say `(simulate_failure)` and nothing recorded that drift had been asked
+  for too; both reporters now list the requested inputs in the order the workflow declares
+  them, in the opening sentence and the closing sentence, so a combined dispatch reads as
+  what it was. The canned `FAIL:` lines no longer name one input either, so the detail they
+  quote cannot contradict the list above it. `Tools/ruleset-audit-issue.sh` derives the list
+  from the flags it already receives, and `Tools/test_ruleset_audit_issue.py` pins a
+  two-input run naming both while still printing only the first matching branch's wording.
+- The main-health audit's issue body is composed in `Tools/main-health-issue.sh`, the way
+  the ruleset audit's already was, so `Tools/test_main_health_issue.py` runs its four
+  branches against fake logs on every `Tools/run-tests.py` instead of leaving three of
+  them to a dispatch. The script derives the drill list from the flags it is handed,
+  so a dispatch that ticks `simulate_failure` and `simulate_drift` names both in the
+  opening and closing sentences, and one that adds `simulate_partial` names that too;
+  the failure drill's sentence stays first, with the check-shaped drill's wording
+  after it in the branch a real finding prints. The step keeps a body of its own for
+  the run a failed checkout leaves no script at all, and `Tools/check-workflows.py`
+  holds the invocation, its arguments, that fallback and each drill's sentence inside
+  the branch it reaches.
 - `Tools/check-runbook-copies.py` marks, in the step summary's diff, each of the doc's lines
   that no annotation holds: those lines are the only ones a pull request names nowhere, and
   the page printed them beside the annotated ones without saying which was which. Each
@@ -20,7 +40,9 @@ entries have been removed. The first version in this repository is `1.0.0`.
   caption says what the mark means, so a divergence wider than the annotations can still be
   read line by line in one run. The mark is read off the hunk header that opens each run, so
   it stays on its own doc line where the unchanged lines split the diff, and the record's
-  `+` lines are never marked — they are the text to copy.
+  `+` lines are never marked — they are the text to copy. The count line above the diff no
+  longer says those lines are left to the log alone: it says how many of them the summary's
+  diff marks, so the page and the log are not read as two different sets of lines.
   `Tools/test_check_runbook_copies.py` (101 → 103 tests) pins the eight marks of a
   twenty-five-line divergence, the marks of the second hunk of a forty-line one, and that a
   fully annotated divergence carries no mark at all.
@@ -269,7 +291,7 @@ entries have been removed. The first version in this repository is `1.0.0`.
   the job's `always()` or its two guards, either verification from `needs`,
   `issues: write`, the title, the tag, a token or repository, pipefail, either asset, the
   digest comparison, the pinned lookup, the cap or the closer fails `Validate`; it takes
-  the workflow-check count from twenty to 23.
+  the workflow-check count from twenty to 25.
 - `verify-release.yml` carries a `simulate_failure` drill, so its report and close steps run
   on GitHub instead of waiting for a broken release. Both steps are the half a passing
   verification never reaches, and the only other way to reach them is a release whose
@@ -889,7 +911,7 @@ entries have been removed. The first version in this repository is `1.0.0`.
   which are clean today so any finding fails the job. `shellcheck` is installed in the
   job from its pinned release tarball and checked against the asset's SHA-256, so the
   runner image cannot move it
-- `Tools/check-workflows.py` plus a `Validate` step, asserting the 23 rules that
+- `Tools/check-workflows.py` plus a `Validate` step, asserting the 25 rules that
   fail silently on GitHub. It fails when `ci.yml`, `codeql.yml`,
   `dependency-review.yml` or `security-scan.yml` puts a `branches`/`branches-ignore`
   filter back on `pull_request` or drops the trigger (a filter only matches a listed
@@ -1062,6 +1084,23 @@ entries have been removed. The first version in this repository is `1.0.0`.
   decision to stop expecting a daily run would have to move
   `Tools/check-audit-runs.py`'s bound with it, since a bound of a day and a half assumes the
   cron carries the cadence
+- Subprocess captures and file reads in `Tools/` decode as UTF-8 instead of the locale's
+  encoding, so a non-ASCII byte no longer raises `UnicodeDecodeError` under `LC_ALL=C`:
+  the issue bodies' ellipsis, the cap test's multi-byte feed, the installers' emoji and the
+  parity fixtures each carry one. `Tools/check-workflows.py` gains `check_text_encoding`,
+  which reads every `Tools/*.py` with `ast` and fails a `subprocess` call that asks for
+  text, an `open()` without a binary mode, and a `Path.read_text`/`write_text` when none
+  names an encoding, so a new capture cannot reintroduce the flaw where a UTF-8 machine —
+  CI included — would never show it. It flagged `validate-json.py`'s `open(path, 'r')`,
+  now UTF-8, and `ci.yml` runs the suite a second time under `LC_ALL=C` with
+  `PYTHONCOERCECLOCALE=0` and `PYTHONUTF8=0`, so this class of bug fails in CI instead of
+  only in a manual strict-locale run. The three server tests the runner leaves to
+  `core-checks.yml` run under the same locale in a step of their own: that caught the
+  Python server encoding its traceroute argv with the locale's filesystem encoding, which
+  cannot carry the U+FFFD it substitutes for a lone surrogate, so it answered an error
+  where Node answered `ok`. It now passes UTF-8 bytes and decodes the child as UTF-8, as
+  Node does. `check_strict_locale` is the 25th rule: it fails when the strict step, one of
+  its three variables, or one of the three server tests is dropped.
 - `Tools/check-audit-runs.py` fails when a scheduled workflow's cron changes without its
   recorded start: each `SCHEDULE_SINCE` entry now holds the moment a `schedule:` reached
   `main` beside the cron that landed with it, because the wait a schedule with no run is
@@ -1753,6 +1792,16 @@ entries have been removed. The first version in this repository is `1.0.0`.
   the server does not speak
 
 ### Fixed
+- `Tools/check-runbook-copies.py` counts the doc lines it marks in the step summary from the
+  doc's own faults, not by skipping `len(noticed)` positions in the fault list. A notice is
+  only ever a doc line, so a refused seal or a state line that fell in the notice range
+  started the marks that many faults too early and re-marked doc lines that already had a
+  notice: with eight unreadable state lines ahead of a twenty-five-line divergence, the
+  eighth was left to the log and the page marked sixteen lines, doc line 10 among them,
+  while only the fifteen past the notices were unannotated. The count sentence above the
+  diff named that same inflated number. `Tools/test_check_runbook_copies.py` (103 → 104
+  tests) pins the ordering: seven errors, ten notices, sixteen faults left to the log, and
+  exactly the fifteen doc lines past the notices marked.
 - `Tools/check-audit-runs.py` reads a workflow's `schedule:` past a comment-only line
   instead of ending the block there. A `#` line is not a key, but read as the first
   unindented line it closed the schedule before its `- cron:` entries, so a workflow that
@@ -2031,6 +2080,16 @@ entries have been removed. The first version in this repository is `1.0.0`.
   posted under that name could satisfy the merge gate. Each required context is now held
   to that app's id, and an unpinned context — or one pinned to another app — is reported
   with the id it needs
+
+### Security
+- `export_results` defuses CSV formula injection (CWE-1236) in both servers: a string cell
+  that starts with `=`, `+`, `-`, `@`, a tab or a carriage return is prefixed with an
+  apostrophe, so an export opened in Excel or LibreOffice reads it as text instead of
+  evaluating it as a formula. The payload is caller-supplied, and the two servers had
+  agreed on the unsafe form, so `Tools/check-conformance.py` carries a 31st case whose
+  rows are asserted against written-down text, not only compared server to server: it
+  pins a formula-shaped key and the tab and carriage-return triggers as well as the
+  `=`, `+`, `-` and `@` ones, so a guard dropped from both servers together still fails.
 
 ## [1.0.1] - 2026-11-25
 

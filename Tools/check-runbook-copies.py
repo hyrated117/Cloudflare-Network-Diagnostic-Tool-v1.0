@@ -162,9 +162,12 @@ Comparison = namedtuple("Comparison", "problems doc_faults faults diff")
 
 # What a failed run asks the step summary to say: every problem it found, the ones no diff
 # carries, how many doc lines differ, how many faults there are and how many reached an
-# annotation at each level, and each whole divergence with the caption that names it, the
-# doc lines no annotation holds marked beside their text.
-Report = namedtuple("Report", "problems others doc_lines faults annotated noticed diffs")
+# annotation at each level, how many doc lines the summary marks because no annotation holds
+# them, and each whole divergence with the caption that names it, the doc lines no annotation
+# holds marked beside their text.
+Report = namedtuple(
+    "Report", "problems others doc_lines faults annotated noticed marked diffs"
+)
 
 
 def refused(problems, faults, path, number, detail):
@@ -666,16 +669,22 @@ def tallied(report):
 
     A live read and a doc that ends before the record are problems with no fault on a line,
     so a failing run can have no faults at all; the sentence then says how many problems it
-    found rather than claiming a fault count of zero.
+    found rather than claiming a fault count of zero. The faults past both levels are the
+    log's, but the doc's lines among them are also marked beside their text in the summary's
+    diff, so the count names both and cannot leave the page's marks out of the sentence that
+    says where those lines went.
     """
     counts = []
     if report.doc_lines:
         counts.append(f"{report.doc_lines} line(s) of {DOC} differ from {RECORD}")
     if report.faults:
         left = report.faults - report.annotated - report.noticed
+        tail = f"{left} left to the log"
+        if report.marked:
+            tail += f", {report.marked} of them marked in the summary's diff"
         counts.append(
             f"{report.faults} fault(s) in all: {report.annotated} annotated as errors, "
-            f"{report.noticed} as notices, {left} left to the log"
+            f"{report.noticed} as notices, {tail}"
         )
     if not counts:
         counts.append(
@@ -759,6 +768,7 @@ def failed(problem, path, line=None):
             faults=1,
             annotated=1,
             noticed=0,
+            marked=0,
             diffs=[],
         )
     )
@@ -899,19 +909,17 @@ def main(root=ROOT, live=None, revision=None, outline=None, today=None):
     # level of their own, so the rest go out there rather than being dropped. Only doc lines —
     # a refused seal or a moved pin keeps its place in the log and the summary, since a notice
     # would read as the milder finding it is not.
-    noticed = [fault for fault in faults[len(annotated):] if fault.path == DOC][
-        :NOTICE_LIMIT
-    ]
+    doc_past_errors = [fault for fault in faults[len(annotated):] if fault.path == DOC]
+    noticed = doc_past_errors[:NOTICE_LIMIT]
     for fault in noticed:
         annotate(fault.path, fault.line, fault.message, level="notice")
     left_out = len(faults) - len(annotated) - len(noticed)
     # The doc's lines past both levels: the summary marks them, since a pull request names
-    # them nowhere and the page is the one place they are still readable.
-    unmarked = [
-        fault.line
-        for fault in faults[len(annotated) + len(noticed) :]
-        if fault.path == DOC
-    ]
+    # them nowhere and the page is the one place they are still readable. They are taken
+    # from the doc's own faults, never by skipping `len(noticed)` positions in `faults`: a
+    # refused seal or a state line in the notice range holds no notice, so a skip by count
+    # would start the marks on doc lines that already have one.
+    unmarked = [fault.line for fault in doc_past_errors[len(noticed) :]]
     if noticed:
         print(
             f"{len(noticed)} doc line(s) past this guard's {ANNOTATION_BUDGET} errors were "
@@ -944,6 +952,7 @@ def main(root=ROOT, live=None, revision=None, outline=None, today=None):
             faults=len(faults),
             annotated=len(annotated),
             noticed=len(noticed),
+            marked=len(unmarked),
             diffs=diffs,
         )
     )

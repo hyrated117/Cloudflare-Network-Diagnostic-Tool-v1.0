@@ -2460,10 +2460,12 @@ def jobs_running(jobs, *needles):
 def check_macos_checks(label, data):
     """The scheduled macOS run must keep its triggers, its shared call and the vector job.
 
-    Nothing else watches this workflow: it gates no push or release, so a dropped
-    `schedule` means GitHub never creates the run, a dropped `workflow_dispatch` leaves no
-    way to ask for one, and a call moved onto another runner — or replaced by an inline
-    copy of the steps — stops covering macOS while every run stays green. The same is true
+    No run of its own would notice these going: it gates no push or release, so a dropped
+    `schedule` means GitHub never creates the run — and, with no `schedule:` left in the
+    file, leaves the list of scheduled workflows `Tools/check-audit-runs.py` ages, so the
+    silence is not reported there either — a dropped `workflow_dispatch` leaves no way to
+    ask for one, and a call moved onto another runner — or replaced by an inline copy of
+    the steps — stops covering macOS while every run stays green. The same is true
     of the LibreSSL vector job: deleted, moved off macOS or run without the flag that
     requires LibreSSL, it leaves every run green and the claim about the system binary
     unchecked.

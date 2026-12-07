@@ -46,7 +46,7 @@ In all eight runs `started_at` equals `completed_at` to the second, so GitHub re
 
 **Why the log still is not quoted here.** Each build ID's detail link is a dashboard page under `dash.cloudflare.com`, and requesting one without a signed-in Cloudflare session returns `403`. The matching API route, `GET https://api.cloudflare.com/client/v4/accounts/<account id>/builds/builds/<build id>`, returns `400` with error `9106`, `Missing X-Auth-Key, X-Auth-Email or Authorization headers`, so it needs an API token scoped to Workers Builds for that account. Neither is available from this repository, which is why the error text stays with whoever opens the dashboard and why the checklist at the end still lists it as unanswered.
 
-**What is not affected.** The deployments answering today are the ones that answered on 2026-12-04. `https://cloudflarediagnostictool-v1.hyrated117.workers.dev/` still returns `200` with `content-type: application/json` and the identical endpoint index — `GET /api/health`, `POST /api/dns`, `POST /api/ssl`, `POST /api/http`, `POST /api/ai`, `GET /api/r2`, `GET /api/history`, `GET /api/kv/:key`, `POST /api/kv`, `POST /api/full` — and `https://cloudflare-network-diagnostic-tool-v1-0.hyrated117.workers.dev/` still returns `404` with `error code: 1042`. A build that fails in under a second never reaches a deploy step, so nothing either Worker serves changed when these checks went red. **[unconfirmed: that no build in either account deployed anything since 2026-12-04 — only each Worker's Deployments tab can show that]**
+**What is not affected.** The deployments answering today are the ones that answered on 2026-12-04. `https://cloudflarediagnostictool-v1.hyrated117.workers.dev/` still returns `200` with `content-type: application/json` and the identical endpoint index — `GET /api/health`, `POST /api/dns`, `POST /api/ssl`, `POST /api/http`, `POST /api/ai`, `GET /api/r2`, `GET /api/history`, `GET /api/kv/:key`, `POST /api/kv`, `POST /api/full` — and `https://cloudflare-network-diagnostic-tool-v1-0.hyrated117.workers.dev/` still returns `404` with `error code: 1042`. A build that fails in under a second probably never reached a deploy step, so the deployments either Worker serves probably did not change when these checks went red; only each Worker's Deployments tab can confirm that. **[unconfirmed: whether any build in either account deployed anything since 2026-12-04 — only each Worker's Deployments tab can show that]**
 
 ## Step 0: record the baseline first
 
@@ -246,6 +246,7 @@ Every tag in this runbook, grouped by the page that answers it, so one signed-in
 [//]: # "fb-suggestion: eyJpZCI6ImItMGdrOGo3diIsImtpbmQiOiJpZCIsImhhc2giOiIxZ3FvODlmIn0"
 [//]: # "fb-suggestion: eyJpZCI6ImItMWp4YXR6ciIsImtpbmQiOiJpZCIsImhhc2giOiIxMGVsZG9lIn0"
 [//]: # "fb-suggestion: eyJpZCI6ImItMTlwYTF1dCIsImtpbmQiOiJpZCIsImhhc2giOiIwZnJ1MzV0In0"
+[//]: # "fb-suggestion: eyJpZCI6ImItMWw0dGQ2MyIsImtpbmQiOiJpZCIsImhhc2giOiIxbG9uaHZuIn0"
 [//]: # "fb-suggestion: eyJpZCI6ImItMG1iaGFydSIsImtpbmQiOiJpZCIsImhhc2giOiIxdGw3cnJqIn0"
 [//]: # "fb-suggestion: eyJpZCI6ImItMXZ0Y3FiYiIsImtpbmQiOiJpZCIsImhhc2giOiIwYWR6YXJ4In0"
 [//]: # "fb-suggestion: eyJpZCI6ImItMTJoNnF4bSIsImtpbmQiOiJpZCIsImhhc2giOiIwb2Rnd3pvIn0"

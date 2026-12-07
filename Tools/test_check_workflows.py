@@ -2420,6 +2420,9 @@ class ScheduledAuditRule:
         self.assertEqual(len(problems), 1, problems)
         self.assertIn("no schedule cron", problems[0])
         self.assertIn("until the next merge to `main` or a hand dispatch", problems[0])
+        # The lead-in has already said the cron is what is gone, so a sentence that goes
+        # on to say the audit no longer runs daily says it twice.
+        self.assertNotIn("no longer runs daily", problems[0])
 
     def test_a_weekly_cron_fails(self):
         data = self.workflow(env=self.token())
@@ -2434,7 +2437,10 @@ class ScheduledAuditRule:
         problems = self.failures(data)
         self.assertEqual(len(problems), 1, problems)
         self.assertIn("no longer triggers on workflow_dispatch", problems[0])
-        self.assertIn("the schedule or a merge to `main`", problems[0])
+        self.assertIn("until the next scheduled run or a merge to `main`", problems[0])
+        # The lost trigger is the lead-in's news; the tail adds only when a run reaches
+        # the audit now, rather than repeating that it cannot be asked for by hand.
+        self.assertNotIn("on demand", problems[0])
 
     def test_missing_push_trigger_fails(self):
         data = self.workflow(env=self.token(), push=False)

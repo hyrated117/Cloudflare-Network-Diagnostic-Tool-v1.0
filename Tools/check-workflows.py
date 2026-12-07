@@ -510,8 +510,8 @@ SCHEDULED_AUDITS = (
         ),
         "not_daily": "so a tag that moved could go unnoticed until the next run",
         "undispatched": (
-            "so it can no longer be asked for on demand, and a run reaches it only "
-            "from the schedule or a merge to `main`"
+            "a moved tag goes unnoticed until the next scheduled run or a merge to "
+            "`main`"
         ),
         "nopush": (
             "so merges would not refresh it and the watchdog in `Validate` would go red "
@@ -573,8 +573,8 @@ SCHEDULED_AUDITS = (
         ),
         "not_daily": "so a ruleset that drifted could go unnoticed until the next run",
         "undispatched": (
-            "so the stored ruleset can no longer be read on demand, and a run reaches "
-            "it only from the schedule or a merge to `main`"
+            "a drifted ruleset goes unnoticed until the next scheduled run or a merge "
+            "to `main`"
         ),
         "nopush": (
             "so merges would not refresh it and the watchdog in `Validate` would go red "
@@ -702,8 +702,8 @@ SCHEDULED_AUDITS = (
         ),
         "not_daily": "so a red tip could go unnoticed until the next run",
         "undispatched": (
-            "so a red tip can no longer be judged on demand, and a run reaches it "
-            "only from the schedule or a merge to `main`"
+            "a red tip goes unnoticed until the next scheduled run or a merge to "
+            "`main`"
         ),
         "nopush": (
             "so merges would not judge the new tip and the watchdog in `Validate` would "
@@ -825,8 +825,8 @@ SCHEDULED_AUDITS = (
             "so a release could ship unverified and go unnoticed until the next run"
         ),
         "undispatched": (
-            "so a release can no longer be read back on demand, and a run reaches it "
-            "only from the schedule or a merge to `main`"
+            "a release that ships unverified goes unnoticed until the next scheduled "
+            "run or a merge to `main`"
         ),
         "nopush": (
             "so merges would not refresh it and the watchdog in `Validate` would go red "
@@ -3150,18 +3150,20 @@ past 65,536 characters is refused with a 422 that files nothing.
                 if isinstance(entry, dict) and entry.get("cron")
             ]
             if "schedule" not in mapping or not crons:
-                fail(
-                    f"{label} has no schedule cron, so it no longer runs daily, and "
-                    f"{audit['unscheduled']}"
-                )
+                # `has no schedule cron` already says it no longer runs daily, so the
+                # sentence spends its words on what the loss costs instead of saying it
+                # twice; the tail names the starts that still run the audit.
+                fail(f"{label} has no schedule cron, so {audit['unscheduled']}")
             elif not any(is_daily(cron) for cron in crons):
                 fail(
                     f"{label}: schedule cron {crons[0]!r} does not run every day, "
                     f"{audit['not_daily']}"
                 )
             if "workflow_dispatch" not in mapping:
+                # As for the cron: the trigger the run lost is already named, so the
+                # tail says what goes unnoticed now and which starts still reach it.
                 fail(
-                    f"{label} no longer triggers on workflow_dispatch, "
+                    f"{label} no longer triggers on workflow_dispatch, so "
                     f"{audit['undispatched']}"
                 )
             # The merge that keeps the run watchdog green where a cron's slot is dropped:

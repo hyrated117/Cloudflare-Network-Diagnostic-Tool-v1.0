@@ -26,6 +26,10 @@ SUPPORTED_PROTOCOL_VERSIONS = (PROTOCOL_VERSION,)
 MAX_DOH_BYTES = 65536
 # Non-JSON bodies are kept only this far, so a remote endpoint cannot stuff the result.
 MAX_RAW_CHARS = 4096
+# Depth either server will parse. Past it a body is answered as raw text instead, so a
+# deeply nested document cannot exhaust the parser's stack (both servers cap it, so the
+# same body gets the same answer).
+MAX_DOH_JSON_DEPTH = 100
 DNS_INVALID = "domain is not a valid hostname"
 # The resolver's own wording is platform- and locale-specific: `getaddrinfo` says
 # "Name or service not known" where c-ares says `queryA ENOTFOUND …`. One message for
@@ -154,16 +158,41 @@ def blocked_doh_address(address):
     return any(parsed in network for network in BLOCKED_DOH_NETWORKS if network.version == parsed.version)
 
 
-def doh_target_allowed(host, port):
-    """False when `host` is, or resolves to, a loopback, private or link-local address.
+def doh_test_origin():
+    """The one origin a test fixture may be reached at, or None.
+
+    The loopback fixtures the checks run against cannot be fetched with the address check
+    on, so they name their own origin in `CNDT_DOH_TEST_ORIGIN`. Naming one origin is the
+    point: a switch that turned the check off would leave every private target reachable
+    whenever a deployment's environment happened to carry it, while this one still refuses
+    a different scheme, host or port, and every other private address. A value that is not
+    an HTTP(S) origin without credentials grants nothing.
+    """
+    raw = os.environ.get("CNDT_DOH_TEST_ORIGIN", "").strip()
+    if not raw:
+        return None
+    try:
+        parts = urllib.parse.urlsplit(raw)
+        port = parts.port
+    except ValueError:
+        return None
+    if parts.scheme not in ("http", "https") or not parts.hostname or parts.username or parts.password:
+        return None
+    if port is None:
+        port = 443 if parts.scheme == "https" else 80
+    return (parts.scheme, parts.hostname.lower(), port)
+
+
+def doh_target_allowed(scheme, host, port):
+    """False when the target is, or resolves to, a loopback, private or link-local address.
 
     A literal address is checked directly; a name is resolved with the same
     `getaddrinfo` the request will use, and every answer must be public. A name that does
-    not resolve is left to the request, which reports its own failure. The
-    `CNDT_ALLOW_PRIVATE_DOH=1` switch is what the loopback test fixtures set; see
-    docs/Modules.md.
+    not resolve is left to the request, which reports its own failure. The exact origin a
+    test fixture declared in `CNDT_DOH_TEST_ORIGIN` is the only exception; see
+    `doh_test_origin` and docs/Modules.md.
     """
-    if os.environ.get("CNDT_ALLOW_PRIVATE_DOH") == "1":
+    if doh_test_origin() == (scheme, host.lower(), port):
         return True
     try:
         literal = ipaddress.ip_address(host)
@@ -186,6 +215,12 @@ def read_with_deadline(response, deadline):
     byte every few seconds keeps a read inside its window forever while the synchronous
     server answers nothing else. The socket's timeout is set to the time left before each
     chunk, so the whole body — not each read — is bound by `deadline`.
+
+    `http.client` offers no deadline of its own, so the socket is reached through the
+    response's private `fp.raw._sock` chain; nothing public exposes it. If a future
+    standard library moves that chain the loop still bounds the read, because `read1`
+    returns each chunk as it arrives and the check at the top of the loop ends the read
+    once the deadline has passed.
     """
     read = getattr(response, "read1", None) or getattr(getattr(response, "fp", None), "read1", None)
     if read is None:
@@ -195,7 +230,7 @@ def read_with_deadline(response, deadline):
     while remaining_bytes > 0:
         remaining = deadline - time.monotonic()
         if remaining <= 0:
-            raise TimeoutError("DoH request exceeded 5 seconds")
+            raise TimeoutError(f"DoH request exceeded {DOH_TIMEOUT_SECONDS} seconds")
         handle = getattr(getattr(response, "fp", None), "raw", None)
         handle = getattr(handle, "_sock", None)
         if handle is not None:
@@ -209,6 +244,54 @@ def read_with_deadline(response, deadline):
         chunks.append(chunk)
         remaining_bytes -= len(chunk)
     return b"".join(chunks)
+
+
+def json_bracket_depth(text):
+    """How deeply brackets nest in `text`, counting only outside string literals.
+
+    `json.loads` recurses per level, so a document nested past the recursion limit raises
+    `RecursionError` — not a parse error, which is what the handler used to catch — and
+    took the session with it. The depth is measured before parsing so both servers refuse
+    to parse the same bodies and answer them as raw text; a quote and its escapes are
+    skipped, so a bracket inside a string is not counted.
+    """
+    depth = deepest = 0
+    in_string = escaped = False
+    for ch in text:
+        if in_string:
+            if escaped:
+                escaped = False
+            elif ch == "\\":
+                escaped = True
+            elif ch == '"':
+                in_string = False
+        elif ch == '"':
+            in_string = True
+        elif ch in "[{":
+            depth += 1
+            if depth > deepest:
+                deepest = depth
+                if deepest > MAX_DOH_JSON_DEPTH:
+                    return deepest
+        elif ch in "]}":
+            depth -= 1
+    return deepest
+
+
+def parse_doh_body(text):
+    """The decoded body as JSON, or `{"raw": …}` when it is not JSON we will parse.
+
+    A body nested deeper than `MAX_DOH_JSON_DEPTH` is not parsed: `json.loads` would
+    recurse per level, and an endpoint chooses the body. The `RecursionError` arm is a
+    belt for a future cap: without it, lowering the guess would revive the crash this
+    limit exists to prevent.
+    """
+    if json_bracket_depth(text) > MAX_DOH_JSON_DEPTH:
+        return {"raw": text[:MAX_RAW_CHARS]}
+    try:
+        return json.loads(text)
+    except (json.JSONDecodeError, RecursionError):
+        return {"raw": text[:MAX_RAW_CHARS]}
 
 
 def csv_text(text):
@@ -398,7 +481,7 @@ class DiagnosticServer:
             # below would be handed None instead of a name.
             raise ValueError("url must be a valid HTTP(S) URL")
         default_port = 443 if parsed.scheme == "https" else 80
-        if not doh_target_allowed(parsed.hostname, port if port is not None else default_port):
+        if not doh_target_allowed(parsed.scheme, parsed.hostname, port if port is not None else default_port):
             raise ValueError(DOH_BLOCKED_MESSAGE)
         deadline = time.monotonic() + DOH_TIMEOUT_SECONDS
         try:
@@ -427,10 +510,7 @@ class DiagnosticServer:
         if len(payload) > MAX_DOH_BYTES:
             return {"tool": "doh_test", "url": url, "status": "error", "statusCode": status, "error": "DoH response exceeded 64 KiB limit", "timestamp": now()}
         text = payload.decode("utf-8", errors="replace")
-        try:
-            data = json.loads(text)
-        except json.JSONDecodeError:
-            data = {"raw": text[:MAX_RAW_CHARS]}
+        data = parse_doh_body(text)
         return {"tool": "doh_test", "url": url, "status": "ok" if 200 <= status < 300 else "error", "statusCode": status, "response": data, "timestamp": now()}
 
     def trace_route(self, destination):

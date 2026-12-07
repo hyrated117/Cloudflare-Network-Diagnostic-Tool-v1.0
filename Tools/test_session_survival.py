@@ -291,12 +291,13 @@ def main():
         shim.write_text(TRACE_SHIM, encoding="utf-8")
         shim.chmod(0o755)
         # The unencodable path below is a loopback URL, which the servers refuse by
-        # default; the switch is the documented test-only one (docs/Modules.md), and the
-        # refusal itself is pinned in Tools/check-conformance.py.
+        # default; naming that one origin is the documented test-only switch
+        # (docs/Modules.md), and the refusal of every other private target is pinned in
+        # Tools/check-conformance.py.
         env = dict(
             os.environ,
             PATH=str(scratch) + os.pathsep + os.environ.get("PATH", ""),
-            CNDT_ALLOW_PRIVATE_DOH="1",
+            CNDT_DOH_TEST_ORIGIN="http://127.0.0.1:1",
         )
         python = session_survives("python", [sys.executable, str(SERVER_PY)], env)
         node = session_survives("node", ["node", str(SERVER_JS)], env)

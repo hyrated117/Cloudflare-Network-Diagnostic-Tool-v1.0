@@ -2123,8 +2123,15 @@ entries have been removed. The first version in this repository is `1.0.0`.
   metadata address (CWE-918). Both servers apply the same list of ranges. Python also
   reads the body against one overall deadline instead of `urlopen`'s per-socket timeout,
   so an endpoint that drips bytes cannot hold the synchronous server open (CWE-400).
-  `Tools/check-conformance.py` pins the refusal message, the 302 of a redirect that is not
-  followed, and a second session run without the loopback fixture switch.
+  A body nesting objects or arrays past 100 levels is not parsed by either server: it
+  comes back as the same `raw` text, where Python's `json.loads` used to raise
+  `RecursionError` out of the handler and end the session while Node answered raw
+  (CWE-248). The loopback fixtures name their one origin in `CNDT_DOH_TEST_ORIGIN`, so
+  the test switch opens that origin only instead of turning the address check off for
+  every target. `Tools/check-conformance.py` pins the refusal message, a second private
+  target refused while the fixture origin is named, the 302 of a redirect that is not
+  followed, a 2000-deep body answered as raw text with the session still answering the
+  ping after it, and a second session run without the switch.
 
 ## [1.0.1] - 2026-11-25
 

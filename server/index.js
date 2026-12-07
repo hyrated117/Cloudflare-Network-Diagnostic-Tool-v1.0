@@ -13,6 +13,11 @@ const PROTOCOL_VERSION = '2024-11-05';
 const SUPPORTED_PROTOCOL_VERSIONS = new Set([PROTOCOL_VERSION]);
 const TRACE_TIMEOUT_MS = 20000;
 const MAX_DOH_BYTES = 65536;
+const MAX_RAW_CHARS = 4096;
+// Depth either server will parse. Past it a body is answered as raw text instead, so a
+// deeply nested document cannot exhaust the parser's stack (both servers cap it, so the
+// same body gets the same answer).
+const MAX_DOH_JSON_DEPTH = 100;
 const timestamp = () => new Date().toISOString();
 const DNS_INVALID = 'domain is not a valid hostname';
 // c-ares words "no addresses" as `queryA ENOTFOUND …` where Python's getaddrinfo says
@@ -53,11 +58,66 @@ const isBlockedDohAddress = (address) => {
   return family === 0 || blockedDohAddresses.check(address, family === 4 ? 'ipv4' : 'ipv6');
 };
 
-// The `CNDT_ALLOW_PRIVATE_DOH=1` switch is what the loopback test fixtures set; see
-// docs/Modules.md. A name that does not resolve is left to the request, which reports its
-// own failure.
+// How deeply brackets nest in `text`, counting only outside string literals. A document
+// nested past this is not parsed: an endpoint chooses the body, and a recursive parse of
+// it is a stack that a remote answer can spend. Measuring first keeps both servers on the
+// same answer for the same body, rather than on each parser's own recursion limit.
+const jsonBracketDepth = (text) => {
+  let depth = 0;
+  let deepest = 0;
+  let inString = false;
+  let escaped = false;
+  for (const ch of text) {
+    if (inString) {
+      if (escaped) escaped = false;
+      else if (ch === '\\') escaped = true;
+      else if (ch === '"') inString = false;
+    } else if (ch === '"') {
+      inString = true;
+    } else if (ch === '[' || ch === '{') {
+      depth += 1;
+      if (depth > deepest) {
+        deepest = depth;
+        if (deepest > MAX_DOH_JSON_DEPTH) return deepest;
+      }
+    } else if (ch === ']' || ch === '}') {
+      depth -= 1;
+    }
+  }
+  return deepest;
+};
+
+// The decoded body as JSON, or `{"raw": …}` when it is not JSON we will parse. `JSON.parse`
+// throws a `RangeError` past its own nesting limit, which the catch below also covers.
+const parseDohBody = (text) => {
+  if (jsonBracketDepth(text) > MAX_DOH_JSON_DEPTH) return { raw: text.slice(0, MAX_RAW_CHARS) };
+  try {
+    return JSON.parse(text);
+  } catch {
+    return { raw: text.slice(0, MAX_RAW_CHARS) };
+  }
+};
+
+// The one origin a loopback test fixture may be reached at, or null. Naming one origin is
+// the point: a switch that turned the check off would leave every private target
+// reachable whenever a deployment's environment happened to carry it, while this one
+// still refuses a different scheme, host or port, and every other private address. A
+// value that is not an HTTP(S) origin without credentials grants nothing.
+const dohTestOrigin = () => {
+  const raw = (process.env.CNDT_DOH_TEST_ORIGIN || '').trim();
+  if (!raw) return null;
+  try {
+    const origin = new URL(raw);
+    if (!['http:', 'https:'].includes(origin.protocol) || origin.username || origin.password) return null;
+    return origin.origin;
+  } catch {
+    return null;
+  }
+};
+
+// A name that does not resolve is left to the request, which reports its own failure.
 const assertPublicDohTarget = async (url) => {
-  if (process.env.CNDT_ALLOW_PRIVATE_DOH === '1') return;
+  if (url.origin === dohTestOrigin()) return;
   const host = url.hostname.replace(/^\[|\]$/g, '');
   const port = url.port || (url.protocol === 'https:' ? '443' : '80');
   let addresses;
@@ -221,9 +281,7 @@ class DiagnosticServer {
         chunks.push(chunk);
       }
       const body = Buffer.concat(chunks, size).toString('utf8');
-      let data;
-      try { data = JSON.parse(body); } catch { data = { raw: body.slice(0, 4096) }; }
-      return { tool: 'doh_test', url: input, status: response.ok ? 'ok' : 'error', statusCode: response.status, response: data, timestamp: timestamp() };
+      return { tool: 'doh_test', url: input, status: response.ok ? 'ok' : 'error', statusCode: response.status, response: parseDohBody(body), timestamp: timestamp() };
     } catch (error) {
       return { tool: 'doh_test', url: input, status: 'error', error: error.message, timestamp: timestamp() };
     }

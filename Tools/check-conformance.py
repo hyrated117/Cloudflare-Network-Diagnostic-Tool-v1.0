@@ -27,8 +27,10 @@ which is how the Windows job exercises the tracert path and the macOS `trace` jo
 traceroute macOS ships.
 
 The DoH cases are served by a loopback HTTP fixture listening on 127.0.0.1:0: it
-returns JSON bodies of exactly 64 KiB and one byte more, so the shared body cap is
-asserted at and just over the limit without contacting a DoH provider.
+returns JSON bodies of exactly 64 KiB and one byte more, a body nested 2000 deep, and a
+302, so the shared body cap, the shared parse depth and the refused redirect are asserted
+without contacting a DoH provider. `CNDT_DOH_TEST_ORIGIN` names that fixture's origin, so
+the session also proves a second private target is still refused with the switch set.
 """
 
 import argparse
@@ -88,6 +90,22 @@ DOH_REDIRECT_ID = 31
 # body, so the status code tells a refused redirect from a followed one.
 EXPECTED_DOH_REDIRECT = {"status": "error", "statusCode": 302}
 DOH_BLOCKED_MESSAGE = "url must not target a loopback, private or link-local address"
+# A body nested this deep is past both servers' parse depth, so it is answered as raw
+# text: Python's parse used to raise RecursionError out of the handler and end the session,
+# while Node answered raw, so the same body got two answers and one dead server. The ping
+# after it proves the session still answers, and the scope case targets another private
+# address in the same session, which names only the fixture origin.
+DOH_DEEP_ID = 32
+DOH_DEEP_PING_ID = 33
+DOH_SCOPE_ID = 34
+# 20000 brackets a side is 40 KB, inside the 64 KiB cap, and past the depth Python's
+# parser can recurse on this platform (2000 does not overflow it; 20000 does, while V8
+# parses 100000 without complaint). This is the depth at which the two servers disagreed:
+# Python raised out of the handler and Node answered a nested value. The answer is the
+# shared raw text, which is the first 4096 characters of the body — all opening brackets.
+DOH_DEEP_DEPTH = 20000
+EXPECTED_DOH_DEEP_RAW = "[" * 4096
+DOH_SCOPE_URL = "http://10.0.0.1/dns-query"
 # Targets a second session, run without the fixture switch, must refuse before connecting.
 BLOCKED_DOH_TARGETS = (
     f"http://127.0.0.1:{DOH_PORT_PLACEHOLDER}/doh/1",
@@ -151,6 +169,13 @@ REQUESTS = [
     # Served by the loopback fixture too: a 302 whose target it also serves, so following
     # the redirect would be visible as a 200 and a body rather than the 302.
     {"jsonrpc": "2.0", "id": DOH_REDIRECT_ID, "method": "tools/call", "params": {"name": "doh_test", "arguments": {"url": f"http://127.0.0.1:{DOH_PORT_PLACEHOLDER}/redirect"}}},
+    # A body nested past the shared parse depth, then a ping: the raw text must come back
+    # and the session must still answer (alert #8).
+    {"jsonrpc": "2.0", "id": DOH_DEEP_ID, "method": "tools/call", "params": {"name": "doh_test", "arguments": {"url": f"http://127.0.0.1:{DOH_PORT_PLACEHOLDER}/deep"}}},
+    {"jsonrpc": "2.0", "id": DOH_DEEP_PING_ID, "method": "ping", "params": {}},
+    # Another private target while this session names the fixture origin: the switch must
+    # open that one origin, not the address check.
+    {"jsonrpc": "2.0", "id": DOH_SCOPE_ID, "method": "tools/call", "params": {"name": "doh_test", "arguments": {"url": DOH_SCOPE_URL}}},
     {"jsonrpc": "2.0", "method": "notifications/initialized", "params": {}},
 ]
 MALFORMED_LINE = "{not json"
@@ -316,16 +341,17 @@ def compare(expected, actual):
         print(f"ok {len(expected)} responses match")
 
 
-def build_env(workdir):
+def build_env(workdir, doh_port):
     """Empty PATH (so trace_route finds no tool) plus the probe stubs."""
     env = {**os.environ}
     env["PATH"] = str(workdir / "empty")
     # The DoH fixture is loopback; never let a proxy setting intercept it.
     env["NO_PROXY"] = env["no_proxy"] = "127.0.0.1"
     # The fixture the main session fetches is loopback, which the servers refuse by
-    # default; this is the documented test-only switch (docs/Modules.md).
-    # `check_doh_blocks` runs a second session without it.
-    env["CNDT_ALLOW_PRIVATE_DOH"] = "1"
+    # default; this names that one origin, which is all the check opens (docs/Modules.md).
+    # `check_doh_blocks` runs a second session without it, and `check_doh_scope` proves a
+    # different private target is refused while it is set.
+    env["CNDT_DOH_TEST_ORIGIN"] = f"http://127.0.0.1:{doh_port}"
     env["PYTHONPATH"] = os.pathsep.join(filter(None, (str(workdir / "python"), env.get("PYTHONPATH"))))
     # A Windows path goes in with forward slashes: NODE_OPTIONS is split with shell-like
     # quoting, so a backslash inside the quotes is an escape and node looks for
@@ -363,6 +389,15 @@ class DohFixtureHandler(BaseHTTPRequestHandler):
     """Answer `/doh/<bytes>` with a JSON body of exactly that many bytes."""
 
     def do_GET(self):
+        if self.path == "/deep":
+            # Brackets only: valid JSON nested past both servers' parse depth.
+            body = b"[" * DOH_DEEP_DEPTH + b"]" * DOH_DEEP_DEPTH
+            self.send_response(200)
+            self.send_header("Content-Type", "application/dns-json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
         if self.path == "/redirect":
             self.send_response(302)
             self.send_header("Location", "/doh/1")
@@ -447,6 +482,39 @@ def check_doh_redirect(label, normalized):
         fail(f"{label}: a redirected DoH endpoint returned {actual}, expected {EXPECTED_DOH_REDIRECT} (the redirect must not be followed)")
 
 
+def check_doh_deep(label, normalized):
+    """A body past the shared parse depth is raw text, and the session is still there.
+
+    Both servers agreeing is not enough: the depth is asserted from the raw text, so a
+    server that parsed it anyway or returned something else fails here, as does one that
+    stopped answering the ping that follows.
+    """
+    response = next((item for item in normalized if item.get("id") == DOH_DEEP_ID), None)
+    structured = ((response or {}).get("result") or {}).get("structuredContent") or {}
+    expected = {"status": "ok", "statusCode": 200, "response": {"raw": EXPECTED_DOH_DEEP_RAW}}
+    actual = {key: structured.get(key) for key in expected}
+    if actual != expected:
+        detail = json.dumps(actual)[:240]
+        fail(f"{label}: a body nested {DOH_DEEP_DEPTH} deep returned {detail}, expected the raw text")
+    after = next((item for item in normalized if item.get("id") == DOH_DEEP_PING_ID), None)
+    # A ping's result is an empty object, so presence, not truthiness, is the answer.
+    if not after or "result" not in after:
+        fail(f"{label}: the session did not answer ping after a {DOH_DEEP_DEPTH} deep DoH body: {json.dumps(after)[:240]}")
+
+
+def check_doh_scope(label, normalized):
+    """The fixture origin is the only private target the test switch opens.
+
+    This session names the fixture in `CNDT_DOH_TEST_ORIGIN`, so a second private address
+    being refused here proves the switch names one origin instead of turning the address
+    check off for every target.
+    """
+    response = next((item for item in normalized if item.get("id") == DOH_SCOPE_ID), None) or {}
+    message = (response.get("error") or {}).get("message")
+    if message != DOH_BLOCKED_MESSAGE:
+        fail(f"{label}: {DOH_SCOPE_URL} was not refused while the fixture origin was named: {json.dumps(response)[:240]}")
+
+
 def check_csv_numbers(label, normalized):
     """The CSV rows holding numbers must use `JSON.stringify`'s rendering, not Python's."""
     response = next((item for item in normalized if item.get("id") == CSV_NUMBERS_ID), None)
@@ -475,21 +543,36 @@ def check_csv_formula(label, normalized):
 
 
 def run_server(command, workdir, label, doh_port):
-    completed = run(command, build_env(workdir), payload(doh_port))
-    decoded = responses(completed)
+    completed = run(command, build_env(workdir, doh_port), payload(doh_port))
+    try:
+        decoded = responses(completed)
+    except RecursionError:
+        # A server that parsed a body nested past its own limit answers a line this
+        # checker cannot decode. Report it rather than dying in the decoder.
+        fail(f"{label}: answered a line nested too deeply to decode, so it parsed a body it should have answered as raw text")
+        return []
     if not decoded:
         # A server that answered nothing is the failure that reads worst, because the
         # only symptom is a response count; name the exit code and what it printed. This
         # is what a mis-quoted preload path looks like.
         fail(f"{label}: answered no responses (exit {completed.returncode}): {(completed.stderr or completed.stdout).strip()[:400]}")
         return []
-    for problem in timestamp_problems(label, decoded):
-        fail(problem)
-    normalized = normalize(decoded)
+    try:
+        for problem in timestamp_problems(label, decoded):
+            fail(problem)
+        normalized = normalize(decoded)
+    except RecursionError:
+        # The shared walkers recurse per level, so a response carrying a parsed over-deep
+        # body hits the checker's own limit. That is the bug this check exists for, so it
+        # is named here instead of surfacing as a traceback.
+        fail(f"{label}: a response body was nested too deeply to compare, so the server parsed a body it should have answered as raw text")
+        return []
     check_probe_stub(label, completed.stderr)
     check_health_scores(label, normalized)
     check_doh_cap(label, normalized)
     check_doh_redirect(label, normalized)
+    check_doh_deep(label, normalized)
+    check_doh_scope(label, normalized)
     check_hosts_name(label, normalized)
     check_csv_numbers(label, normalized)
     check_csv_formula(label, normalized)
@@ -511,8 +594,8 @@ def check_doh_blocks(label, command, workdir, doh_port):
     server that merely failed to connect would answer with a network error and fail here
     rather than pass by accident. This session clears the switch a user's server has unset.
     """
-    env = build_env(workdir)
-    env.pop("CNDT_ALLOW_PRIVATE_DOH", None)
+    env = build_env(workdir, doh_port)
+    env.pop("CNDT_DOH_TEST_ORIGIN", None)
     answers = {response.get("id"): response for response in responses(run(command, env, blocked_doh_payload(doh_port)))}
     for index, url in enumerate(BLOCKED_DOH_TARGETS, start=2):
         response = answers.get(index) or {}

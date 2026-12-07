@@ -1,0 +1,173 @@
+#!/usr/bin/env python3
+"""`read_with_deadline` must bound the whole body, not each socket read.
+
+Alert #7: `urlopen`'s timeout bounds each blocking socket operation, so an endpoint that
+drips a byte every few seconds keeps `response.read()` inside its window forever while the
+synchronous server answers nothing else. Both servers answer that in five seconds now:
+Node through `AbortSignal.timeout`, Python through `read_with_deadline`, which sets the
+socket's timeout to the time left before each chunk.
+
+That socket is reached through `response.fp.raw._sock`, which is private — `http.client`
+exposes no deadline of its own. This pins both halves, so a standard library that moves the
+chain cannot quietly bring the per-socket window back:
+
+- a slow body is cut at the deadline, and each read gets the time left rather than the
+  whole window;
+- a response with no socket to reach is still cut at the deadline, because `read1` returns
+  each chunk and the loop checks the clock before asking for the next one;
+- a body that arrives inside the deadline is returned whole, and one over the cap stops at
+  the cap — the same byte count the over-cap result is keyed on.
+
+Nothing here opens a socket or reaches the network: each response is a stand-in carrying
+the attributes a real `http.client.HTTPResponse` does.
+
+Usage: python3 Tools/test_doh_deadline.py
+"""
+
+import importlib.util
+import time
+from pathlib import Path
+
+SERVER = Path(__file__).resolve().parent.parent / "server" / "index.py"
+
+failures = []
+
+
+def expect(condition, label, detail=""):
+    if condition:
+        print(f"ok {label}")
+    else:
+        print(f"FAIL {label}" + (f": {detail}" if detail else ""))
+        failures.append(label)
+
+
+def load_server():
+    spec = importlib.util.spec_from_file_location("cndt_server_doh_deadline", SERVER)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+class FakeSocket:
+    """Records the timeouts the reader sets, the one private access it makes."""
+
+    def __init__(self):
+        self.timeouts = []
+
+    def settimeout(self, value):
+        self.timeouts.append(value)
+
+
+class FakeFp:
+    """The shape `http.client` gives a response: `fp.raw._sock` is the socket."""
+
+    def __init__(self, socket):
+        self.raw = type("Raw", (), {"_sock": socket})()
+
+
+class DrippingResponse:
+    """Answers one chunk per `delay` seconds, like an endpoint holding a read open."""
+
+    def __init__(self, delay, chunks, socket=None):
+        self.delay = delay
+        self.chunks = list(chunks)
+        self.fp = FakeFp(socket) if socket is not None else None
+
+    def read1(self, size):
+        if not self.chunks:
+            return b""
+        if self.delay:
+            time.sleep(self.delay)
+        chunk, self.chunks = self.chunks[0], self.chunks[1:]
+        return chunk[:size]
+
+
+def timed(module, response, budget):
+    """Run the reader against `response` and return (elapsed, error, payload)."""
+    started = time.monotonic()
+    try:
+        payload = module.read_with_deadline(response, started + budget)
+    except TimeoutError as error:
+        return time.monotonic() - started, error, None
+    return time.monotonic() - started, None, payload
+
+
+def check_slow_body(module):
+    """A body dripped slower than the deadline must be cut, at the deadline."""
+    socket = FakeSocket()
+    # 40 chunks, 0.2 s apart: eight seconds of body, against a half-second deadline.
+    response = DrippingResponse(0.2, [b"x"] * 40, socket=socket)
+    elapsed, error, payload = timed(module, response, 0.5)
+    expect(
+        isinstance(error, TimeoutError) and payload is None,
+        "a body dripped slower than the deadline is cut",
+        f"elapsed {elapsed:.2f}s, payload {payload!r}",
+    )
+    expect(elapsed < 1.5, "the cut happens at the deadline, not per socket window", f"{elapsed:.2f}s")
+    expected = f"DoH request exceeded {module.DOH_TIMEOUT_SECONDS} seconds"
+    expect(
+        error is not None and str(error) == expected,
+        "the cut carries the shared timeout message",
+        repr(str(error) if error else payload),
+    )
+    # The window each read is given is the time left, so it is positive and shrinking —
+    # never the full five-second window the report was about.
+    expect(
+        bool(socket.timeouts) and all(0 < value <= 0.5 for value in socket.timeouts),
+        "each read gets the time left, not the whole window",
+        repr(socket.timeouts[:4]),
+    )
+    expect(
+        socket.timeouts == sorted(socket.timeouts, reverse=True),
+        "the window shrinks as the deadline approaches",
+        repr(socket.timeouts[:4]),
+    )
+
+
+def check_without_socket(module):
+    """With no socket to reach, the loop's own clock check must still cut the body."""
+    response = DrippingResponse(0.2, [b"x"] * 40)
+    elapsed, error, payload = timed(module, response, 0.5)
+    expect(
+        isinstance(error, TimeoutError) and payload is None,
+        "a slow body is cut even when the socket cannot be reached",
+        f"elapsed {elapsed:.2f}s, payload {payload!r}",
+    )
+    expect(elapsed < 1.5, "the fallback is bounded by the deadline", f"{elapsed:.2f}s")
+
+
+def check_whole_body(module):
+    """A body inside the deadline is returned whole, byte for byte."""
+    body = b'{"Status":0,"Answer":[]}'
+    response = DrippingResponse(0, [body[:10], body[10:]], socket=FakeSocket())
+    elapsed, error, payload = timed(module, response, 5)
+    expect(error is None and payload == body, "a body inside the deadline comes back whole", repr(payload))
+    expect(elapsed < 1, "a completed body does not wait for the deadline", f"{elapsed:.2f}s")
+
+
+def check_cap(module):
+    """The reader stops one byte past the cap, which is what the over-cap result reads."""
+    response = DrippingResponse(0, [b"a" * 1000] * 200, socket=FakeSocket())
+    elapsed, error, payload = timed(module, response, 5)
+    expect(
+        error is None and payload is not None and len(payload) == module.MAX_DOH_BYTES + 1,
+        "reading stops one byte past the cap",
+        f"{len(payload) if payload is not None else 'no'} bytes",
+    )
+
+
+def main():
+    module = load_server()
+    check_slow_body(module)
+    check_without_socket(module)
+    check_whole_body(module)
+    check_cap(module)
+    if failures:
+        print(f"{len(failures)} DoH deadline check(s) failed", flush=True)
+        return 1
+    print("DoH deadline: the whole body is bounded, with or without the socket")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -86,7 +86,9 @@ Sends a GET request to a caller-supplied DNS-over-HTTPS endpoint.
   the per-socket window `urlopen` sets, so an endpoint that drips a byte at a time cannot
   hold the synchronous server open. The body is parsed as JSON; a non-JSON body is
   returned as a `raw` string, and both servers keep at most the first 4096 characters of
-  it.
+  it. A body nesting objects or arrays more than 100 levels deep is not parsed either: it
+  comes back as that same `raw` text, so a hostile endpoint cannot exhaust the parser's
+  stack, and both servers answer such a body identically.
 - A URL whose host is, or resolves to, a loopback, private or link-local address is
   rejected with `url must not target a loopback, private or link-local address`. That
   covers `127.0.0.0/8`, `::1`, `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`,
@@ -96,8 +98,11 @@ Sends a GET request to a caller-supplied DNS-over-HTTPS endpoint.
   connection makes is outside what this check can catch.
 - A redirect is not followed: the 3xx comes back as a result carrying its `statusCode`
   and an empty body, so an allowed endpoint cannot point the server at a private target.
-- `CNDT_ALLOW_PRIVATE_DOH=1` in the server's environment disables the address check and
-  is only for the loopback fixtures the checks run against; leave it unset otherwise.
+- `CNDT_DOH_TEST_ORIGIN=http://127.0.0.1:PORT` names the single origin the loopback
+  fixtures the checks run against are reached at. It opens that origin only: the same
+  origin with another scheme, host or port, and every other private address, is still
+  refused. Leave it unset otherwise — a switch that disabled the address check would
+  leave every private target reachable if it were ever set in a deployment.
 - Both servers stop reading at 64 KiB. A larger body returns a normal result with
   `"status": "error"`, the HTTP `statusCode` and the message
   `DoH response exceeded 64 KiB limit` — a tool result rather than a JSON-RPC error,

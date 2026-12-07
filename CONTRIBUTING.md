@@ -502,12 +502,15 @@ Which schedules it watches is read from the tree as well: every workflow carryin
 `schedule:` is judged, so `macos.yml`'s daily macOS checks and `security-scan.yml`'s weekly
 scan are watched without being named in the tool, and a cron that lands on a new workflow
 is aged by its own cron on the next run. Each of those schedules is also aged from a
-recorded start, the way the nightly is: `SCHEDULE_SINCE` holds the moment its `schedule:`
-reached `main`, the first slot of the cron the file carries is read forward from it, and a
-schedule that has never produced a run fails `Validate` once that slot and the bound have
-passed, instead of sitting in `waiting` for good. A scheduled workflow with no record there
-fails at once and names the constant to add it to, because an absence nothing can age is a
-schedule nobody watches. A cron no bound can be read from — a day of the month or a month
+recorded start, the way the nightly is: each `SCHEDULE_SINCE` entry holds the moment its
+`schedule:` reached `main` and the cron that landed with it, the first slot of that cron is
+read forward from the moment, and a schedule that has never produced a run fails `Validate`
+once that slot and the bound have passed, instead of sitting in `waiting` for good. The
+moment and the cron are one entry because the wait means something only while both describe
+the same trigger: a cron edited without its moment re-recorded fails `Validate` rather than
+being aged from a start that landed with a different one. A scheduled workflow with no
+record there fails at once and names the constant to add it to, because an absence nothing
+can age is a schedule nobody watches. A cron no bound can be read from — a day of the month or a month
 in it — fails `Validate` rather than being aged against a number nobody derived.
 It is a step of that
 job rather than a job of its own, because a new job would report a check nothing requires

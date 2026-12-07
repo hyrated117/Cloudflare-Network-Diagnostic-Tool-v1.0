@@ -45,9 +45,9 @@ is already reported as a required check on the tip. The lookup filters by `event
 rather than reading the workflow's newest run, because `ci.yml` runs all day on pushes and
 pull requests and that would read as a fresh cron forever. A `schedule` that has never
 produced a run cannot say whether the cron has not come round yet or GitHub is dropping
-it, so it starts as `waiting` rather than red, and the line reports the one thing that can
-tell the two apart: whether any scheduled workflow in the repository is firing at all,
-since GitHub's scheduler is the repository's. Another workflow's cron firing means the
+it, so it starts as `waiting` rather than red, and the line reports the one thing timing
+cannot: whether any scheduled workflow in the repository is firing at all, since GitHub's
+scheduler is the repository's. Another workflow's cron firing means the
 silence is this workflow's; nothing firing anywhere leaves the question one level out.
 That reading only covers the length of the wait, because a `waiting` with no end is a
 check that certifies nothing. `NIGHTLY_SINCE` records the moment `ci.yml`'s `schedule`
@@ -986,15 +986,16 @@ def other_verdict(name, run, now, bound, since=None, due=None):
 
 
 def silence_note(name, elsewhere, problem, now):
-    """What a `schedule` that has never produced a run means, given the rest of the tree.
+    """Which silence a `waiting` for a `schedule` that has never produced a run is.
 
-    An absence on its own cannot say whether the minute has not come round yet or GitHub
-    is dropping the run, so this reports the one thing that can: whether the repository's
-    scheduler is firing anything at all. GitHub's scheduler is the repository's, so another
-    workflow's cron firing makes the silence this workflow's, while nothing firing
+    The wait itself is decided against a recorded start — `NIGHTLY_SINCE` for the nightly,
+    `SCHEDULE_SINCE` for every other schedule — so timing is not what this adds: past the
+    first slot its cron allows and the bound, the absence fails on its own. What timing
+    cannot say is whose silence it is, since GitHub's scheduler is the repository's:
+    another workflow's cron firing makes the silence this workflow's, while nothing firing
     anywhere leaves the question one level out. Neither reading is a failure — a cron
-    added a moment ago has not had its minute either — so both are printed, and neither is
-    red.
+    added a moment ago has not had its minute either — so both are printed on a `waiting`
+    line, and neither is red.
     """
     if problem:
         return (
@@ -1880,9 +1881,10 @@ def main(argv=None, request=None, send=None, now=None, pause=None):
                 nightly_due,
             )
             if nightly == "never":
-                # An absence says nothing this can fail on, but it does leave one question
-                # open: whether GitHub's scheduler is firing anything here at all. Read
-                # once, only on this path, and never a failure of its own.
+                # An absence still inside its wait says nothing this can fail on yet, but
+                # it does leave one question open: whether GitHub's scheduler is firing
+                # anything here at all. Read once, only on this path, and never a failure
+                # of its own.
                 other_body, other_trouble = (request or ask)(
                     any_schedule_runs_url(args.repo), token
                 )

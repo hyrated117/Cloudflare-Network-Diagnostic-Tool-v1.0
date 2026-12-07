@@ -13,6 +13,15 @@ entries have been removed. The first version in this repository is `1.0.0`.
 ## [Unreleased]
 
 ### Added
+- The prose that still treated a schedule's absence as something only `waiting` says where
+  the recorded start now ends it: `Tools/check-audit-runs.py`'s header and `silence_note`
+  no longer call the repository-wide scheduler reading the one thing that can tell a cron
+  that has not come round from one GitHub is dropping, its dispatch comment scopes the
+  same claim to a wait still running, `Tools/check-workflows.py`'s macOS rule no longer
+  says nothing else watches that workflow (it leaves the list the watchdog ages once the
+  trigger is gone), `docs/Architecture.md` gives the absence rule the start it is counted
+  from, and `dispatch-stale-audits.yml`'s header names the schedule the press starts that
+  never delivered a run at all.
 - `Tools/check-workflows.py` and `CONTRIBUTING.md` no longer say a removed `codeql.yml`
   `schedule` leaves the weekly watch in `waiting` forever. It ages from the cron, the bound
   and the start point the file carries, so a file with no cron now fails that judged run

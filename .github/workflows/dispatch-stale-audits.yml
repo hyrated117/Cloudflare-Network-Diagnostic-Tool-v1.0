@@ -10,7 +10,8 @@ name: Dispatch stale audits
 # watches, and a push would let an ordinary merge dispatch without anyone asking. It starts
 # the other schedules too: a red line from `macos.yml`, `security-scan.yml` or `codeql.yml`
 # used to end at the Actions tab, so `--dispatch-stale` now starts that workflow when its own
-# cron has stopped delivering runs and the file carries a `workflow_dispatch`.
+# cron has stopped delivering runs — or has never delivered one by the first slot its
+# recorded start allows plus the bound — and the file carries a `workflow_dispatch`.
 on:
   workflow_dispatch:
     # The bound the script applies, passed straight through, because a press with no value

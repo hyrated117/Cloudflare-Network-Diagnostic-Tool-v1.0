@@ -1047,6 +1047,13 @@ entries have been removed. The first version in this repository is `1.0.0`.
   `Validate` and the entries that described them are gone
 
 ### Changed
+- The failures a scheduled audit prints for a dropped cron or a dropped dispatch no longer
+  restate the trigger their lead-in just named. A missing cron now reads "… has no schedule
+  cron, so a moved tag goes unnoticed until the next merge to `main` or a hand dispatch",
+  and a missing `workflow_dispatch` names only when a run reaches the audit now: "… no
+  longer triggers on workflow_dispatch, so a red tip goes unnoticed until the next
+  scheduled run or a merge to `main`". `Tools/test_check_workflows.py` holds both, failing
+  if either sentence says its trigger twice.
 - `Tools/check-audit-runs.py --dispatch-stale` states the ref on its `queued` line and in the
   summary it ends with. Both were about one ref without naming it: the runs the lookup found
   are on the ref the press judged, and every count in the summary is a count there, so a

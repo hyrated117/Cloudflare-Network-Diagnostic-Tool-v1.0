@@ -33,13 +33,29 @@ entries have been removed. The first version in this repository is `1.0.0`.
   shipped cron's first slot, the fallback for a minute field the start reader does not
   evaluate, both ends of the wait, and the unrecorded failure in the judged run and in the
   press.
+- `Tools/check-runbook-copies.py` spends the step's separate notice budget on the doc lines
+  its seven error annotations cannot hold, and no longer takes an error slot away for the
+  stale-pin `::warning`. GitHub counts errors, warnings and notices apart, so a doc changed
+  on fifteen lines left eight of them unannotated while nine notice slots stood empty, and a
+  warning cost a doc line the step had room for. The seven errors are still written first,
+  with the runner's three lines left alone, and the next ten doc lines go out as `::notice`
+  annotations on the same runbook lines; only doc lines are promoted that way — a refused
+  seal or a moved pin stays counted in the log — and only what neither level holds is counted
+  as left out. Every failure now writes the step summary, not only a doc-versus-record
+  divergence: a state line that pins no key, a record that moved past its pin or a live read
+  at a newer revision had nothing on the run page, and only the log named them. The summary
+  counts the annotations by level and lists the problems no diff carries beside the whole
+  diff, so a state-only failure gets that list where a divergence gets its diff.
+  `Tools/test_check_runbook_copies.py` (88 → 94 tests) pins the notice count and the ten of
+  its own level, the warning that costs no error slot, and the state-only,
+  pin-beside-a-divergence and live summaries.
 - `Tools/check-runbook-copies.py` says in one log line what it appended to
   `$GITHUB_STEP_SUMMARY`: the file's path, the bytes written, how many doc lines differ, how
   many faults it annotated and how many stayed in the log, and whether the whole diff went
   with them. GitHub shows a step summary on the run's page to a signed-in session, so the log
   had no way to say the write happened: a reader could see the guard fail and the summary
   claim in this file, and nothing that joined them. The line is plain text, not a `::notice`,
-  so it takes none of the ten annotation slots. `Tools/test_check_runbook_copies.py` (87 → 88
+  so it takes none of the ten notice slots the divergent doc lines fill. The self-test (87 → 88
   tests) pins that one line and its numbers, and that neither a green run nor an unwritable
   summary prints it.
 - `Tools/check-runbook-copies.py` stops three annotations short of GitHub's ten per step,

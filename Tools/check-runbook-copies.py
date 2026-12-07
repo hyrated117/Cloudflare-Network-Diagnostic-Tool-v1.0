@@ -17,13 +17,16 @@ runbook below it stays quiet. Every line that does differ is named with both tex
 is also written as a GitHub `::error` annotation on `docs/Workers-Builds.md` itself, quoting
 the record's line as the text to copy onto it and marking the whitespace a reader cannot
 see, so a pull request's annotations point at the runbook text rather than only at this
-script; GitHub keeps ten annotations per step, and this guard stops three short of them, so
-the runner's lines naming the guard and the self-test that re-runs it, and the step's own
-failure line, are not the ones dropped, and the log counts the rest. The log also carries
-the whole divergence as a unified diff, and the same count and diff are appended to
-`$GITHUB_STEP_SUMMARY` when GitHub gives the step one, neither of which the annotation cap
-touches, so a doc with more changes than the annotations can name is still all readable in
-one run.
+script; GitHub keeps ten errors, ten warnings and ten notices per step, counted apart, and
+this guard stops its errors three short of them, so the runner's lines naming the guard and
+the self-test that re-runs it, and the step's own failure line, are not the ones dropped.
+The doc lines past that error budget go out as `::notice` annotations under the ten notices
+of their own, so a runbook changed on seventeen lines still points at every one of them, and
+only what neither level has room for is counted in the log. The log also carries the whole
+divergence as a unified diff, and a summary of every failure — a state line on its own, a pin
+that moved, a live read with no diff in it — is appended to `$GITHUB_STEP_SUMMARY` when
+GitHub gives the step one, neither of which the annotation caps touch, so a doc with more
+changes than the annotations can name is still all readable in one run.
 A refused seal, a state line and a
 record that moved since it was pinned are annotated on the line that holds them, in
 `docs/Workers-Builds.artifact.md` and `docs/Workers-Builds.state`, so those failures point
@@ -116,16 +119,23 @@ STATE_KEYS = ("artifact", "revision", "record", "recorded")
 # about a doc this repository cannot open, and the state says when that claim was last held
 # to one: this warning is what asks for the read, since a maintainer's memory is not a check.
 PIN_AGE_DAYS = 30
-# GitHub keeps ten annotations per step and drops the rest, so a tree with more than that
-# many faults counts the ones it could not annotate in the log. The step writes annotations
-# of its own — the runner names this guard and the self-test that re-runs it, one line each,
-# and the step adds its own failure line — so the guard stops three short of the ten rather
-# than pushing those pointers off the step: they are what a reader follows to the scripts
-# and the exit status, and a doc line nobody can reach is worse than one counted.
+# GitHub keeps ten annotations per level per step and drops the rest of that level, so a tree
+# with more faults than a level holds counts the ones it could not annotate in the log. The
+# step writes errors of its own — the runner names this guard and the self-test that re-runs
+# it, one line each, and the step adds its own failure line — so the guard stops three short
+# of the ten rather than pushing those pointers off the step: they are what a reader follows
+# to the scripts and the exit status, and a doc line nobody can reach is worse than one
+# counted.
 STEP_LIMIT = 10
 HEADROOM = 3
-# What is left for this guard's own faults, one fewer again when the pin's warning is written.
+# What is left for this guard's own errors. The pin's warning is a `::warning`, a level of its
+# own, so it takes nothing out of this: holding an error slot back for it dropped a doc line
+# the step had room for.
 ANNOTATION_BUDGET = STEP_LIMIT - HEADROOM
+# The doc lines the error budget cannot hold are annotated as notices, which GitHub counts
+# apart from errors and warnings. Nothing else in the step writes a notice, so all ten are the
+# divergent doc lines' to fill.
+NOTICE_LIMIT = 10
 # Where GitHub hands a step a file whose Markdown it shows on the run's own page.
 STEP_SUMMARY = "GITHUB_STEP_SUMMARY"
 # One fault on one line of the runbook's copies: the file it sits in, its line, and what is
@@ -136,6 +146,11 @@ Fault = namedtuple("Fault", "path line message")
 # seal lines, each with the line it sits on, and the unified diff of the two texts, which
 # the log prints whole however many annotations the step has room for.
 Comparison = namedtuple("Comparison", "problems doc_faults faults diff")
+
+# What a failed run asks the step summary to say: every problem it found, the ones no diff
+# carries, how many doc lines differ, how many faults there are and how many reached an
+# annotation at each level, and each whole divergence with the caption that names it.
+Report = namedtuple("Report", "problems others doc_lines faults annotated noticed diffs")
 
 
 def refused(problems, faults, path, number, detail):
@@ -590,36 +605,62 @@ def annotate(path, line, message, level="error"):
     print(f"::{level} {where}::{escaped(message)}", flush=True)
 
 
-def step_summary(comparison, faults, annotated):
-    """Append the divergence to the run's step summary, when GitHub gives the step one.
+def tallied(report):
+    """The one sentence the summary and the log both carry: what was found, and how far the
+    annotations reached.
 
-    A pull request shows the annotations, and GitHub keeps ten of them a step; the summary
-    is Markdown on the run's own page and holds no such cap. The count says how many doc
-    lines differ and how many of the run's faults went unannotated, and the whole diff
-    follows in a fence taller than any backtick run inside it, so the lines the cap left out
-    are still readable in one place. Writing it is best effort: a summary that cannot be
-    written is a warning in the log, not a second failure of a check that already failed.
+    A live read and a doc that ends before the record are problems with no fault on a line,
+    so a failing run can have no faults at all; the sentence then says how many problems it
+    found rather than claiming a fault count of zero.
+    """
+    counts = []
+    if report.doc_lines:
+        counts.append(f"{report.doc_lines} line(s) of {DOC} differ from {RECORD}")
+    if report.faults:
+        left = report.faults - report.annotated - report.noticed
+        counts.append(
+            f"{report.faults} fault(s) in all: {report.annotated} annotated as errors, "
+            f"{report.noticed} as notices, {left} left to the log"
+        )
+    if not counts:
+        counts.append(
+            f"{len(report.problems)} problem(s), none of them on a line this guard "
+            "annotates"
+        )
+    return "; ".join(counts)
+
+
+def step_summary(report):
+    """Append the run's failure to its step summary, when GitHub gives the step one.
+
+    Every failure writes one, not only a divergence a diff can draw: a state line that pins
+    no key, a record that moved past its pin and a live read at a newer revision had nothing
+    on the run page at all, and only the log named them. A pull request shows the annotations
+    and GitHub keeps ten of them a level; the summary is Markdown on the run's own page and
+    holds no such cap, so the count says how far the annotations reached, the problems a diff
+    does not carry — the state's, the pin's, a live read's — are listed beside it, and the
+    whole divergence follows in a fence taller than any backtick run inside it, so the lines
+    the caps left out are still readable in one place. Writing it is best effort: a summary
+    that cannot be written is a warning in the log, not a second failure of a check that
+    already failed.
 
     A summary that was written is one line in the log — the path, the bytes appended and
     the counts it holds — because the run page's summary needs a signed-in view while the
     log does not: this line is what lets a reader of the log alone know it was written.
     """
     path = os.environ.get(STEP_SUMMARY)
-    if not path or not comparison.problems:
+    if not path or not report.problems:
         return
-    diff = "\n".join(comparison.diff)
-    ticks = max((len(run) for run in re.findall(r"`+", diff)), default=0) + 1
-    fence = "`" * max(3, ticks)
-    body = [
-        f"## {DOC} against {RECORD}",
-        "",
-        f"{len(comparison.doc_faults)} line(s) of {DOC} differ from {RECORD}, and "
-        f"{len(faults)} fault(s) were found in all: {annotated} annotated, "
-        f"{len(faults) - annotated} left to the log.",
-        "",
-    ]
-    if comparison.diff:
-        body += [f"{fence}diff", diff, fence, ""]
+    body = [f"## The runbook guard found {len(report.problems)} problem(s)", ""]
+    body += [f"{tallied(report)}.", ""]
+    if report.others:
+        body += ["The problems no diff carries:", ""]
+        body += [f"- {problem}" for problem in report.others]
+        body += [""]
+    for caption, diff in report.diffs:
+        ticks = max((len(run) for run in re.findall(r"`+", "\n".join(diff))), default=0) + 1
+        fence = "`" * max(3, ticks)
+        body += [caption, "", f"{fence}diff", "\n".join(diff), fence, ""]
     text = "\n".join(body) + "\n"
     try:
         with open(path, "a", encoding="utf-8") as summary:
@@ -631,13 +672,12 @@ def step_summary(comparison, faults, annotated):
             file=sys.stderr,
         )
         return
-    # Plain text, never a `::notice`: an annotation would take one of the ten slots this
-    # guard already leaves room for.
-    holds = "the whole diff" if comparison.diff else "no diff"
+    # Plain text, never a `::notice`: those ten are the divergent doc lines', and an
+    # annotation here would take one of them.
+    holds = "the whole diff" if report.diffs else "no diff"
     print(
         f"step summary: appended {len(text.encode('utf-8'))} byte(s) to {path}: "
-        f"{len(comparison.doc_faults)} line(s) of {DOC} differ from {RECORD}, "
-        f"{annotated} annotated, {len(faults) - annotated} left to the log, {holds}",
+        f"{tallied(report)}, {holds}",
         file=sys.stderr,
     )
 
@@ -647,12 +687,14 @@ def main(root=ROOT, live=None, revision=None, outline=None, today=None):
 
     Every fault that sits on one line is annotated there, in the file that holds it: each
     doc line that differs, a refused seal in the record, a state line, and the record pin
-    that moved. GitHub keeps ten annotations per step and the runner writes three of them,
-    so this guard stops short of the cap, counts the rest in the log, and prints the whole
-    divergence there as a unified diff: the annotations are a summary a pull request shows,
-    and a doc changed on more lines than ten would otherwise say nothing about the rest in
-    one run. The same count and diff are appended to `$GITHUB_STEP_SUMMARY` when the step
-    has one, since the summary is not capped.
+    that moved. GitHub keeps ten errors per step and the runner writes three of them, so this
+    guard stops its errors short of the cap and sends the doc lines past them out as
+    `::notice` annotations, which GitHub counts apart: only what neither level holds is
+    counted in the log, and the whole divergence is printed there as a unified diff, since a
+    doc changed on more lines than the annotations can name would otherwise say nothing about
+    the rest in one run. A warning about the pin is a level of its own and costs no error
+    slot. A summary of the failure is appended to `$GITHUB_STEP_SUMMARY` when the step has
+    one — for any failure, not only one with a diff to draw — since the summary is not capped.
 
     With `live` and `revision`, the record and the pin are also held to a read of the doc
     itself — the one thing this tree cannot do for itself — and the command fails when the
@@ -749,20 +791,55 @@ def main(root=ROOT, live=None, revision=None, outline=None, today=None):
                 "<doc> --revision <n>` and record today's date there"
             )
 
-    # The warning is an annotation too, so a run that writes one leaves a slot more for it.
-    reserved = HEADROOM + (1 if warning else 0)
-    annotated = faults[: STEP_LIMIT - reserved]
+    # The pin's warning is a `::warning`, a level GitHub counts apart from errors, so it
+    # takes none of this budget: HEADROOM is the runner's own error lines and nothing else.
+    annotated = faults[:ANNOTATION_BUDGET]
     for fault in annotated:
         annotate(fault.path, fault.line, fault.message)
-    left_out = len(faults) - len(annotated)
-    if left_out > 0:
+    # A doc line the error budget cannot hold still points at the runbook text: notices are a
+    # level of their own, so the rest go out there rather than being dropped. Only doc lines —
+    # a refused seal or a moved pin keeps its place in the log and the summary, since a notice
+    # would read as the milder finding it is not.
+    noticed = [fault for fault in faults[len(annotated):] if fault.path == DOC][
+        :NOTICE_LIMIT
+    ]
+    for fault in noticed:
+        annotate(fault.path, fault.line, fault.message, level="notice")
+    left_out = len(faults) - len(annotated) - len(noticed)
+    if noticed:
         print(
-            f"{left_out} refusal(s) left out of the annotations: GitHub keeps "
-            f"{STEP_LIMIT} per step, and this guard leaves {reserved} for the runner's "
-            "own lines",
+            f"{len(noticed)} doc line(s) past this guard's {ANNOTATION_BUDGET} errors were "
+            "annotated as notices, a level GitHub counts apart from them",
             file=sys.stderr,
         )
-    step_summary(comparison, faults, len(annotated))
+    if left_out > 0:
+        print(
+            f"{left_out} fault(s) left out of the annotations: GitHub keeps "
+            f"{STEP_LIMIT} errors and {NOTICE_LIMIT} notices per step, and this guard "
+            f"leaves {HEADROOM} error slots for the runner's own lines",
+            file=sys.stderr,
+        )
+    covered = set(comparison.problems)
+    diffs = []
+    if comparison.diff:
+        diffs.append(
+            (f"The whole difference between {DOC} and {RECORD}", comparison.diff)
+        )
+    if live_diff:
+        diffs.append(
+            (f"The whole difference from {RECORD} to the live read", live_diff)
+        )
+    step_summary(
+        Report(
+            problems=problems,
+            others=[problem for problem in problems if problem not in covered],
+            doc_lines=len(comparison.doc_faults),
+            faults=len(faults),
+            annotated=len(annotated),
+            noticed=len(noticed),
+            diffs=diffs,
+        )
+    )
 
     if warning:
         annotate(STATE, places.get("recorded"), warning, level="warning")

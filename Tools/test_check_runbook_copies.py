@@ -8,16 +8,19 @@ member name, one with an empty field, two blocks sharing an id or a hash — fai
 message naming the file and the line. A line inserted in the doc is pinned as one
 annotation on the line inserted rather than one on every line below it, and a differing
 line's annotation quotes the record's line to copy, with the whitespace a reader cannot see
-marked. The line a failure points at is written as a GitHub
-`::error` annotation on that line — every divergent doc line, a refused seal in the record,
-a state line, and the line that pins the record that moved — escaped for the workflow parser
-and left out where no line holds the fault; GitHub keeps ten per step, so the guard stops
-three short of them and a tree with more is counted in the log, the whole divergence is
-printed there as a unified diff, which the cap does not touch, and written to
-`$GITHUB_STEP_SUMMARY` when the step has one, so the lines past the cap still survive. The
-shipped pair's own run captures the output, defuses the commands in it and holds the summary
-still, so a failing capture carried in an assertion message posts nothing and the run's
-summary is written once. The pin is pinned too, on a
+marked. The line a failure points at is written as a GitHub `::error` annotation on that
+line — every divergent doc line, a refused seal in the record, a state line, and the line
+that pins the record that moved — escaped for the workflow parser and left out where no line
+holds the fault; GitHub keeps ten errors per step and the runner writes three of them, so the
+guard stops its errors three short and sends the doc lines past them out as `::notice`
+annotations under the ten notices GitHub counts apart from errors, and only what neither
+level holds is counted in the log. A `::warning` about the pin is a level of its own and
+costs no error slot. The whole divergence is printed in the log as a unified diff, which the
+caps do not touch, and a summary of every failure — a state line alone, a pin that moved, a
+live read with no diff — is written to `$GITHUB_STEP_SUMMARY` when the step has one, so
+nothing fails silently on the run page. The shipped pair's own run captures the output,
+defuses the commands in it and holds the summary still, so a failing capture carried in an
+assertion message posts nothing and the run's summary is written once. The pin is pinned too, on a
 temporary tree: a record whose digest moved is refused, a state that pins no key, a
 revision that is not a number and a record that is not a digest each fail, and a sound
 tree passes end to end.
@@ -273,6 +276,19 @@ class NoSummary(unittest.TestCase):
         held = os.environ.pop(check.STEP_SUMMARY, None)
         if held is not None:
             self.addCleanup(os.environ.__setitem__, check.STEP_SUMMARY, held)
+
+    @contextlib.contextmanager
+    def step_summary(self, path):
+        """Run with `$GITHUB_STEP_SUMMARY` set to `path`, and put the environment back."""
+        held = os.environ.get(check.STEP_SUMMARY)
+        os.environ[check.STEP_SUMMARY] = str(path)
+        try:
+            yield
+        finally:
+            if held is None:
+                os.environ.pop(check.STEP_SUMMARY, None)
+            else:
+                os.environ[check.STEP_SUMMARY] = held
 
 
 class Pin(NoSummary):
@@ -563,37 +579,52 @@ class Pin(NoSummary):
         self.write(check.RECORD, sound)
         self.write(check.DOC, "".join(f"Changed {number}.\n" for number in range(1, 16)))
 
-    def test_the_annotations_stop_short_of_the_step_limit(self):
-        """Three of GitHub's ten are the runner's: this guard and the self-test, and the step."""
+    def test_the_errors_stop_short_of_the_step_limit(self):
+        """Three of GitHub's ten errors are the runner's: this guard, the self-test, the step."""
         self.assertGreaterEqual(check.HEADROOM, 3)
         self.assertEqual(check.ANNOTATION_BUDGET, check.STEP_LIMIT - check.HEADROOM)
         self.fifteen_changed_lines()
         stdout, stderr, _ = self.run_main()
         self.assertEqual(stdout.count("::error"), check.STEP_LIMIT - check.HEADROOM)
-        self.assertIn(f"{15 - check.ANNOTATION_BUDGET} refusal(s) left out", stderr)
-        self.assertIn(f"leaves {check.HEADROOM} for the runner's own lines", stderr)
+        self.assertIn(f"::error file={check.DOC},line=7,col=1::", stdout)
+        self.assertNotIn("left out of the annotations", stderr)
 
-    def test_a_pin_warning_leaves_a_slot_of_its_own(self):
+    def test_the_doc_lines_past_the_errors_go_out_as_notices(self):
+        """Notices are a level of their own, so the eighth line is still pointed at."""
+        self.fifteen_changed_lines()
+        stdout, stderr, _ = self.run_main()
+        self.assertEqual(stdout.count("::notice"), 15 - check.ANNOTATION_BUDGET)
+        self.assertIn(f"::notice file={check.DOC},line=8,col=1::", stdout)
+        self.assertIn(f"::notice file={check.DOC},line=15,col=1::", stdout)
+        self.assertNotIn("left out of the annotations", stderr)
+        self.assertIn(
+            f"{15 - check.ANNOTATION_BUDGET} doc line(s) past this guard's "
+            f"{check.ANNOTATION_BUDGET} errors",
+            stderr,
+        )
+
+    def test_the_notices_stop_at_the_limit_of_their_own_level(self):
+        """GitHub keeps ten notices a step too, so the rest is counted in the log."""
+        body = "".join(f"Step {number}.\n" for number in range(1, 26))
+        sound = record(body, seal("b-1", "aaa"))
+        self.write(check.STATE, state(sound))
+        self.write(check.RECORD, sound)
+        self.write(check.DOC, "".join(f"Changed {number}.\n" for number in range(1, 26)))
+        stdout, stderr, _ = self.run_main()
+        self.assertEqual(stdout.count("::error"), check.ANNOTATION_BUDGET)
+        self.assertEqual(stdout.count("::notice"), check.NOTICE_LIMIT)
+        left = 25 - check.ANNOTATION_BUDGET - check.NOTICE_LIMIT
+        self.assertIn(f"{left} fault(s) left out of the annotations", stderr)
+
+    def test_a_pin_warning_takes_no_error_slot(self):
+        """A `::warning` is counted apart from errors, so it costs the doc lines nothing."""
         self.fifteen_changed_lines(recorded="2026-11-01")
         stdout, stderr, _ = self.run_main(today=datetime.date(2026, 12, 5))
         self.assertIn("::warning", stdout)
-        self.assertEqual(stdout.count("::error"), check.ANNOTATION_BUDGET - 1)
-        self.assertIn(
-            f"leaves {check.HEADROOM + 1} for the runner's own lines", stderr
-        )
-
-    @contextlib.contextmanager
-    def step_summary(self, path):
-        """Run with `$GITHUB_STEP_SUMMARY` set to `path`, and put the environment back."""
-        held = os.environ.get(check.STEP_SUMMARY)
-        os.environ[check.STEP_SUMMARY] = str(path)
-        try:
-            yield
-        finally:
-            if held is None:
-                os.environ.pop(check.STEP_SUMMARY, None)
-            else:
-                os.environ[check.STEP_SUMMARY] = held
+        self.assertEqual(stdout.count("::error"), check.ANNOTATION_BUDGET)
+        self.assertEqual(stdout.count("::notice"), 15 - check.ANNOTATION_BUDGET)
+        self.assertIn(f"past the {check.PIN_AGE_DAYS} days", stdout)
+        self.assertNotIn("left out of the annotations", stderr)
 
     def test_the_divergence_is_written_to_the_step_summary(self):
         """The count and the whole diff outlive the cap, the fifteenth line included."""
@@ -604,8 +635,8 @@ class Pin(NoSummary):
         written = path.read_text(encoding="utf-8")
         self.assertIn(f"15 line(s) of {check.DOC} differ", written)
         self.assertIn(
-            f"{check.ANNOTATION_BUDGET} annotated, "
-            f"{15 - check.ANNOTATION_BUDGET} left to the log",
+            f"{check.ANNOTATION_BUDGET} annotated as errors, "
+            f"{15 - check.ANNOTATION_BUDGET} as notices, 0 left to the log",
             written,
         )
         self.assertIn("```diff", written)
@@ -624,8 +655,9 @@ class Pin(NoSummary):
         self.assertIn(str(path), lines[0])
         self.assertIn(f"{len(written)} byte(s)", lines[0])
         self.assertIn(f"15 line(s) of {check.DOC} differ from {check.RECORD}", lines[0])
-        self.assertIn(f"{check.ANNOTATION_BUDGET} annotated", lines[0])
-        self.assertIn(f"{15 - check.ANNOTATION_BUDGET} left to the log", lines[0])
+        self.assertIn(f"{check.ANNOTATION_BUDGET} annotated as errors", lines[0])
+        self.assertIn(f"{15 - check.ANNOTATION_BUDGET} as notices", lines[0])
+        self.assertIn("0 left to the log", lines[0])
         self.assertIn("the whole diff", lines[0])
         self.assertNotIn("::notice", stderr)
 
@@ -636,6 +668,33 @@ class Pin(NoSummary):
             _, stderr, _ = self.run_main()
         self.assertFalse(path.exists())
         self.assertNotIn("step summary:", stderr)
+
+    def test_a_state_only_failure_writes_the_step_summary(self):
+        """No diff to draw, so the summary names the problem rather than standing empty."""
+        self.write(check.STATE, state(SOUND, digest="0" * 64))
+        path = self.root / "summary.md"
+        with self.step_summary(path):
+            _, stderr, result = self.run_main()
+        self.assertIsInstance(result, str, result)
+        written = path.read_text(encoding="utf-8")
+        self.assertIn("1 problem(s)", written)
+        self.assertIn("the record has moved since it was pinned", written)
+        self.assertNotIn("```diff", written)
+        self.assertIn("no diff", stderr)
+
+    def test_a_state_fault_beside_a_divergence_is_listed_in_the_summary(self):
+        """The diff is the doc's; the pin's fault is named beside it and counted in the log."""
+        self.fifteen_changed_lines()
+        recorded = (self.root / check.RECORD).read_text(encoding="utf-8")
+        self.write(check.STATE, state(recorded, digest="0" * 64))
+        path = self.root / "summary.md"
+        with self.step_summary(path):
+            stdout, stderr, _ = self.run_main()
+        written = path.read_text(encoding="utf-8")
+        self.assertIn("The problems no diff carries:", written)
+        self.assertIn("the record has moved since it was pinned", written)
+        self.assertEqual(stdout.count("::notice"), 15 - check.ANNOTATION_BUDGET)
+        self.assertIn("1 fault(s) left out of the annotations", stderr)
 
     def test_a_step_summary_that_cannot_be_written_is_only_a_warning(self):
         self.write(check.STATE, state(SOUND))
@@ -770,6 +829,29 @@ class Live(NoSummary):
         self.assertIn("older than", stderr)
         self.assertIn("reload the doc", stderr)
         self.assertNotIn(f"the whole difference between {check.DOC}", stderr)
+
+    def test_a_live_revision_failure_writes_the_step_summary(self):
+        """The text is the record's, so no diff; the summary still names the stale pin."""
+        path = self.root / "summary.md"
+        with self.step_summary(path):
+            _, stderr, result = self.run_live(SOUND, revision="29")
+        self.assertIsInstance(result, str, result)
+        written = path.read_text(encoding="utf-8")
+        self.assertIn("the doc is at revision 29", written)
+        self.assertNotIn("```diff", written)
+        self.assertIn("no diff", stderr)
+
+    def test_a_live_text_failure_writes_its_diff_to_the_step_summary(self):
+        path = self.root / "summary.md"
+        with self.step_summary(path):
+            _, stderr, result = self.run_live(SOUND.replace("Another", "A second"))
+        self.assertIsInstance(result, str, result)
+        written = path.read_text(encoding="utf-8")
+        self.assertIn(
+            f"The whole difference from {check.RECORD} to the live read", written
+        )
+        self.assertIn("-Another step.", written)
+        self.assertIn("the whole diff", stderr)
 
     def test_a_revision_that_is_not_a_number_is_refused(self):
         _, stderr, result = self.run_live(SOUND, revision="newest")

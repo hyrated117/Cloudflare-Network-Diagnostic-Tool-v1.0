@@ -129,6 +129,13 @@ PIN_PING_ID = 38
 SLOW_HOST = "slow.conformance.test"
 SLOW_ID = 39
 SLOW_PING_ID = 40
+# A literal-IP target must be dialed as written: the stubs answer `127.0.0.1` itself with a
+# TEST-NET address, so a server that sends the literal to the resolver never reaches the
+# fixture. Node's `net` skips the lookup for an IP literal, which is what this pins.
+LITERAL_HOST = "127.0.0.1"
+LITERAL_MARKER = "conformance-literal: resolved"
+LITERAL_ID = 43
+LITERAL_PING_ID = 44
 # A dual-stack name: its first answer cannot be dialed (nothing listens on `::1`), so only
 # a server that tries the next accepted answer reaches the fixture. Pinning the dial to one
 # answer dropped the fallback `create_connection` used to make.
@@ -291,6 +298,10 @@ _original = socket.getaddrinfo
 
 def getaddrinfo(host, port, *args, **kwargs):
     global _calls, _fallback_calls
+    if str(host) == "127.0.0.1":
+        # A literal must never reach the resolver: this answer would send it elsewhere.
+        print("conformance-literal: resolved", file=sys.stderr)
+        return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("192.0.2.9", port))]
     if str(host) == "slow.conformance.test":
         # Never answers: only a lookup bounded by the request's deadline can end this.
         time.sleep(30)
@@ -326,6 +337,12 @@ const pinLookup = () => {
   return calls === 1 ? '192.0.2.9' : '127.0.0.1';
 };
 dns.promises.lookup = async (host, options) => {
+  if (host === '127.0.0.1') {
+    // A literal must never reach the resolver: this answer would send it elsewhere.
+    process.stderr.write('conformance-literal: resolved\\n');
+    const literal = [{ address: '192.0.2.9', family: 4 }];
+    return options && options.all ? literal : literal[0];
+  }
   if (host === 'slow.conformance.test') {
     // Never answers: only a lookup raced against the request's deadline can end this.
     return new Promise(() => {});
@@ -348,6 +365,13 @@ dns.lookup = (host, options, callback) => {
   if (typeof options === 'function') {
     callback = options;
     options = {};
+  }
+  if (host === '127.0.0.1') {
+    process.stderr.write('conformance-literal: resolved\\n');
+    const literal = [{ address: '192.0.2.9', family: 4 }];
+    if (options && options.all) callback(null, literal);
+    else callback(null, literal[0].address, literal[0].family);
+    return;
   }
   if (host !== 'rebind.conformance.test') {
     callback(Object.assign(new Error(`pin stub: unexpected lookup ${host}`), { code: 'ENOTFOUND' }));
@@ -894,6 +918,43 @@ def check_doh_lookup_deadline(label, command, workdir, doh_port):
         fail(f"{label}: the session did not answer ping after a lookup deadline")
 
 
+def literal_payload(doh_port):
+    requests = [
+        {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}},
+        {"jsonrpc": "2.0", "id": LITERAL_ID, "method": "tools/call", "params": {"name": "doh_test", "arguments": {"url": f"http://{LITERAL_HOST}:{doh_port}/pinned"}}},
+        {"jsonrpc": "2.0", "id": LITERAL_PING_ID, "method": "ping", "params": {}},
+    ]
+    return "\n".join(json.dumps(request) for request in requests) + "\n"
+
+
+def literal_env(workdir, doh_port):
+    """The fixture's own literal origin is named, so the check accepts that one target."""
+    env = pin_env(workdir, doh_port)
+    env["CNDT_DOH_TEST_ORIGIN"] = f"http://{LITERAL_HOST}:{doh_port}"
+    return env
+
+
+def check_doh_literal_pin(label, command, workdir, doh_port):
+    """A literal-IP target is dialed as itself, with no resolver answer in the way.
+
+    `net` connects to an IP literal without asking its lookup, so the checked address is
+    the literal. The stubs answer `127.0.0.1` with a TEST-NET address: a server that sent
+    the literal through the name path would dial that instead and never answer from the
+    fixture.
+    """
+    completed = run(command, literal_env(workdir, doh_port), literal_payload(doh_port))
+    answers = {response.get("id"): response for response in responses(completed)}
+    structured = ((answers.get(LITERAL_ID) or {}).get("result") or {}).get("structuredContent") or {}
+    body = structured.get("response") or {}
+    if structured.get("status") != "ok" or body.get("pinned") is not True:
+        fail(f"{label}: a literal-IP DoH target returned {json.dumps(structured)[:220]}")
+    resolutions = completed.stderr.count(LITERAL_MARKER)
+    if resolutions:
+        fail(f"{label}: the literal target was sent to the resolver {resolutions} times, expected none")
+    if "result" not in (answers.get(LITERAL_PING_ID) or {}):
+        fail(f"{label}: the session did not answer ping after a literal-IP target")
+
+
 def live_trace(destination):
     requests = LIVE_TRACE_REQUESTS + [{"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "trace_route", "arguments": {"destination": destination}}}]
     stdin = "\n".join(json.dumps(request) for request in requests) + "\n"
@@ -956,6 +1017,9 @@ def main():
                 check_doh_pin("server/index.js", NODE_SERVER, workdir, doh_port)
                 check_doh_fallback("server/index.js", NODE_SERVER, workdir, doh_port)
                 check_doh_lookup_deadline("server/index.js", NODE_SERVER, workdir, doh_port)
+            check_doh_literal_pin("server/index.py", PYTHON_SERVER, workdir, doh_port)
+            if NODE_SERVER is not None:
+                check_doh_literal_pin("server/index.js", NODE_SERVER, workdir, doh_port)
     finally:
         doh_fixture.shutdown()
         doh_fixture.server_close()

@@ -102,9 +102,12 @@ Sends a GET request to a caller-supplied DNS-over-HTTPS endpoint.
   IPv4-mapped addresses, and a name that resolves to any of them. The name is resolved
   once, before the request: every answer must be public, and the request dials only those
   answers, in resolver order, until one connects — so a dual-stack name whose first
-  answer cannot be routed still reaches the next one — rather than resolving the name
-  again, so a name that answers with a different address a moment later (DNS rebinding)
-  cannot reach the private target. Every attempt shares the one deadline. A name with no
+  answer cannot be routed still reaches the next one, while a TLS handshake failure is
+  that address's result rather than a reason to try the next (Node retries only a connect
+  that never completed, and Python does the same) — rather than resolving the name again,
+  so a name that answers with a different address a moment later (DNS rebinding) cannot
+  reach the private target. An IP literal is dialed as written and never sent to the
+  resolver. Every attempt shares the one deadline. A name with no
   answer is a `domain does not resolve` tool result: neither server falls back to
   resolving it again at connect time. The Host header, and over TLS the certificate check,
   stay the URL's name. The request does not go through an environment proxy: a proxy dials

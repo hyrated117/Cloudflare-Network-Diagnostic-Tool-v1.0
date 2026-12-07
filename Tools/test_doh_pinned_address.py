@@ -32,6 +32,7 @@ import importlib.util
 import json
 import os
 import socket
+import ssl
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -262,6 +263,56 @@ def check_lookup_deadline(module, port):
     expect(resolution.calls == 1, "the lookup is started once", f"{resolution.calls} lookups")
 
 
+def check_tls_failure(module, port):
+    """A TLS failure is that address's answer, not a reason to dial the next one.
+
+    Node's fallback only retries a connect that never completed; a certificate error
+    happens after the TCP connection is up, so it is reported. Retrying it here could
+    return a later address's success and hide the URL's certificate error.
+    """
+    attempts = []
+
+    class FakeConnection:
+        """Establishes the socket, then fails the handshake, as `wrap_socket` would."""
+
+        def __init__(self, host, port, timeout=None):
+            self.host = host
+            self.port = port
+            self.timeout = timeout
+            self.pinned = None
+            self.sock = None
+
+        def connect(self):
+            attempts.append(self.pinned)
+            self.sock = object()
+            raise ssl.SSLError("certificate verify failed")
+
+        def close(self):
+            self.sock = None
+
+    original = module.PinnedHTTPSConnection
+    module.PinnedHTTPSConnection = FakeConnection
+    try:
+        with Resolution(port) as resolution, with_origin(f"https://{FALLBACK_NAME}:{port}"):
+            _elapsed, error, result = timed(module, f"https://{FALLBACK_NAME}:{port}/host")
+    finally:
+        module.PinnedHTTPSConnection = original
+    expect(error is None, "a TLS failure is a tool result, not an exception", repr(error))
+    result = result or {}
+    expect(result.get("status") == "error", "a TLS failure is an error result", json.dumps(result)[:200])
+    expect(
+        "certificate verify failed" in (result.get("error") or ""),
+        "the certificate error is the result",
+        repr(result.get("error")),
+    )
+    expect(
+        len(attempts) == 1,
+        "a TLS failure does not fall back to the next address",
+        f"{len(attempts)} attempts",
+    )
+    expect(resolution.calls == [FALLBACK_NAME], "the address list came from one lookup", f"{len(resolution.calls)} lookups")
+
+
 def check_blocked_name(module, port):
     """A name resolving to loopback is still refused when it is not the named origin."""
     with Resolution(port) as resolution, with_origin(f"http://127.0.0.1:{port}"):
@@ -322,6 +373,7 @@ def main():
         check_pin(module, port)
         check_address_fallback(module, port)
         check_lookup_deadline(module, port)
+        check_tls_failure(module, port)
         check_blocked_name(module, port)
         check_header_deadline(module, port)
         check_error_body_deadline(module, port)

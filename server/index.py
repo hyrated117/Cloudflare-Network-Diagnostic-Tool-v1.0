@@ -672,9 +672,15 @@ class DiagnosticServer:
                     # Refused, unreachable or out of time on this address: close it and try
                     # the next, unless the deadline is what ended it.
                     failure = exc
+                    dialed = connection.sock is not None
                     connection.close()
                     connection = None
-                    if guard.expired:
+                    if dialed or guard.expired:
+                        # The TCP connection was established and something after it failed —
+                        # a TLS handshake, say. That is this address's answer, not a reason
+                        # to try the next one: Node retries only a connect that never
+                        # completed, so a later address succeeding must not hide the URL's
+                        # certificate error.
                         break
                     continue
                 break

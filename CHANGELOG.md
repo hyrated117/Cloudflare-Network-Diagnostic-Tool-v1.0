@@ -2128,8 +2128,10 @@ entries have been removed. The first version in this repository is `1.0.0`.
   name that answers with a public address to the check and a private one to the dial (DNS
   rebinding) no longer reaches the private target. Those addresses are tried in resolver
   order until one connects, so a dual-stack name whose first answer has no route still
-  reaches the next,
-  as `create_connection` did. A name with no answer is a `domain does not resolve` tool
+  reaches the next, as `create_connection` did; only a connect that never completed falls
+  back, so a TLS handshake failure is that address's certificate error rather than being
+  retried on the next one, which Node already did. An IP literal is dialed as written and
+  never sent to the resolver. A name with no answer is a `domain does not resolve` tool
   result: neither server falls back to resolving it again at connect time, which was a
   second, unchecked lookup. Neither server consults an environment proxy, which would dial
   the target where this check cannot hold, and Node opens a fresh connection for each
@@ -2156,15 +2158,18 @@ entries have been removed. The first version in this repository is `1.0.0`.
   with the shared timeout message inside the deadline, and a rebinding name a second
   lookup would point at the fixture: one lookup, no fixture body, and the session still
   answering, a dual-stack name whose first answer cannot be dialed answered from the next
-  one, and a resolver that never answers ending at the deadline with the shared message
-  while the session answers the ping after it; the Node stub now counts the
-  connection-time resolver too, so a request that stops using its pinned `lookup` fails
-  the pin check instead of passing without dialing the checked address.
+  one, a literal-IP target dialed as itself while the stub offers a different answer for
+  that same literal (none of the resolver's), and a resolver that never answers ending at
+  the deadline with the shared message while the session answers the ping after it; the
+  Node stub now counts the connection-time resolver too, so a request that stops using
+  its pinned `lookup` fails the pin check instead of passing without dialing the checked
+  address.
   `Tools/test_doh_pinned_address.py` pins the pin itself without a second process: one
   lookup for both the check and the dial, the Host header, the dialled addresses tried in
-  resolver order after the first one is refused, a resolver thread the request stops
-  waiting for at a half-second deadline, a header phase cut at the same deadline, and a
-  timed-out error-status body answered as a result.
+  resolver order after the first one is refused, a TLS handshake failure reported for the
+  address that answered it instead of being retried on the next, a resolver thread the
+  request stops waiting for at a half-second deadline, a header phase cut at the same
+  deadline, and a timed-out error-status body answered as a result.
 
 ## [1.0.1] - 2026-11-25
 

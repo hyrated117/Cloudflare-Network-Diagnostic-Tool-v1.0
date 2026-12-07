@@ -5,7 +5,7 @@
 never run and nothing said so. This runs the whole suite from the directory listing: every
 `test_*.py` and `check-*.py` here, in sorted order, one child process each, every failure
 reported at the end rather than at the first one. Each child runs inside a `::group::` pair
-named for its file, so the one step CI runs still reads as a section per check; a child
+named for its file, so each step that runs it still reads as a section per check; a child
 that exits non-zero also emits an `::error` annotation naming it and its status, because a
 folded group leaves the failure invisible in the annotations. Each child is also given a
 timeout and its own session: a check that hangs is killed with everything it started and
@@ -63,15 +63,15 @@ NOT_HERE = {
     ),
     "test_injection.py": (
         "drives the MCP servers; core-checks.yml runs it on both runtimes and, called "
-        "with a macOS runner, on macOS"
+        "with a macOS runner, on macOS, and ci.yml runs it with the C locale"
     ),
     "test_parity.py": (
         "diffs the two servers; core-checks.yml runs it on both runtimes and, called "
-        "with a macOS runner, on macOS"
+        "with a macOS runner, on macOS, and ci.yml runs it with the C locale"
     ),
     "test_session_survival.py": (
         "drives the MCP servers; core-checks.yml runs it on both runtimes and, called "
-        "with a macOS runner, on macOS"
+        "with a macOS runner, on macOS, and ci.yml runs it with the C locale"
     ),
     "validate-json.py": (
         "validates the JSON under a path given on the command line; ci.yml runs it as "

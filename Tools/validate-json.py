@@ -12,7 +12,7 @@ from pathlib import Path
 def validate_json(file_path):
     """Validate JSON file syntax."""
     try:
-        with open(file_path, 'r') as f:
+        with open(file_path, 'r', encoding='utf-8') as f:
             json.load(f)
         return True, "Valid JSON"
     except json.JSONDecodeError as e:

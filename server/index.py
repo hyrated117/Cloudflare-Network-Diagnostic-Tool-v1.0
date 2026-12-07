@@ -336,7 +336,15 @@ class DiagnosticServer:
             # and decoding it back would write one U+FFFD per byte.)
             argument = "".join("\ufffd" if 0xD800 <= ord(ch) <= 0xDFFF else ch for ch in destination)
             try:
-                completed = subprocess.run([resolved, *fixed_args, argument], capture_output=True, text=True, errors="replace", timeout=20, check=False)
+                try:
+                    # UTF-8 explicitly: Node decodes the child as UTF-8, so the locale's
+                    # preferred encoding must not decide what this server reports.
+                    completed = subprocess.run([resolved, *fixed_args, argument], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=20, check=False)
+                except UnicodeEncodeError:
+                    # A non-UTF-8 locale encodes argv with its own filesystem encoding,
+                    # which cannot carry the U+FFFD above. Node writes UTF-8 bytes
+                    # whatever the locale, so pass the same bytes it does.
+                    completed = subprocess.run([resolved, *fixed_args, argument.encode("utf-8")], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=20, check=False)
             except FileNotFoundError:
                 continue
             except (subprocess.TimeoutExpired, OSError, ValueError) as exc:

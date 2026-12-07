@@ -117,6 +117,7 @@ def trace_with_node(directory):
         ["node", str(harness)],
         cwd=ROOT,
         capture_output=True,
+        encoding="utf-8",
         text=True,
         timeout=60,
     )

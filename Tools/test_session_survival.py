@@ -147,6 +147,7 @@ def run_server(command, payload, env):
         command,
         input=payload,
         capture_output=True,
+        encoding="utf-8",
         text=True,
         cwd=REPO_ROOT,
         env=env,
@@ -238,6 +239,7 @@ def python_dispatcher():
     result = subprocess.run(
         [sys.executable, "-c", PYTHON_HANDLER, str(SERVER_PY)],
         capture_output=True,
+        encoding="utf-8",
         text=True,
         cwd=REPO_ROOT,
         timeout=60,
@@ -262,6 +264,7 @@ def node_dispatcher():
     result = subprocess.run(
         ["node", "--input-type=module", "-e", NODE_HANDLER, SERVER_JS.as_uri()],
         capture_output=True,
+        encoding="utf-8",
         text=True,
         cwd=REPO_ROOT,
         timeout=60,

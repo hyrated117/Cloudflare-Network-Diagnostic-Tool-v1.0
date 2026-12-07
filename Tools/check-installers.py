@@ -56,7 +56,12 @@ def fail(message):
 
 def handshake(label, launcher, script):
     completed = subprocess.run(
-        [launcher, script], input=SESSION, capture_output=True, text=True, timeout=30
+        [launcher, script],
+        input=SESSION,
+        capture_output=True,
+        encoding="utf-8",
+        text=True,
+        timeout=30,
     )
     replies = {}
     for line in completed.stdout.splitlines():
@@ -111,6 +116,7 @@ def run_installer(label, command, workdir, client_config=True):
         cwd=tree_root,
         env={**os.environ, "HOME": str(home)},
         capture_output=True,
+        encoding="utf-8",
         text=True,
     )
     if completed.returncode != 0:

@@ -3,7 +3,7 @@
 unpinned code, drop half of a command without saying so, discard a command's failure, or
 cancel a run that is waiting for a runner.
 
-All 23 checks are about failures GitHub reports as nothing at all.
+All 25 checks are about failures GitHub reports as nothing at all.
 Triggers: a `branches:` filter on `pull_request` only matches a pull request whose base
 branch is listed. `main` is the only long-lived branch, so the filter looks harmless,
 but a pull request from a fork targets the fork's own branch, and the filter skips
@@ -268,13 +268,14 @@ drill input tested for `'true'` and joined by `||`, so a guard flipped to `'fals
 joined to an always-true test fails instead of filing every real failure under the drill's
 title.
 
-The ruleset audit's body is composed in `Tools/ruleset-audit-issue.sh` rather than in the
-step, so those branches are not reachable only by dispatch: the rule holds the step to
-running the script and passing each drill input, and the script to a branch per drill with
-its sentence inside it and the claim still printed, while
-`Tools/test_ruleset_audit_issue.py` feeds the script a log per shape on every
-`Tools/run-tests.py` run. The cap it applies to what the body quotes is
-`Tools/cap-issue-body.sh`, the same script the pin and main-health reporters run, so the
+The ruleset and main-health audits compose their bodies in
+`Tools/ruleset-audit-issue.sh` and `Tools/main-health-issue.sh` rather than in the step, so
+those branches are not reachable only by dispatch: the rule holds the step to running the
+script and passing each drill input, and the script to a branch per drill with its
+sentence inside it and the claim still printed, while
+`Tools/test_ruleset_audit_issue.py` and `Tools/test_main_health_issue.py` feed each script a
+log per shape on every `Tools/run-tests.py` run. The cap they apply to what the body quotes
+is `Tools/cap-issue-body.sh`, the same script the pin and main-health reporters run, so the
 four cannot cut differently.
 
 Pin review: `.github/workflows/pin-review.yml` runs the same audit on pull requests that
@@ -345,6 +346,22 @@ rule — timeouts, pins, line continuations — runs over all of them, so a file
 the other spelling cannot drop out with nothing to show it. The named rules still require
 their exact filenames, because `release.yml` calls `ci.yml` and both `ci.yml` and
 `macos.yml` call `core-checks.yml` by path.
+
+Text mode: every `subprocess` call in `Tools/` that asks for text, every `open()` that is
+not given a binary mode, and every `Path.read_text` or `Path.write_text` must name
+`encoding="utf-8"`. Without it the child's output or the file's bytes are decoded with
+the locale's preferred encoding, so the first non-ASCII character — an issue body's
+ellipsis, an installer's emoji, a parity fixture's `münchen`, a JSON file holding any of
+them — raises `UnicodeDecodeError` in place of the assertion the file exists to make. A
+UTF-8 developer machine and CI both hide that, so a test carrying it stays green where
+anyone looks and red under `LC_ALL=C`; naming the encoding is what the suite needs to
+pass wherever it runs.
+
+Strict locale: `ci.yml` runs `Tools/run-tests.py` and the three server tests a second time
+with `LC_ALL=C`, `PYTHONCOERCECLOCALE=0` and `PYTHONUTF8=0`, because a UTF-8 host hides a
+missing encoding behind a default that happens to be UTF-8. A dropped step, a dropped
+variable, or a server test left out of it fails here, so the second run cannot be quietly
+removed while every run stays green on a UTF-8 machine.
 """
 
 import ast
@@ -742,6 +759,21 @@ SCHEDULED_AUDITS = (
             "marker": "canned main-health drill",
             "log": "main-health.log",
             "claim": "main health audit failed",
+            # The issue body is composed in a Tools script rather than in the step, so the
+            # branches a dispatch is the only way to reach on real GitHub are still run on
+            # every `Tools/run-tests.py`: `script` is the body, `test` the self-test that
+            # feeds it a fake log per shape. `branch` is the shell test that selects the
+            # branch the failure drill reaches, and `honest` the sentence that branch
+            # prints; the drift drill carries the same pair.
+            "branch": '[ "$simulate_failure" = true ]',
+            "honest": "was drilled on run",
+            "body": {
+                "script": "Tools/main-health-issue.sh",
+                "test": "Tools/test_main_health_issue.py",
+                # The sentence the step writes itself when a failed checkout left no
+                # script to run; the rule holds it in place in the step.
+                "fallback": "the checkout, or the workflow itself",
+            },
             # A second drill writes a failure shaped like a finding, so the branch that
             # reports a check red on the tip — and the closing text it carries — runs on a
             # real dispatch too: the first drill's issue must not read as a fault, so it
@@ -757,8 +789,10 @@ SCHEDULED_AUDITS = (
                 # The two branches before the real one open with the same sentence a finding
                 # does, so `claim` alone would find the first of those and read a guard
                 # sitting before the branch this drill reaches as one after it. The count
-                # phrase is only in the branch that reports a finding.
+                # phrase is only in the branch that reports a finding, and it is both the
+                # anchor the ordering is judged against and the text `branch` selects.
                 "anchor": "problem(s) with the tip of main",
+                "branch": "problem(s) with the tip of main",
             },
             # The closer's weaker sentence needs a state a settled `main` cannot produce on
             # demand: a passing run while a required context is still queued or has no run
@@ -942,8 +976,9 @@ ISSUE_LOOKUP = (
 # width, and says what it left out, because a body past 65,536 characters is refused with a
 # 422 and `gh issue create` then files nothing at all. The guard is part of the pin: a
 # failed checkout leaves no script, and the step that reports that failure must still file a
-# body. The ruleset audit's body is composed in `Tools/ruleset-audit-issue.sh`, which applies
-# the same cap, and `Tools/test_ruleset_audit_issue.py` holds it there.
+# body. The ruleset and main-health audits' bodies are composed in `Tools/ruleset-audit-issue.sh`
+# and `Tools/main-health-issue.sh`, which apply the same cap, and their self-tests hold them
+# there.
 ISSUE_CAP = "Tools/cap-issue-body.sh"
 ISSUE_CAP_LINES = (
     f"if [ -f {ISSUE_CAP} ]; then",
@@ -2914,12 +2949,18 @@ def audit_body_script(label, body, entry, drill, drift, sources):
         offered.append((drift, "the drift drill"))
     for shape in (drill.get("shapes") or {}).values():
         offered.append((shape, f"the {shape['what']}"))
+    # The partial drill has no branch in the body: its sentence is the closer's, and the
+    # composer only names it in the drill list a dispatch's issue prints. It is still one of
+    # the inputs the step hands over, so dropping it would leave a partial ticked beside a
+    # failure missing from the issue.
+    if drill.get("partial"):
+        offered.append((drill["partial"], "the partial drill"))
     for spec, what in offered:
         if block and not passes_flag(block, "--" + spec["input"], spec["input"]):
             fail(
                 f"{label}: the step that reports a failure does not pass "
                 f"inputs.{spec['input']} to {script} as --{spec['input']}, so {what}'s "
-                "issue would not say the failure was asked for"
+                "issue would not name it among the inputs the dispatch set"
             )
     text = body_source(script, sources) if call else ""
     if call and not text:
@@ -3918,9 +3959,16 @@ past 65,536 characters is refused with a 422 that files nothing.
                 # Read the branch that composes the drill's body, not the whole script: a
                 # comment or another branch carrying the words must not stand in for the
                 # sentence the drill's issue actually says.
-                drilled = " ".join(
-                    branch_bodies(reporter_script, "inputs." + drill["input"])
-                )
+                body = drill.get("body")
+                if body:
+                    # The drill's body is composed in a Tools script, so its branch is the
+                    # one that script selects, not a branch the step keeps.
+                    text = body_source(body["script"], sources) or ""
+                    drilled = branch_body(text, drill["branch"]) or ""
+                else:
+                    drilled = " ".join(
+                        branch_bodies(reporter_script, "inputs." + drill["input"])
+                    )
                 # A guard that names no branch is the drill-title rule's finding; there is
                 # no body here to read.
                 if drilled:
@@ -4654,6 +4702,27 @@ NOT_CHECKS = {
         "a module `check-version.py` and `stamp-version.py` import, not a script"
     ),
 }
+# The subprocess entry points that take a text mode. A call naming one of these with
+# `text=True` or `universal_newlines=True` and no `encoding` decodes with the locale's
+# preferred encoding, which is ASCII under `LC_ALL=C`.
+SUBPROCESS_CALLS = ("run", "call", "check_call", "check_output", "Popen")
+# The `Path` methods that always read or write text, so the same default decides how.
+TEXT_FILE_METHODS = ("read_text", "write_text")
+# The environment that makes Python's default text encoding ASCII: the C locale, with
+# PEP 538's coercion and the UTF-8 mode both off, since either would put it back on UTF-8.
+STRICT_LOCALE_ENV = {
+    "LC_ALL": "C",
+    "PYTHONCOERCECLOCALE": "0",
+    "PYTHONUTF8": "0",
+}
+# The suite files the runner leaves to `core-checks.yml`: they drive a server process, and
+# a server that encodes its argv or decodes its child with the locale's preferred encoding
+# fails there rather than here.
+STRICT_SERVER_TESTS = (
+    "test_parity.py",
+    "test_injection.py",
+    "test_session_survival.py",
+)
 
 
 # What a `NOT_HERE` that is not a plain dict literal looks like, for the failure message:
@@ -4805,6 +4874,65 @@ def check_suite_runner(loaded, root=None):
         )
 
 
+def strict_locale_env(step):
+    """Whether a step carries the C locale with Python's two UTF-8 fallbacks off."""
+    env = step.get("env")
+    if not isinstance(env, dict):
+        return False
+    return all(
+        str(env.get(key, "")).strip() == value
+        for key, value in STRICT_LOCALE_ENV.items()
+    )
+
+
+def check_strict_locale(label, data):
+    """`ci.yml` repeats the suite and the three server tests under an ASCII default.
+
+    A UTF-8 host hides a deliberately missing `encoding` because the locale's preferred
+    encoding happens to be UTF-8. The C locale, with `PYTHONCOERCECLOCALE=0` and
+    `PYTHONUTF8=0` so neither puts Python back on UTF-8, makes the default ASCII. Dropping
+    the step, dropping one of the three variables, or leaving one of the three server tests
+    out of it removes the coverage while every run on a UTF-8 machine stays green, so each
+    is a failure here rather than a silent simplification.
+    """
+    before = len(problems)
+    runner = False
+    covered = set()
+    for job_name, job in (data.get("jobs") or {}).items():
+        if not isinstance(job, dict):
+            continue
+        for number, step in enumerate(job.get("steps") or [], 1):
+            if not isinstance(step, dict) or not isinstance(step.get("run"), str):
+                continue
+            if not strict_locale_env(step):
+                continue
+            shell = shell_of(step, job, data)
+            for line in masked_lines(step["run"].splitlines(), shell):
+                if f"Tools/{RUNNER}" in line:
+                    runner = True
+                for name in STRICT_SERVER_TESTS:
+                    if f"Tools/{name}" in line:
+                        covered.add(name)
+    if not runner:
+        fail(
+            f"{label}: no step runs Tools/{RUNNER} with LC_ALL=C, "
+            "PYTHONCOERCECLOCALE=0 and PYTHONUTF8=0, so a read or capture that relies on "
+            "the locale being UTF-8 is never exercised where it is not"
+        )
+    for name in STRICT_SERVER_TESTS:
+        if name not in covered:
+            fail(
+                f"{label}: no step runs Tools/{name} with LC_ALL=C, "
+                "PYTHONCOERCECLOCALE=0 and PYTHONUTF8=0, so the server's own "
+                "locale dependence is only found by a manual strict-locale run"
+            )
+    if len(problems) == before:
+        print(
+            f"ok {label}: the suite and the three server tests run a second time under "
+            "LC_ALL=C with Python's UTF-8 fallbacks off"
+        )
+
+
 def check_skipped_are_run(loaded, root=None):
     """Every file the suite leaves elsewhere is run by a workflow, or says it runs nowhere.
 
@@ -4949,6 +5077,83 @@ def check_every_tool_is_run(root=None):
         )
 
 
+def reads_text(mode):
+    """Whether an `open` mode leaves the stream decoding text; `None` is its default."""
+    if mode is None:
+        return True
+    if isinstance(mode, ast.Constant) and isinstance(mode.value, str):
+        return "b" not in mode.value
+    # A mode this check cannot read might be binary, which needs no encoding; assuming
+    # text would report a call that is already correct, so it is left alone.
+    return False
+
+
+def check_text_encoding(root=None):
+    """Every text-mode call in `Tools/` names the encoding it reads or writes with.
+
+    A subprocess asked for text, an `open()` without a binary mode, and a `Path`'s
+    `read_text` or `write_text` all decode or encode with the locale's preferred encoding
+    unless they name one — ASCII under `LC_ALL=C` — so an issue body's ellipsis, the
+    installer's emoji, a parity fixture's `münchen` or a JSON file holding any of them
+    raises `UnicodeDecodeError` instead of reaching the assertion the file exists to make.
+    That failure is invisible on a UTF-8 machine, so a test can carry it indefinitely; only
+    a run under a non-UTF-8 locale shows it. A call that passes `encoding` through
+    `**kwargs` cannot be read here and is left alone, as is an `open` given a mode this
+    check cannot read, since it might be binary.
+    """
+    before = len(problems)
+    tools = (root or ROOT) / "Tools"
+    checked = 0
+    for path in sorted(tools.glob("*.py")):
+        try:
+            tree = ast.parse(path.read_text(encoding="utf-8"))
+        except (OSError, SyntaxError) as error:
+            fail(f"Tools/{path.name} cannot be parsed for its text-mode calls: {error}")
+            continue
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.Call):
+                continue
+            function = node.func
+            keywords = {
+                keyword.arg: keyword.value for keyword in node.keywords if keyword.arg
+            }
+            if (
+                isinstance(function, ast.Attribute)
+                and function.attr in SUBPROCESS_CALLS
+                and isinstance(function.value, ast.Name)
+                and function.value.id == "subprocess"
+            ):
+                text = keywords.get("text", keywords.get("universal_newlines"))
+                if text is None or (isinstance(text, ast.Constant) and not text.value):
+                    continue
+                call = f"subprocess.{function.attr}"
+                what = "output"
+            elif (
+                isinstance(function, ast.Attribute)
+                and function.attr in TEXT_FILE_METHODS
+            ):
+                call = function.attr
+                what = "text"
+            elif isinstance(function, ast.Name) and function.id == "open":
+                mode = node.args[1] if len(node.args) > 1 else keywords.get("mode")
+                if not reads_text(mode):
+                    continue
+                call = "open"
+                what = "text"
+            else:
+                continue
+            checked += 1
+            if "encoding" in keywords:
+                continue
+            fail(
+                f"Tools/{path.name}:{node.lineno}: {call} reads or writes {what} without "
+                "naming an encoding, so non-ASCII text raises UnicodeDecodeError under "
+                'a non-UTF-8 locale; pass encoding="utf-8"'
+            )
+    if len(problems) == before:
+        print(f"ok {checked} text-mode call(s) in Tools/: each names its encoding")
+
+
 def main():
     try:
         import yaml
@@ -5080,8 +5285,11 @@ def main():
         )
 
     check_suite_runner(loaded)
+    if CI_WORKFLOW in loaded:
+        check_strict_locale(f".github/workflows/{CI_WORKFLOW}", loaded[CI_WORKFLOW])
     check_skipped_are_run(loaded)
     check_every_tool_is_run()
+    check_text_encoding()
 
     if problems:
         for message in problems:

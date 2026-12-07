@@ -940,10 +940,46 @@ class Nightly(unittest.TestCase):
     def test_the_start_point_is_the_cron_in_the_shipped_workflow(self):
         since, due = check_audit_runs.nightly_start()
         self.assertEqual(
-            check_audit_runs.stamp_of(check_audit_runs.NIGHTLY_SINCE), self.LANDED
+            check_audit_runs.stamp_of(check_audit_runs.NIGHTLY_SINCE[0]), self.LANDED
         )
         self.assertEqual(check_audit_runs.nightly_cron(), (23, 5))
         self.assertEqual((since, due), (self.LANDED, self.FIRST))
+
+    def test_the_recorded_pair_dates_the_cron_ci_carries(self):
+        # The moment is a date for a trigger only while the cron beside it is the one the
+        # file carries: `nightly_drift` holds the shipped pair to the cron the wait reads.
+        self.assertEqual(check_audit_runs.NIGHTLY_SINCE[1], "23 5 * * *")
+        self.assertEqual(check_audit_runs.nightly_cron_text(), "23 5 * * *")
+        self.assertIsNone(check_audit_runs.nightly_drift())
+
+    def test_a_nightly_cron_moved_without_its_start_fails(self):
+        # A cron moved alone leaves the recorded moment dating the old hour, so the wait
+        # would end against a trigger the file no longer carries.
+        with mock.patch.object(
+            check_audit_runs, "nightly_cron_text", lambda *a, **k: "0 9 * * *"
+        ):
+            status, out, err = run_main(request=replies(healthy()))
+        self.assertEqual(status, 1)
+        self.assertIn(
+            "FAIL: ci.yml: its `NIGHTLY_SINCE` entry records the cron '23 5 * * *'", err
+        )
+        self.assertIn("the file carries '0 9 * * *'", err)
+        self.assertIn("record the moment the new cron reached `main`", err)
+        self.assertIn(
+            "1 recorded start(s) no longer date the cron their file carries", out
+        )
+
+    def test_a_re_recorded_nightly_pair_passes(self):
+        with mock.patch.object(
+            check_audit_runs, "nightly_cron_text", lambda *a, **k: "0 9 * * *"
+        ), mock.patch.object(
+            check_audit_runs,
+            "NIGHTLY_SINCE",
+            ("2026-12-04T10:02:30Z", "0 9 * * *"),
+        ):
+            status, out, err = run_main(request=replies(healthy()))
+        self.assertEqual(status, 0)
+        self.assertEqual(err, "")
 
     def test_the_first_slot_is_the_next_one_after_the_schedule_landed(self):
         first = check_audit_runs.first_slot
@@ -996,7 +1032,9 @@ class Nightly(unittest.TestCase):
         self.assertIn("since it reached `main` at 2026-12-04T10:02:30Z", err)
         self.assertIn("its first was 2026-12-05T05:23:00Z", err)
         self.assertIn("ran out at 2026-12-06T17:23:00Z", err)
-        self.assertIn("record the moment it landed in `NIGHTLY_SINCE`", err)
+        self.assertIn(
+            "record the moment it landed, and the cron beside it, in `NIGHTLY_SINCE`", err
+        )
         self.assertIn("has produced no run since its schedule reached main", out)
 
     def test_the_bound_is_the_flag_for_the_end_of_the_wait_too(self):

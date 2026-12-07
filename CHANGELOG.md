@@ -1053,6 +1053,17 @@ entries have been removed. The first version in this repository is `1.0.0`.
   summary as the judged run does. `Tools/test_check_audit_runs.py` (186 → 190 tests) pins
   each shipped pair to its file, the failure a cron edited alone prints in `Validate` and in
   `--dispatch-stale`, and a re-recorded pair passing.
+- `Tools/check-audit-runs.py` gives the nightly's record the same two halves. `NIGHTLY_SINCE`
+  now holds the moment `ci.yml`'s `schedule:` reached `main` beside the daily cron that
+  landed with it, and `nightly_drift` reports both crons and the moment, names the constant
+  to re-record, and fails the run when the file carries another — a moved cron alone would
+  otherwise age the wait from a start that landed with a different hour. The comparison is
+  with the daily cron the wait is read from, normalised so spacing is not a difference, and
+  a file with no daily cron still leaves that to `Tools/check-workflows.py` and to the
+  `waiting` line, which name it. `nightly_cron_text` is the read both of them share, so the
+  cron the wait counts to and the cron the record is held against cannot differ.
+  `Tools/test_check_audit_runs.py` (190 → 193 tests) pins the shipped pair, a moved cron
+  failing the judged run with its summary clause, and a re-recorded pair passing.
 
 ### Removed
 - `.github/workflows/schedule-probe.yml`, the temporary probe whose own note said to remove

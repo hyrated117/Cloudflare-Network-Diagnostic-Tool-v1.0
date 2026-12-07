@@ -513,7 +513,12 @@ moment re-recorded fails `Validate` rather than being aged from a start that lan
 different one, and `Tools/test_check_audit_runs.py` reads the commit's own committer date
 and the history that set the cron, each record spelling that commit out in full rather than
 as a prefix another object in the checkout can share, so a moment typed out by hand is a
-failure rather than a quiet shift of the wait. A scheduled workflow with no
+failure rather than a quiet shift of the wait. Because that commit has to be in the history
+of the branch the record is checked on, a cron change and its pin land in two steps: the
+change reaches `main` first, and the record then names the commit the merge produced, dated
+by that commit's own UTC committer date — a squash or rebase merge makes a commit whose sha
+nobody can write down beforehand, so a pin taken on the topic branch would name a commit
+`main` does not have. A scheduled workflow with no
 record there fails at once and names the constant to add it to, because an absence nothing
 can age is a schedule nobody watches. A cron no bound can be read from — a day of the month or a month
 in it — fails `Validate` rather than being aged against a number nobody derived.

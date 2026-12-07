@@ -1081,13 +1081,21 @@ entries have been removed. The first version in this repository is `1.0.0`.
   header (`git cat-file commit`) rather than from a `--format` of `git show`, so a checkout
   that answers with a header of its own leaves a missing object to report rather than a
   date that cannot be parsed, and a pin that fails now says what git said.
-  The commit that set a cron is also read from its own diff rather than from the newest
-  `git log -S` row alone, because `-S` matches the string anywhere in the file and a
-  comment quoting a cron would otherwise be credited with setting it.
-  `Tools/test_check_audit_runs.py` (193 → 202 tests) pins the shipped triples, the check's
+  Which commit set a cron is read by comparing the `schedule:` block each commit that
+  touched the file declares with the revision before it, not from a `git log -S` row: `-S`
+  counts the string's occurrences, so a comment quoting the cron is mistaken for the
+  trigger, a move onto a value the old cron's text contains (`10 2 * * *` to `0 2 * * *`)
+  changes no count at all, and a commit that drops the cron from the schedule while quoting
+  it in a comment hides itself — each of which credited the wrong commit or rejected the
+  right one. A restored cron is a second arrival, so it belongs to the commit that restored
+  it, and the moment a cron that lands by squash needs is the date of the commit the merge
+  made, which is why `CONTRIBUTING.md` and the tool's repair text now say a cron change
+  lands first and is pinned second.
+  `Tools/test_check_audit_runs.py` (193 → 206 tests) pins the shipped triples, the check's
   verdict on a known history, and a wrong moment, a commit that did not carry the cron, a
-  cron a later commit moved off, a commit the checkout does not have, a comment quoting the
-  cron, and the same pin spelled out and shortened.
+  cron no later commit restored, a commit the checkout does not have, a comment quoting the
+  cron, a cron whose text another cron contains, a move that quotes the cron it moved off,
+  a restored cron, and the same pin spelled out and shortened.
 
 ### Removed
 - `.github/workflows/schedule-probe.yml`, the temporary probe whose own note said to remove

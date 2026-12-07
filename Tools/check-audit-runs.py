@@ -317,8 +317,10 @@ NIGHTLY_SINCE = (
 # When each other schedule reached `main`, the record `NIGHTLY_SINCE` keeps for the
 # nightly, one per file because the tree's schedules come and go independently. Each entry
 # is the moment, the cron that landed with it and the commit that set that cron: the moment
-# in UTC, beside the `- cron:` line the commit added, found with
-# `git log -S'<cron>' -- .github/workflows/<file>`, whose newest row is that commit. The day
+# in UTC, beside the `- cron:` line the commit added, found by comparing the `schedule:`
+# block each commit that touched the file declares with the one before it — the newest
+# commit whose schedule gained this cron is the one that set it, so a comment quoting the
+# cron is not, and neither is text of another cron this one happens to sit inside. The day
 # a file landed is not that day for a workflow scheduled later, and a start that predates
 # its cron would end the wait at once; a cron that moved afterwards moves the moment with
 # it, because the moment dates the cron the entry names and nothing else. The three are one
@@ -815,8 +817,10 @@ def record_problem(name, entry, crons, constant):
         "of the cron the file carries, read forward from it — so a cron changed after its "
         "moment was recorded leaves the wait ending before the new cron's first slot, or "
         "after it, and neither says whether this schedule has stopped: record the moment "
-        f"the new cron reached `main`, and the cron beside it, in `{constant}` in "
-        "`Tools/check-audit-runs.py`"
+        f"the new cron reached `main`, the cron beside it and the full sha of the commit "
+        f"that landed it in `{constant}` in `Tools/check-audit-runs.py`, with that "
+        "commit's own UTC committer date as the moment — a squash or rebase merge makes a "
+        "commit no one can name beforehand, so the cron lands first and is pinned second"
     )
 
 
@@ -889,7 +893,8 @@ def never_verdict(name, now, bound, since, due):
             "workflow's schedule in the Actions tab and "
             "confirm its cron is unchanged; if the schedule was removed and re-added since, "
             "record the moment it landed, and the cron beside it, in `NIGHTLY_SINCE` so "
-            "this ages from it"
+            "this ages from it: the moment is the committer date of the commit that landed "
+            "the cron, in UTC, and the crossing names that commit's full sha too"
         )
     return "never", (
         f"{name}: no run has ever been created by its `schedule` event, so nothing has "
@@ -981,9 +986,10 @@ def absence_verdict(name, now, bound, since, due, elsewhere):
             "nothing to age, and no start point is recorded for it: a cron whose first "
             "slot has not come round and one GitHub is dropping look the same from here, "
             "so this cannot say when the wait ends. Record the moment its `schedule:` "
-            "reached `main`, and the cron beside it, in `SCHEDULE_SINCE` in "
-            "`Tools/check-audit-runs.py`, so the wait that computes ends in a failure "
-            "rather than sitting in `waiting` for good"
+            "reached `main`, the cron beside it and the full sha of the commit that "
+            "landed it in `SCHEDULE_SINCE` in `Tools/check-audit-runs.py`, with that "
+            "commit's own UTC committer date as the moment, so the wait that computes "
+            "ends in a failure rather than sitting in `waiting` for good"
         )
     if due is None:
         return "unstarted", (
@@ -1003,7 +1009,8 @@ def absence_verdict(name, now, bound, since, due, elsewhere):
             "dispatcher skips its slot, with no row left to say so: this cannot read as "
             "'it has not come round yet' for good. "
             f"{repair_clause(name)}; if the schedule was removed and re-added since, record "
-            "the new moment in `SCHEDULE_SINCE`"
+            "the new moment, its cron and the full sha of the commit that landed it in "
+            "`SCHEDULE_SINCE`, the moment being that commit's own UTC committer date"
         )
     return "waiting", (
         f"{name}: no run has ever been created by its `schedule` event, so there is "

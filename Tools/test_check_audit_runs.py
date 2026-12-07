@@ -202,32 +202,51 @@ def committer_date(body):
     return None
 
 
-def sets_cron(folder, commit, path, cron):
-    """Whether one commit's diff of `path` adds or removes a `cron:` line for `cron`.
+def schedule_at(folder, commit, path):
+    """The `schedule:` crons `path` declares at one commit, or None when unreadable.
 
-    `git log -S` matches the string anywhere in the file, so a comment quoting a cron and
-    the commit that adds that trigger both come back from it; this is the second read that
-    tells them apart, and what makes the newest row the commit that set the cron rather
-    than the last one to mention it. None when the commit's diff cannot be read.
+    Parsed with the tool's own reader rather than matched as text: a cron quoted in a
+    comment, or a `cron:` inside a `run:` step, is not a trigger, and one cron's text can
+    sit inside another's (`0 2 * * *` is in `10 2 * * *`), so what counts is the value the
+    `schedule:` block declares. Whitespace is collapsed, as the nightly's reader holds
+    `23  5 * * *` and `23 5 * * *` to be the same schedule.
     """
-    status, diff, complaint = git(
-        "show", "--format=", "--unified=0", commit, "--", path, cwd=folder
-    )
+    status, shown, complaint = git("show", f"{commit}:{path}", cwd=folder)
     if status != 0:
         return None
-    for line in diff.splitlines():
-        if not line.startswith(("+", "-")) or line.startswith(("+++", "---")):
-            continue
-        entry = line[1:].strip()
-        if entry.startswith("-"):
-            entry = entry.lstrip("-").strip()
-        if not entry.startswith("cron:"):
-            continue
-        # A schedule may carry a comment after the value, as `security-scan.yml`'s does.
-        value = entry[len("cron:") :].split("#", 1)[0].strip().strip("'\"").strip()
-        if value == cron:
-            return True
-    return False
+    return [" ".join(cron.split()) for cron in check_audit_runs.crons_in(shown)]
+
+
+def parent_of(folder, commit):
+    """The commit `commit` sits on, or None for a root commit."""
+    status, resolved, complaint = git("rev-parse", "--verify", f"{commit}^", cwd=folder)
+    if status != 0 or not resolved.strip():
+        return None
+    return resolved.strip()
+
+
+def sets_cron(folder, commit, path, cron):
+    """Whether that commit's `schedule:` gained `cron` over the revision before it.
+
+    The parsed schedule is compared, not the text, because a text count answers a different
+    question: a commit that drops `0 1 * * *` from the schedule and quotes it in a comment
+    leaves the string's count unchanged, and a move from `10 2 * * *` to `0 2 * * *` leaves
+    `0 2 * * *`'s count unchanged because it was inside the old value all along, so both
+    are invisible to `git log -S` and the commit that set the cron would be missed. None
+    when either revision cannot be read.
+    """
+    here = schedule_at(folder, commit, path)
+    if here is None:
+        return None
+    if cron not in here:
+        return False
+    before = parent_of(folder, commit)
+    if before is None:
+        # A root commit has no revision to differ from: it is where the file, and the
+        # cron, first landed.
+        return True
+    there = schedule_at(folder, before, path)
+    return there is None or cron not in there
 
 
 def pin_problem(workflow, entry, folder=REPO):
@@ -235,10 +254,11 @@ def pin_problem(workflow, entry, folder=REPO):
 
     `folder` is the repository to read, so a test can build one whose history it knows.
     Three facts make a moment a pin rather than a note: the commit is in this checkout, the
-    workflow at that commit carries the cron the entry names, and it is the newest commit
-    that set that cron (`git log -S`, so a move counts and a rewrite that leaves the line
-    alone does not). The fourth is the date: the commit's own committer date, in UTC, has
-    to be the moment recorded.
+    workflow at that commit's own `schedule:` declares the cron the entry names, and it is
+    the newest commit whose `schedule:` gained that cron over the revision before it — so a
+    move counts, a comment quoting the cron does not, and a restored cron belongs to the
+    commit that restored it. The fourth is the date: the commit's own committer date, in
+    UTC, has to be the moment recorded.
 
     The entry's commit is resolved to a full one first, with `^{commit}` so a tag names the
     commit it peels to and nothing else, and every read after that is of that full sha.
@@ -264,18 +284,20 @@ def pin_problem(workflow, entry, folder=REPO):
             f"{workflow}: {full} carries no {path}, so the record names a commit that "
             "cannot be where its cron landed"
         )
-    if cron not in shown:
+    wanted = " ".join(cron.split())
+    carried = [" ".join(entry.split()) for entry in check_audit_runs.crons_in(shown)]
+    if wanted not in carried:
         return (
             f"{workflow}: the workflow at {commit} carries no cron {cron!r}, so that commit "
             "is not where the entry's cron landed"
         )
-    status, history, complaint = git("log", "-S", cron, "--format=%H", "--", path, cwd=folder)
+    status, history, complaint = git("log", "--format=%H", "--", path, cwd=folder)
     if status != 0:
-        return f"{workflow}: the commits that set {cron!r} could not be read"
+        return f"{workflow}: the commits that touched {path} could not be read"
     rows = [row.strip() for row in history.splitlines() if row.strip()]
     newest = None
     for row in rows:
-        touched = sets_cron(folder, row, path, cron)
+        touched = sets_cron(folder, row, path, wanted)
         if touched is None:
             return f"{workflow}: the commits that set {cron!r} could not be read"
         if touched:
@@ -1918,6 +1940,83 @@ class Pins(unittest.TestCase):
         self.assertIn("is not the newest commit that set the cron '0 1 * * *'", problem)
         self.assertIn(triggers[:7], problem)
 
+    @contextlib.contextmanager
+    def overlapping_cron(self):
+        """A repository whose cron moved onto a value the older cron's text contains."""
+        with tempfile.TemporaryDirectory() as folder:
+            history = self.repository(folder)
+            longer = self.landed(
+                history, "10 2 * * *", "2026-12-01T09:00:00+00:00", "add the schedule"
+            )
+            shorter = self.landed(
+                history, "0 2 * * *", "2026-12-05T11:30:00+02:00", "drop the ten"
+            )
+            yield history, longer, shorter
+
+    def test_a_cron_inside_another_crons_text_is_its_own_trigger(self):
+        # `0 2 * * *` sits inside `10 2 * * *`, so a move between them leaves the shorter
+        # string's count unchanged and `git log -S` never returns the commit that made it.
+        with self.overlapping_cron() as (history, longer, shorter):
+            self.assertIsNone(
+                pin_problem(
+                    "one.yml", ("2026-12-05T09:30:00Z", "0 2 * * *", shorter), history
+                )
+            )
+            problem = pin_problem(
+                "one.yml", ("2026-12-01T09:00:00Z", "0 2 * * *", longer), history
+            )
+        self.assertIn("carries no cron '0 2 * * *'", problem)
+
+    def test_a_move_that_quotes_the_old_cron_is_still_the_move(self):
+        # Dropping a cron from the schedule and quoting it in a comment leaves the string's
+        # count unchanged, so a count is not what tells the trigger from the note.
+        with tempfile.TemporaryDirectory() as folder:
+            history = self.repository(folder)
+            self.landed(
+                history, "0 1 * * *", "2026-12-01T09:00:00+00:00", "add the schedule"
+            )
+            path = pathlib.Path(folder) / ".github" / "workflows" / "one.yml"
+            path.write_text(
+                "# was '0 1 * * *'\non:\n  schedule:\n    - cron: '0 2 * * *'\n",
+                encoding="utf-8",
+            )
+            moved = self.commit(history, "2026-12-05T09:30:00+00:00", "move the cron")
+            self.assertIsNone(
+                pin_problem(
+                    "one.yml", ("2026-12-05T09:30:00Z", "0 2 * * *", moved), history
+                )
+            )
+
+    def test_restoring_a_removed_cron_is_the_commit_that_set_it(self):
+        # A revert reintroduces the cron, so the restore is the newest commit whose
+        # schedule gained it: the pin has to name the restore, not the commit it reverted.
+        with tempfile.TemporaryDirectory() as folder:
+            history = self.repository(folder)
+            added = self.landed(
+                history, "0 1 * * *", "2026-12-01T09:00:00+00:00", "add the schedule"
+            )
+            path = pathlib.Path(folder) / ".github" / "workflows" / "one.yml"
+            path.write_text("on:\n  push:\n", encoding="utf-8")
+            self.commit(history, "2026-12-02T09:00:00+00:00", "drop the schedule")
+            restored = self.landed(
+                history, "0 1 * * *", "2026-12-05T09:30:00+00:00", "restore it"
+            )
+            self.assertIsNone(
+                pin_problem(
+                    "one.yml", ("2026-12-05T09:30:00Z", "0 1 * * *", restored), history
+                )
+            )
+            problem = pin_problem(
+                "one.yml", ("2026-12-01T09:00:00Z", "0 1 * * *", added), history
+            )
+        self.assertIn("is not the newest commit that set the cron '0 1 * * *'", problem)
+        self.assertIn(restored[:7], problem)
+
+    def test_the_repair_text_names_the_commit_behind_the_moment(self):
+        line = check_audit_runs.record_drift("macos.yml", ["0 9 * * *"])
+        self.assertIn("full sha of the commit that landed it", line)
+        self.assertIn("squash or rebase merge makes a commit no one can name beforehand", line)
+
     def test_a_pin_that_agrees_is_read_in_utc(self):
         with self.moved_cron() as (history, _, moved):
             # 11:30 at +02:00 is 09:30 UTC, and a record is written in UTC.
@@ -1954,13 +2053,16 @@ class Pins(unittest.TestCase):
             )
         self.assertIn("carries no cron '0 2 * * *'", problem)
 
-    def test_a_cron_a_later_commit_moved_off_is_not_credited_to_its_own(self):
-        with self.moved_cron() as (history, added, moved):
-            problem = pin_problem(
-                "one.yml", ("2026-12-01T09:00:00Z", "0 1 * * *", added[:7]), history
+    def test_a_cron_no_later_commit_restored_keeps_the_commit_that_set_it(self):
+        # A later commit moving the schedule off this cron is not the commit that set it:
+        # this reads where the cron arrived, and `record_drift` is what fails a record whose
+        # file now carries another cron. A restore is a second arrival and does move it.
+        with self.moved_cron() as (history, added, _):
+            self.assertIsNone(
+                pin_problem(
+                    "one.yml", ("2026-12-01T09:00:00Z", "0 1 * * *", added[:7]), history
+                )
             )
-        self.assertIn("is not the newest commit that set the cron '0 1 * * *'", problem)
-        self.assertIn(moved[:7], problem)
 
     def test_a_commit_this_checkout_does_not_have_is_refused(self):
         with self.moved_cron() as (history, _, _):

@@ -109,7 +109,8 @@ Sends a GET request to a caller-supplied DNS-over-HTTPS endpoint.
   stay the URL's name. The request does not go through an environment proxy: a proxy dials
   the target itself, where this check cannot hold. Node opens a fresh connection for each
   request, so a socket pooled for the origin cannot carry it to an address that call did
-  not choose.
+  not choose. The check screens the address, not the port: a port the URL names is dialed
+  on that address.
 - A redirect is not followed: the 3xx comes back as a result carrying its `statusCode`
   and the body the redirect carried (empty in the checks' fixtures), so an allowed
   endpoint cannot point the server at a private target.

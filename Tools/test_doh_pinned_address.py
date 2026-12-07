@@ -184,7 +184,7 @@ def timed(module, url):
 def check_pin(module, port):
     """One lookup decides both the check and the dial, and the Host header keeps the name."""
     with Resolution(port) as resolution, with_origin(f"http://{PINNED_NAME}:{port}"):
-        elapsed, error, result = timed(module, f"http://{PINNED_NAME}:{port}/host")
+        _elapsed, error, result = timed(module, f"http://{PINNED_NAME}:{port}/host")
     expect(error is None, "a pinned request to the fixture completes", repr(error))
     result = result or {}
     expect(result.get("status") == "ok", "the fixture answers the pinned request", json.dumps(result)[:200])
@@ -218,7 +218,7 @@ def check_address_fallback(module, port):
     module.PinnedHTTPConnection.dial = dial
     try:
         with Resolution(port) as resolution, with_origin(f"http://{FALLBACK_NAME}:{port}"):
-            elapsed, error, result = timed(module, f"http://{FALLBACK_NAME}:{port}/host")
+            _elapsed, error, result = timed(module, f"http://{FALLBACK_NAME}:{port}/host")
     finally:
         module.PinnedHTTPConnection.dial = original_dial
     expect(error is None, "an address that cannot be dialed is not an exception", repr(error))
@@ -265,7 +265,7 @@ def check_lookup_deadline(module, port):
 def check_blocked_name(module, port):
     """A name resolving to loopback is still refused when it is not the named origin."""
     with Resolution(port) as resolution, with_origin(f"http://127.0.0.1:{port}"):
-        elapsed, error, result = timed(module, f"http://{PINNED_NAME}:{port}/host")
+        _elapsed, error, result = timed(module, f"http://{PINNED_NAME}:{port}/host")
     expect(
         isinstance(error, ValueError) and str(error) == module.DOH_BLOCKED_MESSAGE,
         "a name that resolves to loopback is refused",

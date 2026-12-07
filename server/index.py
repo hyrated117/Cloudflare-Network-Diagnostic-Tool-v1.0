@@ -624,6 +624,10 @@ class DiagnosticServer:
             # the name is never resolved again.
             failure = None
             for pinned in addresses:
+                if guard.remaining() <= 0:
+                    # Out of time between answers: nothing else is dialed, and the report is
+                    # the deadline's rather than the last connection's.
+                    raise TimeoutError(doh_timeout_message())
                 # The timeout is what is left of the deadline, so the connect is bounded by
                 # it too rather than by a window of its own.
                 connection = connection_class(host, port if port is not None else default_port, timeout=max(guard.remaining(), 0.001))

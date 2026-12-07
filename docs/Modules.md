@@ -90,10 +90,11 @@ Sends a GET request to a caller-supplied DNS-over-HTTPS endpoint.
   that drips a byte at a time — header or body — therefore cannot hold the synchronous
   server open, and a resolver that never answers, a connect that outlives the deadline and
   a stalled body all come back as the shared `DoH request exceeded 5 seconds`. The body
-  is parsed as JSON; a non-JSON body is returned as a `raw` string, and both servers keep at most the first 4096 characters of
-  it. A body nesting objects or arrays more than 100 levels deep is not parsed either: it
-  comes back as that same `raw` text, so a hostile endpoint cannot exhaust the parser's
-  stack, and both servers answer such a body identically.
+  is parsed as JSON; a non-JSON body is returned as a `raw` string, and both servers keep
+  at most the first 4096 characters of it. A body nesting objects or arrays more than 100
+  levels deep is not parsed either: it comes back as that same `raw` text, so a hostile
+  endpoint cannot exhaust the parser's stack, and both servers answer such a body
+  identically.
 - A URL whose host is, or resolves to, a loopback, private or link-local address is
   rejected with `url must not target a loopback, private or link-local address`. That
   covers `127.0.0.0/8`, `::1`, `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`,

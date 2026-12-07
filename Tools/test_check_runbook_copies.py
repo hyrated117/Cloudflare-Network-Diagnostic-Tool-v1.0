@@ -758,6 +758,12 @@ class Pin(NoSummary):
             [f"-Changed {number}.{check.MARK}" for number in range(unheld, 26)],
         )
         self.assertIn(f"`{check.MARK.strip()}` marks a doc line no annotation holds", written)
+        # The count names both where those lines went, so the page's marks and the log are
+        # not read as two separate sets of lines.
+        left = 25 - check.ANNOTATION_BUDGET - check.NOTICE_LIMIT
+        self.assertIn(
+            f"{left} left to the log, {left} of them marked in the summary's diff", written
+        )
 
     def test_the_mark_follows_the_hunk_headers_not_the_line_order(self):
         """The lines the copies share split the diff, so a mark's line comes from its hunk."""

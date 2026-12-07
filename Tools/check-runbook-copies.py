@@ -162,9 +162,12 @@ Comparison = namedtuple("Comparison", "problems doc_faults faults diff")
 
 # What a failed run asks the step summary to say: every problem it found, the ones no diff
 # carries, how many doc lines differ, how many faults there are and how many reached an
-# annotation at each level, and each whole divergence with the caption that names it, the
-# doc lines no annotation holds marked beside their text.
-Report = namedtuple("Report", "problems others doc_lines faults annotated noticed diffs")
+# annotation at each level, how many doc lines the summary marks because no annotation holds
+# them, and each whole divergence with the caption that names it, the doc lines no annotation
+# holds marked beside their text.
+Report = namedtuple(
+    "Report", "problems others doc_lines faults annotated noticed marked diffs"
+)
 
 
 def refused(problems, faults, path, number, detail):
@@ -666,16 +669,22 @@ def tallied(report):
 
     A live read and a doc that ends before the record are problems with no fault on a line,
     so a failing run can have no faults at all; the sentence then says how many problems it
-    found rather than claiming a fault count of zero.
+    found rather than claiming a fault count of zero. The faults past both levels are the
+    log's, but the doc's lines among them are also marked beside their text in the summary's
+    diff, so the count names both and cannot leave the page's marks out of the sentence that
+    says where those lines went.
     """
     counts = []
     if report.doc_lines:
         counts.append(f"{report.doc_lines} line(s) of {DOC} differ from {RECORD}")
     if report.faults:
         left = report.faults - report.annotated - report.noticed
+        tail = f"{left} left to the log"
+        if report.marked:
+            tail += f", {report.marked} of them marked in the summary's diff"
         counts.append(
             f"{report.faults} fault(s) in all: {report.annotated} annotated as errors, "
-            f"{report.noticed} as notices, {left} left to the log"
+            f"{report.noticed} as notices, {tail}"
         )
     if not counts:
         counts.append(
@@ -759,6 +768,7 @@ def failed(problem, path, line=None):
             faults=1,
             annotated=1,
             noticed=0,
+            marked=0,
             diffs=[],
         )
     )
@@ -944,6 +954,7 @@ def main(root=ROOT, live=None, revision=None, outline=None, today=None):
             faults=len(faults),
             annotated=len(annotated),
             noticed=len(noticed),
+            marked=len(unmarked),
             diffs=diffs,
         )
     )

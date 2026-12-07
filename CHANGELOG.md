@@ -20,7 +20,9 @@ entries have been removed. The first version in this repository is `1.0.0`.
   caption says what the mark means, so a divergence wider than the annotations can still be
   read line by line in one run. The mark is read off the hunk header that opens each run, so
   it stays on its own doc line where the unchanged lines split the diff, and the record's
-  `+` lines are never marked — they are the text to copy.
+  `+` lines are never marked — they are the text to copy. The count line above the diff no
+  longer says those lines are left to the log alone: it says how many of them the summary's
+  diff marks, so the page and the log are not read as two different sets of lines.
   `Tools/test_check_runbook_copies.py` (101 → 103 tests) pins the eight marks of a
   twenty-five-line divergence, the marks of the second hunk of a forty-line one, and that a
   fully annotated divergence carries no mark at all.

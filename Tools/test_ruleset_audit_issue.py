@@ -373,6 +373,25 @@ class IssueBodyRule(unittest.TestCase):
         self.assertIn("was drilled with no audit log at all", self.opening(run))
         self.assertNotIn("traceback output", run.stdout)
 
+    def test_a_two_drill_run_names_both_inputs_in_the_body(self):
+        # Only the branch that ran prints its own wording, but the issue says every input
+        # the dispatch set: a reader told simulate_drift would otherwise never learn that
+        # simulate_failure was ticked in the same run.
+        run = self.compose(
+            drills=("drift", "failure"),
+            log="FAIL: canned ruleset-audit drift: drifted\n",
+        )
+        self.assert_filed(run)
+        self.assertIn(
+            f"by workflow_dispatch (simulate_failure and simulate_drift).",
+            self.opening(run),
+        )
+        self.assertIn(
+            "asked for a drill by setting simulate_failure and simulate_drift, "
+            "so there is nothing to fix",
+            self.closing(run),
+        )
+
     def test_an_unknown_argument_is_refused(self):
         run = subprocess.run(
             [

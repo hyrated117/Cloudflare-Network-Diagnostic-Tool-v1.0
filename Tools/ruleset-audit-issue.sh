@@ -110,6 +110,25 @@ for value in "$simulate_failure" "$simulate_drift" "$simulate_silence" "$simulat
     esac
 done
 
+# Every drill input the dispatch set, in the order the workflow declares them. A dispatch
+# can tick more than one box, and the branch chain below still reaches only the first one;
+# the issue names all of them so a reader is not told only the branch that ran was asked
+# for. Reading the flags here rather than taking another argument means the workflow cannot
+# pass a list that disagrees with the branches it selects.
+drills=''
+add_drill() {
+    if [ "$1" = true ]; then
+        drills="${drills:+$drills, }$2"
+    fi
+}
+add_drill "$simulate_failure" simulate_failure
+add_drill "$simulate_drift" simulate_drift
+add_drill "$simulate_silence" simulate_silence
+add_drill "$simulate_traceback" simulate_traceback
+if [ -n "$drills" ]; then
+    drills=$(printf '%s' "$drills" | sed 's/, \([^,]*\)$/ and \1/')
+fi
+
 # The audit may never have run: a failed checkout fails this job with no log at all, and a
 # missing file is the same shape as an empty one here — no output, so no check was named.
 output=$(cat "$log" 2>/dev/null || true)
@@ -120,9 +139,9 @@ if [ "$simulate_failure" = true ]; then
     # A drilled run is not a drift, so it must not read like one: this branch comes first,
     # before any branch that claims the audit found something, and says that nothing was
     # judged.
-    opening=$(printf 'The ruleset audit was drilled on run %s by workflow_dispatch (simulate_failure). No ruleset check was judged, so the stored ruleset is not known to be wrong: this issue exists to exercise these steps, and the next run without the input closes it.' "$run_url")
+    opening=$(printf 'The ruleset audit was drilled on run %s by workflow_dispatch (%s). No ruleset check was judged, so the stored ruleset is not known to be wrong: this issue exists to exercise these steps, and the next run without the input closes it.' "$run_url" "$drills")
     detail=$failures
-    closing='This run asked for the drill by setting simulate_failure, so there is nothing to fix. The next run without it closes this issue.'
+    closing=$(printf 'This run asked for a drill by setting %s, so there is nothing to fix. The next run without it closes this issue.' "$drills")
 elif [ -z "$output" ]; then
     opening=$(printf 'The %s ruleset audit failed on run %s before it printed anything, so it stopped in a step ahead of the audit and no ruleset check was judged.' "$trigger" "$run_url")
     detail='no audit output: the job failed before the audit step ran'
@@ -132,8 +151,8 @@ elif [ -z "$output" ]; then
     # checkout failure leaves. The sentence is prefixed to the wording above rather than
     # given a branch of its own, which would leave that wording unexercised.
     if [ "$simulate_silence" = true ]; then
-        opening=$(printf 'The ruleset audit was drilled with no audit log at all on run %s by workflow_dispatch (simulate_silence). No ruleset check was judged, so the stored ruleset is not known to be wrong: the failure below was asked for, and the audit never ran.\n\n%s' "$run_url" "$opening")
-        closing='This run asked for the silence drill by setting simulate_silence, so there is nothing to fix. The next run without it closes this issue.'
+        opening=$(printf 'The ruleset audit was drilled with no audit log at all on run %s by workflow_dispatch (%s). No ruleset check was judged, so the stored ruleset is not known to be wrong: the failure below was asked for, and the audit never ran.\n\n%s' "$run_url" "$drills" "$opening")
+        closing=$(printf 'This run asked for a drill by setting %s, so there is nothing to fix. The next run without it closes this issue.' "$drills")
     fi
 elif [ "$count" = '0' ]; then
     opening=$(printf 'The %s ruleset audit failed on run %s before it could judge the ruleset; the tail of its output is below.' "$trigger" "$run_url")
@@ -143,8 +162,8 @@ elif [ "$count" = '0' ]; then
     # for the same reason as the two above: an audit that died and a drilled one leave the
     # same output.
     if [ "$simulate_traceback" = true ]; then
-        opening=$(printf 'The ruleset audit was drilled with traceback output on run %s by workflow_dispatch (simulate_traceback). No ruleset check was judged, so the stored ruleset is not known to be wrong: the failure below was asked for, and nothing was read from the stored ruleset.\n\n%s' "$run_url" "$opening")
-        closing='This run asked for the traceback drill by setting simulate_traceback, so there is nothing to fix. The next run without it closes this issue.'
+        opening=$(printf 'The ruleset audit was drilled with traceback output on run %s by workflow_dispatch (%s). No ruleset check was judged, so the stored ruleset is not known to be wrong: the failure below was asked for, and nothing was read from the stored ruleset.\n\n%s' "$run_url" "$drills" "$opening")
+        closing=$(printf 'This run asked for a drill by setting %s, so there is nothing to fix. The next run without it closes this issue.' "$drills")
     fi
 else
     opening=$(printf 'The %s ruleset audit failed on run %s: %s ruleset check(s) failed.' "$trigger" "$run_url" "$count")
@@ -156,8 +175,8 @@ else
     # its own: a branch of its own would never reach the wording the drill exists to
     # exercise.
     if [ "$simulate_drift" = true ]; then
-        opening=$(printf 'The ruleset audit was drilled with drift-shaped output on run %s by workflow_dispatch (simulate_drift). No ruleset check was judged, so the stored ruleset is not known to be wrong: the failure below was asked for, and nothing was read from the stored ruleset.\n\n%s' "$run_url" "$opening")
-        closing='This run asked for the drift drill by setting simulate_drift, so there is nothing to fix. The next run without it closes this issue.'
+        opening=$(printf 'The ruleset audit was drilled with drift-shaped output on run %s by workflow_dispatch (%s). No ruleset check was judged, so the stored ruleset is not known to be wrong: the failure below was asked for, and nothing was read from the stored ruleset.\n\n%s' "$run_url" "$drills" "$opening")
+        closing=$(printf 'This run asked for a drill by setting %s, so there is nothing to fix. The next run without it closes this issue.' "$drills")
     fi
 fi
 

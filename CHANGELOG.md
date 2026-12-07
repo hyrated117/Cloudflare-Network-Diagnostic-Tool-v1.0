@@ -13,6 +13,15 @@ entries have been removed. The first version in this repository is `1.0.0`.
 ## [Unreleased]
 
 ### Added
+- The ruleset and main-health audits' drill issues name every drill input the dispatch set,
+  not only the branch that ran. With both `simulate_drift` and `simulate_failure` ticked,
+  the issue used to say `(simulate_failure)` and nothing recorded that drift had been asked
+  for too; both reporters now list the requested inputs in the order the workflow declares
+  them, in the opening sentence and the closing sentence, so a combined dispatch reads as
+  what it was. The canned `FAIL:` lines no longer name one input either, so the detail they
+  quote cannot contradict the list above it. `Tools/ruleset-audit-issue.sh` derives the list
+  from the flags it already receives, and `Tools/test_ruleset_audit_issue.py` pins a
+  two-input run naming both while still printing only the first matching branch's wording.
 - `Tools/check-runbook-copies.py` marks, in the step summary's diff, each of the doc's lines
   that no annotation holds: those lines are the only ones a pull request names nowhere, and
   the page printed them beside the annotated ones without saying which was which. Each

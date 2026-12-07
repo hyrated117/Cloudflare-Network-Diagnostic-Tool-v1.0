@@ -559,7 +559,11 @@ class DiagnosticServer:
             # below would be handed None instead of a name.
             raise ValueError("url must be a valid HTTP(S) URL")
         default_port = 443 if parsed.scheme == "https" else 80
-        addresses = doh_target_addresses(parsed.scheme, parsed.hostname, port if port is not None else default_port)
+        # The unquoted name, as urllib handed the host to `http.client`: a percent-encoded
+        # space is a space once decoded, and `http.client` refuses the control character
+        # in it as an invalid URL rather than asking the resolver about the encoded form.
+        host = urllib.parse.unquote(parsed.hostname)
+        addresses = doh_target_addresses(parsed.scheme, host, port if port is not None else default_port)
         deadline = time.monotonic() + DOH_TIMEOUT_SECONDS
         guard = DeadlineGuard(deadline)
         connection = None
@@ -567,7 +571,7 @@ class DiagnosticServer:
             connection_class = PinnedHTTPSConnection if parsed.scheme == "https" else PinnedHTTPConnection
             # The timeout is what is left of the deadline, so the lookup and connect are
             # bounded by it too rather than by a window of their own.
-            connection = connection_class(parsed.hostname, port if port is not None else default_port, timeout=max(guard.remaining(), 0.001))
+            connection = connection_class(host, port if port is not None else default_port, timeout=max(guard.remaining(), 0.001))
             connection.pinned = addresses[0] if addresses else None
             connection.connect()
             # Connect, status line, headers and body share one deadline: the guard closes

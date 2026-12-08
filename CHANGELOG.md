@@ -25,7 +25,11 @@ entries have been removed. The first version in this repository is `1.0.0`.
   Node's URL parser does, instead of leaving them to the platform resolver.
   `Tools/check-conformance.py` runs a corpus of those spellings plus percent-encoded hosts
   and canonical IPv6 forms: both servers must fail each with the same message, and none
-  may reach the loopback fixture.
+  may reach the loopback fixture. The trailing-dot name `localhost.` is only required to
+  get the same answer from both servers, since whether a platform resolves it differs —
+  macOS answers it, Linux usually does not — and the check also reads each server's own
+  numeric parser to require that a public spelling (`134744072` for `8.8.8.8`) is still
+  canonicalised and stays eligible, so the parser cannot over-block.
 - The ruleset and main-health audits' drill issues name every drill input the dispatch set,
   not only the branch that ran. With both `simulate_drift` and `simulate_failure` ticked,
   the issue used to say `(simulate_failure)` and nothing recorded that drift had been asked

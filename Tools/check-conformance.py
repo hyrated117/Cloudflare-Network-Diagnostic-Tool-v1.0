@@ -160,12 +160,12 @@ BLOCKED_DOH_TARGETS = (
     "http://localhost/dns-query",
 )
 # Spellings of private addresses the two URL parsers read differently unless both are held
-# to one answer. Each is (url, the message both servers must fail with). The numeric forms
-# name 127.0.0.1: WHATWG parses them as IPv4 and Python does the same arithmetic, so both
-# must judge the address rather than send the spelling to the resolver. A name's trailing
-# dot is not stripped by either resolver, so `localhost.` stays a name and resolves
-# nothing. Backslashes and IPv6 zone ids are not read the same way by both parsers, so both
-# refuse them as invalid rather than guessing at an address.
+# to one answer. Each is (url, the message both servers must fail with), except the
+# trailing-dot name, which has no expected message (see its entry). The numeric forms name
+# 127.0.0.1: WHATWG parses them as IPv4 and Python does the same arithmetic, so both must
+# judge the address rather than send the spelling to the resolver. Backslashes and IPv6
+# zone ids are not read the same way by both parsers, so both refuse them as invalid rather
+# than guessing at an address.
 HOSTILE_DOH_URLS = (
     (f"http://2130706433:{DOH_PORT_PLACEHOLDER}/dns-query", DOH_BLOCKED_MESSAGE),
     (f"http://017700000001:{DOH_PORT_PLACEHOLDER}/dns-query", DOH_BLOCKED_MESSAGE),
@@ -180,7 +180,11 @@ HOSTILE_DOH_URLS = (
     (f"http://[::ffff:127.0.0.1]:{DOH_PORT_PLACEHOLDER}/dns-query", DOH_BLOCKED_MESSAGE),
     (f"http://[0:0:0:0:0:0:0:1]:{DOH_PORT_PLACEHOLDER}/dns-query", DOH_BLOCKED_MESSAGE),
     (f"http://LOCALHOST:{DOH_PORT_PLACEHOLDER}/dns-query", DOH_BLOCKED_MESSAGE),
-    (f"http://localhost.:{DOH_PORT_PLACEHOLDER}/dns-query", DOH_NO_ANSWER),
+    # Whether a trailing dot still resolves is the platform's answer: macOS, where this
+    # check also runs, answers `localhost.` from its own resolver, and Linux usually does
+    # not. So only agreement is asserted, not one message: either answer is right for the
+    # platform, and a server that read the name differently from the other still fails.
+    (f"http://localhost.:{DOH_PORT_PLACEHOLDER}/dns-query", None),
     (f"http://127.0.0.1\\:{DOH_PORT_PLACEHOLDER}/dns-query", DOH_VALID_URL_MESSAGE),
     (f"http://127.0.0.1\\foo:{DOH_PORT_PLACEHOLDER}/dns-query", DOH_VALID_URL_MESSAGE),
     (f"http://[::1%25lo]:{DOH_PORT_PLACEHOLDER}/dns-query", DOH_VALID_URL_MESSAGE),
@@ -205,6 +209,26 @@ EXPECTED_DOH_RANGES = (
     "fc00::/7",
     "fe80::/10",
 )
+# A numeric spelling of a public address: 134744072 is 8.8.8.8. The corpus above is every
+# private spelling, so a numeric parser that refused each of them — or answered no address
+# at all — would pass it while breaking every numeric URL a caller can legitimately use.
+# This is the spelling that must still canonicalise and stay eligible.
+PUBLIC_NUMERIC_HOST = "134744072"
+PUBLIC_NUMERIC_ADDRESS = "8.8.8.8"
+# Each server's own parser is read directly, not through a request: this URL is public, so
+# requesting it would leave the loopback fixture the whole check otherwise stays inside.
+PYTHON_NUMERIC_PROBE = '''\
+import importlib.util
+import json
+import sys
+
+spec = importlib.util.spec_from_file_location("cndt_server", sys.argv[1])
+module = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(module)
+host = module.numeric_doh_host(sys.argv[2])
+print(json.dumps({"host": host, "blocked": None if host is None else module.blocked_doh_address(host)}))
+'''
+NODE_NUMERIC_PROBE = "process.stdout.write(new URL('http://{}/').hostname)"
 
 
 def source_block(path, start, end):
@@ -253,6 +277,32 @@ def check_doh_lists():
                 f"{label} declares blocked DoH ranges that differ from the expected set: "
                 f"missing {sorted(expected - declared)}, unexpected {sorted(declared - expected)}"
             )
+
+
+def check_public_numeric_spelling():
+    """A numeric spelling of a public address must still be read as that address.
+
+    A parser taught only to refuse would pass the hostile corpus, so the other direction is
+    asserted: each server's parser reads `134744072` as `8.8.8.8`, Python's does not judge
+    it blocked, and both agree on the canonical form.
+    """
+    completed = run([sys.executable, "-c", PYTHON_NUMERIC_PROBE, str(REPO_ROOT / "server" / "index.py"), PUBLIC_NUMERIC_HOST], dict(os.environ), None)
+    try:
+        answer = json.loads(completed.stdout)
+    except json.JSONDecodeError:
+        answer = None
+        fail(f"server/index.py: numeric_doh_host could not be run on {PUBLIC_NUMERIC_HOST} (exit {completed.returncode}): {(completed.stderr or completed.stdout).strip()[:300]}")
+    if answer is not None:
+        if answer.get("host") != PUBLIC_NUMERIC_ADDRESS:
+            fail(f"server/index.py: numeric_doh_host({PUBLIC_NUMERIC_HOST!r}) answered {answer.get('host')!r}, expected {PUBLIC_NUMERIC_ADDRESS!r}, so a public numeric URL would not reach its address")
+        elif answer.get("blocked"):
+            fail(f"server/index.py: {PUBLIC_NUMERIC_ADDRESS} spelled {PUBLIC_NUMERIC_HOST} is judged blocked, so a public numeric URL would be refused")
+    if NODE_SERVER is None:
+        return
+    completed = run([NODE, "-e", NODE_NUMERIC_PROBE.format(PUBLIC_NUMERIC_HOST)], dict(os.environ), None)
+    host = completed.stdout.strip()
+    if host != PUBLIC_NUMERIC_ADDRESS:
+        fail(f"server/index.js: new URL('http://{PUBLIC_NUMERIC_HOST}/') answered hostname {host!r} (exit {completed.returncode}), expected {PUBLIC_NUMERIC_ADDRESS!r}: the servers no longer read this spelling alike")
 
 # Both servers stamp results the same way: UTC, milliseconds, `Z`. The value differs on
 # every call and between the servers; the shape must not, so it is compared.
@@ -933,9 +983,11 @@ def check_hostile_doh_urls(workdir, doh_port, fixture):
     """Every spelling fails as expected, both servers agree, and none reaches the network.
 
     The expected message is written down rather than only compared with the other server,
-    so both servers agreeing on the wrong answer still fails. The session runs with the
-    fixture switch off and every URL naming the fixture's own port, so a spelling that
-    escaped the address check would connect and be counted; none may.
+    so both servers agreeing on the wrong answer still fails, where a message is written
+    down at all: the trailing-dot name only has to get the same answer from both, because
+    whether the platform resolves it differs. The session runs with the fixture switch off
+    and every URL naming the fixture's own port, so a spelling that escaped the address
+    check would connect and be counted; none may.
     """
     reached = len(fixture.requests)
     outcomes = {}
@@ -950,7 +1002,7 @@ def check_hostile_doh_urls(workdir, doh_port, fixture):
         for index, (url, expected) in enumerate(HOSTILE_DOH_URLS, start=2):
             message = doh_failure_message(answers.get(index) or {})
             outcomes[label][url] = message
-            if message != expected:
+            if expected is not None and message != expected:
                 fail(f"{label}: {url} returned {message!r}, expected {expected!r}")
     python, node = outcomes.get("server/index.py", {}), outcomes.get("server/index.js", {})
     for url, _ in HOSTILE_DOH_URLS:
@@ -1162,6 +1214,7 @@ def main():
             (workdir / "peer-node.cjs").write_text(PEER_NODE_STUB, encoding="utf-8")
             doh_port = doh_fixture.server_address[1]
             check_doh_lists()
+            check_public_numeric_spelling()
 
             expected = run_server(PYTHON_SERVER, workdir, "server/index.py", doh_fixture)
             if NODE_SERVER is None:

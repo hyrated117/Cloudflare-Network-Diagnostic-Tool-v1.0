@@ -7,7 +7,7 @@ body:
     attributes:
       value: |
         Ideas are welcome. The most useful requests describe the problem, not just
-        the solution - there is often a better fix than the first one that comes
+        the solution — there is often a better fix than the first one that comes
         to mind.
 
   - type: checkboxes
@@ -46,8 +46,8 @@ body:
     attributes:
       label: How much does this affect you?
       options:
-        - Blocks my work - I cannot proceed without it
-        - Significant friction - a workaround exists but is unpleasant
+        - Blocks my work — I cannot proceed without it
+        - Significant friction — a workaround exists but is unpleasant
         - Nice to have
     validations:
       required: true

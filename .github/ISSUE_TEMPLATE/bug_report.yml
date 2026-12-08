@@ -6,7 +6,7 @@ body:
   - type: markdown
     attributes:
       value: |
-        Thanks for the report - it genuinely helps. A few details up front save a
+        Thanks for the report — it genuinely helps. A few details up front save a
         round trip or two.
 
         **Not for security issues.** Please report those privately via the Security
@@ -74,7 +74,7 @@ body:
     id: runtime
     attributes:
       label: Language or runtime version
-      description: Only if relevant - e.g. Node 20.11, Python 3.12, Go 1.22.
+      description: Only if relevant — e.g. Node 20.11, Python 3.12, Go 1.22.
 
   - type: textarea
     id: logs

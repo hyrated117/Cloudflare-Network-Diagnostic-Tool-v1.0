@@ -47,8 +47,8 @@ when appropriate.
 
 ## Scope
 
-This Code of Conduct applies within all community spaces - issues, pull requests,
-discussions, reviews, chat - and also applies when an individual is officially
+This Code of Conduct applies within all community spaces — issues, pull requests,
+discussions, reviews, chat — and also applies when an individual is officially
 representing the project in public spaces.
 
 ## Reporting

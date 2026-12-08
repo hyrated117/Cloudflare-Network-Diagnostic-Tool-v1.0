@@ -64,27 +64,38 @@ messages, so fixing one does not just reveal the other. `CHANGELOG.md` is the on
 exemption: it records what each release shipped with, so a command quoted in an old entry
 must keep that version rather than follow the bump.
 
-`check-dependabot.py` is the one check that needs a package: `python3 -m pip install
-pyyaml==6.0.3`. CI installs that version from the committed wheels before running it, and
-every other tool here is stdlib-only. It checks the keys Dependabot needs and reports unrecognized ones
-as warnings rather than failures (GitHub keeps adding keys), and it exists because
-GitHub reads `dependabot.yml` only from the default branch and says nothing when the
-file is malformed, so a typo would silently stop the action updates.
+`check-dependabot.py` is the one check that needs a package:
+`python3 -m pip install pyyaml==6.0.3`. CI installs that version from the committed wheels
+before running it, and every other tool here is stdlib-only. It checks the keys Dependabot
+needs and reports unrecognized ones as warnings rather than failures (GitHub keeps adding
+keys), and it exists because GitHub reads `dependabot.yml` only from the default branch and
+says nothing when the file is malformed, so a typo would silently stop the action updates.
 
 `Tools/run-tests.py` runs every `Tools/test_*.py` and `Tools/check-*.py` by discovery, so
 `ci.yml` names the runner and not the suite; a file that cannot run there is named in its
-`NOT_HERE` table with what it needs instead, and `Tools/check-workflows.py` fails on a
-stale name, an entry without a reason, a step that names a file the runner already runs
-with no argument of its own, or a document that tells a reader how to run the suite —
-`README.md`, this file or `.github/copilot-instructions.md` — listing it by hand instead of
-pointing at the runner, where a check added tomorrow would be the one missing. Each file it runs is one folded `::group::` in the log, and a
-child that exits non-zero also emits an `::error` annotation naming it and its exit status,
-so the failing file is visible where the step's red X is rather than only inside the group.
+`NOT_HERE` table with what it needs instead, and `Tools/check-workflows.py` fails on a stale
+name, an entry without a reason, a step that names a file the runner already runs with no
+argument of its own, or a document that tells a reader how to run the suite — `README.md`,
+this file or `.github/copilot-instructions.md` — listing it by hand instead of pointing at
+the runner, where a check added tomorrow would be the one missing. Each file it runs is one
+folded `::group::` in the log, and a child that exits non-zero also emits an `::error`
+annotation naming it and its exit status, so the failing file is visible where the step's red
+X is rather than only inside the group.
 
 `Tools/check-changelog-width.py` holds every line of `CHANGELOG.md` to 93 columns, with
 `Tools/test_check_changelog_width.py` pinning the boundary, the fenced-block exemption it
 makes and the shipped file itself. The limit is the changelog's own — its entries were
 wrapped by hand to it — so the check only turns a rule kept by hand into one a run fails.
+
+`Tools/check-doc-width.py` holds the rest of the prose to the same limit: the notes at the
+root, every file under `docs/` and the instructions under `.github/`, with
+`Tools/test_check_doc_width.py` pinning the exemptions and judging every covered file. What
+cannot be wrapped is counted out — fenced code, a table row, a heading — and so is a line
+holding one run longer than the limit, a link whose URL alone is past it, since no wrap
+brings that line under the limit and the fix would be to move the link, not to break it.
+`docs/Workers-Builds.md` and the record beside it are left alone: that text is the app's,
+and `Tools/check-runbook-copies.py` compares the two copies line by line. Both checks read
+their rules from `Tools/prose_width.py`, so the number and the exemptions are written once.
 
 One check has modes CI cannot run. `Tools/check-runbook-copies.py --live <file>
 --revision <n>` holds the pinned revision and the recorded text to a read of the Freebuff
@@ -127,137 +138,131 @@ must be in a family, named in `NOT_HERE` with the workflow that runs it, or name
 belongs to the release procedure, `version_sites.py` is a module the version tools
 import, and `validate-json.py` is a skip because `ci.yml` runs it with a path.
 
-`Tools/check-workflows.py` uses the same pinned PyYAML and asserts 25 things that fail silently on GitHub. A `branches:` filter on `pull_request` only matches a pull
-request whose base is listed, so with `main` as the one long-lived branch it still
-skips a pull request opened from a fork against its own branch; in `ci.yml`,
-`codeql.yml`, `dependency-review.yml` or `security-scan.yml` that filter drops the
-review while the file still parses and GitHub simply never creates the run. The `push`
-trigger is left alone because it scans a branch once, when it lands. A job in any workflow with no
-`timeout-minutes` (or a value that is not a positive whole number) fails the check,
-because it would inherit the six-hour default; a job that calls a reusable workflow is
-skipped, since its timeout belongs to the callee. A `uses:` that is not
-`owner/repo@<40-hex SHA>` or `docker://...@sha256:<64-hex digest>` fails too, so a
-tag-pinned action cannot slip in; a local `./...` workflow is exempt because there is
-nothing to pin. A `uses:` the repository's Actions allow-list would refuse fails beside
+`Tools/check-workflows.py` uses the same pinned PyYAML and asserts 25 things that fail
+silently on GitHub. A `branches:` filter on `pull_request` only matches a pull request whose
+base is listed, so with `main` as the one long-lived branch it still skips a pull request
+opened from a fork against its own branch; in `ci.yml`, `codeql.yml`, `dependency-review.yml`
+or `security-scan.yml` that filter drops the review while the file still parses and GitHub
+simply never creates the run. The `push` trigger is left alone because it scans a branch
+once, when it lands. A job in any workflow with no `timeout-minutes` (or a value that is not
+a positive whole number) fails the check, because it would inherit the six-hour default; a
+job that calls a reusable workflow is skipped, since its timeout belongs to the callee. A
+`uses:` that is not `owner/repo@<40-hex SHA>` or `docker://...@sha256:<64-hex digest>` fails
+too, so a tag-pinned action cannot slip in; a local `./...` workflow is exempt because there
+is nothing to pin. A `uses:` the repository's Actions allow-list would refuse fails beside
 that: a `docker://` image, an action from an owner other than `actions`, `github` or the
-repository's own owner, or a local path GitHub cannot execute — a step's must be a
-directory under `.github/` holding `action.yml` or `action.yaml`, a job's an existing
-reusable workflow under `.github/workflows/`, and the path is resolved first so `..`
-cannot climb out.
-GitHub refuses the whole workflow at startup for any of those, so the run arrives with no
-job under it — the one failure nothing inside a workflow can report, and how the `lint`
-job disappeared when its container step was refused. Verification in the Marketplace
-cannot be read from a reference, so a third-party action is refused rather than assumed;
-`ALLOWED_OWNERS` in the check is where an exception goes, with its listing checked by
-hand. A `run:` block line that ends in a continuation character followed by
-whitespace fails too — a backtick in pwsh, a backslash in bash — because the shell ends
-the line there and runs the rest of the command as its own statement, which only a
-runner would report, and only at run time; which character to look for comes from the
-shell the block runs in. Only code counts, so quoted text, comments, here-documents and
-here-strings are masked before a match is trusted. A bash `run:` block that pipes one of
-the commands a step's failure depends on — `gh`, `git`, `curl`, `npm`, `node`, `python`,
-`python3` or `pip`, or a script run by path — into any second command fails too — `head`
-or `jq`, `wc`, or the `grep -q` an `if` branches on — because a pipeline reports only its
-last command: the producer failing leaves the step green with an empty or filtered result,
-which is how a closer passed over an issue it never closed. The block passes when it turns pipefail on with a `set -o pipefail`
-(or `set -euo pipefail`) that runs before the pipeline — one quoted into a here-document,
-or left below the pipeline, is not a setting that pipeline can use — or by giving the step
-`shell: bash`, which GitHub runs as `bash --noprofile --norc -eo pipefail {0}`. A shell
-string that only forwards its own arguments does not count — `bash {0}`, or the unnamed
-default, which Linux runs as `bash -e {0}` — because GitHub then decides the arguments and
-pipefail is not among them; the default at least keeps `-e`, so pipefail alone is enough
-there, while a block under `bash {0}` must ask for `errexit` too (`set -eo pipefail`),
-since with pipefail alone the command after a failed pipeline still decides the step.
-`ci.yml`'s `concurrency.group` must
+repository's own owner, or a local path GitHub cannot execute — a step's must be a directory
+under `.github/` holding `action.yml` or `action.yaml`, a job's an existing reusable workflow
+under `.github/workflows/`, and the path is resolved first so `..` cannot climb out. GitHub
+refuses the whole workflow at startup for any of those, so the run arrives with no job under
+it — the one failure nothing inside a workflow can report, and how the `lint` job disappeared
+when its container step was refused. Verification in the Marketplace cannot be read from a
+reference, so a third-party action is refused rather than assumed; `ALLOWED_OWNERS` in the
+check is where an exception goes, with its listing checked by hand. A `run:` block line that
+ends in a continuation character followed by whitespace fails too — a backtick in pwsh, a
+backslash in bash — because the shell ends the line there and runs the rest of the command as
+its own statement, which only a runner would report, and only at run time; which character to
+look for comes from the shell the block runs in. Only code counts, so quoted text, comments,
+here-documents and here-strings are masked before a match is trusted. A bash `run:` block
+that pipes one of the commands a step's failure depends on — `gh`, `git`, `curl`, `npm`,
+`node`, `python`, `python3` or `pip`, or a script run by path — into any second command fails
+too — `head` or `jq`, `wc`, or the `grep -q` an `if` branches on — because a pipeline reports
+only its last command: the producer failing leaves the step green with an empty or filtered
+result, which is how a closer passed over an issue it never closed. The block passes when it
+turns pipefail on with a `set -o pipefail` (or `set -euo pipefail`) that runs before the
+pipeline — one quoted into a here-document, or left below the pipeline, is not a setting that
+pipeline can use — or by giving the step `shell: bash`, which GitHub runs as
+`bash --noprofile --norc -eo pipefail {0}`. A shell string that only forwards its own
+arguments does not count — `bash {0}`, or the unnamed default, which Linux runs as
+`bash -e {0}` — because GitHub then decides the arguments and pipefail is not among them; the
+default at least keeps `-e`, so pipefail alone is enough there, while a block under
+`bash {0}` must ask for `errexit` too (`set -eo pipefail`), since with pipefail alone the
+command after a failed pipeline still decides the step. `ci.yml`'s `concurrency.group` must
 name `github.run_id`: a group shared by a ref keeps one pending run, and the next push or
 dispatch replaces it, so a run waiting for a runner is cancelled unseen. In
-`.github/workflows/copilot-setup-steps.yml` must keep its path, its `copilot-setup-steps`
-job and at least one step that prepares the environment — an action other than a
-checkout, or a `run:` that is not only `echo`, `true` or `exit 0`: Copilot coding agent
-reads that one job name from that one file, so a deleted file, a renamed job, an empty
-step list, a lone `echo` or nothing but `actions/checkout` is a repository GitHub accepts
-while the agent starts every task in a bare runner. `.github/workflows/macos.yml` must
-keep both its `schedule` and `workflow_dispatch` triggers and call
-`.github/workflows/core-checks.yml` with a macOS runner: it is the only macOS run and it
-sits outside every push gate, so a dropped call or a call moved onto another platform
-would leave every run green. It must also keep a `libressl` job that runs
-`Tools/check-libressl-vector.py --openssl /usr/bin/openssl --expect-libressl` on a macOS
-runner: deleted, moved off macOS, run without the flag, or left to read `openssl` from a
-PATH where the image puts Homebrew's OpenSSL first, the daily run stays green while the
-claim about the system binary goes unchecked. `ci.yml` and
-`release.yml` must not call `macos.yml` or add a job on a macOS runner — directly, through
-a matrix value or through an expression nothing there can resolve — nor wait on it with
-`on: workflow_run`, any of which would put that capacity back in front of every push and
-tag. `.github/workflows/core-checks.yml` must stay callable and keep all six commands —
-the syntax checks, the smoke test, conformance, the differential test, the injection test
-and the session-survival test — because both callers read that one copy.
-`.github/workflows/pin-audit.yml` must keep a `schedule` whose cron fires every day
-(declared for the cadence the file promises), its
-`workflow_dispatch` trigger, a positive `timeout-minutes`, and a step that hands
-`Tools/check-pins.py` to a python interpreter with `GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}`
-— the path in an `echo` audits nothing, and a literal or other expression authorises
-different lookups or none — and, guarded by `if: failure()`, a step that runs both
-`gh issue create` and `gh issue comment`, so the first failure is filed and later ones are
-comments rather than one issue per run; a step that writes the issue without the failure
-guard would file it on a passing run, and `gh issue close` alone is a closer, not a
-report — and a step guarded by `if: success()` that runs `gh issue close`, so the issue
-filed for a fixed fault is closed instead of staying open and reading as current, while a
-closer with no such guard would close the issue the failing run just filed. Both steps
-read the title from one job-level `AUDIT_ISSUE` rather than keeping a copy, because the
-title is all either one uses to find the issue: a second copy is a second place to edit,
-and one character apart leaves the closer searching for an issue nobody filed, so the rule
-requires the variable and requires both steps to read it. Each of those two steps must
-also set `GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}` itself — `gh` with no token refuses the
-write, so an issue step without it reports nothing at all — which is why the rule checks
-the token in both rather than only in the audit step. Both steps also read the issue number
-through `gh issue list | head -1`, and a pipeline reports the status of its last command,
-so both must run under `set -o pipefail`: without it a refused or failed `gh issue list`
-looks like "no issue open" and the step exits 0 with the issue untouched, leaving the
-closer green over an issue it never closed. Both also pass `gh issue list` a `--limit`: it
-answers with the 30 newest issues unless it is told otherwise, and the audit issue, open
-since the first failure, is the first to fall off that page, which reads the same way — a
-second issue filed, or nothing closed. The rule pins that lookup whole, in `ISSUE_LOOKUP`
-in `Tools/check-workflows.py`: every line of either step that names `gh issue list` must be
-that exact `--limit 1000` command, so a comment cannot stand in for it, a command wrapped
-over two lines is not it, and a second lookup beside it fails rather than borrowing its
-arguments. The reporter also names `GH_REPO: ${{ github.repository }}` in its own env: a
-failed checkout leaves `gh` no `origin` to infer the repository from, and that reporter is
-the step such a run reaches, so without it the body is written and nothing is filed. That
-report step must survive a failure ahead of the
-audit too: a checkout or setup-python failure leaves no `pin-audit.log`, and reading a
-missing file under `set -o errexit` would kill the step before it filed anything. Nothing gates on that workflow, so every one of them can go
-while the runs stay green, and without the token the lookups fall back to the
-unauthenticated quota, where each pin fails with `HTTP 403` and reads like a stale pin.
-`.github/workflows/pin-review.yml` must keep a `pull_request` trigger with no `paths`
-filter — never `pull_request_target`, which would run a fork's tree with the base
-repository's writable token — a job named exactly `Audit the pins a pull request changes`,
-the check required on `main`, and no job-level `if:` that could skip it. It also triggers
-on `push` to `main`, because a pin can land without a pull request (an administrator or
-exempt push) and the daily run would not judge it until the next morning; a push is not a
-status check on anything, so that trigger can carry the `branches: [main]` filter the
-`pull_request` one cannot, and the gate step diffs the push's own range. The filter lives
-in the job instead: one step reads the changed files with `git diff`, the audit step is
-gated on that step's output, and the job reports either way. A trigger-level `paths`
-filter is the one shape that must not come back, because GitHub then creates no run at all
-for a pull request that changes something else and the required check stays pending,
-blocking the merge. The job must also hand `Tools/check-pins.py` to an interpreter with
-`GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}`, and the workflow keeps only `contents: read`,
-so a pin changed in a pull request is judged at review instead of at the next daily run.
-The remaining
-rules are pinned the same way by `Tools/test_check_workflows.py`, both halves of every one
-— a filtered `pull_request`, a job without a timeout, a tag-pinned `uses:` and a
-ref-keyed concurrency group each fail while an unfiltered trigger, a positive timeout, a
-SHA- or digest-pinned `uses:` and a run-keyed group pass, a renamed or emptied Copilot
-setup workflow — a missing file, a renamed job, an emptied step list, a lone `echo`, a
-bare checkout — fails while the file, job and preparing step in place pass, an emptied
-shared checks workflow, a dropped schedule or dispatch, a call on another runner and a
-`macos.yml` left without the call fail while the call and its six checks in place pass, a
-`uses:`, a macOS runner given only by a matrix or an unresolvable expression and a
-`workflow_run` on the macOS workflow each fail in `ci.yml` or `release.yml` while a Linux
-job stays quiet, and a here-document body and a
-trailing comment stay quiet while a real continuation break in either shell still fails —
-and the `Validate` job runs it as `Self-test the workflow checks`; it is stdlib-only,
-so it runs before PyYAML is installed.
+`.github/workflows/copilot-setup-steps.yml` must keep its path, its `copilot-setup-steps` job
+and at least one step that prepares the environment — an action other than a checkout, or a
+`run:` that is not only `echo`, `true` or `exit 0`: Copilot coding agent reads that one job
+name from that one file, so a deleted file, a renamed job, an empty step list, a lone `echo`
+or nothing but `actions/checkout` is a repository GitHub accepts while the agent starts every
+task in a bare runner. `.github/workflows/macos.yml` must keep both its `schedule` and
+`workflow_dispatch` triggers and call `.github/workflows/core-checks.yml` with a macOS
+runner: it is the only macOS run and it sits outside every push gate, so a dropped call or a
+call moved onto another platform would leave every run green. It must also keep a `libressl`
+job that runs `Tools/check-libressl-vector.py --openssl /usr/bin/openssl --expect-libressl`
+on a macOS runner: deleted, moved off macOS, run without the flag, or left to read `openssl`
+from a PATH where the image puts Homebrew's OpenSSL first, the daily run stays green while
+the claim about the system binary goes unchecked. `ci.yml` and `release.yml` must not call
+`macos.yml` or add a job on a macOS runner — directly, through a matrix value or through an
+expression nothing there can resolve — nor wait on it with `on: workflow_run`, any of which
+would put that capacity back in front of every push and tag.
+`.github/workflows/core-checks.yml` must stay callable and keep all six commands — the syntax
+checks, the smoke test, conformance, the differential test, the injection test and the
+session-survival test — because both callers read that one copy.
+`.github/workflows/pin-audit.yml` must keep a `schedule` whose cron fires every day (declared
+for the cadence the file promises), its `workflow_dispatch` trigger, a positive
+`timeout-minutes`, and a step that hands `Tools/check-pins.py` to a python interpreter with
+`GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}` — the path in an `echo` audits nothing, and a
+literal or other expression authorises different lookups or none — and, guarded by
+`if: failure()`, a step that runs both `gh issue create` and `gh issue comment`, so the first
+failure is filed and later ones are comments rather than one issue per run; a step that
+writes the issue without the failure guard would file it on a passing run, and
+`gh issue close` alone is a closer, not a report — and a step guarded by `if: success()` that
+runs `gh issue close`, so the issue filed for a fixed fault is closed instead of staying open
+and reading as current, while a closer with no such guard would close the issue the failing
+run just filed. Both steps read the title from one job-level `AUDIT_ISSUE` rather than
+keeping a copy, because the title is all either one uses to find the issue: a second copy is
+a second place to edit, and one character apart leaves the closer searching for an issue
+nobody filed, so the rule requires the variable and requires both steps to read it. Each of
+those two steps must also set `GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}` itself — `gh` with no
+token refuses the write, so an issue step without it reports nothing at all — which is why
+the rule checks the token in both rather than only in the audit step. Both steps also read
+the issue number through `gh issue list | head -1`, and a pipeline reports the status of its
+last command, so both must run under `set -o pipefail`: without it a refused or failed
+`gh issue list` looks like "no issue open" and the step exits 0 with the issue untouched,
+leaving the closer green over an issue it never closed. Both also pass `gh issue list` a
+`--limit`: it answers with the 30 newest issues unless it is told otherwise, and the audit
+issue, open since the first failure, is the first to fall off that page, which reads the same
+way — a second issue filed, or nothing closed. The rule pins that lookup whole, in
+`ISSUE_LOOKUP` in `Tools/check-workflows.py`: every line of either step that names
+`gh issue list` must be that exact `--limit 1000` command, so a comment cannot stand in for
+it, a command wrapped over two lines is not it, and a second lookup beside it fails rather
+than borrowing its arguments. The reporter also names `GH_REPO: ${{ github.repository }}` in
+its own env: a failed checkout leaves `gh` no `origin` to infer the repository from, and that
+reporter is the step such a run reaches, so without it the body is written and nothing is
+filed. That report step must survive a failure ahead of the audit too: a checkout or
+setup-python failure leaves no `pin-audit.log`, and reading a missing file under
+`set -o errexit` would kill the step before it filed anything. Nothing gates on that
+workflow, so every one of them can go while the runs stay green, and without the token the
+lookups fall back to the unauthenticated quota, where each pin fails with `HTTP 403` and
+reads like a stale pin. `.github/workflows/pin-review.yml` must keep a `pull_request` trigger
+with no `paths` filter — never `pull_request_target`, which would run a fork's tree with the
+base repository's writable token — a job named exactly
+`Audit the pins a pull request changes`, the check required on `main`, and no job-level `if:`
+that could skip it. It also triggers on `push` to `main`, because a pin can land without a
+pull request (an administrator or exempt push) and the daily run would not judge it until the
+next morning; a push is not a status check on anything, so that trigger can carry the
+`branches: [main]` filter the `pull_request` one cannot, and the gate step diffs the push's
+own range. The filter lives in the job instead: one step reads the changed files with
+`git diff`, the audit step is gated on that step's output, and the job reports either way. A
+trigger-level `paths` filter is the one shape that must not come back, because GitHub then
+creates no run at all for a pull request that changes something else and the required check
+stays pending, blocking the merge. The job must also hand `Tools/check-pins.py` to an
+interpreter with `GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}`, and the workflow keeps only
+`contents: read`, so a pin changed in a pull request is judged at review instead of at the
+next daily run. The remaining rules are pinned the same way by
+`Tools/test_check_workflows.py`, both halves of every one — a filtered `pull_request`, a job
+without a timeout, a tag-pinned `uses:` and a ref-keyed concurrency group each fail while an
+unfiltered trigger, a positive timeout, a SHA- or digest-pinned `uses:` and a run-keyed group
+pass, a renamed or emptied Copilot setup workflow — a missing file, a renamed job, an emptied
+step list, a lone `echo`, a bare checkout — fails while the file, job and preparing step in
+place pass, an emptied shared checks workflow, a dropped schedule or dispatch, a call on
+another runner and a `macos.yml` left without the call fail while the call and its six checks
+in place pass, a `uses:`, a macOS runner given only by a matrix or an unresolvable expression
+and a `workflow_run` on the macOS workflow each fail in `ci.yml` or `release.yml` while a
+Linux job stays quiet, and a here-document body and a trailing comment stay quiet while a
+real continuation break in either shell still fails — and the `Validate` job runs it as
+`Self-test the workflow checks`; it is stdlib-only, so it runs before PyYAML is installed.
 
 `Tools/check-counts.py` measures every hand-typed count in the prose from the code that
 defines it. A new prose count of the workflow rules needs its own entry in `CLAIMS`: today
@@ -305,105 +310,101 @@ row in a list nobody watches, and the issue is where it gets seen. Reading each 
 `action.yml` at its pin is what tells you a release still declares `node24`; the audit is
 what tells you the tag still points at the commit the comment names.
 
-`.github/workflows/ruleset-audit.yml` runs `Tools/check-ruleset.py` daily and on demand.
-The ruleset is what makes a check block: it lives in GitHub, not in the tree, so a context
-removed from it — or replaced by a name no workflow reports — leaves every check here
-green and the merge button back. The script reads the checks `main` pins from
+`.github/workflows/ruleset-audit.yml` runs `Tools/check-ruleset.py` daily and on demand. The
+ruleset is what makes a check block: it lives in GitHub, not in the tree, so a context
+removed from it — or replaced by a name no workflow reports — leaves every check here green
+and the merge button back. The script reads the checks `main` pins from
 `Tools/check-workflows.py` — `REQUIRED_CONTEXTS`, the checks `ci.yml` reports, plus the pin
 review `REVIEW_CHECK`, which only `pin-review.yml` reports — and compares them with the
-ruleset the API returns, failing on a
-context the ruleset drops (it no longer blocks), a context it carries that nothing pins
-(it can wait forever and block every merge), a required context it does not pin to app
-`15368` (a run any app posts under that name would satisfy it), a missing
-`required_status_checks` rule, a
-missing `pull_request` rule — which reopens direct pushes, where a commit never becomes a
-pull request and the review and checks never run — a ruleset whose `enforcement` is not
-`active`, one whose `target` is not `branch` (it then enforces on tags while `main` is
-blocked by nothing, because `~ALL` still covers the default branch), a `bypass_actors`
-entry (that actor merges
-past the checks), and a `ref_name` condition that no longer covers the default branch or
-excludes it. The read is retried a bounded five times, with a doubling pause from five
-seconds, when the failure is one another attempt can survive — a connection that does
-not open, a timeout, or a status in `RETRY_STATUSES` (5xx, 408, 425, 429 and the bare 400
-GitHub answers while it sheds load) — because a failed run files an issue, so a flaky
-response would open one about a ruleset that is sound. A 401, 403, 404 and a body that does not parse are not
-retried: the refusal is the whole answer, and the message would only be delayed. A 403 is
-read before it is blamed on permissions, since GitHub answers an exhausted quota with 403
-too: `x-ratelimit-remaining: 0`, `retry-after`, or a body that says "rate limit" makes it
-a rate limit that judged nothing, with the reset time, rather than a missing
-`RULESET_TOKEN`. `Tools/test_check_ruleset.py` pins those both ways without the network. The
-read needs no secret while this repository is public:
-the endpoint answers an unauthenticated request, and `GITHUB_TOKEN` is passed only to lift
-the unauthenticated quota. A private repository would need `Administration: read`, which a
-workflow cannot request — `administration` is not a `permissions:` key — so it would have
-to come from a fine-grained token stored as `RULESET_TOKEN`; the refused-read message says
-exactly that. A failed run files an issue the way the pin audit does — one issue, opened by
-the first failure, commented on by each later one and closed when the audit passes, with
-the `FAIL` lines in the body — so a drift is read instead of sitting as a red scheduled
-row; that is why the workflow asks for `issues: write`, and `Tools/check-workflows.py`
-holds its issue steps in place beside the pin audit's. Those steps are also the half a
-passing run never reaches, and the fault they report is not something to stage —
-un-requiring a check reopens merges to `main`, and a pin is only reported when a tag moved
-or a lookup was refused — so all four audits declare `simulate_failure` on
-`workflow_dispatch`, a boolean that defaults to false: a dispatch that sets it writes one
-canned `FAIL: ` line to the log the reporter reads and fails the job, and the reporter
-asks that input before it claims anything, so the drilled issue says on its first line
-that nothing was checked instead of accusing a check, and a passing run closes it.
+ruleset the API returns, failing on a context the ruleset drops (it no longer blocks), a
+context it carries that nothing pins (it can wait forever and block every merge), a required
+context it does not pin to app `15368` (a run any app posts under that name would satisfy
+it), a missing `required_status_checks` rule, a missing `pull_request` rule — which reopens
+direct pushes, where a commit never becomes a pull request and the review and checks never
+run — a ruleset whose `enforcement` is not `active`, one whose `target` is not `branch` (it
+then enforces on tags while `main` is blocked by nothing, because `~ALL` still covers the
+default branch), a `bypass_actors` entry (that actor merges past the checks), and a
+`ref_name` condition that no longer covers the default branch or excludes it. The read is
+retried a bounded five times, with a doubling pause from five seconds, when the failure is
+one another attempt can survive — a connection that does not open, a timeout, or a status in
+`RETRY_STATUSES` (5xx, 408, 425, 429 and the bare 400 GitHub answers while it sheds load) —
+because a failed run files an issue, so a flaky response would open one about a ruleset that
+is sound. A 401, 403, 404 and a body that does not parse are not retried: the refusal is the
+whole answer, and the message would only be delayed. A 403 is read before it is blamed on
+permissions, since GitHub answers an exhausted quota with 403 too:
+`x-ratelimit-remaining: 0`, `retry-after`, or a body that says "rate limit" makes it a rate
+limit that judged nothing, with the reset time, rather than a missing `RULESET_TOKEN`.
+`Tools/test_check_ruleset.py` pins those both ways without the network. The read needs no
+secret while this repository is public: the endpoint answers an unauthenticated request, and
+`GITHUB_TOKEN` is passed only to lift the unauthenticated quota. A private repository would
+need `Administration: read`, which a workflow cannot request — `administration` is not a
+`permissions:` key — so it would have to come from a fine-grained token stored as
+`RULESET_TOKEN`; the refused-read message says exactly that. A failed run files an issue the
+way the pin audit does — one issue, opened by the first failure, commented on by each later
+one and closed when the audit passes, with the `FAIL` lines in the body — so a drift is read
+instead of sitting as a red scheduled row; that is why the workflow asks for `issues: write`,
+and `Tools/check-workflows.py` holds its issue steps in place beside the pin audit's. Those
+steps are also the half a passing run never reaches, and the fault they report is not
+something to stage — un-requiring a check reopens merges to `main`, and a pin is only
+reported when a tag moved or a lookup was refused — so all four audits declare
+`simulate_failure` on `workflow_dispatch`, a boolean that defaults to false: a dispatch that
+sets it writes one canned `FAIL: ` line to the log the reporter reads and fails the job, and
+the reporter asks that input before it claims anything, so the drilled issue says on its
+first line that nothing was checked instead of accusing a check, and a passing run closes it.
 Neither the stored ruleset, a pin, the tip of `main` nor a published release is read or
-changed by the drill,
-and a scheduled run
-carries no inputs, so it cannot take that path; `Tools/check-workflows.py` holds each
-drill to that input, to that log, to a `FAIL: ` line, to never gating the audit step, to
-the reporter asking first and to the wording it orders that against still being printed.
-The ruleset and main-health audits carry a second drill for the branch the first one never
-reaches: a dispatch that sets `simulate_drift`, a boolean that also defaults to false,
-writes a canned `FAIL: ` line shaped like a finding and fails, so the wording the reporter
-prints for a real drift — or for a check that is red on the tip of `main` — is exercised
-on real GitHub too. That wording still goes in the issue, but the honest sentence comes
-first: the reporter adds it along with the claim without taking a branch of its own, since
-a branch of its own would leave the real wording untested. The rule holds the drift step to
-that input, its log and a `FAIL: ` line, the input to a boolean defaulting to false, the
-audit step ungated on it, and the reporter to reading the input after the claim — or after
-the entry's `anchor`, a phrase only the branch it reaches holds, which main-health needs
-because its earlier branches open with the same sentence a finding does — and to still
-printing that sentence. The ruleset audit
-carries two more, and they are the last: `simulate_silence` and `simulate_traceback`, both
-booleans defaulting to false. They reach the reporter's two remaining branches — a run that
-left no log at all, and one whose output named no check — which no `FAIL: ` line can reach,
-since the first is a failure ahead of the audit and the second an interpreter that died,
-and neither is something a dispatch can stage otherwise. The silence step writes nothing
-the reporter reads; the traceback step writes a traceback holding no `FAIL: ` line. Each
-branch prefixes the sentence saying the failure was asked for to the wording it prints,
-and the rule holds that sentence *inside* the branch it belongs to rather than anywhere in
-the reporter: one moved into the claim branch would still file a drilled run's issue as a
-real fault, and a branch that stopped printing it would file one with no note at all. The
-rule also holds the reporter to writing the file its `gh issue create` and `gh issue
-comment` post with `--body-file`, checked on its own rather than through those sentences: a
-branch can keep every word it prints while the write it depends on moves to another name,
-and the issue that most needs filing — the one for a run that left no log — would then be
-posted from a file that does not exist, so nothing is filed at all. The write also has to
-come above the post that reads it, not merely somewhere in the step: `gh` reads the file
-when the command runs, so a redirection below `gh issue create` hands it a name that is
-not there yet, and that run files no issue either.
+changed by the drill, and a scheduled run carries no inputs, so it cannot take that path;
+`Tools/check-workflows.py` holds each drill to that input, to that log, to a `FAIL: ` line,
+to never gating the audit step, to the reporter asking first and to the wording it orders
+that against still being printed. The ruleset and main-health audits carry a second drill for
+the branch the first one never reaches: a dispatch that sets `simulate_drift`, a boolean that
+also defaults to false, writes a canned `FAIL: ` line shaped like a finding and fails, so the
+wording the reporter prints for a real drift — or for a check that is red on the tip of
+`main` — is exercised on real GitHub too. That wording still goes in the issue, but the
+honest sentence comes first: the reporter adds it along with the claim without taking a
+branch of its own, since a branch of its own would leave the real wording untested. The rule
+holds the drift step to that input, its log and a `FAIL: ` line, the input to a boolean
+defaulting to false, the audit step ungated on it, and the reporter to reading the input
+after the claim — or after the entry's `anchor`, a phrase only the branch it reaches holds,
+which main-health needs because its earlier branches open with the same sentence a finding
+does — and to still printing that sentence. The ruleset audit carries two more, and they are
+the last: `simulate_silence` and `simulate_traceback`, both booleans defaulting to false.
+They reach the reporter's two remaining branches — a run that left no log at all, and one
+whose output named no check — which no `FAIL: ` line can reach, since the first is a failure
+ahead of the audit and the second an interpreter that died, and neither is something a
+dispatch can stage otherwise. The silence step writes nothing the reporter reads; the
+traceback step writes a traceback holding no `FAIL: ` line. Each branch prefixes the sentence
+saying the failure was asked for to the wording it prints, and the rule holds that sentence
+*inside* the branch it belongs to rather than anywhere in the reporter: one moved into the
+claim branch would still file a drilled run's issue as a real fault, and a branch that
+stopped printing it would file one with no note at all. The rule also holds the reporter to
+writing the file its `gh issue create` and `gh issue comment` post with `--body-file`,
+checked on its own rather than through those sentences: a branch can keep every word it
+prints while the write it depends on moves to another name, and the issue that most needs
+filing — the one for a run that left no log — would then be posted from a file that does not
+exist, so nothing is filed at all. The write also has to come above the post that reads it,
+not merely somewhere in the step: `gh` reads the file when the command runs, so a redirection
+below `gh issue create` hands it a name that is not there yet, and that run files no issue
+either.
 
 The ruleset audit composes that issue body in `Tools/ruleset-audit-issue.sh` instead of in
 the step, because a dispatch was the only way those four branches ran: the script takes the
-log, the run URL and the four drill inputs, and `Tools/test_ruleset_audit_issue.py` writes
-a log per shape and reads the body it would file, so `Tools/run-tests.py` exercises all
-four on every run. The step hands the inputs through unchanged — `true` only on the run
-that asked for that drill, empty on a schedule — so no branch is decided in the workflow,
-and `Tools/check-workflows.py` holds the step to running the script and passing each
-input, then holds the script to a branch per drill with that drill's sentence inside the
-guard that drill sets, the claim wording still printed, and the self-test still launching
-the script. The step also writes the body itself whenever the script composed none — a
-failed checkout, an unreadable script, or one that exited nonzero — the failure it is there
-for, and without a body of its own it would die before `gh` and file nothing. The script also caps what it quotes: an issue body past 65,536 characters is
-refused with a 422 that leaves nothing filed, so it keeps the first twenty lines of output,
-each cut to 500 characters, and says what it left out rather than letting a short list read
-as the whole finding. The cap is `Tools/cap-issue-body.sh`, which the pin and main-health
-reporters run too, and the rule holds each of those to the guarded call — the script is
-read only when the tree has it, since a failed checkout leaves neither it nor a log — so
-every audit cuts the same way and a later edit cannot drop one.
+log, the run URL and the four drill inputs, and `Tools/test_ruleset_audit_issue.py` writes a
+log per shape and reads the body it would file, so `Tools/run-tests.py` exercises all four on
+every run. The step hands the inputs through unchanged — `true` only on the run that asked
+for that drill, empty on a schedule — so no branch is decided in the workflow, and
+`Tools/check-workflows.py` holds the step to running the script and passing each input, then
+holds the script to a branch per drill with that drill's sentence inside the guard that drill
+sets, the claim wording still printed, and the self-test still launching the script. The step
+also writes the body itself whenever the script composed none — a failed checkout, an
+unreadable script, or one that exited nonzero — the failure it is there for, and without a
+body of its own it would die before `gh` and file nothing. The script also caps what it
+quotes: an issue body past 65,536 characters is refused with a 422 that leaves nothing filed,
+so it keeps the first twenty lines of output, each cut to 500 characters, and says what it
+left out rather than letting a short list read as the whole finding. The cap is
+`Tools/cap-issue-body.sh`, which the pin and main-health reporters run too, and the rule
+holds each of those to the guarded call — the script is read only when the tree has it, since
+a failed checkout leaves neither it nor a log — so every audit cuts the same way and a later
+edit cannot drop one.
 
 Each claim the issue opens with names how the run that filed it was started — `scheduled`,
 `push-triggered` or `dispatch-triggered`, from `github.event_name` — instead of calling
@@ -481,83 +482,78 @@ named as a failure too, because an exemption list is a hole nobody re-reads, and
 `--max-releases` bounds the read to the ten newest, so a repository with a long tail does
 not turn one run into dozens of requests.
 
-No audit can report that it stopped happening: GitHub disables a `schedule` in a
-public repository after sixty days without activity and drops scheduled runs whenever it
-skips their slot, which here is most of them, and the Actions tab keeps the last green row
-either way. So
-`Tools/check-audit-runs.py` asks the Actions API for each audit's newest *successful* run
-on `main` — the one branch its push and `schedule` triggers fire on, so a success on
-another ref proves that copy runs and not that the audit still runs — from inside
-`ci.yml`'s `validate` job — a check required on `main`, so the next pull
-request reports it — and fails when that run is older than a day and a half
-(`--max-age-hours`, exclusive: a run exactly that old still passes), when the audit has
-never succeeded, or when no `*-audit.yml` is found to watch at all. It also ages
-`codeql.yml`'s weekly `schedule` against the longest slot its own cron allows plus a day —
-eight days for the shipped Friday cron, two if the file were edited to a daily one —
-whatever its run concluded: that cron is
-not the workflow's only run — every push and pull request scans — but it is the only one that
-re-reads unchanged code against CodeQL's current queries, and a red weekly scan opens no
-issue. That watch reads a workflow's cron, its bound and its start point from the file, so
-a removed `schedule` fails its judged run too — one `ci.yml` run later, though, and not on
-the edit. So `Tools/check-workflows.py` is what holds the schedule in place, on the pull
-request itself: it fails a `codeql.yml` whose `schedule` was dropped or whose cron is due
-less often than weekly, because a dropped one leaves no cron to age and a slower one would
-be due less often than its bound.
-Which schedules it watches is read from the tree as well: every workflow carrying a
-`schedule:` is judged, so `macos.yml`'s daily macOS checks and `security-scan.yml`'s weekly
-scan are watched without being named in the tool, and a cron that lands on a new workflow
-is aged by its own cron on the next run. Each of those schedules is also aged from a
-recorded start, and so is the nightly: `NIGHTLY_SINCE` holds the moment `ci.yml`'s
-`schedule:` reached `main` beside the daily cron that landed with it and the commit that set
-that cron, and each `SCHEDULE_SINCE` entry holds the same three for its own file. The first
-slot of that cron is read forward from the moment, and a schedule that has never produced a
-run fails `Validate` once that slot and the bound have passed, instead of sitting in
-`waiting` for good. The moment, the cron and the commit are one entry because the wait means
-something only while the first two describe the same trigger: a cron edited without its
-moment re-recorded fails `Validate` rather than being aged from a start that landed with a
-different one, and `Tools/test_check_audit_runs.py` reads the commit's own committer date
-and the history that set the cron, each record spelling that commit out in full rather than
-as a prefix another object in the checkout can share, so a moment typed out by hand is a
-failure rather than a quiet shift of the wait. An entry may instead leave the moment and
-the commit out — `(None, cron, None)` — and then the wait is dated by the commit that
-carried the cron: the newest commit whose parsed `schedule:` gained it, and that commit's
-own committer date, read from the checkout's history. That is how a cron is moved. The
-commit that carried it is read along the checked first-parent line: an ordinary merge that
-integrates a branch's move leaves the credit with the branch commit, a merge that puts an
-older cron back — where no branch commit set it — is itself where the cron came back, and
-a side-branch change undone before integration never reached the line and is not an
-arrival at all. A pinned
-date alone could not carry a move, because the commit that sets the new cron is the one a
-squash merge creates: it does not exist while the change is written, and naming it
-afterwards is a second change no pull request carries. Both spellings make the moment a
-claim rather than a note — a pinned one is held to its commit's own committer date and to
-the history that set its cron, a derived one has no date to type at all. A checkout whose
-history cannot answer has no date for a derived entry rather than a guessed one: the other
-schedules fail with no start point, and the nightly stays `waiting` with its line naming
-what could not be read, exactly as it already did when `NIGHTLY_SINCE` carried no readable
-date. That is why `Validate` and `dispatch-stale-audits.yml` both fetch the full history. A scheduled workflow with no
-record there fails at once and names the constant to add it to, because an absence nothing
-can age is a schedule nobody watches. A cron no bound can be read from — a day of the month or a month
-in it — fails `Validate` rather than being aged against a number nobody derived.
-It is a step of that
-job rather than a job of its own, because a new job would report a check nothing requires
-on `main`. Its `actions: read` is declared in `ci.yml`'s top-level `permissions` block, not
-on the job: `ci.yml` is callable, and for a callable workflow that block is what it
-requests from its caller, so a scope added on a job alone makes GitHub refuse the call,
-before any job exists, with `requesting 'actions: read', but is only allowed 'actions:
-none'` — which is why `release.yml`'s calling job grants it as well. The age is read from when the run concluded, with the trigger time as the
-fallback, and the event is named in the line: a `workflow_dispatch` proves the audit's
-code, token and issue path still work while a `schedule` proves the cron still fires. A
-refused, unreachable or unreadable answer prints `unknown` and passes, since a merge must
-not be blocked by an outage in the API that reports on the audits when nothing in the
-change is wrong. `Tools/test_check_audit_runs.py` pins both sides of the bound, the
-never-succeeded and unknown paths, and the watched list, which it holds equal to the
-`SCHEDULED_AUDITS` entries above, so a new scheduled audit cannot land unwatched. The
-stale line names the audit, its age and the event behind it, and then
-`.github/workflows/dispatch-stale-audits.yml` — not "the workflow": the check that prints
-it holds `actions: read` and cannot start a run, so the one thing the reader needs from a
-red required check is the file that can, and `Tools/test_check_audit_runs.py` pins the
-name.
+No audit can report that it stopped happening: GitHub disables a `schedule` in a public
+repository after sixty days without activity and drops scheduled runs whenever it skips their
+slot, which here is most of them, and the Actions tab keeps the last green row either way. So
+`Tools/check-audit-runs.py` asks the Actions API for each audit's newest *successful* run on
+`main` — the one branch its push and `schedule` triggers fire on, so a success on another ref
+proves that copy runs and not that the audit still runs — from inside `ci.yml`'s `validate`
+job — a check required on `main`, so the next pull request reports it — and fails when that
+run is older than a day and a half (`--max-age-hours`, exclusive: a run exactly that old
+still passes), when the audit has never succeeded, or when no `*-audit.yml` is found to watch
+at all. It also ages `codeql.yml`'s weekly `schedule` against the longest slot its own cron
+allows plus a day — eight days for the shipped Friday cron, two if the file were edited to a
+daily one — whatever its run concluded: that cron is not the workflow's only run — every push
+and pull request scans — but it is the only one that re-reads unchanged code against CodeQL's
+current queries, and a red weekly scan opens no issue. That watch reads a workflow's cron,
+its bound and its start point from the file, so a removed `schedule` fails its judged run too
+— one `ci.yml` run later, though, and not on the edit. So `Tools/check-workflows.py` is what
+holds the schedule in place, on the pull request itself: it fails a `codeql.yml` whose
+`schedule` was dropped or whose cron is due less often than weekly, because a dropped one
+leaves no cron to age and a slower one would be due less often than its bound. Which
+schedules it watches is read from the tree as well: every workflow carrying a `schedule:` is
+judged, so `macos.yml`'s daily macOS checks and `security-scan.yml`'s weekly scan are watched
+without being named in the tool, and a cron that lands on a new workflow is aged by its own
+cron on the next run. Each of those schedules is also aged from a recorded start, and so is
+the nightly: `NIGHTLY_SINCE` holds the moment `ci.yml`'s `schedule:` reached `main` beside
+the daily cron that landed with it and the commit that set that cron, and each
+`SCHEDULE_SINCE` entry holds the same three for its own file. The first slot of that cron is
+read forward from the moment, and a schedule that has never produced a run fails `Validate`
+once that slot and the bound have passed, instead of sitting in `waiting` for good. The
+moment, the cron and the commit are one entry because the wait means something only while the
+first two describe the same trigger: a cron edited without its moment re-recorded fails
+`Validate` rather than being aged from a start that landed with a different one, and
+`Tools/test_check_audit_runs.py` reads the commit's own committer date and the history that
+set the cron, each record spelling that commit out in full rather than as a prefix another
+object in the checkout can share, so a moment typed out by hand is a failure rather than a
+quiet shift of the wait. An entry may instead leave the moment and the commit out —
+`(None, cron, None)` — and then the wait is dated by the commit that carried the cron: the
+newest commit whose parsed `schedule:` gained it, and that commit's own committer date, read
+from the checkout's history. That is how a cron is moved. The commit that carried it is read
+along the checked first-parent line: an ordinary merge that integrates a branch's move leaves
+the credit with the branch commit, a merge that puts an older cron back — where no branch
+commit set it — is itself where the cron came back, and a side-branch change undone before
+integration never reached the line and is not an arrival at all. A pinned date alone could
+not carry a move, because the commit that sets the new cron is the one a squash merge
+creates: it does not exist while the change is written, and naming it afterwards is a second
+change no pull request carries. Both spellings make the moment a claim rather than a note — a
+pinned one is held to its commit's own committer date and to the history that set its cron, a
+derived one has no date to type at all. A checkout whose history cannot answer has no date
+for a derived entry rather than a guessed one: the other schedules fail with no start point,
+and the nightly stays `waiting` with its line naming what could not be read, exactly as it
+already did when `NIGHTLY_SINCE` carried no readable date. That is why `Validate` and
+`dispatch-stale-audits.yml` both fetch the full history. A scheduled workflow with no record
+there fails at once and names the constant to add it to, because an absence nothing can age
+is a schedule nobody watches. A cron no bound can be read from — a day of the month or a
+month in it — fails `Validate` rather than being aged against a number nobody derived. It is
+a step of that job rather than a job of its own, because a new job would report a check
+nothing requires on `main`. Its `actions: read` is declared in `ci.yml`'s top-level
+`permissions` block, not on the job: `ci.yml` is callable, and for a callable workflow that
+block is what it requests from its caller, so a scope added on a job alone makes GitHub
+refuse the call, before any job exists, with
+`requesting 'actions: read', but is only allowed 'actions: none'` — which is why
+`release.yml`'s calling job grants it as well. The age is read from when the run concluded,
+with the trigger time as the fallback, and the event is named in the line: a
+`workflow_dispatch` proves the audit's code, token and issue path still work while a
+`schedule` proves the cron still fires. A refused, unreachable or unreadable answer prints
+`unknown` and passes, since a merge must not be blocked by an outage in the API that reports
+on the audits when nothing in the change is wrong. `Tools/test_check_audit_runs.py` pins both
+sides of the bound, the never-succeeded and unknown paths, and the watched list, which it
+holds equal to the `SCHEDULED_AUDITS` entries above, so a new scheduled audit cannot land
+unwatched. The stale line names the audit, its age and the event behind it, and then
+`.github/workflows/dispatch-stale-audits.yml` — not "the workflow": the check that prints it
+holds `actions: read` and cannot start a run, so the one thing the reader needs from a red
+required check is the file that can, and `Tools/test_check_audit_runs.py` pins the name.
 
 The cron was then put on trial directly, rather than inferred from the audits: a probe
 workflow merged to `main` on 2026-12-04 at 03:51:30Z carried one trigger — `schedule` with
@@ -565,26 +561,25 @@ workflow merged to `main` on 2026-12-04 at 03:51:30Z carried one trigger — `sc
 clock and `$GITHUB_EVENT_NAME`. Seven slots came due (03:55 through 04:25Z) and the Actions
 API returned no run for any of them, `total_count: 0` at 04:28:17Z, while the workflow read
 `state: active`; it stayed on `main` until its own run had answered the question, and was
-removed the same day, once that answer was recorded. Two things follow. The
-four audits' crons are not misconfigured: a valid `cron` on the default branch, in a
-repository that is neither a fork nor sixty days idle, is all a schedule needs, and there is
-nothing in those files to repair. And putting the file on `main` — GitHub's own remedy for a
-schedule it has stopped reading — did not revive the trigger within the afternoon it was
-measured over. What the rest of the probe's day showed is that the dispatcher here is
-sparse rather than slow: the runs arrive, but most slots produce none, so a cron that started
-is not a cron that keeps to its schedule. The probe's first `schedule` run was created at
-13:51:30Z, ten hours after its file landed, and `main-health-audit.yml`'s quarter-hourly cron,
-which had produced nothing since its file landed at 00:14:41Z, produced its first run at
-13:28:05Z that same afternoon — and then mostly nothing: read a day later, at
-2026-12-05T00:20Z, that cron had produced two `schedule` runs in all, at 13:28:05Z and
-21:36:27Z on 2026-12-04, eight hours and eight minutes apart, with thirty-one of the
-thirty-two quarter-hour slots between them empty and every slot from 21:51Z to 00:06Z empty
-as well, while the workflow read `state: active`. Every cron added to this repository has also
-been slow to start — the probe's seven slots produced nothing while it sat on `main` — and
-its first run came ten to thirty hours after the file landed (the probe 10 hours, main-health
-13, the ruleset audit 23, the pin
-audit 28, the macOS cron 28), which is what GitHub documents: a `schedule` is best effort,
-the delay has no upper bound, and a dropped occurrence leaves no run behind to say it
+removed the same day, once that answer was recorded. Two things follow. The four audits'
+crons are not misconfigured: a valid `cron` on the default branch, in a repository that is
+neither a fork nor sixty days idle, is all a schedule needs, and there is nothing in those
+files to repair. And putting the file on `main` — GitHub's own remedy for a schedule it has
+stopped reading — did not revive the trigger within the afternoon it was measured over. What
+the rest of the probe's day showed is that the dispatcher here is sparse rather than slow:
+the runs arrive, but most slots produce none, so a cron that started is not a cron that keeps
+to its schedule. The probe's first `schedule` run was created at 13:51:30Z, ten hours after
+its file landed, and `main-health-audit.yml`'s quarter-hourly cron, which had produced
+nothing since its file landed at 00:14:41Z, produced its first run at 13:28:05Z that same
+afternoon — and then mostly nothing: read a day later, at 2026-12-05T00:20Z, that cron had
+produced two `schedule` runs in all, at 13:28:05Z and 21:36:27Z on 2026-12-04, eight hours
+and eight minutes apart, with thirty-one of the thirty-two quarter-hour slots between them
+empty and every slot from 21:51Z to 00:06Z empty as well, while the workflow read
+`state: active`. Every cron added to this repository has also been slow to start — the
+probe's seven slots produced nothing while it sat on `main` — and its first run came ten to
+thirty hours after the file landed (the probe 10 hours, main-health 13, the ruleset audit 23,
+the pin audit 28, the macOS cron 28), which is what GitHub documents: a `schedule` is best
+effort, the delay has no upper bound, and a dropped occurrence leaves no run behind to say it
 happened. Each figure is the gap between the commit that added the workflow and the first
 `schedule` run the Actions API returned for it; the ruleset audit's first slot at 06:27Z was
 still empty when the trial was written up, and its run came at 15:05:49Z on 2026-12-04,
@@ -592,22 +587,21 @@ still empty when the trial was written up, and its run came at 15:05:49Z on 2026
 The newest audit is the one the rule has not reached yet: `verify-release-audit.yml` landed
 at 15:27:19Z on 2026-12-04 and its first slot, 07:26Z the next morning, had not come round
 when this was last read, on 2026-12-05, so it has no first-run figure to state and nothing
-here says what it will do.
-So the requirement stays as it is, each audit keeping a `schedule` whose cron fires every
-day: a cron is free to declare and is the only route back to a daily run if the dispatcher
-recovers, while deleting it would make the gap permanent and invisible — the rule exists to
-stop that deletion, not to certify that GitHub creates the runs. What carries the audits
-meanwhile is the push trigger below, and what notices if even that stops is
-`Tools/check-audit-runs.py`. That watchdog's wait for a cron that has never fired now has an
-end, which is what makes zero runs a judgment rather than a blank: the script records the
-moment the schedule reached `main` (2026-12-04T10:02:30Z for `ci.yml`, after that day's
-05:23 slot had already passed), reads the hour from the cron in the workflow, and fails once
-the first slot and the bound have both gone by with no run at all — 2026-12-06T17:23Z for
-that schedule. Its zero runs when this was last read, on 2026-12-05, were the cron not
-having come round rather than a run GitHub dropped: the first slot after the schedule
-reached `main` is 2026-12-05T05:23Z. Until that hour has passed there is nothing to judge;
-past it, the bound above is the judgment, and 2026-12-06T17:23Z is when it goes red if the
-cron has still produced nothing.
+here says what it will do. So the requirement stays as it is, each audit keeping a `schedule`
+whose cron fires every day: a cron is free to declare and is the only route back to a daily
+run if the dispatcher recovers, while deleting it would make the gap permanent and invisible
+— the rule exists to stop that deletion, not to certify that GitHub creates the runs. What
+carries the audits meanwhile is the push trigger below, and what notices if even that stops
+is `Tools/check-audit-runs.py`. That watchdog's wait for a cron that has never fired now has
+an end, which is what makes zero runs a judgment rather than a blank: the script records the
+moment the schedule reached `main` (2026-12-04T10:02:30Z for `ci.yml`, after that day's 05:23
+slot had already passed), reads the hour from the cron in the workflow, and fails once the
+first slot and the bound have both gone by with no run at all — 2026-12-06T17:23Z for that
+schedule. Its zero runs when this was last read, on 2026-12-05, were the cron not having come
+round rather than a run GitHub dropped: the first slot after the schedule reached `main` is
+2026-12-05T05:23Z. Until that hour has passed there is nothing to judge; past it, the bound
+above is the judgment, and 2026-12-06T17:23Z is when it goes red if the cron has still
+produced nothing.
 
 That watchdog can only report, so the repair is a second mode of the same script and a
 workflow of its own: `.github/workflows/dispatch-stale-audits.yml` runs
@@ -682,55 +676,52 @@ fresh, and the line names the press while saying the cron's question is still op
 is not in the set: the press does not judge the tip of `main`, and the nightly's line is that
 watch's own failure.
 
-All four audits also run on a push to `main`. A schedule GitHub does not create at its
-minute is what turned that watchdog into a red required check for a fault only a hand
-dispatch could clear. What their crons have produced is not written down here, because the
-number goes stale the first time one fires — as it did on 2026-12-04: the header of
-`main-health-audit.yml` records its own, and `Tools/check-audit-runs.py` prints on every
-`Validate` run how many of each audit's runs were created by `schedule`, so the count is
-read from the API instead. The
-merge is the run that keeps them fresh — the merge that added the trigger ran both audits
-on its own push,
-and `main-health-audit.yml` has carried one since it landed — and
+All four audits also run on a push to `main`. A schedule GitHub does not create at its minute
+is what turned that watchdog into a red required check for a fault only a hand dispatch could
+clear. What their crons have produced is not written down here, because the number goes stale
+the first time one fires — as it did on 2026-12-04: the header of `main-health-audit.yml`
+records its own, and `Tools/check-audit-runs.py` prints on every `Validate` run how many of
+each audit's runs were created by `schedule`, so the count is read from the API instead. The
+merge is the run that keeps them fresh — the merge that added the trigger ran both audits on
+its own push, and `main-health-audit.yml` has carried one since it landed — and
 `Tools/check-workflows.py` holds it to staying and to reaching `main`, beside the cron it
-already required. `Tools/check-audit-runs.py` holds the runtime to it as well: it reads
-the tip of `main` and fails the required `Validate` job when one of the four has no run
-there, which is what a merge whose message carries `[skip ci]` leaves behind, since GitHub
-creates no run at all for that commit. A dispatch of the four audits at that tip closes
-it; the push that landed the tip is not judged, since it is still creating the four runs
-the check looks for, and neither is a tag build — `release.yml` calls `ci.yml`, a called
-workflow receives its caller's event, so that arrives as a push on a tag ref and only
-the ref says the commit being released is not `main`'s tip. A failure is confirmed from a
-second read of `main`, so a tip that advances mid-check cannot fail it, and a tip whose own
-merge is younger than five minutes (`--grace-minutes`) is not judged at all: GitHub writes
-the audit runs just after the push, so a `Validate` that reads the new tip in that gap would
-be racing the runs it looks for, and the commit does not move — whatever run comes next
-against that commit, a pull request, a dispatch or a push, judges it with them present.
-`Validate` itself carries a daily schedule for exactly that, held there by
-`Tools/check-workflows.py`: a repository that sees no activity still gets one run a day on
-`main`, against a tip hours old with the audit runs long written, and its failure reaches a
-reader through the main-health audit, which files an issue for a required check that
-concluded red on the tip; the bound is measured again if the tip moves while a failure is
-being confirmed. The run repeats the whole `Validate` suite rather than the one step, and
-the measured price is on record: on the CI run for `1c3e6be` that is seven jobs, 133
-job-seconds (about 2.2 job-minutes) and 42 seconds wall, of which the watchdog step is 1
-second on each of the two `Validate` legs — it judges the same tip twice in one scheduled
-run — the Windows live trace 3 seconds and the release archive build under a second.
-Actions minutes are free for a public repository, so that is runner time rather than money,
-and it buys a single copy of the command in the tree and a nightly failure that
+already required. `Tools/check-audit-runs.py` holds the runtime to it as well: it reads the
+tip of `main` and fails the required `Validate` job when one of the four has no run there,
+which is what a merge whose message carries `[skip ci]` leaves behind, since GitHub creates
+no run at all for that commit. A dispatch of the four audits at that tip closes it; the push
+that landed the tip is not judged, since it is still creating the four runs the check looks
+for, and neither is a tag build — `release.yml` calls `ci.yml`, a called workflow receives
+its caller's event, so that arrives as a push on a tag ref and only the ref says the commit
+being released is not `main`'s tip. A failure is confirmed from a second read of `main`, so a
+tip that advances mid-check cannot fail it, and a tip whose own merge is younger than five
+minutes (`--grace-minutes`) is not judged at all: GitHub writes the audit runs just after the
+push, so a `Validate` that reads the new tip in that gap would be racing the runs it looks
+for, and the commit does not move — whatever run comes next against that commit, a pull
+request, a dispatch or a push, judges it with them present. `Validate` itself carries a daily
+schedule for exactly that, held there by `Tools/check-workflows.py`: a repository that sees
+no activity still gets one run a day on `main`, against a tip hours old with the audit runs
+long written, and its failure reaches a reader through the main-health audit, which files an
+issue for a required check that concluded red on the tip; the bound is measured again if the
+tip moves while a failure is being confirmed. The run repeats the whole `Validate` suite
+rather than the one step, and the measured price is on record: on the CI run for `1c3e6be`
+that is seven jobs, 133 job-seconds (about 2.2 job-minutes) and 42 seconds wall, of which the
+watchdog step is 1 second on each of the two `Validate` legs — it judges the same tip twice
+in one scheduled run — the Windows live trace 3 seconds and the release archive build under a
+second. Actions minutes are free for a public repository, so that is runner time rather than
+money, and it buys a single copy of the command in the tree and a nightly failure that
 `main-health-audit.yml` turns into an issue. The alternatives were weighed and not taken: a
-job-level `if:` that skips the rest on a schedule is refused by `Tools/check-workflows.py`
-on a required job, because a required check that reports `skipped` passes, and a separate
-workflow running only the watchdog would be a second copy of the command, with a failure
-that only a red row in the Actions tab records unless it grows the audits' issue machinery. The push
-filter is read the way GitHub reads it,
-with the last matching pattern deciding and `!` excluding, so `["*", "!main"]` lets a
-merge through unrefreshed while `["*", "!main", "main"]` does not; a `branches-ignore:`
-naming `main` and a push filtered to tags alone refresh nothing either, since the second
-runs no branch push at all. A `paths:` or `paths-ignore:` filter is refused too, since
-either can run nothing for a merge — `paths` runs only when every changed file matches it,
-and `paths-ignore` skips a merge whose changes are all ignored — and so is a `push:` that
-is neither a mapping nor null, which GitHub cannot read as a trigger at all.
+job-level `if:` that skips the rest on a schedule is refused by `Tools/check-workflows.py` on
+a required job, because a required check that reports `skipped` passes, and a separate
+workflow running only the watchdog would be a second copy of the command, with a failure that
+only a red row in the Actions tab records unless it grows the audits' issue machinery. The
+push filter is read the way GitHub reads it, with the last matching pattern deciding and `!`
+excluding, so `["*", "!main"]` lets a merge through unrefreshed while
+`["*", "!main", "main"]` does not; a `branches-ignore:` naming `main` and a push filtered to
+tags alone refresh nothing either, since the second runs no branch push at all. A `paths:` or
+`paths-ignore:` filter is refused too, since either can run nothing for a merge — `paths`
+runs only when every changed file matches it, and `paths-ignore` skips a merge whose changes
+are all ignored — and so is a `push:` that is neither a mapping nor null, which GitHub cannot
+read as a trigger at all.
 
 `.github/workflows/main-health-audit.yml` runs `Tools/check-main-health.py` on every push
 to `main` and on demand, and its header records what its declared cron had produced when
@@ -841,29 +832,28 @@ hands node, checked against a Windows-shaped path, and the `PATH` lookup `trace_
 does before spawning, so a binary outside `PATH` or one it cannot execute is
 `unavailable` rather than a trace or an error.
 
-`Tools/test_parity.py` pushes the Python/Node comparison past the fixed conformance
-cases: a seeded random corpus (plus a fixed edge list) of odd argument types, missing and
-extra keys, nulls, malformed lines, credentials and non-HTTP schemes in a DoH URL, a NUL
-byte in a destination and non-ASCII export payloads goes to both servers, and every
-response must match. Timestamps are compared by shape (`YYYY-MM-DDTHH:MM:SS.mmmZ`)
-rather than ignored: the two servers cannot share an instant, but they must share the
-format. The `doh_test` echo is compared with the URL that was sent — one case addresses
-the fixture without a path, where a normalising echo cannot match — and every
-`dns_check` address list is compared with a sorted, de-duplicated copy of itself. The paths that normally need a network are compared too: name
-resolution is stubbed in both runtimes from one table (A, AAAA, both, neither, and
-Unicode names) and DoH is served by a loopback fixture (200, 404, 503, a redirect, empty,
-non-JSON, over the 64 KiB cap), with each outcome asserted rather than merely diffed.
-The Unicode cases cover what the standard library lets the servers share — case and NFC
-normalisation land on one punycode name, and a malformed label is refused by both — and
-the two characters the standards cannot agree on: `faß.test` and `ς.test` encode
-differently under Python's IDNA2003 and Node's UTS#46, so `IDN_DIVERGENT` pins each
-server's exact answer, keeps them out of the strict diff, and fails if they ever stop
-differing. Two structurally invalid ASCII names (`a..b`, an over-long label) are compared
-too: the resolver is asked and rejects them, and both servers must report the same
-`domain is not a valid hostname` result instead of CPython's `UnicodeError` or c-ares's
-`EBADNAME`. It is deterministic and
-offline — `trace_route` runs a shim traceroute that succeeds for one destination and
-exits 1 for another, and `health_score` is never generated — and `Validate` runs it as
+`Tools/test_parity.py` pushes the Python/Node comparison past the fixed conformance cases: a
+seeded random corpus (plus a fixed edge list) of odd argument types, missing and extra keys,
+nulls, malformed lines, credentials and non-HTTP schemes in a DoH URL, a NUL byte in a
+destination and non-ASCII export payloads goes to both servers, and every response must
+match. Timestamps are compared by shape (`YYYY-MM-DDTHH:MM:SS.mmmZ`) rather than ignored: the
+two servers cannot share an instant, but they must share the format. The `doh_test` echo is
+compared with the URL that was sent — one case addresses the fixture without a path, where a
+normalising echo cannot match — and every `dns_check` address list is compared with a sorted,
+de-duplicated copy of itself. The paths that normally need a network are compared too: name
+resolution is stubbed in both runtimes from one table (A, AAAA, both, neither, and Unicode
+names) and DoH is served by a loopback fixture (200, 404, 503, a redirect, empty, non-JSON,
+over the 64 KiB cap), with each outcome asserted rather than merely diffed. The Unicode cases
+cover what the standard library lets the servers share — case and NFC normalisation land on
+one punycode name, and a malformed label is refused by both — and the two characters the
+standards cannot agree on: `faß.test` and `ς.test` encode differently under Python's IDNA2003
+and Node's UTS#46, so `IDN_DIVERGENT` pins each server's exact answer, keeps them out of the
+strict diff, and fails if they ever stop differing. Two structurally invalid ASCII names
+(`a..b`, an over-long label) are compared too: the resolver is asked and rejects them, and
+both servers must report the same `domain is not a valid hostname` result instead of
+CPython's `UnicodeError` or c-ares's `EBADNAME`. It is deterministic and offline —
+`trace_route` runs a shim traceroute that succeeds for one destination and exits 1 for
+another, and `health_score` is never generated — and `Validate` runs it as
 `Diff the servers on randomized requests`.
 
 `Tools/test_injection.py` covers the input side: a fake `traceroute` first on `PATH`
@@ -875,16 +865,16 @@ at must never appear. `Validate` runs it as `Test hostile destinations and domai
 `Tools/test_session_survival.py` covers what one bad request may cost: nothing. It drives
 both servers through the DoH URLs `http.client` rejects or cannot encode, a NUL byte and a
 control character in a domain, a lone surrogate destination, wrong-typed arguments and a
-deeply nested line, then requires `ping`, `tools/list` and a real `export_results` call to
-be answered, the process to exit 0 at EOF and stderr to stay empty. A `traceroute` shim
-first on `PATH` reaches `trace_route`'s spawn path without a live trace, the calls that
-reach a handler must answer a tool result rather than a protocol error — that is how the
-Node `dns_check` NUL-byte leak and the Python `trace_route` argv leak were found — and the
-status each server reports for every failed call is compared between the two. It also injects a handler that raises `RuntimeError`/`Error` in each runtime and
-requires `-32602` for that call and a result for the next one, which is the dispatcher
-catch-all the Python server was missing when `doh_test` raised `InvalidURL` past both
-its handler and `process_message`. `Validate` runs it as `Test session survival after a
-failed tool call`.
+deeply nested line, then requires `ping`, `tools/list` and a real `export_results` call to be
+answered, the process to exit 0 at EOF and stderr to stay empty. A `traceroute` shim first on
+`PATH` reaches `trace_route`'s spawn path without a live trace, the calls that reach a
+handler must answer a tool result rather than a protocol error — that is how the Node
+`dns_check` NUL-byte leak and the Python `trace_route` argv leak were found — and the status
+each server reports for every failed call is compared between the two. It also injects a
+handler that raises `RuntimeError`/`Error` in each runtime and requires `-32602` for that
+call and a result for the next one, which is the dispatcher catch-all the Python server was
+missing when `doh_test` raised `InvalidURL` past both its handler and `process_message`.
+`Validate` runs it as `Test session survival after a failed tool call`.
 
 `Tools/test_check_version.py` and `Tools/test_stamp_version.py` pin the version
 tooling the same way, and the `Validate` job runs them as `Self-test the version
@@ -912,16 +902,16 @@ python Tools/check-archive.py dist/v0.0.0-ci/mcp-installer-pack.tar.gz --extract
 ./Tools/check-installers.ps1 -InstallersRoot dist/pack
 ```
 
-`.github/workflows/macos.yml` runs on `macos-15` the checks that need no Linux
-tooling — the syntax checks, the Python smoke test, conformance, the differential test,
-the injection test and the session-survival test — so the macOS support the README and
-installers promise is exercised instead of assumed. Those six are not written there: they
-live in `.github/workflows/core-checks.yml`, which `ci.yml` calls from a `core-checks` job
-once per matrix leg and `macos.yml` calls once on macOS, with the runner and runtime pair
-passed in, so neither caller keeps a copy that can drift. A `trace` job in the same workflow runs a real
-`trace_route` through the `traceroute` macOS ships (`Tools/check-conformance.py --live-trace
-127.0.0.1`), so the BSD binary itself is exercised rather than only the stub every other
-runner puts ahead of it.
+`.github/workflows/macos.yml` runs on `macos-15` the checks that need no Linux tooling — the
+syntax checks, the Python smoke test, conformance, the differential test, the injection test
+and the session-survival test — so the macOS support the README and installers promise is
+exercised instead of assumed. Those six are not written there: they live in
+`.github/workflows/core-checks.yml`, which `ci.yml` calls from a `core-checks` job once per
+matrix leg and `macos.yml` calls once on macOS, with the runner and runtime pair passed in,
+so neither caller keeps a copy that can drift. A `trace` job in the same workflow runs a real
+`trace_route` through the `traceroute` macOS ships
+(`Tools/check-conformance.py --live-trace 127.0.0.1`), so the BSD binary itself is exercised
+rather than only the stub every other runner puts ahead of it.
 
 It is a scheduled workflow rather than a job in `ci.yml` because macOS runners are the
 ones GitHub runs short of: the job has sat queued with no runner assigned while every
@@ -965,27 +955,26 @@ narrows the overlap rather than removing it. A press that arrives
 while another waits replaces the waiting one, and that costs only a press that would have
 dispatched nothing the running one is not already dispatching.
 
-`release.yml`'s publish step decides what to do with a tag from the releases list rather
-than from one by-tag call: `/releases/tags/{tag}` is documented to return published
-releases only, and the draft `gh release view` can additionally reach comes from a second
-lookup inside the CLI, so a draft left by a run that stopped between the create and its
-upload could read as absent and the create that followed was refused because the tag
-already had a release. The list holds drafts for a token that can write, a lookup that fails now fails
-the step instead of reading as "nothing there", and a published release is left published
-rather than being asked to publish again. A draft is published only after its assets are
-read back: the flip to `--draft=false` is one-way and the release page is what users and
-`verify-release.yml` read, so the step lists the draft's own assets from the same list and
-fails, leaving the draft a draft, unless both `mcp-installer-pack.tar.gz` and
-`SHA256SUMS` are named there. The upload's exit status is not the proof: a draft left by a
-run that stopped between its create and its uploads holds only the files that arrived, and
-publishing that would put the pack up with no checksum beside it. The readback is scoped to
-the draft, so a published release is never asked for its assets.
-`Tools/test_release_publish.py` runs the step's
-own `run:` block, extracted from the workflow rather than copied, against a fake `gh` on
-`PATH`: no release creates one, a published release is edited and re-uploaded, a draft is
-edited, uploaded, read back for both assets and published last, and each break fails — a
-lookup error reaching the create, a failed upload or a missing asset reaching the publish,
-a failed asset lookup publishing anyway, and the step asking `gh release view` again.
+`release.yml`'s publish step decides what to do with a tag from the releases list rather than
+from one by-tag call: `/releases/tags/{tag}` is documented to return published releases only,
+and the draft `gh release view` can additionally reach comes from a second lookup inside the
+CLI, so a draft left by a run that stopped between the create and its upload could read as
+absent and the create that followed was refused because the tag already had a release. The
+list holds drafts for a token that can write, a lookup that fails now fails the step instead
+of reading as "nothing there", and a published release is left published rather than being
+asked to publish again. A draft is published only after its assets are read back: the flip to
+`--draft=false` is one-way and the release page is what users and `verify-release.yml` read,
+so the step lists the draft's own assets from the same list and fails, leaving the draft a
+draft, unless both `mcp-installer-pack.tar.gz` and `SHA256SUMS` are named there. The upload's
+exit status is not the proof: a draft left by a run that stopped between its create and its
+uploads holds only the files that arrived, and publishing that would put the pack up with no
+checksum beside it. The readback is scoped to the draft, so a published release is never
+asked for its assets. `Tools/test_release_publish.py` runs the step's own `run:` block,
+extracted from the workflow rather than copied, against a fake `gh` on `PATH`: no release
+creates one, a published release is edited and re-uploaded, a draft is edited, uploaded, read
+back for both assets and published last, and each break fails — a lookup error reaching the
+create, a failed upload or a missing asset reaching the publish, a failed asset lookup
+publishing anyway, and the step asking `gh release view` again.
 
 `verify-release.yml` covers what the publishing job cannot: it runs on
 `release: published` (or when dispatched for an existing tag), downloads
@@ -1084,9 +1073,9 @@ Those two linters are the exception: they are release tarballs rather than actio
 Dependabot's `github-actions` updater only rewrites `owner/repo@ref` action references, so
 nothing will open a pull request when a new release lands. Bump one by hand:
 
-1. Read the sha256 of the asset the step downloads — `actionlint_<version>_linux_amd64.tar.gz`
-   or `shellcheck-v<version>.linux.x86_64.tar.xz` — from the release's checksums file, or
-   with `sha256sum` on a copy you downloaded.
+1. Read the sha256 of the asset the step downloads —
+   `actionlint_<version>_linux_amd64.tar.gz` or `shellcheck-v<version>.linux.x86_64.tar.xz` —
+   from the release's checksums file, or with `sha256sum` on a copy you downloaded.
 2. Replace the version and the sha256 in `ci.yml` together, so the two still say the same
    thing.
 3. Run the `lint` job: a sha256 that does not match the asset fails that step by name,

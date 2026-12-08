@@ -52,14 +52,14 @@
   `Tools/test_parity.py` assert that shape instead of ignoring the field, so any other
   format fails the comparison.
 - Both servers cap DoH bodies at 64 KiB and return a tool-level `status: "error"` for a
-  larger body (both keep only the first 4096 characters of a non-JSON body within the
-  cap). Both also cap the depth they will parse at 100 and answer a deeper body as that
-  same `raw` text, so one body cannot be parsed on one server and end the other's
-  session; keep the two caps equal. Both servers echo the `doh_test` `url` exactly as supplied — do not normalise it,
-  which is what `new URL(...).toString()` did — so the parity diff compares the echo with
-  the string that was sent. Both servers de-duplicate and sort `dns_check` addresses;
-  keep the order identical, because the parity diff checks every list against a sorted
-  copy of itself rather than only against the other server.
+  larger body (both keep only the first 4096 characters of a non-JSON body within the cap).
+  Both also cap the depth they will parse at 100 and answer a deeper body as that same `raw`
+  text, so one body cannot be parsed on one server and end the other's session; keep the two
+  caps equal. Both servers echo the `doh_test` `url` exactly as supplied — do not normalise
+  it, which is what `new URL(...).toString()` did — so the parity diff compares the echo with
+  the string that was sent. Both servers de-duplicate and sort `dns_check` addresses; keep
+  the order identical, because the parity diff checks every list against a sorted copy of
+  itself rather than only against the other server.
 - `dns_check` lowercases and NFC-normalises a Unicode domain, then converts it with each
   runtime's IDNA (Python: IDNA2003, Node: UTS#46) and reports the resolved ASCII name.
   Keep the shared steps identical; `faß.test` and `ς.test` still encode differently by

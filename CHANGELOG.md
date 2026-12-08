@@ -2145,7 +2145,8 @@ entries have been removed. The first version in this repository is `1.0.0`.
 - `doh_test` refuses a target that is, or resolves to, a loopback, private or link-local
   address, and no longer follows a redirect: the 3xx comes back as the result with an
   empty body, its own payload left unread, so an allowed endpoint cannot point the server
-  at `localhost`, a LAN service or a cloud metadata address (CWE-918). Both servers apply the same list of ranges, kept per address
+  at `localhost`, a LAN service or a cloud metadata address (CWE-918). Both servers
+  apply the same list of ranges, kept per address
   family so the IPv4-mapped and NAT64 ranges are checked only against IPv6 addresses. The
   address a request actually connects to is
   judged on the live socket, before the request or a TLS handshake is written: the

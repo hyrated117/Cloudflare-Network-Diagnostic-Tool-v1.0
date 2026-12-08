@@ -14,13 +14,16 @@ entries have been removed. The first version in this repository is `1.0.0`.
 ## [Unreleased]
 
 ### Added
-- `Tools/check-workflows.py` holds the alert-register guard to the three files it diffs and
-  to `--report-only` on the line that runs the base branch's checker, so an edit that drops
-  one path or the flag fails the pull request instead of leaving every run green with the
-  comparison gone. The flag is held on the interpreter line rather than as a word anywhere
-  in the step, because the step also asks whether the base copy knows it.
+- `Tools/check-workflows.py` holds the alert-register guard to the three files it diffs,
+  to `--report-only` on the line that runs the base branch's checker, and to a pull
+  request, so an edit that drops one path, the flag or the step's `if:` fails the pull
+  request instead of leaving every run green with the comparison gone. A push carries no
+  base branch, so a guard that ran on one would name an empty base and fail the merge
+  that changed the register. The flag is held on the interpreter line rather than as a
+  word anywhere in the step, because the step also asks whether the base copy knows it.
   `Tools/test_check_workflows.py` pins each dropped path, a guard whose diff is gone, a
-  comparison without the flag, a flag named only in the probe and the shipped workflow.
+  guard with no limit, limited to a push or widened past a pull request, a comparison
+  without the flag, a flag named only in the probe and the shipped workflow.
 - The alert-register check runs on a pull request too, report-only:
   `Tools/check-security-alerts.py --report-only` compares the register with the
   code-scanning API exactly as the merge run does, prints each finding as a `::warning` on

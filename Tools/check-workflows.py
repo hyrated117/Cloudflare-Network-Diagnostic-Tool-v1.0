@@ -528,6 +528,17 @@ ALERT_MODE_CALL = re.compile(
     + r"\b[^\n;&|]*"
     + re.escape(ALERT_MODE)
 )
+# The guard's own `if:` must stay limited to a pull request. A push, the cron and a
+# dispatch carry no base branch, so `github.base_ref` is empty and the three-dot diff
+# names an empty base: the job would fail on the merge that changed the register instead
+# of comparing it, and nobody would read that as the guard having moved.
+ALERT_GUARD_LIMIT = re.compile(
+    r"\bgithub\.event_name\s*==\s*['\"]pull_request['\"]"
+    r"|['\"]pull_request['\"]\s*==\s*github\.event_name\b"
+)
+# A disjunction adds a way in: `github.event_name == 'pull_request' || true` still names
+# the pull request and no longer limits the step to one.
+ALERT_WIDENING = "||"
 
 
 def audit_invocation(script):
@@ -4853,7 +4864,9 @@ def check_alert_register(label, data):
     request that edits that file compared on the merge alone, and a comparison run
     without `--report-only` fails a branch over a tab another merge can move. The checker
     compared is the base branch's, so the line held is the one that runs it with the flag,
-    not any mention of the flag.
+    not any mention of the flag. The guard also runs on a pull request alone: a push, the
+    cron and a dispatch have no base branch, so the diff would name an empty base and fail
+    the merge that changed the register instead of comparing it.
     """
     if data is None:
         return fail(
@@ -4886,6 +4899,13 @@ def check_alert_register(label, data):
         )
     else:
         script = str(guard.get("run") or "")
+        limit = str(guard.get("if") or "")
+        if ALERT_WIDENING in limit or not ALERT_GUARD_LIMIT.search(limit):
+            fail(
+                f"{label}: the step that decides whether to compare the register runs "
+                "outside a pull request, where a push carries no base branch and the "
+                "diff would name an empty one"
+            )
         loop = ALERT_PATH_LOOP.search(script)
         listed = loop.group(1).split() if loop else []
         if not listed:

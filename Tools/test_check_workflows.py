@@ -5706,7 +5706,9 @@ class PinReviewRule(unittest.TestCase):
 
 
 class AlertRegisterRule(unittest.TestCase):
-    """The register's pull-request comparison must name its three files and report only."""
+    """The register's comparison must name its three files, report only, and stay on a pull
+    request.
+    """
 
     def setUp(self):
         check_workflows.problems.clear()
@@ -5743,7 +5745,11 @@ class AlertRegisterRule(unittest.TestCase):
                     "runs-on": "ubuntu-latest",
                     "timeout-minutes": 10,
                     "steps": [
-                        {"id": "register", "run": guard},
+                        {
+                            "id": "register",
+                            "if": "github.event_name == 'pull_request'",
+                            "run": guard,
+                        },
                         {
                             "if": "steps.register.outputs.changed == 'true'",
                             "run": compare,
@@ -5815,6 +5821,28 @@ class AlertRegisterRule(unittest.TestCase):
             run + 'echo "none of docs/Security-Alerts.md changed"\n'
         )
         self.assert_fails(data, "never names 'docs/Security-Alerts.md'")
+
+    def test_a_guard_without_the_pull_request_limit_fails(self):
+        data = self.workflow()
+        del self.steps(data)[0]["if"]
+        self.assert_fails(data, "outside a pull request")
+
+    def test_a_guard_limited_to_a_push_fails(self):
+        data = self.workflow()
+        self.steps(data)[0]["if"] = "github.event_name == 'push'"
+        self.assert_fails(data, "outside a pull request")
+
+    def test_a_guard_widened_past_the_pull_request_fails(self):
+        data = self.workflow()
+        self.steps(data)[0]["if"] = (
+            "github.event_name == 'pull_request' || github.event_name == 'push'"
+        )
+        self.assert_fails(data, "outside a pull request")
+
+    def test_the_limit_may_name_the_event_second(self):
+        data = self.workflow()
+        self.steps(data)[0]["if"] = "'pull_request' == github.event_name"
+        self.assertEqual(self.failures(data), [])
 
     def test_a_comparison_without_the_mode_fails(self):
         data = self.workflow()

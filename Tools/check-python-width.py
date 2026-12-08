@@ -7,11 +7,13 @@ terminal and in a review. A tool had no such check, so the number below is the f
 measurement of this tree rather than a rule already kept by hand.
 
 What is measured is a line of prose, not a line of code. A line inside a module's, a class's
-or a function's docstring is prose, and so is a line whose first character other than its
-indentation is `#`. A code line is not counted, even a long one: its length is its shape,
-not a sentence's, and a table of literals cannot be wrapped. A trailing comment after code
-is not counted either — the line is code that carries a note — so the count moves by
-wrapping a sentence, never by shortening a name.
+or a function's docstring is prose, and so is a line that holds only a comment. A code line
+is not counted, even a long one: its length is its shape, not a sentence's, and a table of
+literals cannot be wrapped. A trailing comment after code is not counted either — the line
+is code that carries a note — so the count moves by wrapping a sentence, never by
+shortening a name. Both readings are exact rather than textual: the docstring comes from
+the parse tree and the comment from a token, so a `#` that begins a line of a string is
+data and is left out.
 
 A finding is a count, not a failure: `main` prints every line past the limit, how many each
 file holds and the total, and exits 0. The tree is not wrapped yet, so a check that failed
@@ -26,7 +28,9 @@ Stdlib only, and nothing here writes a file.
 """
 
 import ast
+import io
 import sys
+import tokenize
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -69,11 +73,30 @@ def docstring_lines(tree):
     return numbers
 
 
+def comment_lines(text):
+    """The 1-based line numbers of the lines that hold a comment and nothing else.
+
+    Read as tokens rather than by looking for a `#`, so a line of a string that happens to
+    start with one is data: only a `COMMENT` token with nothing but indentation before it
+    is a line of prose, and a comment after code is not.
+    """
+    lines = text.splitlines()
+    numbers = set()
+    for token in tokenize.generate_tokens(io.StringIO(text).readline):
+        if token.type != tokenize.COMMENT:
+            continue
+        if lines[token.start[0] - 1][: token.start[1]].strip():
+            continue
+        numbers.add(token.start[0])
+    return numbers
+
+
 def prose_lines(text):
     """Yield `(line number, line)` for every line of one file's `text` that is prose."""
     inside = docstring_lines(ast.parse(text))
+    comments = comment_lines(text)
     for number, line in enumerate(text.splitlines(), 1):
-        if number in inside or line.lstrip().startswith("#"):
+        if number in inside or number in comments:
             yield number, line
 
 
@@ -95,9 +118,11 @@ def census(root=ROOT):
         try:
             found = check(text, name)
         except (SyntaxError, ValueError) as error:
+            # A `SyntaxError` names its line; the `ValueError` a NUL byte raises does not.
+            line = getattr(error, "lineno", None)
+            at = f"{name}:{line}" if line else name
             unjudged.append(
-                f"{name}:{error.lineno}: not valid Python, so no prose line of it was "
-                "judged"
+                f"{at}: not valid Python, so no prose line of it was judged"
             )
             continue
         findings.extend(found)

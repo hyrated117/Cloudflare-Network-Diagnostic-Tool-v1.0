@@ -126,14 +126,13 @@ and a line already inside the limit is never touched — a wrap only adds breaks
 join.
 
 `Tools/check-python-width.py` counts the same limit in the tools' own prose: a line inside
-a docstring, or a line whose first character other than its indentation is `#`, in every
-`Tools/*.py` and `server/*.py`, with `Tools/test_check_python_width.py` pinning that
-reading and the scope. A code line is not counted however long it is, and neither is a
-trailing comment after code, since the count is of sentences rather than of the shape of a
-line — so it moves by wrapping a sentence and not by shortening a name. It is a census and
-not a gate: it prints every line past the limit, how many each file holds and the total,
-and exits 0, because the tools are not wrapped yet and a check that failed would block the
-work that wraps them.
+a docstring, or a line that holds only a comment, in every `Tools/*.py` and `server/*.py`.
+`Tools/test_check_python_width.py` pins that reading and the scope. A code line is not
+counted however long it is, and neither is a trailing comment after code, since the count
+is of sentences rather than of the shape of a line — so it moves by wrapping a sentence
+and not by shortening a name. It is a census and not a gate: it prints every line past
+the limit, how many each file holds and the total, and exits 0, because the tools are not
+wrapped yet and a check that failed would block the work that wraps them.
 
 One check has modes CI cannot run. `Tools/check-runbook-copies.py --live <file>
 --revision <n>` holds the pinned revision and the recorded text to a read of the Freebuff

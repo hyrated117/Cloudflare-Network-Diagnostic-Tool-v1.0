@@ -81,6 +81,10 @@ class NotProse(unittest.TestCase):
     def test_a_string_that_is_not_a_docstring_is_not_measured(self):
         self.assertEqual(findings("NOTE = '''" + "x" * 120 + "'''\n"), [])
 
+    def test_a_hash_line_in_a_data_string_is_not_measured(self):
+        text = "NOTE = '''first\n# " + "x" * 120 + "\n'''\n"
+        self.assertEqual(findings(text), [])
+
     def test_a_short_docstring_of_a_short_file_is_quiet(self):
         self.assertEqual(findings('"""Short."""\nVALUE = 1\n'), [])
 
@@ -128,6 +132,18 @@ class Census(unittest.TestCase):
                 status = check_python_width.main(pathlib.Path(root))
             self.assertEqual(status, 0)
             self.assertIn("broken.py:1: not valid Python", output.getvalue())
+            self.assertIn("1 not judged", output.getvalue())
+
+    def test_a_null_byte_is_named_without_a_line_number_and_does_not_fail(self):
+        with tempfile.TemporaryDirectory() as root:
+            path = pathlib.Path(root) / "Tools" / "nul.py"
+            path.parent.mkdir()
+            path.write_text("\x00\n", encoding="utf-8")
+            output = io.StringIO()
+            with contextlib.redirect_stdout(output):
+                status = check_python_width.main(pathlib.Path(root))
+            self.assertEqual(status, 0)
+            self.assertIn("nul.py: not valid Python", output.getvalue())
             self.assertIn("1 not judged", output.getvalue())
 
 

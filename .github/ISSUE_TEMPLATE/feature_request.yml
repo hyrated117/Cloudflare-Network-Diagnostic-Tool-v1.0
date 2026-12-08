@@ -1,0 +1,66 @@
+name: Feature request
+description: Suggest a new capability or a change in behaviour
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Ideas are welcome. The most useful requests describe the problem, not just
+        the solution - there is often a better fix than the first one that comes
+        to mind.
+
+  - type: checkboxes
+    id: preflight
+    attributes:
+      label: Before you file
+      options:
+        - label: I searched existing issues and discussions for this idea
+          required: true
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: What problem are you trying to solve?
+      description: The situation you are in and why it is painful. Real examples beat abstract ones.
+      placeholder: When I ..., I have to ..., which means ...
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: What would you like to happen?
+      description: Your suggested behaviour or API. Rough sketches are fine.
+    validations:
+      required: true
+
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives you have considered
+      description: Other approaches, existing workarounds, or how other projects handle this.
+
+  - type: dropdown
+    id: scope
+    attributes:
+      label: How much does this affect you?
+      options:
+        - Blocks my work - I cannot proceed without it
+        - Significant friction - a workaround exists but is unpleasant
+        - Nice to have
+    validations:
+      required: true
+
+  - type: checkboxes
+    id: contribute
+    attributes:
+      label: Contribution
+      options:
+        - label: I am willing to open a pull request for this
+
+  - type: textarea
+    id: extra
+    attributes:
+      label: Additional context
+      description: Links, references, or anything else that helps make the case.

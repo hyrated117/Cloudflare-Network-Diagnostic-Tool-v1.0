@@ -1,0 +1,90 @@
+name: Bug report
+description: Something is broken or behaves differently than documented
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for the report - it genuinely helps. A few details up front save a
+        round trip or two.
+
+        **Not for security issues.** Please report those privately via the Security
+        tab instead of here.
+
+  - type: checkboxes
+    id: preflight
+    attributes:
+      label: Before you file
+      options:
+        - label: I searched existing issues and this is not a duplicate
+          required: true
+        - label: I am using the latest release or the default branch
+          required: true
+
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: What you saw, in plain language.
+      placeholder: I ran `...` and expected `...`, but got `...`.
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: The smallest set of steps that triggers it. A numbered list is ideal.
+      placeholder: |
+        1. ...
+        2. ...
+        3. ...
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behaviour
+      description: What you thought would happen, and where that expectation comes from (docs, README, previous version).
+
+  - type: input
+    id: version
+    attributes:
+      label: Version or commit
+      description: Release tag, commit SHA, or the output of your version command.
+      placeholder: e.g. v1.4.2 or 3f9a1c7
+    validations:
+      required: true
+
+  - type: dropdown
+    id: os
+    attributes:
+      label: Operating system
+      options:
+        - Linux
+        - macOS
+        - Windows
+        - Other / not sure
+    validations:
+      required: true
+
+  - type: input
+    id: runtime
+    attributes:
+      label: Language or runtime version
+      description: Only if relevant - e.g. Node 20.11, Python 3.12, Go 1.22.
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Relevant logs or error output
+      description: Paste the full error, not a screenshot. This is rendered as code, so formatting is preserved.
+      render: shell
+
+  - type: textarea
+    id: extra
+    attributes:
+      label: Anything else?
+      description: Screenshots, a link to a reproduction repo, workarounds you found, or when it started.

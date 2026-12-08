@@ -102,6 +102,8 @@ DOH_REDIRECT_TARGET = "/redirect-target"
 # that would replace the expected empty raw body if read.
 EXPECTED_DOH_REDIRECT = {"status": "error", "statusCode": 302, "response": {"raw": ""}}
 DOH_BLOCKED_MESSAGE = "url must not target a loopback, private or link-local address"
+DOH_VALID_URL_MESSAGE = "url must be a valid HTTP(S) URL"
+DOH_NO_ANSWER = "domain does not resolve"
 # A body nested this deep is past both servers' parse depth, so it is answered as raw
 # text: Python's parse used to raise RecursionError, which the handler surfaced as a
 # JSON-RPC error, while Node parsed it into a nested value. The ping
@@ -157,6 +159,43 @@ BLOCKED_DOH_TARGETS = (
     "http://[64:ff9b::a00:1]/dns-query",
     "http://localhost/dns-query",
 )
+# A trailing-dot name's failure message is the platform's answer, so either of these is
+# accepted for it. An answer that is neither still fails, so a server that answered nothing
+# at all cannot pass by matching the other's silence.
+PLATFORM_DOH_MESSAGES = (DOH_BLOCKED_MESSAGE, DOH_NO_ANSWER)
+# Spellings of private addresses the two URL parsers read differently unless both are held
+# to one answer. Each is (url, the message both servers must fail with), except the
+# trailing-dot name, which accepts either platform outcome (see its entry). The numeric
+# forms name 127.0.0.1: WHATWG parses them as IPv4 and Python does the same arithmetic, so
+# both must judge the address rather than send the spelling to the resolver. Backslashes
+# and IPv6 zone ids are not read the same way by both parsers, so both refuse them as
+# invalid rather than guessing at an address.
+HOSTILE_DOH_URLS = (
+    (f"http://2130706433:{DOH_PORT_PLACEHOLDER}/dns-query", DOH_BLOCKED_MESSAGE),
+    (f"http://017700000001:{DOH_PORT_PLACEHOLDER}/dns-query", DOH_BLOCKED_MESSAGE),
+    (f"http://0177.0.0.1:{DOH_PORT_PLACEHOLDER}/dns-query", DOH_BLOCKED_MESSAGE),
+    (f"http://0x7f000001:{DOH_PORT_PLACEHOLDER}/dns-query", DOH_BLOCKED_MESSAGE),
+    (f"http://0x7f.0.0.1:{DOH_PORT_PLACEHOLDER}/dns-query", DOH_BLOCKED_MESSAGE),
+    (f"http://127.0x.0.1:{DOH_PORT_PLACEHOLDER}/dns-query", DOH_BLOCKED_MESSAGE),
+    (f"http://127.1:{DOH_PORT_PLACEHOLDER}/dns-query", DOH_BLOCKED_MESSAGE),
+    (f"http://127.0.0.01:{DOH_PORT_PLACEHOLDER}/dns-query", DOH_BLOCKED_MESSAGE),
+    (f"http://127.0.0.1.:{DOH_PORT_PLACEHOLDER}/dns-query", DOH_BLOCKED_MESSAGE),
+    (f"http://%31%32%37.0.0.1:{DOH_PORT_PLACEHOLDER}/dns-query", DOH_BLOCKED_MESSAGE),
+    (f"http://127.0.0.1%2e:{DOH_PORT_PLACEHOLDER}/dns-query", DOH_BLOCKED_MESSAGE),
+    (f"http://[::ffff:127.0.0.1]:{DOH_PORT_PLACEHOLDER}/dns-query", DOH_BLOCKED_MESSAGE),
+    (f"http://[0:0:0:0:0:0:0:1]:{DOH_PORT_PLACEHOLDER}/dns-query", DOH_BLOCKED_MESSAGE),
+    (f"http://LOCALHOST:{DOH_PORT_PLACEHOLDER}/dns-query", DOH_BLOCKED_MESSAGE),
+    # Whether a trailing dot still resolves is the platform's answer: macOS, where this
+    # check also runs, answers `localhost.` from its own resolver, and Linux usually does
+    # not. So either refusal is accepted, but one of them must be present: a server that
+    # answered nothing at all fails here, and a server that read the name differently from
+    # the other still fails the agreement check below.
+    (f"http://localhost.:{DOH_PORT_PLACEHOLDER}/dns-query", PLATFORM_DOH_MESSAGES),
+    (f"http://127.0.0.1\\:{DOH_PORT_PLACEHOLDER}/dns-query", DOH_VALID_URL_MESSAGE),
+    (f"http://127.0.0.1\\foo:{DOH_PORT_PLACEHOLDER}/dns-query", DOH_VALID_URL_MESSAGE),
+    (f"http://[::1%25lo]:{DOH_PORT_PLACEHOLDER}/dns-query", DOH_VALID_URL_MESSAGE),
+    (f"http://[fe80::1%25lo]:{DOH_PORT_PLACEHOLDER}/dns-query", DOH_VALID_URL_MESSAGE),
+)
 # The ranges both servers must refuse, written down here so a range cannot disappear from
 # both lists unnoticed: the probes come from this set, and each server's list is compared
 # with it. Keep it in step with a deliberate change to both servers.
@@ -176,6 +215,26 @@ EXPECTED_DOH_RANGES = (
     "fc00::/7",
     "fe80::/10",
 )
+# A numeric spelling of a public address: 134744072 is 8.8.8.8. The corpus above is every
+# private spelling, so a numeric parser that refused each of them — or answered no address
+# at all — would pass it while breaking every numeric URL a caller can legitimately use.
+# This is the spelling that must still canonicalise and stay eligible.
+PUBLIC_NUMERIC_HOST = "134744072"
+PUBLIC_NUMERIC_ADDRESS = "8.8.8.8"
+# Each server's own parser is read directly, not through a request: this URL is public, so
+# requesting it would leave the loopback fixture the whole check otherwise stays inside.
+PYTHON_NUMERIC_PROBE = '''\
+import importlib.util
+import json
+import sys
+
+spec = importlib.util.spec_from_file_location("cndt_server", sys.argv[1])
+module = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(module)
+host = module.numeric_doh_host(sys.argv[2])
+print(json.dumps({"host": host, "blocked": None if host is None else module.blocked_doh_address(host)}))
+'''
+NODE_NUMERIC_PROBE = "process.stdout.write(new URL('http://{}/').hostname)"
 
 
 def source_block(path, start, end):
@@ -232,6 +291,32 @@ def check_doh_lists():
     """Each server must declare exactly the expected ranges, or the lists have drifted."""
     for finding in doh_list_findings(*declared_doh_ranges()):
         fail(finding)
+
+
+def check_public_numeric_spelling():
+    """A numeric spelling of a public address must still be read as that address.
+
+    A parser taught only to refuse would pass the hostile corpus, so the other direction is
+    asserted: each server's parser reads `134744072` as `8.8.8.8`, Python's does not judge
+    it blocked, and both agree on the canonical form.
+    """
+    completed = run([sys.executable, "-c", PYTHON_NUMERIC_PROBE, str(REPO_ROOT / "server" / "index.py"), PUBLIC_NUMERIC_HOST], dict(os.environ), None)
+    try:
+        answer = json.loads(completed.stdout)
+    except json.JSONDecodeError:
+        answer = None
+        fail(f"server/index.py: numeric_doh_host could not be run on {PUBLIC_NUMERIC_HOST} (exit {completed.returncode}): {(completed.stderr or completed.stdout).strip()[:300]}")
+    if answer is not None:
+        if answer.get("host") != PUBLIC_NUMERIC_ADDRESS:
+            fail(f"server/index.py: numeric_doh_host({PUBLIC_NUMERIC_HOST!r}) answered {answer.get('host')!r}, expected {PUBLIC_NUMERIC_ADDRESS!r}, so a public numeric URL would not reach its address")
+        elif answer.get("blocked"):
+            fail(f"server/index.py: {PUBLIC_NUMERIC_ADDRESS} spelled {PUBLIC_NUMERIC_HOST} is judged blocked, so a public numeric URL would be refused")
+    if NODE_SERVER is None:
+        return
+    completed = run([NODE, "-e", NODE_NUMERIC_PROBE.format(PUBLIC_NUMERIC_HOST)], dict(os.environ), None)
+    host = completed.stdout.strip()
+    if host != PUBLIC_NUMERIC_ADDRESS:
+        fail(f"server/index.js: new URL('http://{PUBLIC_NUMERIC_HOST}/') answered hostname {host!r} (exit {completed.returncode}), expected {PUBLIC_NUMERIC_ADDRESS!r}: the servers no longer read this spelling alike")
 
 # Both servers stamp results the same way: UTC, milliseconds, `Z`. The value differs on
 # every call and between the servers; the shape must not, so it is compared.
@@ -608,6 +693,9 @@ class DohFixtureHandler(BaseHTTPRequestHandler):
     """Answer `/doh/<bytes>` with a JSON body of exactly that many bytes."""
 
     def do_GET(self):
+        # Every request that reaches the fixture is recorded, so a hostile spelling that
+        # escaped the address check is visible even when it also fails to answer.
+        self.server.requests.append(self.path)
         if self.path == "/stall":
             # Accept the connection and write nothing: only a deadline covering the status
             # line and the headers can end this request.
@@ -696,6 +784,7 @@ def start_doh_fixture():
     server.daemon_threads = True
     server.redirect_requests = []
     server.rebind_requests = []
+    server.requests = []
     threading.Thread(target=server.serve_forever, daemon=True).start()
     return server
 
@@ -886,6 +975,58 @@ def check_doh_blocks(label, command, workdir, doh_port):
         message = (response.get("error") or {}).get("message")
         if message != DOH_BLOCKED_MESSAGE:
             fail(f"{label}: {url} was not refused with {DOH_BLOCKED_MESSAGE!r}: {json.dumps(response)[:220]}")
+
+
+def hostile_doh_payload(doh_port):
+    """The stdin for the session that runs the hostile-URL corpus."""
+    requests = [{"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}}]
+    for index, (url, _) in enumerate(HOSTILE_DOH_URLS, start=2):
+        requests.append({"jsonrpc": "2.0", "id": index, "method": "tools/call", "params": {"name": "doh_test", "arguments": {"url": url.replace(DOH_PORT_PLACEHOLDER, str(doh_port))}}})
+    return "\n".join(json.dumps(request) for request in requests) + "\n"
+
+
+def doh_failure_message(response):
+    """What a doh_test call failed with, whether a JSON-RPC error or a tool result."""
+    if response.get("error"):
+        return response["error"].get("message")
+    structured = (response.get("result") or {}).get("structuredContent") or {}
+    return structured.get("error")
+
+
+def check_hostile_doh_urls(workdir, doh_port, fixture):
+    """Every spelling fails as expected, both servers agree, and none reaches the network.
+
+    The expected message is written down rather than only compared with the other server,
+    so both servers agreeing on the wrong answer still fails. The trailing-dot name accepts
+    either platform outcome, but must still answer with a failure and still agree with the
+    other server, because whether the platform resolves it differs. The session runs with
+    the fixture switch off and every URL naming the fixture's own port, so a spelling that
+    escaped the address check would connect and be counted; none may.
+    """
+    reached = len(fixture.requests)
+    outcomes = {}
+    for label, command in (("server/index.py", PYTHON_SERVER), ("server/index.js", NODE_SERVER)):
+        if command is None:
+            fail("server/index.js: node was not found on PATH")
+            continue
+        env = build_env(workdir, doh_port)
+        env.pop("CNDT_DOH_TEST_ORIGIN", None)
+        answers = {response.get("id"): response for response in responses(run(command, env, hostile_doh_payload(doh_port)))}
+        outcomes[label] = {}
+        for index, (url, expected) in enumerate(HOSTILE_DOH_URLS, start=2):
+            message = doh_failure_message(answers.get(index) or {})
+            outcomes[label][url] = message
+            allowed = (expected,) if isinstance(expected, str) else expected
+            if message not in allowed:
+                expected_text = " or ".join(repr(candidate) for candidate in allowed)
+                fail(f"{label}: {url} returned {message!r}, expected {expected_text}")
+    python, node = outcomes.get("server/index.py", {}), outcomes.get("server/index.js", {})
+    for url, _ in HOSTILE_DOH_URLS:
+        if python.get(url) != node.get(url):
+            fail(f"the servers disagree on {url}: Python {python.get(url)!r}, Node {node.get(url)!r}")
+    hit = len(fixture.requests) - reached
+    if hit:
+        fail(f"{hit} hostile URL spelling(s) reached the fixture: {fixture.requests[reached:]}")
 
 
 def stall_payload(doh_port):
@@ -1089,6 +1230,7 @@ def main():
             (workdir / "peer-node.cjs").write_text(PEER_NODE_STUB, encoding="utf-8")
             doh_port = doh_fixture.server_address[1]
             check_doh_lists()
+            check_public_numeric_spelling()
 
             expected = run_server(PYTHON_SERVER, workdir, "server/index.py", doh_fixture)
             if NODE_SERVER is None:
@@ -1097,6 +1239,7 @@ def main():
                 compare(expected, run_server(NODE_SERVER, workdir, "server/index.js", doh_fixture))
 
             check_doh_blocks("server/index.py", PYTHON_SERVER, workdir, doh_port)
+            check_hostile_doh_urls(workdir, doh_port, doh_fixture)
             check_doh_stall("server/index.py", PYTHON_SERVER, workdir, doh_port)
             check_doh_peer_check("server/index.py", PYTHON_SERVER, workdir, doh_port, doh_fixture)
             check_doh_fallback("server/index.py", PYTHON_SERVER, workdir, doh_port)

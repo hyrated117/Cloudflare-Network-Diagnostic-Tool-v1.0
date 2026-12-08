@@ -38,11 +38,12 @@ The rebinding case answers a public address to the lookup made before the reques
 fixture's loopback address to the transport's own, so a server that judged the checked
 answer instead of the connected one would write its request to the fixture; the fixture
 records that, and the case asserts it stays empty. A second fixture completes the TCP
-connect and then dribbles TLS handshake records without finishing one, so the stage between
-the connect and the status line — the last part of the request the five second deadline
-names — is asserted on both servers. The same session's fixture listens on an ephemeral
-port, which `check_doh_any_port` turns into the pin on the any-port policy `docs/Modules.md`
-records: a server that restricted ports to 80 and 443 could not answer it.
+connect and then dribbles TLS handshake records without finishing one, so a handshake that
+never completes — the one stage no dripped header or body reaches — is asserted to come
+back as the shared deadline message on both servers. The DoH fixture the main session
+fetches listens on an ephemeral port, which `check_doh_any_port` turns into the pin on the
+any-port policy `docs/Modules.md` records: a server that restricted ports to 80 and 443
+could not answer it.
 """
 
 import argparse
@@ -1145,13 +1146,11 @@ def check_doh_tls_stall(label, command, workdir, fixture):
 
 
 def check_doh_any_port(label, normalized, doh_port):
-    """A URL's port is dialed as named, at any port — the documented policy, pinned.
+    """The fixture on an ephemeral port must complete on both servers.
 
-    Accepting only 80 and 443 would refuse the self-hosted endpoints this tool is pointed
-    at (8443 and 8053 are common) and would close nothing: the boundary is the address
-    check, so a URL naming a private address is refused whatever port it carries. The
-    fixture listens on an ephemeral port, so a server with a port allowlist could not have
-    answered it; this check names that as the intent rather than leaving it incidental.
+    That port is the pin on the any-port policy: a server that accepted only 80 and 443
+    would answer this request with an error. The policy's reasoning is in
+    `docs/Modules.md`, next to the rule.
     """
     if doh_port in (80, 443):
         fail(f"{label}: the fixture was given port {doh_port}, so the any-port policy was not exercised")

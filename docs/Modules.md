@@ -89,10 +89,10 @@ Sends a GET request to a caller-supplied DNS-over-HTTPS endpoint.
 - Sends `Accept: application/dns-json`, `Accept-Encoding: identity` and
   `User-Agent: Cloudflare-Diagnostic-Tool/1.0`.
 - 5 second deadline over the connection, the TLS handshake an `https` target makes, the
-  status line, the headers and the body. It
-  starts once the name is resolved, because resolution is the system resolver's to bound,
-  as it is for `dns_check`: `getaddrinfo` and `dns.lookup` have no timeout of their own, so
-  a resolver that never answers can hold the call for the resolver's own timeout. That is
+  status line, the headers and the body. It starts once the name is resolved, because
+  resolution is the system resolver's to bound, as it is for `dns_check`: `getaddrinfo` and
+  `dns.lookup` have no timeout of their own, so a resolver that never answers can hold the
+  call for the resolver's own timeout. That is
   the price of the peer check below, which no longer needs a resolver thread to stop
   waiting for. A deployment that wants the bound tighter sets it on the resolver rather
   than in the server: glibc honours `RES_OPTIONS`, and both servers inherit it because
@@ -106,7 +106,8 @@ Sends a GET request to a caller-supplied DNS-over-HTTPS endpoint.
   body — therefore cannot hold the synchronous server open, and a connect that outlives the
   deadline, a handshake that never finishes and a stalled body all come back as the shared
   `DoH request exceeded 5 seconds`. `Tools/check-conformance.py` asserts the handshake case
-  on both servers, since it is the one stage no dripped header or body reaches. The body is parsed as JSON; a non-JSON body is returned as a `raw` string, and both servers keep
+  on both servers, since it is the one stage no dripped header or body reaches. The body is
+  parsed as JSON; a non-JSON body is returned as a `raw` string, and both servers keep
   at most the first 4096 characters of it. A body nesting objects or arrays more than 100
   levels deep is not parsed either: it comes back as that same `raw` text, so a hostile
   endpoint cannot exhaust the parser's stack, and both servers answer such a body

@@ -159,19 +159,24 @@ BLOCKED_DOH_TARGETS = (
     "http://[64:ff9b::a00:1]/dns-query",
     "http://localhost/dns-query",
 )
+# A trailing-dot name's failure message is the platform's answer, so either of these is
+# accepted for it. An answer that is neither still fails, so a server that answered nothing
+# at all cannot pass by matching the other's silence.
+PLATFORM_DOH_MESSAGES = (DOH_BLOCKED_MESSAGE, DOH_NO_ANSWER)
 # Spellings of private addresses the two URL parsers read differently unless both are held
 # to one answer. Each is (url, the message both servers must fail with), except the
-# trailing-dot name, which has no expected message (see its entry). The numeric forms name
-# 127.0.0.1: WHATWG parses them as IPv4 and Python does the same arithmetic, so both must
-# judge the address rather than send the spelling to the resolver. Backslashes and IPv6
-# zone ids are not read the same way by both parsers, so both refuse them as invalid rather
-# than guessing at an address.
+# trailing-dot name, which accepts either platform outcome (see its entry). The numeric
+# forms name 127.0.0.1: WHATWG parses them as IPv4 and Python does the same arithmetic, so
+# both must judge the address rather than send the spelling to the resolver. Backslashes
+# and IPv6 zone ids are not read the same way by both parsers, so both refuse them as
+# invalid rather than guessing at an address.
 HOSTILE_DOH_URLS = (
     (f"http://2130706433:{DOH_PORT_PLACEHOLDER}/dns-query", DOH_BLOCKED_MESSAGE),
     (f"http://017700000001:{DOH_PORT_PLACEHOLDER}/dns-query", DOH_BLOCKED_MESSAGE),
     (f"http://0177.0.0.1:{DOH_PORT_PLACEHOLDER}/dns-query", DOH_BLOCKED_MESSAGE),
     (f"http://0x7f000001:{DOH_PORT_PLACEHOLDER}/dns-query", DOH_BLOCKED_MESSAGE),
     (f"http://0x7f.0.0.1:{DOH_PORT_PLACEHOLDER}/dns-query", DOH_BLOCKED_MESSAGE),
+    (f"http://127.0x.0.1:{DOH_PORT_PLACEHOLDER}/dns-query", DOH_BLOCKED_MESSAGE),
     (f"http://127.1:{DOH_PORT_PLACEHOLDER}/dns-query", DOH_BLOCKED_MESSAGE),
     (f"http://127.0.0.01:{DOH_PORT_PLACEHOLDER}/dns-query", DOH_BLOCKED_MESSAGE),
     (f"http://127.0.0.1.:{DOH_PORT_PLACEHOLDER}/dns-query", DOH_BLOCKED_MESSAGE),
@@ -182,9 +187,10 @@ HOSTILE_DOH_URLS = (
     (f"http://LOCALHOST:{DOH_PORT_PLACEHOLDER}/dns-query", DOH_BLOCKED_MESSAGE),
     # Whether a trailing dot still resolves is the platform's answer: macOS, where this
     # check also runs, answers `localhost.` from its own resolver, and Linux usually does
-    # not. So only agreement is asserted, not one message: either answer is right for the
-    # platform, and a server that read the name differently from the other still fails.
-    (f"http://localhost.:{DOH_PORT_PLACEHOLDER}/dns-query", None),
+    # not. So either refusal is accepted, but one of them must be present: a server that
+    # answered nothing at all fails here, and a server that read the name differently from
+    # the other still fails the agreement check below.
+    (f"http://localhost.:{DOH_PORT_PLACEHOLDER}/dns-query", PLATFORM_DOH_MESSAGES),
     (f"http://127.0.0.1\\:{DOH_PORT_PLACEHOLDER}/dns-query", DOH_VALID_URL_MESSAGE),
     (f"http://127.0.0.1\\foo:{DOH_PORT_PLACEHOLDER}/dns-query", DOH_VALID_URL_MESSAGE),
     (f"http://[::1%25lo]:{DOH_PORT_PLACEHOLDER}/dns-query", DOH_VALID_URL_MESSAGE),
@@ -983,11 +989,11 @@ def check_hostile_doh_urls(workdir, doh_port, fixture):
     """Every spelling fails as expected, both servers agree, and none reaches the network.
 
     The expected message is written down rather than only compared with the other server,
-    so both servers agreeing on the wrong answer still fails, where a message is written
-    down at all: the trailing-dot name only has to get the same answer from both, because
-    whether the platform resolves it differs. The session runs with the fixture switch off
-    and every URL naming the fixture's own port, so a spelling that escaped the address
-    check would connect and be counted; none may.
+    so both servers agreeing on the wrong answer still fails. The trailing-dot name accepts
+    either platform outcome, but must still answer with a failure and still agree with the
+    other server, because whether the platform resolves it differs. The session runs with
+    the fixture switch off and every URL naming the fixture's own port, so a spelling that
+    escaped the address check would connect and be counted; none may.
     """
     reached = len(fixture.requests)
     outcomes = {}
@@ -1002,8 +1008,10 @@ def check_hostile_doh_urls(workdir, doh_port, fixture):
         for index, (url, expected) in enumerate(HOSTILE_DOH_URLS, start=2):
             message = doh_failure_message(answers.get(index) or {})
             outcomes[label][url] = message
-            if expected is not None and message != expected:
-                fail(f"{label}: {url} returned {message!r}, expected {expected!r}")
+            allowed = (expected,) if isinstance(expected, str) else expected
+            if message not in allowed:
+                expected_text = " or ".join(repr(candidate) for candidate in allowed)
+                fail(f"{label}: {url} returned {message!r}, expected {expected_text}")
     python, node = outcomes.get("server/index.py", {}), outcomes.get("server/index.js", {})
     for url, _ in HOSTILE_DOH_URLS:
         if python.get(url) != node.get(url):

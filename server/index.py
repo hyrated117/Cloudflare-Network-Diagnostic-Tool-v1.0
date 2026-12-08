@@ -289,6 +289,12 @@ def numeric_doh_host(host):
         base = 10
         if part.startswith(("0x", "0X")):
             base, part = 16, part[2:]
+            if not part:
+                # WHATWG reads a bare `0x` part as zero rather than as an empty part:
+                # Node canonicalises `127.0x.0.1` to `127.0.0.1`. A genuinely empty part,
+                # as in `127..0.1`, still fails the check below.
+                numbers.append(0)
+                continue
         elif len(part) > 1 and part.startswith("0"):
             base, part = 8, part[1:]
         digits = "0123456789abcdef" if base == 16 else "0123456789" if base == 10 else "01234567"

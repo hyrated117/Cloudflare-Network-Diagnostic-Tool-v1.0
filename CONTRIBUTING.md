@@ -753,11 +753,14 @@ but a required context that nothing reports waits forever, which is the other ha
 broken merge gate — a job renamed out of the name the ruleset still requires leaves every
 merge waiting for a status nothing sends, with no check ever concluding red to say so. The
 age is measured from the commit date, since a context with no run that counts has no
-timestamp of its own, and `--grace-minutes` moves the bound. It also names a non-required check run that
-concluded red with a zero-second duration, with the app that reported it: those timestamps
-say the run did not last a second, which is what the two `Workers Builds` runs from the
-Cloudflare app report on every commit, and neither can block a merge (neither is a required
-context) nor be repaired by any push. Those notices are printed and counted but do not fail
+timestamp of its own, and `--grace-minutes` moves the bound. It also reads the newest five
+commits of `main` and names a non-required check that concluded red on every one of them
+that ran it, with the app that reported it and how many of the window's commits it
+covered: that is what the two `Workers Builds` runs from the Cloudflare app do on every
+commit, and neither can block a merge (neither is a required context) nor be repaired by
+any push. A check has to have reported on at least two of those commits to be called a
+streak, and one that passed on any of them is not. Those notices are printed and counted
+but do not fail
 the run, since a red audit would then never go green over a condition no merge could fix,
 and they are appended to the step summary, the one surface a green run shows on its own
 page. A run that fails writes that summary too: every finding — a red required check, a
@@ -770,7 +773,7 @@ the run that matters is the one a merge starts rather than any interval: a tip t
 makes red is judged within seconds of that merge, while a tip that goes red without one — a
 re-run that fails, a run cancelled after its merge — waits for the next push to `main`, with
 no interval to bound it. The cron stays declared because a scheduled run judges the same
-tip for the same two API calls and would close that gap, not because a reader can count on
+tip for the same API calls and would close that gap, not because a reader can count on
 it today. The push trigger judges the tip
 as soon as it lands, while its checks are still queued, and is also what gives a brand-new
 audit a successful run on the merge that adds it: `Tools/check-audit-runs.py` fails a

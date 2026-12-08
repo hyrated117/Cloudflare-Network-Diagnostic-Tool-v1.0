@@ -23,6 +23,17 @@ entries have been removed. The first version in this repository is `1.0.0`.
   unexpected range, then probes one literal from every expected range — including the NAT64
   prefixes `64:ff9b::/96` and `64:ff9b:1::/48` — and requires both servers to refuse it.
   The expected set is written down, so a range removed from both servers fails too.
+- The Workers Builds runbook's Part G names the Builds API route that deletes the two build
+  triggers no file in this repository can remove: `DELETE
+  /accounts/<account id>/builds/triggers/<trigger_uuid>` with a token holding Workers CI
+  Write, the two reads that find the trigger — the build's own record, keyed by the build
+  id the check run carries as its `external_id`, or the Worker's trigger list — and the
+  check that the trigger's `repo_connection.repo_name` is this repository before anything
+  is deleted. The details Cloudflare's pages do not state are tagged **[unconfirmed]**, as
+  the runbook's other unstated details are. A dated reading of `02d4c7c` records the two
+  Workers Builds runs it carried, both failing in the same second, beside the eighteen
+  other checks that ran on it. Both copies and the record's pin move together, and
+  `Tools/check-runbook-copies.py` is what catches them parting.
 - The ruleset and main-health audits' drill issues name every drill input the dispatch set,
   not only the branch that ran. With both `simulate_drift` and `simulate_failure` ticked,
   the issue used to say `(simulate_failure)` and nothing recorded that drift had been asked
@@ -1181,6 +1192,27 @@ entries have been removed. The first version in this repository is `1.0.0`.
   `Validate` and the entries that described them are gone
 
 ### Changed
+- `Tools/check-audit-runs.py` accepts a recorded start that names only its cron, and dates it
+  from the commit that carried it: the newest commit whose parsed `schedule:` gained that
+  cron, read from the checkout's history, with that commit's own committer date as the
+  moment. A watched cron can be moved again. A pinned date alone could not carry a move —
+  the commit that sets a new cron is the one a squash merge creates, so it does not exist
+  while the change is written, and a record naming the old one already failed `Validate` on
+  the drift — and the two spellings claim the same thing: a pinned entry is still held to
+  its commit's date and to the history that set its cron, a derived one has no date to type
+  at all, and an entry naming one half without the other fails rather than aging from a date
+  nothing checks. A checkout whose history cannot answer leaves the wait unstarted rather
+  than dating it from a guess — the other schedules fail with no start point, and the
+  nightly stays `waiting` with its line naming what could not be read — and a shallow
+  checkout's oldest row is not read as an arrival, since its parent lies outside the clone
+  and the cron may have arrived here or before it, which is why
+  `dispatch-stale-audits.yml` fetches the full history as `Validate` does.
+  `Tools/test_check_audit_runs.py` (207 → 214 tests) pins a moved cron landing on the
+  derived entry and being aged from its commit, the latest arrival being the one a restored
+  cron is dated by, a cron no commit carried leaving the start unreadable, a half-written
+  entry being refused, an entry too short to name a cron failing instead of raising, a
+  shallow checkout leaving a derived start unreadable, and the judged run stating the wait
+  end to end.
 - The failures a scheduled audit prints for a dropped cron or a dropped dispatch no longer
   restate the trigger their lead-in just named. A missing cron now reads "… has no schedule
   cron, so a moved tag goes unnoticed until the next merge to `main` or a hand dispatch",
@@ -1787,6 +1819,16 @@ entries have been removed. The first version in this repository is `1.0.0`.
   the server does not speak
 
 ### Fixed
+- `Tools/check-audit-runs.py` dates a moved cron from the commit that actually carried it on
+  the checked first-parent line. An ordinary merge that integrates a branch's cron move no
+  longer takes the credit from the branch commit that set it; a merge that puts an older
+  cron back, which no branch commit set, is itself where the cron came back; a branch that
+  changed and restored a cron before integration never reached the checked line and is not
+  an arrival; and a workflow absent from a readable commit is a commit carrying no cron,
+  not an unreadable history. The pinned records are held to the same walk, so a record
+  naming the branch commit of an ordinary merge passes and one naming the merge fails, and
+  `Tools/test_check_audit_runs.py` (214 → 219 tests) pins all four shapes plus fixture
+  assertions that a conflict merge really started (`MERGE_HEAD`, two parents).
 - `Tools/check-runbook-copies.py` counts the doc lines it marks in the step summary from the
   doc's own faults, not by skipping `len(noticed)` positions in the fault list. A notice is
   only ever a doc line, so a refused seal or a state line that fell in the notice range

@@ -13,6 +13,9 @@ entries have been removed. The first version in this repository is `1.0.0`.
 ## [Unreleased]
 
 ### Added
+- `docs/Security-Alerts.md` records the 2026-12-08 reading at `7a33d3b` and the dismissal of
+  alerts `#4`, `#7`, `#8` and `#11`, each fixed on `main` by PR #220: the open count is now
+  six, and every dismissed row names its reason and the check that pins its fix.
 - `Tools/check-conformance.py` now compares the two servers' DoH blocklists: it reads
   `BLOCKED_DOH_RANGES` from `server/index.js` and `BLOCKED_DOH_NETWORKS` from
   `server/index.py`, holds each to the check's own expected set and names any missing or

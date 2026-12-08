@@ -48,7 +48,10 @@ a `Validate` run saying so:
   history under the walk, and the walk stops at a wall-clock budget measured from the
   audit's start, keeping the dates it reached rather than leaving the job to be cancelled
   mid-read; it also keeps one read's worst case back from that budget, retries included,
-  so the read it starts last still finishes inside the job;
+  so the read it starts last still finishes inside the job; a walk that stops on that
+  budget prints one `walk: incomplete` line, which the workflow reads before it closes the
+  deadline issue, because a run that escalated nothing after a stopped walk is not a
+  clear;
 - the run's step summary is written to `$GITHUB_STEP_SUMMARY` when the variable is set:
   a green run shows its streak notices on its own page rather than only in a log nobody
   reads, and a run that fails writes every finding it printed — a red required context, a
@@ -719,13 +722,13 @@ class Deadline(unittest.TestCase):
         history = recent(green() + [workers()], green() + [workers()])
         older = ["c" * 40, "d" * 40]
         reads = []
-        err = io.StringIO()
+        out, err = io.StringIO(), io.StringIO()
 
         def read_runs(_repo, sha, _token=None):
             reads.append(sha)
             return green() + [workers()]
 
-        with contextlib.redirect_stderr(err):
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
             dated = main_health.dated(
                 self.streak(),
                 history,
@@ -743,6 +746,16 @@ class Deadline(unittest.TestCase):
         self.assertIn("0-second budget", err.getvalue())
         self.assertEqual(2, dated[0].depth)
         self.assertEqual(FIXED - timedelta(days=2), dated[0].since)
+        # The line the workflow reads before it closes the deadline issue: nothing was
+        # dated past the deadline here, so this run's silence is not a clear.
+        self.assertEqual(
+            ["walk: incomplete"],
+            [
+                line.split(" (")[0]
+                for line in out.getvalue().splitlines()
+                if line.startswith("walk: ")
+            ],
+        )
 
     def test_the_budget_is_checked_before_each_commit(self):
         history = recent(green() + [workers()], green() + [workers()])
@@ -756,13 +769,13 @@ class Deadline(unittest.TestCase):
             return FIXED + timedelta(seconds=next(ticks))
 
         reads = []
-        err = io.StringIO()
+        out, err = io.StringIO(), io.StringIO()
 
         def read_runs(_repo, sha, _token=None):
             reads.append(sha)
             return green() + [workers()]
 
-        with contextlib.redirect_stderr(err):
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
             dated = main_health.dated(
                 self.streak(),
                 history,
@@ -798,7 +811,7 @@ class Deadline(unittest.TestCase):
         # last one it could start would have had a read's worth of time to finish in.
         ticks = iter([0, main_health.WALK_SECONDS - worst])
         reads = []
-        err = io.StringIO()
+        out, err = io.StringIO(), io.StringIO()
 
         def clock():
             return FIXED + timedelta(seconds=next(ticks))
@@ -807,7 +820,7 @@ class Deadline(unittest.TestCase):
             reads.append(sha)
             return green() + [workers()]
 
-        with contextlib.redirect_stderr(err):
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
             dated = main_health.dated(
                 self.streak(),
                 history,
@@ -822,6 +835,23 @@ class Deadline(unittest.TestCase):
         self.assertIn("0 commit(s)", err.getvalue())
         self.assertIn("one retried read", err.getvalue())
         self.assertEqual(2, dated[0].depth)
+
+    def test_a_walk_that_finishes_prints_no_walk_line(self):
+        # The workflow closes the deadline issue on a run that printed none, so a walk that
+        # finished must print none: its silence there is the clear.
+        history = recent(green() + [workers()], green() + [workers()])
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            main_health.dated(
+                self.streak(),
+                history,
+                [],
+                lambda *_a, **_k: green() + [workers()],
+                {sha: FIXED for sha, _runs in history},
+                "o/r",
+                None,
+            )
+        self.assertNotIn("walk:", out.getvalue())
 
     def test_a_streak_that_cannot_be_dated_keeps_its_notice_and_warns(self):
         # A listing that carries no date for the commit the walk reached: the notice is
@@ -894,7 +924,10 @@ class Report(unittest.TestCase):
 
         def read_history(_repo, _token=None, page=1, at=None):
             # The tip first, then older commits, so the window is what the case says it is
-            # without a second network reader.
+            # without a second network reader. Every case hands one page, so a second asks
+            # past the end, as the API does for a history shorter than one page.
+            if page > 1:
+                return []
             commits = history if history is not None else [tip] + [
                 f"{index:040x}" for index in range(2, main_health.HISTORY + 1)
             ]
@@ -1352,6 +1385,34 @@ class Report(unittest.TestCase):
         self.assertIn("state: complete", out)
         self.assertIn("1 past the escalation deadline", out)
         self.assertEqual("", err)
+
+    def test_a_walk_stopped_on_its_budget_does_not_read_as_a_clear(self):
+        # Only a walk that finishes can date this streak past the deadline: the window's
+        # commits are an hour old and the commits past it a month. With the budget spent
+        # before its first read the walk stops at the window, so the streak is noticed at
+        # an hour old instead of escalated, and the line the workflow reads says so.
+        tip = "a" * 40
+        window = [tip] + [
+            f"{index:040x}" for index in range(2, main_health.HISTORY + 1)
+        ]
+        older = [f"{index:040x}" for index in range(20, 25)]
+        dates = {sha: FIXED - timedelta(hours=1) for sha in window}
+        dates.update({sha: FIXED - timedelta(days=30) for sha in older})
+        with self.audit_with(
+            history=window + older,
+            dates=dates,
+            runs_for=lambda _sha: green() + [workers()],
+        ):
+            status, out, err = self.invoke(["--repo", "o/r"])
+            self.assertEqual(0, status, err)
+            self.assertIn("escalate: ", out)
+            with mock.patch.object(main_health, "WALK_SECONDS", 0.0):
+                status, out, err = self.invoke(["--repo", "o/r"])
+        self.assertEqual(0, status, err)
+        self.assertNotIn("escalate: ", out)
+        self.assertIn(f"notice {WORKERS}", out)
+        self.assertIn("walk: incomplete", out)
+        self.assertIn("budget", err)
 
     def test_the_deadline_can_be_set_on_the_command_line(self):
         with self.audit_with(green() + [workers()], since_days=1):

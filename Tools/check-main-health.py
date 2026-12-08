@@ -118,7 +118,11 @@ is and warns, and the notices keep the dates it reached, rather than a slow API 
 the runner to cancel the job before the audit printed anything. That budget holds back the
 worst case of one read with every retry it is allowed, because the clock is read before a
 read rather than during one: the read the walk starts last can still time out and retry,
-and the room kept for it is what keeps that read inside the ten minutes too. This still
+and the room kept for it is what keeps that read inside the ten minutes too. A walk that
+stops on that budget has not dated a streak past the deadline it stopped short of, so it
+prints one `walk: ` line, and `.github/workflows/main-health-audit.yml` leaves its
+deadline issue open on that line rather than reading a run that escalated nothing as a
+clear. This still
 does not fail the audit:
 the check cannot gate a merge, and no push to this repository can repair a build that
 fails before it reads the tree, so the escalation asks an integration's owner to fix or
@@ -510,6 +514,11 @@ def dated(
     inside it. A walk that runs out stops where it is with a warning, and the notices keep
     the dates it reached, which is worth more than a job the runner cancels before it
     reports the tip it had already judged.
+
+    That stop prints one `walk: ` line beside the warning, because a walk that stopped
+    short of the budget has not dated a streak past the deadline it stopped short of: the
+    workflow that files the escalations reads the line and leaves its issue open rather
+    than reading a run that escalated nothing as a clear.
     """
     clock = clock or now
     reserve = read_seconds() if reserve is None else reserve
@@ -538,6 +547,14 @@ def dated(
         # retries and their pauses to spend afterwards, which is the room `reserve` keeps
         # for it, so the read starts only while that much budget is still left.
         if clock() >= stop:
+            # The line the workflow reads before it closes the deadline issue: nothing was
+            # dated past the deadline here, so a run that prints no `escalate: ` line is
+            # not a clear and that issue stays open.
+            print(
+                f"walk: incomplete ({walked} commit(s) walked in its "
+                f"{budget:.0f}-second budget, so a streak the deadline applies to may "
+                "not have been dated)"
+            )
             print(
                 "warning: the streak walk stopped after "
                 f"{walked} commit(s) to stay inside its {budget:.0f}-second budget with "

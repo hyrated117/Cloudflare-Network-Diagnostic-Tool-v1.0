@@ -44,7 +44,10 @@ name: Main health
 # issue, found by its title: a run every fifteen minutes would otherwise file ninety-six a
 # day, and a comment per run would bury the one sentence a reader needs. A run that prints
 # none closes it, so an issue left behind by a check that went green does not read as
-# current. It is still not a failure, for the same reason the notice never was one.
+# current — unless the walk stopped on its budget, which the audit says in one `walk: `
+# line: a walk that stopped short of the deadline dated nothing past it, so the run's
+# silence is not a clear and the issue stays open for a run that can date the streak.
+# It is still not a failure, for the same reason the notice never was one.
 #
 # The fault is a tip and a tip moves: both of those reds cleared within the hour, one by the
 # next merge and one by a re-run, which is why the run a merge starts matters more than any
@@ -395,9 +398,12 @@ jobs:
       # streak past it is printed as an `escalate: ` line instead. This step turns those
       # lines into one issue, found by its title, so a run every fifteen minutes files one
       # issue rather than ninety-six comments; a run that prints none closes it, so an issue
-      # left behind by a check that went green does not read as current. It runs on success
-      # because a run that failed already has its own issue from the step above, and one run
-      # with two issues is two places to read.
+      # left behind by a check that went green does not read as current. A walk that stopped
+      # on its budget is the exception: it dated nothing past the deadline, and the audit
+      # says so in one `walk: ` line, so this step leaves the issue open rather than ending
+      # a deadline over a streak it could not date. It runs on success because a run that
+      # failed already has its own issue from the step above, and one run with two issues is
+      # two places to read.
       - name: File one issue for a non-required check past its deadline
         if: success()
         env:
@@ -411,6 +417,10 @@ jobs:
           # exits 0 with the escalation filed nowhere.
           set -o pipefail
           escalated=$(grep '^escalate: ' main-health.log || true)
+          # A walk that stopped on its budget has not dated a streak past the deadline it
+          # stopped short of, so its run printing no escalation is not a clear: the audit
+          # says so in a `walk: ` line, and only a walk that finished may close the issue.
+          walk=$(sed -n 's/^walk: \([a-z]*\).*/\1/p' main-health.log | head -1)
           number=$(gh issue list --state open --limit 1000 --json number,title --jq ".[] | select(.title == \"$DEADLINE_ISSUE\") | .number" | head -1)
           run_url="${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
           if [ -n "$escalated" ]; then
@@ -423,5 +433,9 @@ jobs:
               gh issue create --title "$DEADLINE_ISSUE" --body "$body"
             fi
           elif [ -n "$number" ]; then
-            gh issue close "$number" --comment "The main health audit on run $run_url no longer finds a non-required check red past its deadline, so this issue closes. Another one that reaches the deadline files a new issue."
+            if [ "$walk" = 'incomplete' ]; then
+              echo "::notice::the streak walk stopped on its budget on this run, so no escalation line here is not a clear: the deadline issue stays open for a run that can date the streak"
+            else
+              gh issue close "$number" --comment "The main health audit on run $run_url no longer finds a non-required check red past its deadline, so this issue closes. Another one that reaches the deadline files a new issue."
+            fi
           fi

@@ -781,15 +781,19 @@ job's ten minutes — keeping the dates it reached rather than leaving the runne
 the job before it prints the tip it judged. That budget keeps the worst case of one read
 back, retries included, because the walk reads its clock before a read rather than during
 one: the read it starts last can still time out and retry, and the room left for it is
-what keeps that read inside the ten minutes too. Past the deadline
+what keeps that read inside the ten minutes too. A walk that stops on that budget has not
+dated a streak past the deadline it stopped short of, so it prints one `walk: incomplete`
+line, and the workflow's last step leaves the deadline issue open on it rather than reading
+a run that escalated nothing as a clear. Past the deadline
 it prints one `escalate: ` line instead of the notice. The workflow's last step files one
 issue for those lines, found by its title and closed by a run that prints none, so a run
 every fifteen minutes files one issue rather than ninety-six; a listing that carries no
 date leaves the notice as it was and warns, since a deadline is not worth failing a tip
 over; so does a read that fails in the walk, which keeps the dates the walk reached rather
 than failing the run. `Tools/check-workflows.py` holds that step to filing once rather
-than per run, to closing the issue on a run that prints none, and to running only on a
-pass, so the escalation cannot quietly go back to being a log line. Those notices are
+than per run, to closing the issue on a run that prints none, to leaving it open when the
+walk stopped on its budget, and to running only on a pass, so the escalation cannot quietly
+go back to being a log line. Those notices are
 printed and counted but do not fail the run, since a red audit would then never go green
 over a condition no merge could fix, and they are appended to the step summary, the one
 surface a green run shows on its own page. A run that fails writes that summary too: every

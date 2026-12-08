@@ -13,6 +13,24 @@ entries have been removed. The first version in this repository is `1.0.0`.
 ## [Unreleased]
 
 ### Added
+- `Tools/run-tests.py` installs the one package the suite needs when the interpreter it
+  starts under has none: it builds `.venv` beside the checkout from the wheels committed
+  under `Tools/wheels` — `--no-index`, the pin `ci.yml` installs — and runs the suite
+  inside it, so the command `CONTRIBUTING.md` gives is one command on a host with no
+  package index. Where PyYAML is already installed the suite runs as it was started; a
+  build or install that fails is named in one line and the suite still runs, because only
+  the files that read YAML need the parser and their own messages say so.
+- `Tools/pre-push.py` reads a branch before it is pushed: whether every commit on it is
+  already in `origin/main`, how many commits it has that `main` does not and how far
+  behind it is, and whether `origin/<branch>` still exists. A branch GitHub deleted on
+  merge is recreated by an ordinary push whose only sign is a `* [new branch]` line, so a
+  change already on `main` could be pushed over the name the merge retired; the read
+  touches no ref, and the remote column comes from the last fetch unless `--live` asks.
+  Exit 1 is for work already in `main` or a remote branch the push would recreate and 2
+  says nothing could be judged; a branch that is merely behind `main` is reported on an
+  `ok` line, since a hook that refused being behind would block ordinary pushes.
+  `Tools/test_pre_push.py` builds throwaway repositories and pins a merged branch, one
+  ahead, one behind, a branch whose remote is gone, a detached HEAD and a hook's arguments.
 - The ruleset and main-health audits' drill issues name every drill input the dispatch set,
   not only the branch that ran. With both `simulate_drift` and `simulate_failure` ticked,
   the issue used to say `(simulate_failure)` and nothing recorded that drift had been asked

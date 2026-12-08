@@ -20,6 +20,14 @@ when that table goes stale (a name with no file beside it, a reason that says no
 names no workflow, a table it cannot read as literals), when a workflow names a file this
 runner already runs, because a second list is a list that drifts, and when a script in
 `Tools/` is in neither family and named nowhere.
+
+One package is needed: `check-dependabot.py` imports PyYAML, and so does a workflow check
+that reads a file. `suite_python()` runs the suite with the interpreter it was started
+with when that interpreter has PyYAML, and otherwise builds `.venv` beside the checkout
+from the wheels committed under `Tools/wheels` — `--no-index`, the same pin `ci.yml`
+installs — and runs the suite inside it, so a host with no package index still runs every
+check. A build or install that fails is named and the suite runs anyway, because only the
+files that read YAML need the parser and their own messages say so.
 """
 
 import os
@@ -78,6 +86,12 @@ NOT_HERE = {
         "`Tools/validate-json.py .`"
     ),
 }
+# The one package the suite needs, and where it comes from. The wheels are the files the
+# PyPI project publishes for that release, committed here, so an install asks no index and
+# a registry outage cannot turn a local run red. `.venv` is the environment built from them.
+PIN = "pyyaml==6.0.3"
+WHEELS = HERE / "wheels"
+VENV = ROOT / ".venv"
 
 
 def targets(directory=HERE):
@@ -129,7 +143,77 @@ def stop(child):
     return child.returncode is not None
 
 
-def run(path, timeout=TIMEOUT):
+def last_line(output):
+    """The last line a child wrote, so a failure reads as one line in the log."""
+    lines = output.decode("utf-8", "replace").strip().splitlines()
+    return lines[-1] if lines else "it wrote nothing"
+
+
+def has_pyyaml(python):
+    """Whether `python` can import the parser the workflow checks read YAML with."""
+    done = subprocess.run([python, "-c", "import yaml"], capture_output=True)
+    return done.returncode == 0
+
+
+def venv_python():
+    """The interpreter of the environment built beside the checkout."""
+    folder, name = ("Scripts", "python.exe") if os.name == "nt" else ("bin", "python")
+    return VENV / folder / name
+
+
+def suite_python():
+    """The interpreter to run the suite with, building `.venv` when PyYAML is missing.
+
+    An interpreter that already has PyYAML runs the suite as it was started, which is what
+    CI's legs and a host that installed the package both do. One that does not gets an
+    environment filled from the wheels committed under `Tools/wheels`, so the command a
+    reader is given works on a host with no index. Neither a failed build nor a failed
+    install stops the run: every file that does not read YAML still runs, and the two that
+    do name the package in their own message rather than this runner guessing for them.
+    """
+    if has_pyyaml(sys.executable):
+        return sys.executable
+    python = venv_python()
+    if python.exists() and has_pyyaml(str(python)):
+        return str(python)
+    if not python.exists():
+        built = subprocess.run(
+            [sys.executable, "-m", "venv", str(VENV)], capture_output=True
+        )
+        if built.returncode != 0:
+            print(
+                f"PyYAML is missing and {VENV.name} could not be built: "
+                + last_line(built.stderr),
+                file=sys.stderr,
+            )
+            return sys.executable
+    installed = subprocess.run(
+        [
+            str(python),
+            "-m",
+            "pip",
+            "install",
+            "--disable-pip-version-check",
+            "--quiet",
+            "--no-index",
+            "--find-links",
+            str(WHEELS),
+            PIN,
+        ],
+        capture_output=True,
+    )
+    if installed.returncode != 0:
+        print(
+            f"PyYAML is missing and could not be installed from Tools/wheels: "
+            + last_line(installed.stderr),
+            file=sys.stderr,
+        )
+        return sys.executable
+    print(f"PyYAML was missing: built {VENV.name} from Tools/wheels and run the suite in it")
+    return str(python)
+
+
+def run(path, timeout=TIMEOUT, python=None):
     """Run one file from the repository root; True when it passed.
 
     The group pair is GitHub's own log syntax, and it is closed in a `finally` so a child
@@ -143,7 +227,7 @@ def run(path, timeout=TIMEOUT):
     hung = False
     try:
         child = subprocess.Popen(
-            [sys.executable, str(path)],
+            [python or sys.executable, str(path)],
             cwd=ROOT,
             start_new_session=hasattr(os, "killpg"),
         )
@@ -163,12 +247,12 @@ def run(path, timeout=TIMEOUT):
     return status == 0
 
 
-def main(directory=HERE):
+def main(directory=HERE, python=None):
     ran, skipped = targets(directory)
     if not ran:
         print("no tool checks or self-tests found beside run-tests.py")
         return 1
-    failures = [path.name for path in ran if not run(path)]
+    failures = [path.name for path in ran if not run(path, python=python)]
     for path in skipped:
         print(f"-- {path.name}: {NOT_HERE[path.name]}")
     print(f"{len(ran) - len(failures)} of {len(ran)} passed, {len(skipped)} left elsewhere")
@@ -179,4 +263,4 @@ def main(directory=HERE):
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(main(python=suite_python()))

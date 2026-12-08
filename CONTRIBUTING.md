@@ -19,7 +19,6 @@ node --check installers/cli.js
 python3 -m compileall -q server installers Tools  # Python syntax
 python3 server/smoke_test.py                      # JSON-RPC smoke test, no network
 python3 Tools/validate-json.py .                  # JSON syntax
-python3 -m pip install --quiet pyyaml==6.0.3      # the only package the checks need
 python3 Tools/run-tests.py                        # every check and self-test, by discovery
 ```
 
@@ -30,6 +29,20 @@ without an edit to this file: the suite is not listed by hand here, in `README.m
 named in its `NOT_HERE` table with what it needs instead, and
 `Tools/check-workflows.py` fails when that table goes stale or when a workflow step or a
 document like this one runs a file the runner already runs with no argument of its own.
+
+A push is the one step the suite never sees. `Tools/pre-push.py` reads the branch checked
+out here before it leaves: whether every commit on it is already in `origin/main`, how
+many commits it has that `main` does not and how far behind it is, and whether
+`origin/<branch>` still exists. That last line is the one that matters, because a branch
+GitHub deleted on merge is recreated by an ordinary push with nothing but a
+`* [new branch]` line to show it, and the change it duplicates is then on `main` with its
+pull request closed. It reads refs and writes none, and it takes the remote column from
+the last fetch unless `--live` asks `origin` itself, so it runs with no network. Exit 1
+means the push would duplicate work already on `main` or recreate a remote branch the merge
+retired; 2 means nothing could be judged; a branch that is merely behind `main` is reported
+on an `ok` line and does not fail the push. It is not
+in the suite, since a workflow has no branch of its own to judge, which is why
+`Tools/check-workflows.py` names it in `NOT_CHECKS`.
 
 The release archive and the install from it are the exception, because each command
 takes an argument the runner has no path for:
@@ -64,9 +77,13 @@ messages, so fixing one does not just reveal the other. `CHANGELOG.md` is the on
 exemption: it records what each release shipped with, so a command quoted in an old entry
 must keep that version rather than follow the bump.
 
-`check-dependabot.py` is the one check that needs a package: `python3 -m pip install
-pyyaml==6.0.3`. CI installs that version from the committed wheels before running it, and
-every other tool here is stdlib-only. It checks the keys Dependabot needs and reports unrecognized ones
+`check-dependabot.py` is the one check that needs a package, and `Tools/run-tests.py`
+installs it when the interpreter it starts under has none: it builds `.venv` beside the
+checkout from the wheels committed under `Tools/wheels` with `--no-index` — the pin
+`pyyaml==6.0.3` and the flag `ci.yml` installs with — and runs the suite inside it, so the
+list above is one command on a host with no package index. Where PyYAML is already
+installed the suite runs as it was started, and every other tool here is stdlib-only. It
+checks the keys Dependabot needs and reports unrecognized ones
 as warnings rather than failures (GitHub keeps adding keys), and it exists because
 GitHub reads `dependabot.yml` only from the default branch and says nothing when the
 file is malformed, so a typo would silently stop the action updates.

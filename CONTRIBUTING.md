@@ -81,6 +81,11 @@ pointing at the runner, where a check added tomorrow would be the one missing. E
 child that exits non-zero also emits an `::error` annotation naming it and its exit status,
 so the failing file is visible where the step's red X is rather than only inside the group.
 
+`Tools/check-changelog-width.py` holds every line of `CHANGELOG.md` to 93 columns, with
+`Tools/test_check_changelog_width.py` pinning the boundary, the fenced-block exemption it
+makes and the shipped file itself. The limit is the changelog's own — its entries were
+wrapped by hand to it — so the check only turns a rule kept by hand into one a run fails.
+
 One check has modes CI cannot run. `Tools/check-runbook-copies.py --live <file>
 --revision <n>` holds the pinned revision and the recorded text to a read of the Freebuff
 doc itself, which is the one comparison the tree cannot make: the record and the pin agree

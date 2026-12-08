@@ -43,7 +43,10 @@ never completes — the one stage no dripped header or body reaches — is asser
 back as the shared deadline message on both servers. A third fixture answers with the
 first bytes of a body and then resets the connection, so a body the peer cuts with a TCP
 reset — rather than ending short of a clean end of stream — is asserted to come back as the
-shared incomplete-body message on both servers. The DoH fixture the main session
+shared incomplete-body message on both servers. A fourth serves the same cut over TLS,
+so the shared answer is asserted after a real handshake as well as on a plaintext
+connection: the fixture certificate is one each server is told to trust for that session
+alone, so no certificate check is disabled. The DoH fixture the main session
 fetches listens on an ephemeral port, which `check_doh_any_port` turns into the pin on the
 any-port policy `docs/Modules.md` records: a server that restricted ports to 80 and 443
 could not answer it.
@@ -58,6 +61,7 @@ import re
 import shutil
 import socket
 import socketserver
+import ssl
 import struct
 import subprocess
 import sys
@@ -105,6 +109,16 @@ RESET_SETTLE_SECONDS = 0.5
 # disagreeing, so the check repeats the attempt and asserts the shared message unchanged;
 # only a cut that survives every attempt fails.
 RESET_ATTEMPTS = 3
+# The same cut over TLS. An https body is read through the TLS layer, where a reset can
+# surface as a different exception than it does on a plaintext connection, so the shared
+# answer is pinned there too. The fixture completes a real handshake with the certificate below
+# and cuts the body inside it. The certificate is a loopback test certificate (`CN` and
+# SAN `IP:127.0.0.1`, valid to 2126); each server is told to trust it for this session
+# alone, through `SSL_CERT_FILE` and `NODE_EXTRA_CA_CERTS`, so no check is turned off.
+DOH_TLS_RESET_ID = 52
+DOH_TLS_RESET_PING_ID = 53
+TLS_RESET_CERT = Path(__file__).resolve().with_name("doh-tls-reset-cert.pem")
+TLS_RESET_KEY = Path(__file__).resolve().with_name("doh-tls-reset-key.pem")
 # The CSV cases with numbers and a lone surrogate in them: `compare()` proves both
 # servers' text is identical, and `check_csv_numbers` pins the direction a shared
 # mistake would hide. The ids are labels, not an order: `compare()` pairs the servers
@@ -1393,17 +1407,13 @@ def reset_payload(port):
     return "\n".join(json.dumps(request) for request in requests) + "\n"
 
 
-def reset_cut_failures(label, command, workdir, fixture):
+def reset_cut_failures(label, command, env, stdin, fixture, cuts, ping_id):
     """One reset session; returns the problems it found, if any."""
-    port = fixture.server_address[1]
     before = len(fixture.requests)
-    completed = run(command, build_env(workdir, port), reset_payload(port))
+    completed = run(command, env, stdin)
     answers = {response.get("id"): response for response in responses(completed)}
     messages = []
-    for name, request_id in (
-        ("a body cut by a reset", DOH_RESET_ID),
-        ("a chunked body cut by a reset", DOH_CHUNKED_RESET_ID),
-    ):
+    for name, request_id in cuts:
         result = (answers.get(request_id) or {}).get("result")
         if not isinstance(result, dict):
             messages.append(f"{label}: {name} returned a JSON-RPC error, not a tool result: {json.dumps(answers.get(request_id))[:220]}")
@@ -1416,9 +1426,27 @@ def reset_cut_failures(label, command, workdir, fixture):
             messages.append(f"{label}: {name} is not marked isError")
     if len(fixture.requests) == before:
         messages.append(f"{label}: the reset fixture received no request, so no body was reset")
-    if "result" not in (answers.get(DOH_RESET_PING_ID) or {}):
+    if "result" not in (answers.get(ping_id) or {}):
         messages.append(f"{label}: the session did not answer ping after a reset body")
     return messages
+
+
+def check_reset_attempts(label, attempt):
+    """Run a reset attempt, retrying while the fixture may have lost the race.
+
+    A reset discards bytes the peer has not read, so a loaded machine can lose the headers
+    with the cut and the attempt reports a refused connection rather than a short body.
+    That is the fixture losing its race, so the attempt is repeated; the expected result is
+    asserted unchanged and only the last attempt's problems are reported.
+    """
+    for attempt_number in range(1, RESET_ATTEMPTS + 1):
+        messages = attempt()
+        if not messages:
+            return
+        if attempt_number < RESET_ATTEMPTS:
+            print(f"retrying {label} after a lost reset race: {messages[0]}")
+    for message in messages:
+        fail(message)
 
 
 def check_doh_reset(label, command, workdir, fixture):
@@ -1430,20 +1458,83 @@ def check_doh_reset(label, command, workdir, fixture):
     runtime and the platform's socket. The fixture serves a `Content-Length` body and a
     chunked one, resetting the connection after the first bytes of each, and the session
     must still answer a ping afterwards.
-
-    A reset discards bytes the peer has not read, so a loaded machine can lose the headers
-    with the cut and the attempt reports a refused connection rather than a short body.
-    That is the fixture losing its race, so the attempt is repeated; the expected result is
-    asserted unchanged and only the last attempt's problems are reported.
     """
-    for attempt in range(1, RESET_ATTEMPTS + 1):
-        messages = reset_cut_failures(label, command, workdir, fixture)
-        if not messages:
+    port = fixture.server_address[1]
+    env = build_env(workdir, port)
+    stdin = reset_payload(port)
+    cuts = (
+        ("a body cut by a reset", DOH_RESET_ID),
+        ("a chunked body cut by a reset", DOH_CHUNKED_RESET_ID),
+    )
+    check_reset_attempts(label, lambda: reset_cut_failures(label, command, env, stdin, fixture, cuts, DOH_RESET_PING_ID))
+
+
+class TlsResetHandler(ResetFixtureHandler):
+    """The plaintext reset fixture's cut, made inside a TLS session.
+
+    The handshake is real: the cut is only reached by a server that trusts the fixture
+    certificate, so a certificate error cannot stand in for the body cut. `wrap_socket`
+    then hands the same framing to `ResetFixtureHandler`, which writes the first bytes of
+    the body and closes under `SO_LINGER` 0 without a TLS `close_notify`, so both fixtures
+    cut a body identically apart from the transport.
+    """
+
+    def handle(self):
+        try:
+            self.request = self.server.context.wrap_socket(self.request, server_side=True)
+        except (ssl.SSLError, OSError):
             return
-        if attempt < RESET_ATTEMPTS:
-            print(f"retrying {label} after a lost reset race: {messages[0]}")
-    for message in messages:
-        fail(message)
+        super().handle()
+
+
+def start_tls_reset_fixture():
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.load_cert_chain(str(TLS_RESET_CERT), str(TLS_RESET_KEY))
+    server = socketserver.ThreadingTCPServer(("127.0.0.1", 0), TlsResetHandler)
+    server.daemon_threads = True
+    server.requests = []
+    server.context = context
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    return server
+
+
+def tls_reset_env(workdir, port):
+    """The HTTPS reset session: one trusted fixture origin, no certificate check disabled."""
+    env = build_env(workdir, port)
+    env["CNDT_DOH_TEST_ORIGIN"] = f"https://127.0.0.1:{port}"
+    env["SSL_CERT_FILE"] = str(TLS_RESET_CERT)
+    env["NODE_EXTRA_CA_CERTS"] = str(TLS_RESET_CERT)
+    return env
+
+
+def tls_reset_payload(port):
+    requests = [
+        {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}},
+        {"jsonrpc": "2.0", "id": DOH_TLS_RESET_ID, "method": "tools/call", "params": {"name": "doh_test", "arguments": {"url": f"https://127.0.0.1:{port}/reset"}}},
+        {"jsonrpc": "2.0", "id": DOH_TLS_RESET_PING_ID, "method": "ping", "params": {}},
+    ]
+    return "\n".join(json.dumps(request) for request in requests) + "\n"
+
+
+def check_doh_tls_reset(label, command, workdir, fixture):
+    """A body a reset cuts over HTTPS must be the same shared incomplete-body result.
+
+    The plaintext check proves the mapping, but an https target reads its body through the
+    TLS layer, where a reset can surface as a different exception. The fixture completes a
+    handshake the servers verify against a certificate they are told to trust, writes the
+    first bytes of a `Content-Length` body and resets, and the answer must be the shared
+    message — not the TLS layer's own error — with the session still answering ping.
+
+    CPython reports an aborted TLS stream as an end of stream (an `SSLEOFError` that
+    `http.client` suppresses), not as the socket's reset, so this case pins the answer both
+    servers give over HTTPS. The `ConnectionResetError` mapping itself stays pinned by the
+    plaintext case and by `Tools/test_doh_deadline.py`.
+    """
+    port = fixture.server_address[1]
+    env = tls_reset_env(workdir, port)
+    stdin = tls_reset_payload(port)
+    cuts = (("a body cut by a reset over HTTPS", DOH_TLS_RESET_ID),)
+    check_reset_attempts(label, lambda: reset_cut_failures(label, command, env, stdin, fixture, cuts, DOH_TLS_RESET_PING_ID))
 
 
 def tls_drip_payload(port):
@@ -1511,6 +1602,7 @@ def main():
     doh_fixture = start_doh_fixture()
     tls_fixture = start_tls_dribble()
     reset_fixture = start_reset_fixture()
+    tls_reset_fixture = None
     try:
         with tempfile.TemporaryDirectory() as temporary:
             workdir = Path(temporary)
@@ -1521,6 +1613,7 @@ def main():
             (workdir / "peer-python").mkdir()
             (workdir / "peer-python" / "sitecustomize.py").write_text(PEER_PYTHON_STUB, encoding="utf-8")
             (workdir / "peer-node.cjs").write_text(PEER_NODE_STUB, encoding="utf-8")
+            tls_reset_fixture = start_tls_reset_fixture()
             doh_port = doh_fixture.server_address[1]
             check_doh_lists()
             check_public_numeric_spelling()
@@ -1541,6 +1634,7 @@ def main():
             check_doh_fallback("server/index.py", PYTHON_SERVER, workdir, doh_port)
             check_doh_tls_stall("server/index.py", PYTHON_SERVER, workdir, tls_fixture)
             check_doh_reset("server/index.py", PYTHON_SERVER, workdir, reset_fixture)
+            check_doh_tls_reset("server/index.py", PYTHON_SERVER, workdir, tls_reset_fixture)
             if NODE_SERVER is not None:
                 check_doh_blocks("server/index.js", NODE_SERVER, workdir, doh_port)
                 check_doh_stall("server/index.js", NODE_SERVER, workdir, doh_port)
@@ -1548,6 +1642,7 @@ def main():
                 check_doh_fallback("server/index.js", NODE_SERVER, workdir, doh_port)
                 check_doh_tls_stall("server/index.js", NODE_SERVER, workdir, tls_fixture)
                 check_doh_reset("server/index.js", NODE_SERVER, workdir, reset_fixture)
+                check_doh_tls_reset("server/index.js", NODE_SERVER, workdir, tls_reset_fixture)
             check_doh_literal("server/index.py", PYTHON_SERVER, workdir, doh_port)
             if NODE_SERVER is not None:
                 check_doh_literal("server/index.js", NODE_SERVER, workdir, doh_port)
@@ -1558,6 +1653,9 @@ def main():
         tls_fixture.server_close()
         reset_fixture.shutdown()
         reset_fixture.server_close()
+        if tls_reset_fixture is not None:
+            tls_reset_fixture.shutdown()
+            tls_reset_fixture.server_close()
 
     if args.live_trace:
         live_trace(args.live_trace)

@@ -21,6 +21,12 @@ entries have been removed. The first version in this repository is `1.0.0`.
   gate — it prints every line past the limit, how many each file holds and the total, and
   exits 0 — because the tools are not wrapped yet and a check that failed would block the
   wrapping. `Tools/test_check_python_width.py` pins the reading, the scope and the status.
+- `docs/Workers-Builds.md` names the audit that already reports its failures: the
+  paragraph reading the sub-second build timestamps links `Tools/check-main-health.py`
+  and `.github/workflows/main-health-audit.yml`, so a reader asking whether anything
+  watches the streak sees that every `Main health` run names both checks with that
+  zero-second duration, dates the streak against a seven-day deadline and files one issue
+  once it passes it, without failing, since neither check is required.
 - `Tools/check-workflows.py` holds the alert-register guard to the three files it diffs and
   to `--report-only` on the line that runs the base branch's checker, so an edit that drops
   one path or the flag fails the pull request instead of leaving every run green with the
@@ -2326,8 +2332,9 @@ entries have been removed. The first version in this repository is `1.0.0`.
   peer` while Node answered `DoH response ended before its body was complete`; a reset is
   now raised as the cut the `IncompleteRead` arm already answers, with the deadline still
   winning when the clock closed the socket. `Tools/check-conformance.py` resets a
-  `Content-Length` body and a chunked one from a raw loopback fixture and asserts the
-  shared message on each server, and `Tools/test_doh_deadline.py` pins the mapping where
+  `Content-Length` body and a chunked one from a raw loopback fixture, resets a third over
+  TLS with a certificate the session is told to trust, and asserts the shared message on
+  each server; `Tools/test_doh_deadline.py` pins the mapping where
   the socket chain is reachable and where it is not.
 
 ### Security

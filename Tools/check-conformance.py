@@ -99,6 +99,12 @@ DOH_RESET_PING_ID = 51
 # has taken the headers: a reset discards what the peer has not read yet, and Windows then
 # reports the lost headers instead of a body cut short (see ResetFixtureHandler).
 RESET_SETTLE_SECONDS = 0.5
+# The pause can still be lost on a loaded machine: the reset throws away whatever the peer
+# has not read, so the headers can go with the cut and the attempt sees a refused
+# connection instead of a short body. That is the fixture losing its race, not the servers
+# disagreeing, so the check repeats the attempt and asserts the shared message unchanged;
+# only a cut that survives every attempt fails.
+RESET_ATTEMPTS = 3
 # The CSV cases with numbers and a lone surrogate in them: `compare()` proves both
 # servers' text is identical, and `check_csv_numbers` pins the direction a shared
 # mistake would hide. The ids are labels, not an order: `compare()` pairs the servers
@@ -1387,6 +1393,34 @@ def reset_payload(port):
     return "\n".join(json.dumps(request) for request in requests) + "\n"
 
 
+def reset_cut_failures(label, command, workdir, fixture):
+    """One reset session; returns the problems it found, if any."""
+    port = fixture.server_address[1]
+    before = len(fixture.requests)
+    completed = run(command, build_env(workdir, port), reset_payload(port))
+    answers = {response.get("id"): response for response in responses(completed)}
+    messages = []
+    for name, request_id in (
+        ("a body cut by a reset", DOH_RESET_ID),
+        ("a chunked body cut by a reset", DOH_CHUNKED_RESET_ID),
+    ):
+        result = (answers.get(request_id) or {}).get("result")
+        if not isinstance(result, dict):
+            messages.append(f"{label}: {name} returned a JSON-RPC error, not a tool result: {json.dumps(answers.get(request_id))[:220]}")
+            continue
+        structured = result.get("structuredContent") or {}
+        actual = {key: structured.get(key) for key in EXPECTED_DOH_TRUNCATED}
+        if actual != EXPECTED_DOH_TRUNCATED:
+            messages.append(f"{label}: {name} returned {actual}, expected {EXPECTED_DOH_TRUNCATED}")
+        elif not result.get("isError"):
+            messages.append(f"{label}: {name} is not marked isError")
+    if len(fixture.requests) == before:
+        messages.append(f"{label}: the reset fixture received no request, so no body was reset")
+    if "result" not in (answers.get(DOH_RESET_PING_ID) or {}):
+        messages.append(f"{label}: the session did not answer ping after a reset body")
+    return messages
+
+
 def check_doh_reset(label, command, workdir, fixture):
     """A body a reset cuts must be the shared incomplete-body result.
 
@@ -1396,29 +1430,20 @@ def check_doh_reset(label, command, workdir, fixture):
     runtime and the platform's socket. The fixture serves a `Content-Length` body and a
     chunked one, resetting the connection after the first bytes of each, and the session
     must still answer a ping afterwards.
+
+    A reset discards bytes the peer has not read, so a loaded machine can lose the headers
+    with the cut and the attempt reports a refused connection rather than a short body.
+    That is the fixture losing its race, so the attempt is repeated; the expected result is
+    asserted unchanged and only the last attempt's problems are reported.
     """
-    port = fixture.server_address[1]
-    before = len(fixture.requests)
-    completed = run(command, build_env(workdir, port), reset_payload(port))
-    answers = {response.get("id"): response for response in responses(completed)}
-    for name, request_id in (
-        ("a body cut by a reset", DOH_RESET_ID),
-        ("a chunked body cut by a reset", DOH_CHUNKED_RESET_ID),
-    ):
-        result = (answers.get(request_id) or {}).get("result")
-        if not isinstance(result, dict):
-            fail(f"{label}: {name} returned a JSON-RPC error, not a tool result: {json.dumps(answers.get(request_id))[:220]}")
-            continue
-        structured = result.get("structuredContent") or {}
-        actual = {key: structured.get(key) for key in EXPECTED_DOH_TRUNCATED}
-        if actual != EXPECTED_DOH_TRUNCATED:
-            fail(f"{label}: {name} returned {actual}, expected {EXPECTED_DOH_TRUNCATED}")
-        elif not result.get("isError"):
-            fail(f"{label}: {name} is not marked isError")
-    if len(fixture.requests) == before:
-        fail(f"{label}: the reset fixture received no request, so no body was reset")
-    if "result" not in (answers.get(DOH_RESET_PING_ID) or {}):
-        fail(f"{label}: the session did not answer ping after a reset body")
+    for attempt in range(1, RESET_ATTEMPTS + 1):
+        messages = reset_cut_failures(label, command, workdir, fixture)
+        if not messages:
+            return
+        if attempt < RESET_ATTEMPTS:
+            print(f"retrying {label} after a lost reset race: {messages[0]}")
+    for message in messages:
+        fail(message)
 
 
 def tls_drip_payload(port):

@@ -2285,8 +2285,9 @@ entries have been removed. The first version in this repository is `1.0.0`.
   peer` while Node answered `DoH response ended before its body was complete`; a reset is
   now raised as the cut the `IncompleteRead` arm already answers, with the deadline still
   winning when the clock closed the socket. `Tools/check-conformance.py` resets a
-  `Content-Length` body and a chunked one from a raw loopback fixture and asserts the
-  shared message on each server, and `Tools/test_doh_deadline.py` pins the mapping where
+  `Content-Length` body and a chunked one from a raw loopback fixture, resets a third over
+  TLS with a certificate the session is told to trust, and asserts the shared message on
+  each server; `Tools/test_doh_deadline.py` pins the mapping where
   the socket chain is reachable and where it is not.
 
 ### Security

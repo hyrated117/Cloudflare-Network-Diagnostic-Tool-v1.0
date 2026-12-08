@@ -14,6 +14,21 @@ entries have been removed. The first version in this repository is `1.0.0`.
 ## [Unreleased]
 
 ### Added
+- `Tools/check-security-alerts.py` holds `docs/Security-Alerts.md` to the code-scanning API,
+  so the register cannot drift again: it reads the `Open alerts` and `Dismissed` rows and
+  every alert row, asks the API for that tool's alerts in each state, and fails naming the
+  alert or the count row when the two disagree — an open alert with no row, a row for an
+  alert the API does not hold, a dismissal that has not landed, or a reading table it can no
+  longer parse. `.github/workflows/security-scan.yml` runs it on every push to `main`, on the
+  weekly cron and on demand, with `security-events: read`; pull requests skip it because the
+  register records GitHub's stored state rather than the commit under test. Each finding is
+  also written as an `::error` annotation on the register and to the run's step summary, and
+  a disagreement is read a second time so an alert dismissed between the two API reads is
+  reported as a move rather than as drift; the state column is found by its header, so a
+  column added after `State` cannot flip every row. The read's retry and rate-limit wording
+  come from `Tools/check-ruleset.py` rather than a second copy, and
+  `Tools/test_check_security_alerts.py` pins each disagreement offline beside the shipped
+  register's own rows.
 - The main health audit's dated notice and its `escalate: ` line are annotations on its
   check run as well as log lines: `Tools/check-main-health.py` prints each as a `::notice`
   or `::warning` workflow command, which GitHub shows on the run's page and answers from

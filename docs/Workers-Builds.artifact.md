@@ -287,7 +287,7 @@ The deployments were not re-read for this entry; the last read of them is the 11
 
 ## Reading, 2026-12-08: neither check has ever succeeded
 
-Read on 2026-12-08 against the tip of `main`, `1066517` — the squash merge of PR #272, pushed at 15:42Z — to answer two questions the earlier readings left open: when each connection began, and whether either check has ever passed. Both are six days old, and neither has passed once.
+Read on 2026-12-08 against `1066517`, the tip of `main` at the time — the squash merge of PR #272, pushed at 15:42Z — to answer two questions the earlier readings left open: when each connection began, and whether either check has ever passed. Both are five days old, and neither has passed once. `main` has since moved to `5fea12a`, the squash merge of PR #274 pushed at 16:53Z after this reading, so the commit read here is no longer the tip; the builds below are its own.
 
 | Check run | First commit carrying it | Committed | That commit's build, started to completed | Conclusion |
 | --- | --- | --- | --- | --- |
@@ -296,9 +296,9 @@ Read on 2026-12-08 against the tip of `main`, `1066517` — the squash merge of 
 
 The two connections were made about an hour apart on 2026-12-03: the first check sits on a commit pushed at 11:51Z, with its build at 11:53Z, and the second on a commit pushed at 12:59Z, with its build at 13:00Z. Nothing earlier carries either check — the first commit, ten more sampled across the five months before, and `99ea9d0`, the last commit that carries neither, are all clean of it — so both connections were created that day rather than inherited.
 
-**Neither check has ever succeeded.** Every run on every commit examined is `failure`: the 27 consecutive commits from `196d9cd` to `716b1b1`, seven more spread across the five days after them, and today's tip, whose two builds are in the table below. The checks are six days old and every commit they exist on is red, so this is not a regression in the code: it predates #267, #270, #271 and #272, and the commits it fails on include documentation-only ones.
+**Neither check has ever succeeded.** Every run on every commit examined is `failure`: the 27 consecutive commits from `196d9cd` to `716b1b1`, seven more spread across the four days that follow, and this reading's commit, whose two builds are in the table below. The checks are five days old and every commit they exist on is red, so this is not a regression in the code: it predates #267, #270, #271 and #272, and the commits it fails on include documentation-only ones.
 
-| Check run | Today's build on `1066517` | Started to completed | Conclusion |
+| Check run | Build on `1066517` | Started to completed | Conclusion |
 | --- | --- | --- | --- |
 | `Workers Builds: cloudflarediagnostictool-v1` | `793abd85-06a9-4411-bcab-d0951d6719dc` | 15:44:43Z to 15:44:43Z | `failure` |
 | `Workers Builds: cloudflare-network-diagnostic-tool-v1-0` | `2b9c699b-d507-4871-b9bc-f66b18d98ea6` | 15:44:25Z to 15:44:25Z | `failure` |

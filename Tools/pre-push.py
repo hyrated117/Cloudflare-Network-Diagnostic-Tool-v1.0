@@ -9,6 +9,12 @@ closed. The same read catches the quieter case — a branch whose every commit i
 `main`, pushed again by habit — and, without failing the push, a branch so far behind
 `main` that the run its checks report is against a tree main no longer has.
 
+"Already in `main`" is read two ways, because this repository squash-merges: a branch's
+commits may be ancestors of `main`, or — the usual case — the merge wrote one new commit
+carrying their changes and left the branch's own commits where they were. `git cherry`
+compares patches rather than commits, so a branch it marks entirely `-` is work that has
+landed too; a branch carrying one change that never landed still reads as work to push.
+
 Read-only. Every command here reads a ref — `rev-parse`, `merge-base --is-ancestor`,
 `rev-list --count`, and with `--live` one `ls-remote` — and nothing writes one, so the
 check can run before any push without changing what would be pushed. The remote column is
@@ -83,6 +89,30 @@ def commits(count):
     return f"{count} commit{'' if count == 1 else 's'}"
 
 
+def git_lines(*args, cwd=ROOT):
+    """Every line one read-only git command printed; nothing at all when it failed."""
+    done = subprocess.run(
+        ["git", *args], cwd=str(cwd), capture_output=True, text=True, encoding="utf-8"
+    )
+    return done.stdout.splitlines() if done.returncode == 0 else []
+
+
+def already_in(base_tip, tip, cwd=ROOT):
+    """Whether the work `tip` carries is in `base_tip`: by ancestry, or by its changes.
+
+    A squash merge writes one new commit whose patch is the branch's and leaves the
+    branch's own commits where they were, so ancestry alone says "not merged" for exactly
+    the case this check exists for: a pull request merged the way this repository merges
+    them. `git cherry` marks a commit `-` when an upstream commit already carries its
+    change, so every commit being marked is the same finding. One change that never landed
+    keeps the branch reading as work to push, which is what a warning must not hide.
+    """
+    if tip == base_tip or is_ancestor(tip, base_tip, cwd):
+        return True
+    lines = git_lines("cherry", base_tip, tip, cwd=cwd)
+    return bool(lines) and all(line.startswith("-") for line in lines)
+
+
 def remote_sha_of(name, live, remote, branch, cwd):
     """The commit the remote branch is at, None when it does not exist, MISSING when unread.
 
@@ -128,7 +158,7 @@ def verdicts(cwd=ROOT, branch=None, base="origin/main", remote="origin", live=Fa
     if counts is None:
         return [(ERROR, f"could not count the commits {branch} and {base} do not share")]
     ahead, behind = counts
-    merged = tip == base_tip or is_ancestor(tip, base_tip, cwd)
+    merged = already_in(base_tip, tip, cwd)
 
     lines = []
     if merged:

@@ -5,7 +5,9 @@ Each case is a real git repository in a temporary directory, because the thing u
 is a read of git's own refs: a branch whose every commit is in `origin/main` warns that a
 push adds nothing, one with a commit of its own passes with its count, one behind main says
 so without failing the push, and a missing remote branch is a
-pass when the work is new and a warning when the merge already retired it. The two
+pass when the work is new and a warning when the merge already retired it. A squash merge
+is the case this repository produces, so it has a repository of its own: the branch's
+commit stays where it was while `main` gets a commit carrying the same change. The two
 unjudgeable states are pinned too — a detached HEAD and a branch this checkout does not
 have — because a read that cannot look must not report a pass. A `--live` read is pinned
 with the `ls-remote` call replaced, so the remote's answer is what decides and no network
@@ -112,6 +114,25 @@ class Judging(Repository):
         self.assertEqual(status, 0)
         self.assertTrue(printed[1].startswith("ok: "), printed)
         self.assertIn("is 1 commit behind origin/main", printed[1])
+
+    def test_a_squash_merged_branch_still_reads_as_merged(self):
+        # The branch's commit is never an ancestor of main after a squash merge: the merge
+        # writes one commit carrying the same change. `git cherry` is what recognises it.
+        self.at(BASE, self.commit())
+        self.commit("two.txt", "two\n")
+        tip = self.git("rev-parse", "HEAD")
+        self.git("checkout", "-q", "-b", "squashed", BASE)
+        self.git("cherry-pick", "--no-commit", tip)
+        self.git("commit", "-qm", "Add two.txt (#1)")
+        merged = self.git("rev-parse", "HEAD")
+        self.git("checkout", "-q", "feature")
+        self.at(BASE, merged)
+        lines = self.verdicts()
+        self.assertEqual(lines[0][0], "warn", lines)
+        self.assertIn("every commit on feature is already in origin/main", lines[0][1])
+        self.assertEqual(lines[-1][0], "warn")
+        self.assertIn("the merge retired it", lines[-1][1])
+        self.assertEqual(self.status()[0], 1)
 
     def test_a_remote_branch_the_merge_retired_warns_about_recreating_it(self):
         sha = self.commit()

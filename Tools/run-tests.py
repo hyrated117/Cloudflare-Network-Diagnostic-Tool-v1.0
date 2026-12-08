@@ -28,6 +28,12 @@ from the wheels committed under `Tools/wheels` — `--no-index`, the same pin `c
 installs — and runs the suite inside it, so a host with no package index still runs every
 check. A build or install that fails is named and the suite runs anyway, because only the
 files that read YAML need the parser and their own messages say so.
+
+Those wheels carry the tags of CI's two legs, CPython 3.8 and 3.12 on manylinux x86_64,
+so they are not every host a contributor uses. When none of them is one this interpreter
+could install, the runner says so and names the tags it has, rather than building an
+environment that cannot work and leaving the two files that read YAML to fail without that
+reason beside them.
 """
 
 import os
@@ -35,6 +41,7 @@ import pathlib
 import signal
 import subprocess
 import sys
+import sysconfig
 
 HERE = pathlib.Path(__file__).resolve().parent
 ROOT = HERE.parent
@@ -161,6 +168,83 @@ def venv_python():
     return VENV / folder / name
 
 
+def host_python_tag():
+    """This interpreter's wheel tag: `cp312` on CPython 3.12."""
+    return "cp{}{}".format(*sys.version_info[:2])
+
+
+def host_platform_tag():
+    """This machine's platform tag as a wheel writes it: `macosx_14_0_arm64`, `win_amd64`."""
+    return sysconfig.get_platform().replace("-", "_").replace(".", "_")
+
+
+# The platform families pip treats as one host: a manylinux wheel is a Linux wheel. Not
+# `FAMILIES`, which is the file-name families above.
+PLATFORM_FAMILIES = {"linux": ("linux", "manylinux", "musllinux")}
+
+
+def tag_version(tag, prefix):
+    """`(major, minor or None)` for a tag like `cp312` or `py3`; None for another prefix."""
+    if not tag.startswith(prefix):
+        return None
+    digits = tag[len(prefix) :]
+    if not digits.isdigit():
+        return None
+    return int(digits[0]), (int(digits[1:]) if len(digits) > 1 else None)
+
+
+def interpreter_fits(tag, abi, host):
+    """Whether one wheel interpreter tag, with its ABI tag, names this CPython."""
+    if tag == host:
+        return True
+    wanted, current = tag_version(tag, "cp"), tag_version(host, "cp")
+    if wanted and wanted[1] is not None and abi == "abi3":
+        # An abi3 wheel built for an older minor loads in every later one.
+        return wanted[0] == current[0] and wanted[1] <= current[1]
+    if abi != "none":
+        return False
+    pure = tag_version(tag, "py")
+    if pure is None or pure[0] != current[0]:
+        return False
+    return pure[1] is None or pure[1] <= current[1]
+
+
+def platform_fits(tag, host):
+    """Whether one wheel platform tag names this machine, by family and architecture."""
+    if tag in (host, "any"):
+        return True
+    family = host.split("_", 1)[0]
+    architecture = host.rsplit("_", 1)[-1]
+    if family == "macosx" and tag.endswith("_universal2"):
+        return True
+    families = PLATFORM_FAMILIES.get(family, (family,))
+    return tag.endswith("_" + architecture) and tag.startswith(families)
+
+
+def wheel_fits(name, python_tag=None, platform_tag=None):
+    """Whether a committed wheel is one this interpreter and platform could install.
+
+    The wheel specification puts the interpreter, the ABI and the platform in the
+    filename, and that is what is read here rather than asking pip, because the answer
+    decides whether building `.venv` is worth a reader's wait: a "no" is what turns a
+    silent fallback into a sentence naming the platform. A filename this cannot read
+    counts as fitting, since a wrong "yes" only costs an install pip then refuses, while
+    a wrong "no" would skip a wheel that works. The host tags are arguments so the rules
+    can be pinned from a machine that is neither.
+    """
+    if not name.endswith(".whl"):
+        return True
+    parts = name[: -len(".whl")].split("-")
+    if len(parts) < 5:
+        return True
+    interpreters, abi, platforms = parts[-3:]
+    host_python = python_tag or host_python_tag()
+    host_platform = platform_tag or host_platform_tag()
+    if not any(interpreter_fits(tag, abi, host_python) for tag in interpreters.split(".")):
+        return False
+    return any(platform_fits(tag, host_platform) for tag in platforms.split("."))
+
+
 def suite_python():
     """The interpreter to run the suite with, building `.venv` when PyYAML is missing.
 
@@ -170,12 +254,27 @@ def suite_python():
     reader is given works on a host with no index. Neither a failed build nor a failed
     install stops the run: every file that does not read YAML still runs, and the two that
     do name the package in their own message rather than this runner guessing for them.
+
+    The one case that is said out loud before anything is built is a host no committed
+    wheel covers — the wheels are the tags of CI's legs, not of every machine a
+    contributor uses — since an install that cannot succeed only spends seconds and then
+    leaves the two YAML readers to explain a parser missing for a reason they cannot see.
     """
     if has_pyyaml(sys.executable):
         return sys.executable
     python = venv_python()
     if python.exists() and has_pyyaml(str(python)):
         return str(python)
+    found = sorted(path.name for path in WHEELS.glob("*.whl")) if WHEELS.is_dir() else []
+    if not any(wheel_fits(name) for name in found):
+        holds = "holds " + ", ".join(found) if found else "holds no wheel at all"
+        print(
+            f"PyYAML is missing and Tools/wheels has no wheel for {host_python_tag()} on "
+            f"{host_platform_tag()}: it {holds}. Install {PIN} into this interpreter, or "
+            "add that platform's wheel here, and the suite runs whole.",
+            file=sys.stderr,
+        )
+        return sys.executable
     if not python.exists():
         built = subprocess.run(
             [sys.executable, "-m", "venv", str(VENV)], capture_output=True

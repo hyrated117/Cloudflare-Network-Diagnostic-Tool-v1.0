@@ -19,7 +19,10 @@ entries have been removed. The first version in this repository is `1.0.0`.
   inside it, so the command `CONTRIBUTING.md` gives is one command on a host with no
   package index. Where PyYAML is already installed the suite runs as it was started; a
   build or install that fails is named in one line and the suite still runs, because only
-  the files that read YAML need the parser and their own messages say so.
+  the files that read YAML need the parser and their own messages say so. The wheels carry
+  CI's two legs — `cp38` and `cp312`, both manylinux x86_64 — so a host neither covers is
+  told which tags are there and what to install, instead of getting an environment that
+  cannot work and two checks failing for a reason the runner never stated.
 - `Tools/pre-push.py` reads a branch before it is pushed: whether every commit on it is
   already in `origin/main`, how many commits it has that `main` does not and how far
   behind it is, and whether `origin/<branch>` still exists. A branch GitHub deleted on
@@ -28,7 +31,10 @@ entries have been removed. The first version in this repository is `1.0.0`.
   touches no ref, and the remote column comes from the last fetch unless `--live` asks.
   Exit 1 is for work already in `main` or a remote branch the push would recreate and 2
   says nothing could be judged; a branch that is merely behind `main` is reported on an
-  `ok` line, since a hook that refused being behind would block ordinary pushes.
+  `ok` line, since a hook that refused being behind would block ordinary pushes. "Already
+  in `main`" is read by ancestry and by `git cherry`, because a squash merge leaves the
+  branch's commits where they were and writes one new commit carrying their changes —
+  without that second read the case the tool exists for would report as work to push.
   `Tools/test_pre_push.py` builds throwaway repositories and pins a merged branch, one
   ahead, one behind, a branch whose remote is gone, a detached HEAD and a hook's arguments.
 - The five second deadline now covers the TLS handshake, and is tested rather than

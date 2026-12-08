@@ -81,8 +81,12 @@ must keep that version rather than follow the bump.
 installs it when the interpreter it starts under has none: it builds `.venv` beside the
 checkout from the wheels committed under `Tools/wheels` with `--no-index` — the pin
 `pyyaml==6.0.3` and the flag `ci.yml` installs with — and runs the suite inside it, so the
-list above is one command on a host with no package index. Where PyYAML is already
-installed the suite runs as it was started, and every other tool here is stdlib-only. It
+list above is one command on a host with no package index. Those two wheels are the tags
+of CI's legs — `cp38` and `cp312`, both manylinux x86_64 — so they are not every host a
+contributor uses: one neither covers is told which tags `Tools/wheels` has and what to
+install instead, rather than getting an environment that cannot work. Where PyYAML is
+already installed the suite runs as it was started, and every other tool here is
+stdlib-only. It
 checks the keys Dependabot needs and reports unrecognized ones
 as warnings rather than failures (GitHub keeps adding keys), and it exists because
 GitHub reads `dependabot.yml` only from the default branch and says nothing when the

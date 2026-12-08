@@ -13,6 +13,12 @@ entries have been removed. The first version in this repository is `1.0.0`.
 ## [Unreleased]
 
 ### Added
+- `Tools/check-conformance.py` now compares the two servers' DoH blocklists: it reads
+  `BLOCKED_DOH_RANGES` from `server/index.js` and `BLOCKED_DOH_NETWORKS` from
+  `server/index.py`, holds each to the check's own expected set and names any missing or
+  unexpected range, then probes one literal from every expected range — including the NAT64
+  prefixes `64:ff9b::/96` and `64:ff9b:1::/48` — and requires both servers to refuse it.
+  The expected set is written down, so a range removed from both servers fails too.
 - The ruleset and main-health audits' drill issues name every drill input the dispatch set,
   not only the branch that ran. With both `simulate_drift` and `simulate_failure` ticked,
   the issue used to say `(simulate_failure)` and nothing recorded that drift had been asked

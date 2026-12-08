@@ -31,6 +31,9 @@ returns JSON bodies of exactly 64 KiB and one byte more, a body nested 20,000 le
 302, so the shared body cap, the shared parse depth and the refused redirect are asserted
 without contacting a DoH provider. `CNDT_DOH_TEST_ORIGIN` names that fixture's origin, so
 the session also proves a second private target is still refused with the switch set.
+Every range in the expected set is probed with one literal from it, and each server's
+declared list is compared with that set, so neither a one-sided nor a both-sided change
+can pass unnoticed.
 The rebinding case answers a public address to the lookup made before the request and the
 fixture's loopback address to the transport's own, so a server that judged the checked
 answer instead of the connected one would write its request to the fixture; the fixture
@@ -39,6 +42,7 @@ records that, and the case asserts it stays empty.
 
 import argparse
 import difflib
+import ipaddress
 import json
 import os
 import re
@@ -149,12 +153,77 @@ DOH_BOUNDED_SECONDS = 8
 # Targets a second session, run without the fixture switch, must refuse before connecting.
 BLOCKED_DOH_TARGETS = (
     f"http://127.0.0.1:{DOH_PORT_PLACEHOLDER}/doh/1",
-    "http://10.0.0.1/dns-query",
     "http://169.254.169.254/latest/meta-data/",
-    "http://[::1]/dns-query",
     "http://[64:ff9b::a00:1]/dns-query",
     "http://localhost/dns-query",
 )
+# The ranges both servers must refuse, written down here so a range cannot disappear from
+# both lists unnoticed: the probes come from this set, and each server's list is compared
+# with it. Keep it in step with a deliberate change to both servers.
+EXPECTED_DOH_RANGES = (
+    "0.0.0.0/8",
+    "10.0.0.0/8",
+    "100.64.0.0/10",
+    "127.0.0.0/8",
+    "169.254.0.0/16",
+    "172.16.0.0/12",
+    "192.168.0.0/16",
+    "::/128",
+    "::1/128",
+    "::ffff:0:0/96",
+    "64:ff9b::/96",
+    "64:ff9b:1::/48",
+    "fc00::/7",
+    "fe80::/10",
+)
+
+
+def source_block(path, start, end):
+    """The text between two markers, or a finding when a server's declaration moved."""
+    source = (REPO_ROOT / path).read_text(encoding="utf-8")
+    _, marker, rest = source.partition(start)
+    block, separator, _ = rest.partition(end)
+    if not marker or not separator:
+        fail(f"{path} no longer declares its blocked ranges between {start!r} and {end!r}")
+        return ""
+    return block
+
+
+def declared_doh_ranges():
+    """The blocked ranges each server declares, as canonical networks."""
+    python_block = source_block("server/index.py", "BLOCKED_DOH_NETWORKS = tuple(", "\n)")
+    node_block = source_block("server/index.js", "const BLOCKED_DOH_RANGES = [", "\n];")
+    python = {
+        str(ipaddress.ip_network(cidr))
+        for cidr in re.findall(r'"([^"]+/[0-9]+)"', python_block)
+    }
+    node = {
+        str(ipaddress.ip_network(f"{address}/{prefix}"))
+        for address, prefix in re.findall(r"\['([^']+)', (\d+),", node_block)
+    }
+    return python, node
+
+
+def blocked_doh_targets():
+    """Every URL both servers must refuse: one per expected range, then the named cases."""
+    targets = []
+    for cidr in EXPECTED_DOH_RANGES:
+        network = ipaddress.ip_network(cidr)
+        address = network.network_address if network.num_addresses == 1 else network.network_address + 1
+        host = f"[{address}]" if network.version == 6 else str(address)
+        targets.append(f"http://{host}/dns-query")
+    return targets + list(BLOCKED_DOH_TARGETS)
+
+
+def check_doh_lists():
+    """Each server must declare exactly the expected ranges, or the lists have drifted."""
+    expected = {str(ipaddress.ip_network(cidr)) for cidr in EXPECTED_DOH_RANGES}
+    for label, declared in zip(("server/index.py", "server/index.js"), declared_doh_ranges()):
+        if declared != expected:
+            fail(
+                f"{label} declares blocked DoH ranges that differ from the expected set: "
+                f"missing {sorted(expected - declared)}, unexpected {sorted(declared - expected)}"
+            )
 
 # Both servers stamp results the same way: UTC, milliseconds, `Z`. The value differs on
 # every call and between the servers; the shape must not, so it is compared.
@@ -789,7 +858,7 @@ def run_server(command, workdir, label, doh_fixture):
 def blocked_doh_payload(doh_port):
     """The stdin for the session that runs without the fixture switch."""
     requests = [{"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}}]
-    for index, url in enumerate(BLOCKED_DOH_TARGETS, start=2):
+    for index, url in enumerate(blocked_doh_targets(), start=2):
         requests.append({"jsonrpc": "2.0", "id": index, "method": "tools/call", "params": {"name": "doh_test", "arguments": {"url": url.replace(DOH_PORT_PLACEHOLDER, str(doh_port))}}})
     return "\n".join(json.dumps(request) for request in requests) + "\n"
 
@@ -804,7 +873,7 @@ def check_doh_blocks(label, command, workdir, doh_port):
     env = build_env(workdir, doh_port)
     env.pop("CNDT_DOH_TEST_ORIGIN", None)
     answers = {response.get("id"): response for response in responses(run(command, env, blocked_doh_payload(doh_port)))}
-    for index, url in enumerate(BLOCKED_DOH_TARGETS, start=2):
+    for index, url in enumerate(blocked_doh_targets(), start=2):
         response = answers.get(index) or {}
         message = (response.get("error") or {}).get("message")
         if message != DOH_BLOCKED_MESSAGE:
@@ -1011,6 +1080,7 @@ def main():
             (workdir / "peer-python" / "sitecustomize.py").write_text(PEER_PYTHON_STUB, encoding="utf-8")
             (workdir / "peer-node.cjs").write_text(PEER_NODE_STUB, encoding="utf-8")
             doh_port = doh_fixture.server_address[1]
+            check_doh_lists()
 
             expected = run_server(PYTHON_SERVER, workdir, "server/index.py", doh_fixture)
             if NODE_SERVER is None:

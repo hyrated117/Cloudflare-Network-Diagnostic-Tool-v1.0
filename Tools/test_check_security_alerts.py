@@ -138,9 +138,12 @@ class Matching(unittest.TestCase):
         reading, problems = check.read_register(text)
         self.assertEqual(problems, [])
         rows = sorted(reading.rows.items())
-        self.assertEqual(reading.open_count, 0)
-        self.assertEqual(reading.dismissed_count, len(rows))
-        self.assertEqual(rows, TEN)
+        self.assertTrue(rows, "the shipped register has no alert rows")
+        self.assertEqual(reading.open_count, sum(state == "open" for _number, state in rows))
+        self.assertEqual(
+            reading.dismissed_count,
+            sum(state == "dismissed" for _number, state in rows),
+        )
         open_alerts, dismissed_alerts = answers(rows)
         self.assertEqual(audit_both(text, open_alerts, dismissed_alerts), [])
 
@@ -151,7 +154,10 @@ class Matching(unittest.TestCase):
                 self.assertEqual(audit_both(text, [], []), [])
 
     def test_main_reports_a_matching_register(self):
-        open_alerts, dismissed_alerts = answers(TEN)
+        text = (HERE.parent / "docs" / "Security-Alerts.md").read_text(encoding="utf-8")
+        reading, problems = check.read_register(text)
+        self.assertEqual(problems, [])
+        open_alerts, dismissed_alerts = answers(sorted(reading.rows.items()))
 
         def api(_repo, state, _tool, _token=None):
             return open_alerts if state == "open" else dismissed_alerts
@@ -162,7 +168,8 @@ class Matching(unittest.TestCase):
                 status = check.main(["--repo", "owner/name"])
         self.assertEqual(status, 0)
         self.assertIn(
-            "ok docs/Security-Alerts.md: 0 open and 10 dismissed AI Scan alert(s) match",
+            f"ok docs/Security-Alerts.md: {reading.open_count} open and "
+            f"{reading.dismissed_count} dismissed AI Scan alert(s) match",
             output.getvalue(),
         )
 

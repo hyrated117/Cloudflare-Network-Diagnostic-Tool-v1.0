@@ -50,7 +50,9 @@ a `Validate` run saying so:
   history under the walk, and the walk stops at a wall-clock budget measured from the
   audit's start, keeping the dates it reached rather than leaving the job to be cancelled
   mid-read; it also keeps one read's worst case back from that budget, retries included,
-  so the read it starts last still finishes inside the job; a walk that stops on that
+  so the read it starts last still finishes inside the job, and each page of a check-run
+  read asks that clock before it is requested, so a slow page stops the walk there rather
+  than spending the job on the pages behind it; a walk that stops on that
   budget prints one `walk: incomplete` line, which the workflow reads before it closes the
   deadline issue, because a run that escalated nothing after a stopped walk is not a
   clear;
@@ -529,7 +531,7 @@ class Deadline(unittest.TestCase):
         every = green() + [workers(), self.other()]
         reads = []
 
-        def read_runs(_repo, sha, _token=None):
+        def read_runs(_repo, sha, _token=None, _until=None):
             reads.append(sha)
             return every
 
@@ -565,7 +567,7 @@ class Deadline(unittest.TestCase):
             self.streaks(),
             history,
             older,
-            lambda _repo, sha, _token=None: runs[sha],
+            lambda _repo, sha, _token=None, _until=None: runs[sha],
             dates,
             "o/r",
             None,
@@ -583,7 +585,7 @@ class Deadline(unittest.TestCase):
         older = ["c" * 40, "d" * 40]
         dates = {sha: FIXED - timedelta(days=3) for sha in older}
 
-        def read_runs(_repo, sha, _token=None):
+        def read_runs(_repo, sha, _token=None, _until=None):
             if sha == older[1]:
                 raise main_health.ReadError("HTTP 502 reading the check runs")
             return green() + [workers()]
@@ -635,7 +637,7 @@ class Deadline(unittest.TestCase):
             self.streak(),
             history,
             older,
-            lambda _repo, sha, _token=None: runs[sha],
+            lambda _repo, sha, _token=None, _until=None: runs[sha],
             dates,
             "o/r",
             None,
@@ -653,7 +655,7 @@ class Deadline(unittest.TestCase):
             self.streak(),
             history,
             older,
-            lambda _repo, _sha, _token=None: green(),
+            lambda _repo, _sha, _token=None, _until=None: green(),
             {history[-1][0]: FIXED - timedelta(days=2)},
             "o/r",
             None,
@@ -676,7 +678,7 @@ class Deadline(unittest.TestCase):
             self.streak(),
             history,
             older,
-            lambda _repo, _sha, _token=None: runs,
+            lambda _repo, _sha, _token=None, _until=None: runs,
             {sha: FIXED - timedelta(minutes=1) for sha in older},
             "o/r",
             None,
@@ -702,7 +704,7 @@ class Deadline(unittest.TestCase):
             self.streak(),
             history,
             [],
-            lambda _repo, _sha, _token=None: runs,
+            lambda _repo, _sha, _token=None, _until=None: runs,
             {},
             "o/r",
             None,
@@ -728,7 +730,7 @@ class Deadline(unittest.TestCase):
             self.streak(),
             history,
             older,
-            lambda _repo, _sha, _token=None: green() + [workers()],
+            lambda _repo, _sha, _token=None, _until=None: green() + [workers()],
             dates,
             "o/r",
             None,
@@ -747,7 +749,7 @@ class Deadline(unittest.TestCase):
         reads = []
         out, err = io.StringIO(), io.StringIO()
 
-        def read_runs(_repo, sha, _token=None):
+        def read_runs(_repo, sha, _token=None, _until=None):
             reads.append(sha)
             return green() + [workers()]
 
@@ -794,7 +796,7 @@ class Deadline(unittest.TestCase):
         reads = []
         out, err = io.StringIO(), io.StringIO()
 
-        def read_runs(_repo, sha, _token=None):
+        def read_runs(_repo, sha, _token=None, _until=None):
             reads.append(sha)
             return green() + [workers()]
 
@@ -839,7 +841,7 @@ class Deadline(unittest.TestCase):
         def clock():
             return FIXED + timedelta(seconds=next(ticks))
 
-        def read_runs(_repo, sha, _token=None):
+        def read_runs(_repo, sha, _token=None, _until=None):
             reads.append(sha)
             return green() + [workers()]
 
@@ -858,6 +860,56 @@ class Deadline(unittest.TestCase):
         self.assertIn("0 commit(s)", err.getvalue())
         self.assertIn("one retried read", err.getvalue())
         self.assertEqual(2, dated[0].depth)
+
+    def test_a_paged_check_read_cut_by_the_budget_keeps_the_dates(self):
+        # The clock is read before a read rather than during one, and a commit's runs can
+        # take up to `MAX_PAGES` pages: without a check before each page, one slow page
+        # leaves the pages behind it to spend the job's ten minutes. The walk must stop
+        # there with the dates it reached, and say so, so the workflow cannot read the
+        # run's silence as a streak that cleared.
+        history = recent(green() + [workers()], green() + [workers()])
+        older = ["c" * 40, "d" * 40]
+        dates = {sha: FIXED - timedelta(days=2) for sha in older}
+        filler = [
+            check_run(f"Another app check {index}", number=1000 + index, app=STRANGER)
+            for index in range(main_health.PAGE_SIZE)
+        ]
+        asked = []
+        moment = [FIXED]
+
+        def api(_repo, path, _token=None):
+            asked.append(path)
+            if path.startswith(f"/commits/{older[1]}/") and path.endswith("page=1"):
+                # A full page of runs this walk ignores, so the read has to page for its
+                # answer, and the budget is spent by the time it would ask for one.
+                moment[0] = FIXED + timedelta(seconds=main_health.WALK_SECONDS)
+                return {"check_runs": filler}
+            return {"check_runs": green() + [workers()]}
+
+        out, err = io.StringIO(), io.StringIO()
+        with mock.patch.object(main_health, "api", api), mock.patch.object(
+            main_health, "now", lambda: moment[0]
+        ):
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                dated = main_health.dated(
+                    self.streak(),
+                    history,
+                    older,
+                    main_health.check_runs_on,
+                    dates,
+                    "o/r",
+                    None,
+                    clock=lambda: FIXED,
+                )
+        # The commit before the cut was walked, so its date is the streak's; the cut read
+        # never skips to its second page, and its commit is not counted as walked.
+        self.assertEqual(3, dated[0].depth)
+        self.assertEqual(FIXED - timedelta(days=2), dated[0].since)
+        self.assertEqual(2, len(asked), asked)
+        self.assertFalse([path for path in asked if path.endswith("page=2")], asked)
+        self.assertIn("1 commit(s)", err.getvalue())
+        self.assertIn("budget ran out", err.getvalue())
+        self.assertIn("walk: incomplete", out.getvalue())
 
     def test_a_walk_that_finishes_prints_no_walk_line(self):
         # The workflow closes the deadline issue on a run that printed none, so a walk that
@@ -940,7 +992,7 @@ class Report(unittest.TestCase):
             landed = FIXED - timedelta(minutes=age_minutes)
             return main_health.Tip(tip, landed)
 
-        def read_runs(_repo, sha, _token=None):
+        def read_runs(_repo, sha, _token=None, _until=None):
             if runs_for is not None:
                 return runs_for(sha)
             return green() if runs is None else runs
@@ -1726,7 +1778,7 @@ class Reads(unittest.TestCase):
         commits = ["a" * 40] + [f"{index:040x}" for index in range(2, 8)]
         failing = commits[5]
 
-        def read_runs(_repo, sha, _token=None):
+        def read_runs(_repo, sha, _token=None, _until=None):
             if sha == failing:
                 raise main_health.ReadError("HTTP 502 reading the check runs")
             return green() + [workers()]
@@ -1812,7 +1864,7 @@ class Reads(unittest.TestCase):
             with mock.patch("time.sleep"):
                 tip, _outcomes, _repeated, problems = main_health.audit(
                     "o/r",
-                    read_runs=lambda _repo, _sha, _token=None: green(),
+                    read_runs=lambda _repo, _sha, _token=None, _until=None: green(),
                     read_history=lambda _repo, _token=None, page=1, at=None: [
                         ("abc123", FIXED)
                     ],

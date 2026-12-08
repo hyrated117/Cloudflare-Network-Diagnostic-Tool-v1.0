@@ -34,7 +34,9 @@ name: Main health
 # cannot leave the runner to cancel the job before the audit prints its verdict. That budget
 # keeps one read's worst case, retries included, back from the end: the clock is read before
 # a read rather than during one, and the read the walk starts last can still time out and
-# retry. A read that fails in that walk keeps the notice, and warns, rather than failing a
+# retry. A check-run read that pages asks that clock before each page too, so one slow page
+# cannot spend the rest of the job on the pages behind it. A read that fails in that walk
+# keeps the notice, and warns, rather than failing a
 # run whose required checks were judged. Both the
 # notice and that line are also printed as a `::notice` or `::warning` command, which the
 # runner turns into an annotation on this job's check run: the dated notice and the

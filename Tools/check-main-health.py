@@ -120,7 +120,10 @@ is and warns, and the notices keep the dates it reached, rather than a slow API 
 the runner to cancel the job before the audit printed anything. That budget holds back the
 worst case of one read with every retry it is allowed, because the clock is read before a
 read rather than during one: the read the walk starts last can still time out and retry,
-and the room kept for it is what keeps that read inside the ten minutes too. A walk that
+and the room kept for it is what keeps that read inside the ten minutes too. A commit's
+runs can take up to `MAX_PAGES` pages, so each page asks that clock before it is
+requested: a slow page cannot spend the room on the pages behind it, and a walk cut there
+stops where it is with the dates it reached. A walk that
 stops on that budget has not dated a streak past the deadline it stopped short of, so it
 prints one `walk: ` line, and `.github/workflows/main-health-audit.yml` leaves its
 deadline issue open on that line rather than reading a run that escalated nothing as a
@@ -239,6 +242,16 @@ _LOADED = {}
 
 class ReadError(Exception):
     """A read that could not say what `main` reports, so nothing was judged."""
+
+
+class OutOfTime(ReadError):
+    """A read that was not started because the walk's budget had run out.
+
+    The walk and the workflow tell this from a read that failed: a failed read leaves the
+    notice as it was with a warning, while this is the walk stopping short of the deadline,
+    which a run must not read as a clear. `check_runs_on()` raises it for the page it did
+    not ask for.
+    """
 
 
 class Outcome(NamedTuple):
@@ -522,6 +535,12 @@ def dated(
     the dates it reached, which is worth more than a job the runner cancels before it
     reports the tip it had already judged.
 
+    A commit's runs can take several pages, so the reader is handed that moment as `until`
+    and asks it before each page: one slow page then cannot spend the room on the pages
+    behind it. A read cut there raises `OutOfTime`, which is this stop rather than a read
+    that failed, and the run says its walk was incomplete for the same reason the clock's
+    own stop does.
+
     That stop prints one `walk: ` line beside the warning, because a walk that stopped
     short of the budget has not dated a streak past the deadline it stopped short of: the
     workflow that files the escalations reads the line and leaves its issue open rather
@@ -545,6 +564,25 @@ def dated(
     walking = list(range(len(repeated)))
     walked = 0
     stop = clock() + timedelta(seconds=max(budget - reserve, 0.0))
+
+    def walked_out(reason=""):
+        """Say the walk stopped short of its budget, and that its silence is no clear."""
+        # The line the workflow reads before it closes the deadline issue: nothing was
+        # dated past the deadline here, so a run that prints no `escalate: ` line is not a
+        # clear and that issue stays open.
+        print(
+            f"walk: incomplete ({walked} commit(s) walked in its "
+            f"{budget:.0f}-second budget, so a streak the deadline applies to may "
+            "not have been dated)"
+        )
+        message = (
+            "warning: the streak walk stopped after "
+            f"{walked} commit(s) to stay inside its {budget:.0f}-second budget with "
+            "room left for one retried read, so their notices keep the dates the "
+            "walk reached"
+        )
+        print(message + (f"; {reason}" if reason else ""), file=sys.stderr)
+
     while walking:
         # A streak at `WALK_LIMIT` is done; the ones beside it still have commits to walk.
         walking = [index for index in walking if depths[index] < WALK_LIMIT]
@@ -554,21 +592,7 @@ def dated(
         # retries and their pauses to spend afterwards, which is the room `reserve` keeps
         # for it, so the read starts only while that much budget is still left.
         if clock() >= stop:
-            # The line the workflow reads before it closes the deadline issue: nothing was
-            # dated past the deadline here, so a run that prints no `escalate: ` line is
-            # not a clear and that issue stays open.
-            print(
-                f"walk: incomplete ({walked} commit(s) walked in its "
-                f"{budget:.0f}-second budget, so a streak the deadline applies to may "
-                "not have been dated)"
-            )
-            print(
-                "warning: the streak walk stopped after "
-                f"{walked} commit(s) to stay inside its {budget:.0f}-second budget with "
-                "room left for one retried read, so their notices keep the dates the "
-                "walk reached",
-                file=sys.stderr,
-            )
+            walked_out()
             break
         if not pending:
             if more is None:
@@ -591,7 +615,13 @@ def dated(
                 known.setdefault(sha, when)
         sha = pending.pop(0)
         try:
-            latest = latest_runs(read_runs(repo, sha, token))
+            latest = latest_runs(read_runs(repo, sha, token, stop))
+        except OutOfTime as error:
+            # The read stopped itself at the budget, on a page it did not ask for: that is
+            # this walk's own stop rather than a read that failed, so the workflow must not
+            # read the run's silence as a streak that cleared.
+            walked_out(str(error))
+            break
         except ReadError as error:
             print(
                 f"warning: could not read {sha} while dating the streaks, so their "
@@ -876,7 +906,7 @@ def tip_of(repo, token=None):
     return Tip(sha, committed)
 
 
-def check_runs_on(repo, sha, token=None):
+def check_runs_on(repo, sha, token=None, until=None):
     """Every check run the API reports for one commit, page by page.
 
     One page is not every run: a commit carries more than a hundred check runs as soon
@@ -886,9 +916,22 @@ def check_runs_on(repo, sha, token=None):
     would push GitHub Actions' own run out of the answer and the pin could not be checked
     at all. Runs come newest first, so the ones a push created sit on the first pages, and
     `latest_runs()` then takes the newest run of each name.
+
+    `until` is the moment the streak walk's budget allows no more starts, which only the
+    walk passes. A read that pages asks it before each page, because the walk's clock is
+    read before a read rather than during one: without this, one slow page leaves the
+    pages behind it to spend the job's ten minutes and the runner cancels the run before
+    it prints the tip it had already judged. The page past that moment is not asked for and
+    `OutOfTime` names it, which the walk treats as its own stop: the dates it reached
+    stand, and the run says its walk was incomplete.
     """
     runs = []
     for page in range(1, MAX_PAGES + 1):
+        if until is not None and now() >= until:
+            raise OutOfTime(
+                f"page {page} of the check runs on {sha} was not asked for, because "
+                "the streak walk's budget ran out before it"
+            )
         answer = api(
             repo,
             f"/commits/{sha}/check-runs?filter=all&per_page={PAGE_SIZE}&page={page}",

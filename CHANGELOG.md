@@ -27,6 +27,17 @@ entries have been removed. The first version in this repository is `1.0.0`.
   as it was and warns, rather than failing a tip whose required checks are fine.
   `Tools/test_check_main_health.py` pins the walk, its bound, the deadline and the
   undated case.
+- `Tools/check-doc-width.py` holds the rest of the Markdown prose to the 93 columns the
+  changelog is held to — `README.md`, `CONTRIBUTING.md`, the other notes at the root, every
+  file under `docs/` and `.github/copilot-instructions.md` — and wraps the 28 paragraphs
+  that had drifted past it, every word unchanged. The rules live in `Tools/prose_width.py`,
+  which the changelog check now reads too: fenced code, table rows and headings cannot be
+  wrapped, and a line holding one run longer than the limit — a link whose URL alone is past
+  it — is left alone rather than broken. `docs/Workers-Builds.md` and the record beside it
+  stay out, since that text is the app's and `Tools/check-runbook-copies.py` compares the two
+  copies line by line. `Tools/test_check_doc_width.py` pins the exemptions, the scope and
+  every covered file, and `Tools/run-tests.py` discovers both checks with no step of their
+  own.
 - `Tools/check-changelog-width.py` fails a `CHANGELOG.md` line past 93 columns, and
   `Tools/test_check_changelog_width.py` pins the boundary, the fenced-block exemption and
   the shipped file itself. The limit was the changelog's own, kept by hand, and thirty

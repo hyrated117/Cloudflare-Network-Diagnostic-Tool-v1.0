@@ -4819,6 +4819,10 @@ NOT_CHECKS = {
     "version_sites.py": (
         "a module `check-version.py` and `stamp-version.py` import, not a script"
     ),
+    "prose_width.py": (
+        "the width rule `check-changelog-width.py` and `check-doc-width.py` import, "
+        "not a script"
+    ),
 }
 # The subprocess entry points that take a text mode. A call naming one of these with
 # `text=True` or `universal_newlines=True` and no `encoding` decodes with the locale's

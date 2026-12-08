@@ -146,82 +146,78 @@ encrypted archive's key-derivation flags and derives the OpenSSL 3 key from a fi
 vector, and a `trace` job runs a real `trace_route` through the `traceroute` macOS ships,
 which the shared comparison stubs.
 
-`Tools/check-pins.py`
-re-runs the pin audit against the GitHub API and Docker Hub, which is why it needs
-network access and only its self-test is part of CI; `.github/workflows/pin-audit.yml`
-runs the audit itself daily and on demand, with the job's own `GITHUB_TOKEN` so the
-lookups are not capped by the unauthenticated quota. A failed run opens an issue carrying
-the pins it could not confirm, and refreshes the open one instead of filing another, so a
-red scheduled row is not the only sign — including when the job fails before the audit
-itself runs, where the issue points at the run log instead of a pin; a passing run closes
-it again. A schedule that stops firing reports nothing at all, so
-`Tools/check-audit-runs.py` asks the Actions API for each audit's last success on `main`
-from `ci.yml` and fails once it is more than a day and a half old (the repair asks and
-dispatches on the same ref, `main` unless `--ref` says otherwise): GitHub disables a
-`schedule` in a public repository after sixty days without activity, and the tab keeps the
-last green row either way. `--dispatch-stale`, run by
-`.github/workflows/dispatch-stale-audits.yml` on a hand dispatch, starts a run for an audit
-that is stale or that has never succeeded and skips one that already has a run queued or
-working on the ref it would start it on, naming every such run's address and the ref they
-are on — or saying one carries none, when the answer gives no usable one — so the log
-says which runs held the dispatch (each run it does start is named the same way), and both
-lines carry the finding that made the audit stale: how old its last success is, the
-moment that is measured from and the bound it passed, so a press that leaves an audit
-alone still records why, and every line it prints is appended to the run's step summary,
-because a hand dispatch's log is read by whoever finds that run afterwards and the
-summary is what its page keeps. That summary leads with the ref the press judged, since
+`Tools/check-pins.py` re-runs the pin audit against the GitHub API and Docker Hub, which is
+why it needs network access and only its self-test is part of CI;
+`.github/workflows/pin-audit.yml` runs the audit itself daily and on demand, with the job's
+own `GITHUB_TOKEN` so the lookups are not capped by the unauthenticated quota. A failed run
+opens an issue carrying the pins it could not confirm, and refreshes the open one instead of
+filing another, so a red scheduled row is not the only sign — including when the job fails
+before the audit itself runs, where the issue points at the run log instead of a pin; a
+passing run closes it again. A schedule that stops firing reports nothing at all, so
+`Tools/check-audit-runs.py` asks the Actions API for each audit's last success on `main` from
+`ci.yml` and fails once it is more than a day and a half old (the repair asks and dispatches
+on the same ref, `main` unless `--ref` says otherwise): GitHub disables a `schedule` in a
+public repository after sixty days without activity, and the tab keeps the last green row
+either way. `--dispatch-stale`, run by `.github/workflows/dispatch-stale-audits.yml` on a
+hand dispatch, starts a run for an audit that is stale or that has never succeeded and skips
+one that already has a run queued or working on the ref it would start it on, naming every
+such run's address and the ref they are on — or saying one carries none, when the answer
+gives no usable one — so the log says which runs held the dispatch (each run it does start is
+named the same way), and both lines carry the finding that made the audit stale: how old its
+last success is, the moment that is measured from and the bound it passed, so a press that
+leaves an audit alone still records why, and every line it prints is appended to the run's
+step summary, because a hand dispatch's log is read by whoever finds that run afterwards and
+the summary is what its page keeps. That summary leads with the ref the press judged, since
 every count in it is a count there, and counts what it left stale apart from what a run is
 already holding, so a held audit does not read as nothing stale; starting a run is
 `actions: write`, which is why it is a workflow of its own and the required `Validate` job
 keeps `actions: read`. The same press starts the schedules the audits' lines do not cover —
 `codeql.yml`'s weekly scan and every workflow the tree schedules, `macos.yml` and
-`security-scan.yml` today — where the workflow carries a `workflow_dispatch`, and says on
-the line that a started run is not a `schedule` run, so the cron's question is still open
-and the line repeats until it fires again. The dispatch takes a `max_age_hours`
-input, defaulting to the script's own 36 hours, so a press with `0` judges every audit
-stale and exercises the lookup and the dispatch even when all three are current — and
-all three successes it starts are fresh to the watchdog, so a real fault appearing in the
-next 36 hours is reported only once they age past the bound. A press below the default
-bound is refused while any audit is already past it, since starting that one would spend a
-finding already on the record for the next day and a half; `0` is a drill on a fresh tree,
-not a repair. Every
-press shares one concurrency group, so a second press waits for the first and then skips
-the runs it started that are still queued or working; one that finished while it waited is
-started again. The failure line names that workflow,
-so a red check hands the reader the repair instead of an instruction to dispatch by hand. A pull request that changes a workflow runs the same audit through
-`.github/workflows/pin-review.yml` with its own read-only token, so a pin is judged at
-review instead of at the next scheduled run — and the same job also runs on a push to
-`main` that changes a workflow, so a workflow pushed straight past review is judged
-within seconds rather than in the morning. That job's check, `Audit the pins a pull
-request changes`, is required on `main`, so it reports on every pull request (the filter
-for `.github/workflows/**` sits in the job, since a path-filtered workflow creates no run
-at all and a required check that never appears stays pending) and a pin change cannot
-merge unaudited. The seven checks `ci.yml` reports are required on `main` too — the two
-`Validate` legs, both `Core checks` composites, and `Validate release package`, `Validate
-Windows installers` and `Lint workflows and shell` — and `Tools/check-workflows.py`
+`security-scan.yml` today — where the workflow carries a `workflow_dispatch`, and says on the
+line that a started run is not a `schedule` run, so the cron's question is still open and the
+line repeats until it fires again. The dispatch takes a `max_age_hours` input, defaulting to
+the script's own 36 hours, so a press with `0` judges every audit stale and exercises the
+lookup and the dispatch even when all three are current — and all three successes it starts
+are fresh to the watchdog, so a real fault appearing in the next 36 hours is reported only
+once they age past the bound. A press below the default bound is refused while any audit is
+already past it, since starting that one would spend a finding already on the record for the
+next day and a half; `0` is a drill on a fresh tree, not a repair. Every press shares one
+concurrency group, so a second press waits for the first and then skips the runs it started
+that are still queued or working; one that finished while it waited is started again. The
+failure line names that workflow, so a red check hands the reader the repair instead of an
+instruction to dispatch by hand. A pull request that changes a workflow runs the same audit
+through `.github/workflows/pin-review.yml` with its own read-only token, so a pin is judged
+at review instead of at the next scheduled run — and the same job also runs on a push to
+`main` that changes a workflow, so a workflow pushed straight past review is judged within
+seconds rather than in the morning. That job's check,
+`Audit the pins a pull request changes`, is required on `main`, so it reports on every pull
+request (the filter for `.github/workflows/**` sits in the job, since a path-filtered
+workflow creates no run at all and a required check that never appears stays pending) and a
+pin change cannot merge unaudited. The seven checks `ci.yml` reports are required on `main`
+too — the two `Validate` legs, both `Core checks` composites, and `Validate release package`,
+`Validate Windows installers` and `Lint workflows and shell` — and `Tools/check-workflows.py`
 recomputes their names from the jobs, the matrix legs and `core-checks.yml`'s job: the two
 `Core checks` ones are `Core checks (…) / Core checks (…)`, built from both files, so a
-rename cannot leave a pull request waiting on a check nothing reports. `lint` installs
-both of its linters from their release tarballs, each checked against the sha256 written
-beside its version, so what lints the workflows is pinned without a container image the
-repository's Actions policy would have to allow. `Tools/test_windows_trace_route.py` forces the
-Windows `tracert` branch on Linux with a shim, so the command shape and the three
-outcomes are checked on every pull request rather than only in the Windows job.
-`Tools/test_injection.py` puts a logging fake `traceroute` first on `PATH` and stubs the
-resolver in both runtimes, then sends flag-shaped and shell-shaped destinations and
-domains: a value must be refused or arrive as one literal argument, and a marker file
-aimed at by every payload must never appear. `Tools/test_session_survival.py` sends a
-DoH URL `http.client` refuses to put on the wire, a NUL byte and a control character in a
-domain, a lone surrogate destination, wrong-typed arguments and a deeply nested line, with
-a `traceroute` shim first on `PATH`, then requires `ping`, `tools/list` and a real export
-to be answered, a clean exit and an empty stderr from both servers, and checks that the
-two servers report the same status for every failed call — a call that reaches a handler
-must answer a tool result, and a handler raising something other than
-`TypeError`/`ValueError` must be answered with `-32602` instead of ending the run.
-`Tools/test_parity.py` widens the hand-written conformance cases into a seeded random
-corpus of odd arguments, malformed lines and hostile values, and fails on any response
-that differs between the two servers — including the success and error results of DNS and
-DoH, which it reaches through a stubbed resolver and a loopback DoH fixture.
+rename cannot leave a pull request waiting on a check nothing reports. `lint` installs both
+of its linters from their release tarballs, each checked against the sha256 written beside
+its version, so what lints the workflows is pinned without a container image the repository's
+Actions policy would have to allow. `Tools/test_windows_trace_route.py` forces the Windows
+`tracert` branch on Linux with a shim, so the command shape and the three outcomes are
+checked on every pull request rather than only in the Windows job. `Tools/test_injection.py`
+puts a logging fake `traceroute` first on `PATH` and stubs the resolver in both runtimes,
+then sends flag-shaped and shell-shaped destinations and domains: a value must be refused or
+arrive as one literal argument, and a marker file aimed at by every payload must never
+appear. `Tools/test_session_survival.py` sends a DoH URL `http.client` refuses to put on the
+wire, a NUL byte and a control character in a domain, a lone surrogate destination,
+wrong-typed arguments and a deeply nested line, with a `traceroute` shim first on `PATH`,
+then requires `ping`, `tools/list` and a real export to be answered, a clean exit and an
+empty stderr from both servers, and checks that the two servers report the same status for
+every failed call — a call that reaches a handler must answer a tool result, and a handler
+raising something other than `TypeError`/`ValueError` must be answered with `-32602` instead
+of ending the run. `Tools/test_parity.py` widens the hand-written conformance cases into a
+seeded random corpus of odd arguments, malformed lines and hostile values, and fails on any
+response that differs between the two servers — including the success and error results of
+DNS and DoH, which it reaches through a stubbed resolver and a loopback DoH fixture.
 
 ## Documentation
 
@@ -230,7 +226,8 @@ DoH, which it reaches through a stubbed resolver and a loopback DoH fixture.
 - [docs/Modules.md](./docs/Modules.md) — the five tools
 - [docs/Export.md](./docs/Export.md) — `export_results` formats
 - [docs/TROUBLESHOOTING.md](./docs/TROUBLESHOOTING.md) — common issues and error codes
-- [SECURITY.md](./SECURITY.md) · [CONTRIBUTING.md](./CONTRIBUTING.md) · [ROADMAP.md](./ROADMAP.md)
+- [SECURITY.md](./SECURITY.md) · [CONTRIBUTING.md](./CONTRIBUTING.md) ·
+  [ROADMAP.md](./ROADMAP.md)
 
 ## License
 

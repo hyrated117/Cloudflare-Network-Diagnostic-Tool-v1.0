@@ -259,21 +259,21 @@ say here still runs, and a check added tomorrow needs no entry here to run.
   whose sentence no longer matches fails instead of being skipped.
 - `Tools/check-pins.py` and `Tools/test_check_pins.py` — every action's release comment
   resolves to its pinned commit through the GitHub API, and a `docker://image@sha256:…`
-  reference's digest through Docker Hub. A transient registry failure — a connection that does not open, a
-  timeout, or a 5xx, 429 or the shedding 400 Docker Hub answers — is retried up to three
-  times with a doubling pause, while a 404, an unparseable body and a differing digest
-  are not, so a flaky registry cannot file a pin-audit issue about a correct pin. A 403
-  is read before it is reported: a quota-exhausted one — `x-ratelimit-remaining: 0`,
+  reference's digest through Docker Hub. A transient registry failure — a connection that
+  does not open, a timeout, or a 5xx, 429 or the shedding 400 Docker Hub answers — is retried
+  up to three times with a doubling pause, while a 404, an unparseable body and a differing
+  digest are not, so a flaky registry cannot file a pin-audit issue about a correct pin. A
+  403 is read before it is reported: a quota-exhausted one — `x-ratelimit-remaining: 0`,
   `retry-after`, or a body that says "rate limit" — is named as a rate limit that judged
   nothing, since its plain `HTTP 403` read like a stale pin, while a refusal keeps the
-  status. Both workflow spellings GitHub accepts are read, `.yml` and `.yaml`,
-  so a workflow renamed to the other one is still audited. An anchored pin (`uses: &checkout owner/repo@<sha>`) is read once,
-  and the `uses: *checkout` lines that alias it are skipped, so a pin `ci.yml` or
-  `verify-release.yml` writes once is audited once instead of dropping out of the audit. A
-  target the audit does not judge is named in the log — `skip <target> (<file>:<line>):
-  <reason>` — rather than only counted, so every skip in the summary can be read back line
-  by line, and `Tools/test_check_pins.py` fails when a skip goes unnamed. The audit needs network access, so
-  `Validate` runs its self-test.
+  status. Both workflow spellings GitHub accepts are read, `.yml` and `.yaml`, so a workflow
+  renamed to the other one is still audited. An anchored pin
+  (`uses: &checkout owner/repo@<sha>`) is read once, and the `uses: *checkout` lines that
+  alias it are skipped, so a pin `ci.yml` or `verify-release.yml` writes once is audited once
+  instead of dropping out of the audit. A target the audit does not judge is named in the log
+  — `skip <target> (<file>:<line>): <reason>` — rather than only counted, so every skip in
+  the summary can be read back line by line, and `Tools/test_check_pins.py` fails when a skip
+  goes unnamed. The audit needs network access, so `Validate` runs its self-test.
 - `Tools/check-ruleset.py` and `Tools/test_check_ruleset.py` — the stored ruleset is read
   from the API and compared with the checks `main` pins, since nothing in the tree can see
   a context removed from it; it must also still target branches, since a ruleset moved to
@@ -312,25 +312,22 @@ say here still runs, and a check added tomorrow needs no entry here to run.
 - `Tools/check-installers.py` / `Tools/check-installers.ps1` — run the shell,
   unified-shell, Python and Node CLI installers (or the two PowerShell installers) into
   a temporary directory and confirm the generated config launches the server.
-- `.github/workflows/ci.yml` — `validate` job (version consistency, JSON, the pinned
-  PyYAML with the runtime-matrix check and its
-  self-test, the Dependabot check and its self-test, the workflow checks and their
-  self-test, the version self-tests, the
-  archive self-test, documentation links, installer configs, and the audit watchdog that
-  fails when any scheduled audit's last success on `main` is more than a day and a half
-  old and when a workflow the tree schedules has produced no run from its own cron within
-  that cron's longest slot plus a day, counted from the first slot after the moment it
-  reached `main` and failed at once when no such moment is recorded (`macos.yml` and
-  `security-scan.yml` are watched that way); the repair press judges and dispatches the
-  same ref) on a
-  matrix that runs the
-  release environment (Node 20, Python 3.12) and the floor the README promises
-  (Node 18, Python 3.8), a `core-checks` job (the six shared checks, called once per leg
-  from `.github/workflows/core-checks.yml`), a `package` job (build
-  the archive, check it, install from the extracted copy), a `lint` job (actionlint
-  and shellcheck, each from a checksum-verified release tarball, over the workflows and
-  then over `installers/*.sh` and `Tools/*.sh`), and a `windows` job (PowerShell parser, a real `tracert` trace, and the
-  same archive installed with the `.ps1` installers).
+- `.github/workflows/ci.yml` — `validate` job (version consistency, JSON, the pinned PyYAML
+  with the runtime-matrix check and its self-test, the Dependabot check and its self-test,
+  the workflow checks and their self-test, the version self-tests, the archive self-test,
+  documentation links, installer configs, and the audit watchdog that fails when any
+  scheduled audit's last success on `main` is more than a day and a half old and when a
+  workflow the tree schedules has produced no run from its own cron within that cron's
+  longest slot plus a day, counted from the first slot after the moment it reached `main` and
+  failed at once when no such moment is recorded (`macos.yml` and `security-scan.yml` are
+  watched that way); the repair press judges and dispatches the same ref) on a matrix that
+  runs the release environment (Node 20, Python 3.12) and the floor the README promises (Node
+  18, Python 3.8), a `core-checks` job (the six shared checks, called once per leg from
+  `.github/workflows/core-checks.yml`), a `package` job (build the archive, check it, install
+  from the extracted copy), a `lint` job (actionlint and shellcheck, each from a
+  checksum-verified release tarball, over the workflows and then over `installers/*.sh` and
+  `Tools/*.sh`), and a `windows` job (PowerShell parser, a real `tracert` trace, and the same
+  archive installed with the `.ps1` installers).
 - `.github/workflows/core-checks.yml` — a `workflow_call` workflow holding the six checks
   `ci.yml` and `macos.yml` both run (syntax checks, smoke test, conformance, differential
   test, injection test and session-survival test), with the runner and runtime pair passed

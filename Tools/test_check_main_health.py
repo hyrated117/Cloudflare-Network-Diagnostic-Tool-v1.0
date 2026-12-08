@@ -26,8 +26,10 @@ a `Validate` run saying so:
   many of the window's commits it covered: that is what the two `Workers Builds` runs do
   on every commit, and nothing else looked at them; it is reported without failing the
   audit, since a check nobody requires cannot gate a merge. A check that passed on any of
-  those commits, reported on only one of them, was still running on any of them, or is a
-  required context is not reported, and the newest run of a name on each commit decides;
+  those commits, concluded red on fewer than two of them, or is a required context is not
+  reported; a run still queued or in progress is not counted, so one still queued on the
+  newest commit keeps the streak the commits behind it carry, and the newest concluded run
+  of a name on each commit decides;
 - that notice has a deadline, so it is not repeated forever: the streak is dated by walking
   back past the window while every commit ran it red, the walk ends at the first commit
   that did not report it, ran it green, or was still running it, and the date reached is a
@@ -407,7 +409,28 @@ class RepeatedFailures(unittest.TestCase):
         window = recent(with_lint("failure"), with_lint("failure"))
         self.assertEqual([], main_health.repeated_failures(window, REQUIRED))
 
-    def test_a_check_still_running_on_a_recent_commit_is_not_a_streak(self):
+    def test_a_check_still_queued_on_the_newest_commit_keeps_its_streak(self):
+        window = recent(
+            green()
+            + [
+                workers(
+                    number=700,
+                    conclusion="",
+                    status="queued",
+                    started=None,
+                    completed=None,
+                )
+            ],
+            green() + [workers(number=701)],
+            green() + [workers(number=702)],
+        )
+        found = main_health.repeated_failures(window, REQUIRED)
+        self.assertEqual(1, len(found), found)
+        self.assertEqual(2, found[0].commits)
+        self.assertEqual(3, found[0].total)
+        self.assertTrue(found[0].instant)
+
+    def test_a_check_still_running_on_its_only_concluded_commit_is_not_a_streak(self):
         window = recent(
             green() + [workers(number=700)],
             green() + [workers(number=701, conclusion="", status="in_progress")],

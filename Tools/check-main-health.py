@@ -61,10 +61,12 @@ is required it blocks nothing and `judge()` never looks at it. So the audit also
 the newest `HISTORY` commits of `main` (five) and their check runs, and names a
 non-required check that concluded red on every one of those commits that reported it,
 with the app that reported it and how many of the window's commits it covered. One
-commit is not a streak: a check has to have reported on at least two of them, because one
+commit is not a streak: a check has to have concluded on at least two of them, because one
 merge can carry a broken check without that being the state of the branch, and a check
-still queued on any of them is not counted as red there. The newest run of each name on
-each commit decides, as it does on the tip, so a re-run that went green clears the streak.
+still queued or in progress is not counted at all, because a run that has not concluded
+is neither red nor green: one still queued on the newest commit keeps the streak the
+commits behind it carry. The newest run of each name on each commit decides, as it does
+on the tip, so a re-run that went green clears the streak.
 The notice also says when every run reported a zero-second duration, with the duration
 that was measured rather than a claim about what the run did: a zero-second duration is
 what the timestamps say, and the run's own log is where the reason is. The report does
@@ -411,12 +413,13 @@ def repeated_failures(history, required):
     across the window is the branch's state rather than one commit's, so it is reported by
     check and by app with how many of the window's commits it covered.
 
-    A check must have reported on `MIN_STREAK` commits to be a streak: one commit can
-    carry a broken check while the branch is fine. A run that has not concluded on any of
-    them is not red there, so a check still queued on the newest commit does not lose a
-    streak it already had on the older ones. A passing conclusion on any commit breaks it,
-    and the newest run of each name on each commit decides, as it does on the tip, so a
-    re-run that went green clears the streak.
+    A check must have concluded on `MIN_STREAK` commits to be a streak: one commit can
+    carry a broken check while the branch is fine. A run that has not concluded is neither
+    red nor green, so it is left out rather than ending the streak: a check still queued on
+    the newest commit keeps the streak the commits behind it carry, and that is what every
+    push's first minutes look like. A passing conclusion on any commit that concluded
+    breaks it, and the newest run of each name on each commit decides, as it does on the
+    tip, so a re-run that went green clears the streak.
 
     `instant` says every one of those runs reported `started_at == completed_at`. It is
     left false when any run has no timestamps or ones that put it before it started: a
@@ -432,25 +435,29 @@ def repeated_failures(history, required):
     for name, runs in reported.items():
         if name in required_names:
             continue
-        if len(runs) < MIN_STREAK:
-            continue
-        if any(str(run.get("status") or "") != COMPLETED for run in runs):
+        # A run still queued or in progress has concluded neither red nor green, so it is
+        # left out rather than read as a pass or as the streak's end: every push's newest
+        # commit carries a queued run for its first minutes, and dropping the streak there
+        # would hide it on exactly the commit a merge just made.
+        concluded = [run for run in runs if str(run.get("status") or "") == COMPLETED]
+        if len(concluded) < MIN_STREAK:
             continue
         if any(
-            str(run.get("conclusion") or "") in PASSING_CONCLUSIONS for run in runs
+            str(run.get("conclusion") or "") in PASSING_CONCLUSIONS
+            for run in concluded
         ):
             continue
-        newest = max(runs, key=identity)
+        newest = max(concluded, key=identity)
         durations = [
             seconds_between(run.get("started_at"), run.get("completed_at"))
-            for run in runs
+            for run in concluded
         ]
         found.append(
             Repeated(
                 name,
                 app_of(newest),
                 str(newest.get("conclusion") or "") or "no conclusion",
-                len(runs),
+                len(concluded),
                 total,
                 all(seconds == 0 for seconds in durations),
                 str(newest.get("html_url") or ""),

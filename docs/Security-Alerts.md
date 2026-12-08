@@ -7,14 +7,16 @@ alert, whether that fix has reached `main`, and how old the analysis behind the 
 Readings here are dated. The alert data below was read on **2026-12-07**, with `main` at
 `cd8c2a3` ("Say the recorded start ends a schedule's absence, not only its wait (#229)").
 The fix states were re-read on **2026-12-08**, with `main` at `d15e635`: #215 and #220 are
-both merged, so every fix below is on `main`. The alert list itself was not re-read — no
-second `AI Scan` analysis exists — so the rows stay open until one lands.
+both merged, so every fix below is on `main`. The alert list was read again on
+**2026-12-08**, with `main` at `7a33d3b`, and four of the ten were dismissed: the six rows
+below that are still open have no second `AI Scan` analysis to close them.
 
 ## The reading
 
 | Property | Value |
 | --- | --- |
-| Open alerts | 10 (`#4`–`#13`) |
+| Open alerts | 6 (`#5`, `#6`, `#9`, `#10`, `#12`, `#13`) |
+| Dismissed | 4 (`#4`, `#7`, `#8`, `#11`), 2026-12-08 |
 | Tool | `AI Scan`, category `security-generic` |
 | Analysed commit | `47b5f93` — "Harden release workflow and update actions", 2026-11-20 |
 | Ref | `refs/heads/main` |
@@ -39,14 +41,14 @@ gives the commit that changes it.
 
 | Alert | Rule | Severity | Where scanned | Last scan | Fix | State |
 | --- | --- | --- | --- | --- | --- | --- |
-| `#4` | CWE-918 SSRF | high | `server/index.js:79` | 2026-11-22 | PR #220 — `d15e635` (blocked ranges, redirects refused) | **Fixed on `main`**, alert stale |
+| `#4` | CWE-918 SSRF | high | `server/index.js:79` | 2026-11-22 | PR #220 — `d15e635` (blocked ranges, redirects refused) | **Dismissed** 2026-12-08, fix on `main` |
 | `#5` | CWE-1236 CSV formula | medium | `server/index.js:125` | 2026-11-22 | PR #215 — `57594c0` (formula guard on keys and string cells) | **Fixed on `main`**, alert stale |
 | `#6` | CWE-400 resource use | medium | `server/index.js:83` | 2026-11-22 | `a07c88c` (64 KiB cap while reading, both servers) | **Fixed on `main`**, alert stale |
-| `#7` | CWE-400 resource use | medium | `server/index.py:77` | 2026-11-22 | PR #220 — `d15e635` (`read_with_deadline`) | **Fixed on `main`**, alert stale |
-| `#8` | CWE-248 uncaught exception | medium | `server/index.py:83` | 2026-11-22 | PR #220 — `d15e635` (parse depth capped at 100) | **Fixed on `main`**, alert stale |
+| `#7` | CWE-400 resource use | medium | `server/index.py:77` | 2026-11-22 | PR #220 — `d15e635` (`read_with_deadline`) | **Dismissed** 2026-12-08, fix on `main` |
+| `#8` | CWE-248 uncaught exception | medium | `server/index.py:83` | 2026-11-22 | PR #220 — `d15e635` (parse depth capped at 100) | **Dismissed** 2026-12-08, fix on `main` |
 | `#9` | CWE-88 argument injection | low | `server/index.js:98` | 2026-11-22 | `75a17c1` (destination starting with `-` refused) | **Fixed on `main`**, alert stale |
 | `#10` | CWE-88 argument injection | low | `server/index.py:96` | 2026-11-22 | `75a17c1` (destination starting with `-` refused) | **Fixed on `main`**, alert stale |
-| `#11` | CWE-918 SSRF | medium | `server/index.py:77` | 2026-11-22 | PR #220 — `d15e635` (blocked ranges, redirects refused) | **Fixed on `main`**, alert stale |
+| `#11` | CWE-918 SSRF | medium | `server/index.py:77` | 2026-11-22 | PR #220 — `d15e635` (blocked ranges, redirects refused) | **Dismissed** 2026-12-08, fix on `main` |
 | `#12` | CWE-1236 CSV formula | medium | `server/index.py:127` | 2026-11-22 | PR #215 — `57594c0` (formula guard on keys and string cells) | **Fixed on `main`**, alert stale |
 | `#13` | CWE-248 uncaught exception | medium | `server/index.py:77` | 2026-11-22 | `261a4f3` (`HTTPException` caught around the DoH request) | **Fixed on `main`**, alert stale |
 
@@ -97,6 +99,14 @@ The branch commits those pull requests were reviewed at (`0024ab1`, `f08817b`, `
 `51ee76b`) are not on `main`: both were squash-merged, so the squash commit is the fix the
 rows name.
 
+Of these six, `#4`, `#7`, `#8` and `#11` were dismissed on 2026-12-08 with reason `won't
+fix` and a comment naming PR #220, the commit that carries the fix and the check pinning it
+on `main`: the conformance run's blocked-target and redirect cases for the two SSRF rows,
+`Tools/test_doh_deadline.py` for the deadline row, and the conformance deep-body-then-ping
+case for the `RecursionError` row. Those checks ran green at `7a33d3b`, where
+`Tools/run-tests.py` also passed 31 of 31. `#5` and `#12` stayed open: their fix is #215, which this reading did
+not dismiss, and their guard is pinned by `check_csv_formula` in the same conformance run.
+
 ## Why no other scan can close these
 
 Code scanning closes an alert per tool: it closes when a newer analysis by the tool that
@@ -109,9 +119,10 @@ different tool's clean upload says nothing about an `ai-scan/*` alert.
   its own. Its three ever (`#1`–`#3`, `actions/missing-workflow-permissions`) closed as
   `fixed` on 2026-11-17 and 2026-12-02, which is the mechanism working when a tool does
   re-analyse; it does not reach `ai-scan/cwe-918`, `-1236`, `-400`, `-248` or `-88`.
-- **A new `AI Scan` analysis is the only thing that moves a row.** All ten fixes are on
-  `main` now, so one analysis of the current tree would close every row. Merging #215 and
-  #220 changed nothing on the Security tab, because that upload is what closes an alert.
+- **A new `AI Scan` analysis is the only thing that re-judges a row.** All ten fixes are on
+  `main` now, so one analysis of the current tree would close the six open rows. Merging
+  #215 and #220 changed nothing on the Security tab, because that upload is what closes an
+  alert; dismissal is the other exit, and the four rows above took it on 2026-12-08.
 - **The uploader may be dormant or may have been a single upload.** The API shows one
   analysis and no successor either way; which it is lives in the repository's Security
   settings, not in the alert data.
@@ -135,7 +146,8 @@ well below either figure.
    not moved. `/repos/{owner}/{repo}/code-scanning/analyses?tool_name=AI Scan` settles it
    in one call: a second entry there is the event that flips rows.
 2. Record the new reading date and the analysis commit at the top, then update `State`
-   for each alert whose fix has landed. An alert GitHub now marks fixed can be deleted
+   for each alert whose fix has landed, and any dismissal with its date, reason and
+   comment. An alert GitHub now marks fixed can be deleted
    from the register's open list; a vanished instance with no fix means the finding moved
    and should be re-read, not dropped.
 3. Treat the alert list and this file as a pair: the list carries the finding and its

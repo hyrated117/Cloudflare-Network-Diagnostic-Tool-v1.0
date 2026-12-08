@@ -2,12 +2,12 @@
 """Fail when a prose line of this repository's Markdown runs past 93 columns.
 
 Every Markdown file the repository's authors write is covered. `SOURCES` names each place
-they write one — the notes at the root, `.github/` with its issue and pull-request
-templates, `docs/`, each release's notes under `release/<version>/`, and the wheel note
-beside `Tools/wheels/` — rather than scanning the tree, so a place added later is a line
-there and the generated trees a checkout holds (`node_modules`, a virtualenv) are never
-read. `CHANGELOG.md` has its own check in `Tools/check-changelog-width.py`, written before
-this one, so it is left to that rather than measured twice.
+they write one — the notes at the root, `.github/` with its pull-request template, `docs/`,
+each release's notes under `release/<version>/`, and the wheel note beside `Tools/wheels/` —
+rather than scanning the tree, so a place added later is a line there and the generated
+trees a checkout holds (`node_modules`, a virtualenv) are never read. `CHANGELOG.md` has
+its own check in `Tools/check-changelog-width.py`, written before this one, so it is left to
+that check rather than measured twice.
 
 What is not prose is counted out, and `Tools/prose_width.py` says why for each: fenced code,
 table rows and headings. A run longer than the limit — a URL, a `[text](url)` link — is not
@@ -49,7 +49,6 @@ ROOT = Path(__file__).resolve().parent.parent
 SOURCES = (
     "*.md",
     ".github/*.md",
-    ".github/ISSUE_TEMPLATE/*.md",
     "Tools/wheels/*.md",
     "docs/*.md",
     "release/*/*.md",

@@ -4,8 +4,11 @@ The repository's **Security → Code scanning** tab is the live list of alerts. 
 records what that list cannot show on its own: the commit or pull request that fixes each
 alert, whether that fix has reached `main`, and how old the analysis behind the list is.
 
-Readings here are dated. This one was taken on **2026-12-07**, with `main` at `cd8c2a3`
-("Say the recorded start ends a schedule's absence, not only its wait (#229)").
+Readings here are dated. The alert data below was read on **2026-12-07**, with `main` at
+`cd8c2a3` ("Say the recorded start ends a schedule's absence, not only its wait (#229)").
+The fix states were re-read on **2026-12-08**, with `main` at `d15e635`: #215 and #220 are
+both merged, so every fix below is on `main`. The alert list itself was not re-read — no
+second `AI Scan` analysis exists — so the rows stay open until one lands.
 
 ## The reading
 
@@ -25,8 +28,8 @@ Readings here are dated. This one was taken on **2026-12-07**, with `main` at `c
 The tool behind these ten has analysed this repository exactly once. That analysis is
 `2223577728`, created 2026-11-22T08:29:02Z against the 2026-11-20 tree, and it reported
 the ten alerts below; no second analysis has followed it in the 420 commits `main` has
-taken since. Every alert therefore still carries a `47b5f93` instance, including the four
-whose fixes landed afterwards — the list is a reading of a tree from before those fixes,
+taken since. Every alert therefore still carries a `47b5f93` instance, including all ten,
+whose fixes have since landed — the list is a reading of a tree from before those fixes,
 kept current by nothing.
 
 ## Register
@@ -36,15 +39,15 @@ gives the commit that changes it.
 
 | Alert | Rule | Severity | Where scanned | Last scan | Fix | State |
 | --- | --- | --- | --- | --- | --- | --- |
-| `#4` | CWE-918 SSRF | high | `server/index.js:79` | 2026-11-22 | PR #220 — `9d26bce` (blocked ranges, redirects refused) | In review |
-| `#5` | CWE-1236 CSV formula | medium | `server/index.js:125` | 2026-11-22 | PR #215 — `0024ab1`, `f08817b` (formula guard on keys and string cells) | In review |
+| `#4` | CWE-918 SSRF | high | `server/index.js:79` | 2026-11-22 | PR #220 — `d15e635` (blocked ranges, redirects refused) | **Fixed on `main`**, alert stale |
+| `#5` | CWE-1236 CSV formula | medium | `server/index.js:125` | 2026-11-22 | PR #215 — `57594c0` (formula guard on keys and string cells) | **Fixed on `main`**, alert stale |
 | `#6` | CWE-400 resource use | medium | `server/index.js:83` | 2026-11-22 | `a07c88c` (64 KiB cap while reading, both servers) | **Fixed on `main`**, alert stale |
-| `#7` | CWE-400 resource use | medium | `server/index.py:77` | 2026-11-22 | PR #220 — `9d26bce` (`read_with_deadline`) | In review |
-| `#8` | CWE-248 uncaught exception | medium | `server/index.py:83` | 2026-11-22 | PR #220 — `51ee76b` (parse depth capped at 100) | In review |
+| `#7` | CWE-400 resource use | medium | `server/index.py:77` | 2026-11-22 | PR #220 — `d15e635` (`read_with_deadline`) | **Fixed on `main`**, alert stale |
+| `#8` | CWE-248 uncaught exception | medium | `server/index.py:83` | 2026-11-22 | PR #220 — `d15e635` (parse depth capped at 100) | **Fixed on `main`**, alert stale |
 | `#9` | CWE-88 argument injection | low | `server/index.js:98` | 2026-11-22 | `75a17c1` (destination starting with `-` refused) | **Fixed on `main`**, alert stale |
 | `#10` | CWE-88 argument injection | low | `server/index.py:96` | 2026-11-22 | `75a17c1` (destination starting with `-` refused) | **Fixed on `main`**, alert stale |
-| `#11` | CWE-918 SSRF | medium | `server/index.py:77` | 2026-11-22 | PR #220 — `9d26bce` (blocked ranges, redirects refused) | In review |
-| `#12` | CWE-1236 CSV formula | medium | `server/index.py:127` | 2026-11-22 | PR #215 — `0024ab1`, `f08817b` (formula guard on keys and string cells) | In review |
+| `#11` | CWE-918 SSRF | medium | `server/index.py:77` | 2026-11-22 | PR #220 — `d15e635` (blocked ranges, redirects refused) | **Fixed on `main`**, alert stale |
+| `#12` | CWE-1236 CSV formula | medium | `server/index.py:127` | 2026-11-22 | PR #215 — `57594c0` (formula guard on keys and string cells) | **Fixed on `main`**, alert stale |
 | `#13` | CWE-248 uncaught exception | medium | `server/index.py:77` | 2026-11-22 | `261a4f3` (`HTTPException` caught around the DoH request) | **Fixed on `main`**, alert stale |
 
 ## Already fixed on `main`
@@ -72,24 +75,27 @@ the alert. The tool's only analysis is the 2026-11-20 tree, so these four remain
 with a `47b5f93` instance until a new `AI Scan` upload lands on `main` — which is also
 true of the six below.
 
-## Open, with the fix in review
+## Fixed by #215 and #220, merged on 2026-12-07 and 2026-12-08
 
-Six alerts describe behaviour still on `main`, fixed by the two stacked pull requests:
+Six alerts describe behaviour that was on `main` when this register was first written and
+is not any more. Both pull requests are merged, and the fix each row names is the squash
+commit GitHub put on `main`:
 
-- **`#5`, `#12`** — PR [#215](https://github.com/hyrated117/Cloudflare-Network-Diagnostic-Tool-v1.0/pull/215)
-  commits `0024ab1` and `f08817b`: string cells and field names beginning with `=`, `+`,
+- **`#5`, `#12`** — PR [#215](https://github.com/hyrated117/Cloudflare-Network-Diagnostic-Tool-v1.0/pull/215),
+  merged as `57594c0` (2026-12-07): string cells and field names beginning with `=`, `+`,
   `-`, `@`, tab or carriage return are apostrophe-prefixed; numbers are untouched.
-- **`#4`, `#11`** — PR [#220](https://github.com/hyrated117/Cloudflare-Network-Diagnostic-Tool-v1.0/pull/220)
-  commit `9d26bce`: `doh_test` refuses a host that is, or resolves to, a loopback,
-  private or link-local range, and no longer follows redirects.
-- **`#7`** — same commit: Python reads the body against one 5-second deadline instead of
-  `urlopen`'s per-socket timeout.
-- **`#8`** — PR #220 commit `51ee76b`: both servers measure bracket depth first and
-  answer a body nested past 100 levels as `raw` text, where Python's `RecursionError`
-  became an error response and Node parsed the body into a nested value.
+- **`#4`, `#11`** — PR [#220](https://github.com/hyrated117/Cloudflare-Network-Diagnostic-Tool-v1.0/pull/220),
+  merged as `d15e635` (2026-12-08): `doh_test` refuses a host that is, or resolves to, a
+  loopback, private, link-local, CGNAT or NAT64 range, and no longer follows redirects.
+- **`#7`** — the same commit: Python reads the body against one 5-second deadline instead
+  of `urlopen`'s per-socket timeout.
+- **`#8`** — the same commit: both servers measure bracket depth first and answer a body
+  nested past 100 levels as `raw` text, where Python's `RecursionError` became an error
+  response and Node parsed the body into a nested value.
 
-Merge order matters: #215 is the base of #220, so merge #215 first and retarget #220 to
-`main`; the other order drags the CSV diff into #220 or conflicts.
+The branch commits those pull requests were reviewed at (`0024ab1`, `f08817b`, `9d26bce`,
+`51ee76b`) are not on `main`: both were squash-merged, so the squash commit is the fix the
+rows name.
 
 ## Why no other scan can close these
 
@@ -103,16 +109,15 @@ different tool's clean upload says nothing about an `ai-scan/*` alert.
   its own. Its three ever (`#1`–`#3`, `actions/missing-workflow-permissions`) closed as
   `fixed` on 2026-11-17 and 2026-12-02, which is the mechanism working when a tool does
   re-analyse; it does not reach `ai-scan/cwe-918`, `-1236`, `-400`, `-248` or `-88`.
-- **A new `AI Scan` analysis is the only thing that moves a row.** It would close `#6`,
-  `#9`, `#10` and `#13` on its own, then `#5`/`#12` once #215 merges and
-  `#4`/`#11`/`#7`/`#8` once #220 does. Merging either pull request changes nothing on the
-  Security tab until that upload exists.
+- **A new `AI Scan` analysis is the only thing that moves a row.** All ten fixes are on
+  `main` now, so one analysis of the current tree would close every row. Merging #215 and
+  #220 changed nothing on the Security tab, because that upload is what closes an alert.
 - **The uploader may be dormant or may have been a single upload.** The API shows one
   analysis and no successor either way; which it is lives in the repository's Security
   settings, not in the alert data.
 - **Deleting the analysis is not the exit.** It is marked deletable, and deleting it would
-  remove all ten alerts at once — six findings whose fixes are still in unmerged pull
-  requests, and the only record that they were raised.
+  remove all ten alerts at once — ten findings whose fixes are on `main` but which no
+  analysis has re-judged, and the only record that they were raised.
 
 ## The alert's depth figure
 

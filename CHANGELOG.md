@@ -13,12 +13,19 @@ entries have been removed. The first version in this repository is `1.0.0`.
 ## [Unreleased]
 
 ### Added
+- `docs/Security-Alerts.md` records the 2026-12-08 dismissal of all ten `AI Scan` alerts
+  (`#4`–`#13`), each fixed on `main` by PR #215, PR #220 or the commit that carries it: the
+  open count is zero, and every dismissed row names its reason and the check that pins its
+  fix.
 - `Tools/check-conformance.py` now compares the two servers' DoH blocklists: it reads
   `BLOCKED_DOH_RANGES` from `server/index.js` and `BLOCKED_DOH_NETWORKS` from
   `server/index.py`, holds each to the check's own expected set and names any missing or
   unexpected range, then probes one literal from every expected range — including the NAT64
   prefixes `64:ff9b::/96` and `64:ff9b:1::/48` — and requires both servers to refuse it.
   The expected set is written down, so a range removed from both servers fails too.
+- `Tools/test_check_conformance.py` pins that comparison: the shipped lists are the
+  expected set, and a range removed from or added to one server or both produces a finding
+  naming the server and the range, so a coordinated edit cannot pass either.
 - Both servers refuse a URL containing a backslash or an IPv6 zone id with
   `url must be a valid HTTP(S) URL`, and Python canonicalises legacy numeric IPv4
   spellings — decimal, octal, hex (a bare `0x` part counts as zero), one to four parts, an

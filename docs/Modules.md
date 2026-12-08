@@ -52,6 +52,11 @@ Resolves a domain to IPv4 and IPv6 addresses.
   resolver rejects it and the labels are malformed (an empty label, one over 63
   characters), both servers report the same `domain is not a valid hostname` result
   instead of the resolver's own wording, which differs between the two runtimes.
+- Resolution is the system resolver's and carries no deadline of its own: a resolver that
+  never answers holds the call for that resolver's timeout. The lever is the same one
+  `doh_test` documents below — glibc's `RES_OPTIONS`, where `RES_OPTIONS=timeout:2
+  attempts:1` caps the wait at about two seconds — and Windows and macOS have no
+  equivalent, so there the resolver's default stands.
 
 ```json
 {"jsonrpc":"2.0","id":1,"method":"tools/call",
@@ -97,7 +102,13 @@ Sends a GET request to a caller-supplied DNS-over-HTTPS endpoint.
   as it is for `dns_check`: `getaddrinfo` and `dns.lookup` have no timeout of their own, so
   a resolver that never answers can hold the call for the resolver's own timeout. That is
   the price of the peer check below, which no longer needs a resolver thread to stop
-  waiting for. Everything after the lookup is inside the five seconds: Python gives each
+  waiting for. A deployment that wants the bound tighter sets it on the resolver rather
+  than in the server: glibc honours `RES_OPTIONS`, and both servers inherit it because
+  both reach the resolver through `getaddrinfo`, as does `dns_check`.
+  `RES_OPTIONS=timeout:2 attempts:1` caps the wait at about two seconds; the total is the
+  timeout times the attempts, so `timeout:1` alone still waits two of them. Windows and
+  macOS have no equivalent lever, so there the resolver's default is the bound. Everything
+  after the lookup is inside the five seconds: Python gives each
   stage the time left and closes the socket when the deadline passes, and Node aborts the
   request on its signal. An endpoint that drips a byte at a time — header or body —
   therefore cannot hold the synchronous server open, and a connect that outlives the

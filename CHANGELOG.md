@@ -15,10 +15,10 @@ entries have been removed. The first version in this repository is `1.0.0`.
 ### Added
 - `Tools/check-conformance.py` now compares the two servers' DoH blocklists: it reads
   `BLOCKED_DOH_RANGES` from `server/index.js` and `BLOCKED_DOH_NETWORKS` from
-  `server/index.py`, fails when the sets differ and names the range only one side declares,
-  then probes one literal from every declared range — including the NAT64 prefixes
-  `64:ff9b::/96` and `64:ff9b:1::/48` — and requires both servers to refuse it. The probes
-  follow the lists, so a range added to both is exercised without editing the check.
+  `server/index.py`, holds each to the check's own expected set and names any missing or
+  unexpected range, then probes one literal from every expected range — including the NAT64
+  prefixes `64:ff9b::/96` and `64:ff9b:1::/48` — and requires both servers to refuse it.
+  The expected set is written down, so a range removed from both servers fails too.
 - The Workers Builds runbook's Part G names the Builds API route that deletes the two build
   triggers no file in this repository can remove: `DELETE
   /accounts/<account id>/builds/triggers/<trigger_uuid>` with a token holding Workers CI

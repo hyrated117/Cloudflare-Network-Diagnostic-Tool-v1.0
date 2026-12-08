@@ -90,18 +90,36 @@ the oldest commit that carried the streak. Once that date is older than `DEADLIN
 `escalate: ` line and `.github/workflows/main-health-audit.yml` files one issue for it,
 found by its title, so the ninety-six runs a day a cron would make still file one issue
 rather than ninety-six comments. A run that prints no such line closes it, so an issue
-left behind by a check that went green does not read as current. The walk is bounded by
-`LOOKBACK` commits, so a streak that reaches all of them is *at least* that old and the
-report says so. The listing the window came from already carries each commit's committer
-date, so dating the streak reads nothing new; a listing that carries no date for the
-commit the walk reached leaves the notice as it was, with a warning, because the deadline
-is not worth failing a tip over. This still does not fail the audit:
+left behind by a check that went green does not read as current.
+
+The walk is not bounded by the listing the window came from. A repository that lands more
+than a listing's worth of commits inside the deadline would otherwise never date a streak
+past it: this one lands a hundred commits a day and a half, and a walk that stopped at
+its first page dated a four-day streak as a few hours old, so the escalation could never
+fire on the repository the deadline exists for. So the walk reads the next page of commits
+when the one it has runs out, one read per commit walked, shared by every check red on
+that commit, and one listing read per `COMMIT_PAGE` commits, and it stops for a check at
+the first commit that did not run it red, or at `WALK_LIMIT` commits, so a check red
+since the repository began cannot cost a read per commit that has ever landed. It walks
+to that boundary rather than stopping once the date reached is old enough to escalate,
+because a commit's date is when it was written, not when it landed: this branch carries a
+commit dated 2026-11-28 that merged in December, so stopping at the first old date would
+date a four-day streak as ten. A walk that reaches `WALK_LIMIT` is *at least* that old
+and the report says so. The listings carry every
+commit's committer date, so dating the streak reads nothing new; a listing that carries no
+date for the commit the walk reached leaves the notice as it was, with a warning, because
+the deadline is not worth failing a tip over. A read that fails inside the walk is the
+same best effort: the notices keep the dates the walk had reached, with a warning naming
+the read, rather than failing a tip whose required checks were judged. This still does not
+fail the audit:
 the check cannot gate a merge, and no push to this repository can repair a build that
 fails before it reads the tree, so the escalation asks an integration's owner to fix or
 retire it rather than turning a healthy `main` red.
 
-A read that fails fails the audit. A run that cannot say whether `main` is green has not
-judged it, and exiting zero would claim something it never saw. The retry, the rate-limit
+A read that fails fails the audit, with the exception above: a walk that could not date a
+streak leaves its notice as it stands instead of failing a tip it already judged. A run
+that cannot say whether `main` is green has not judged it, and exiting zero would claim
+something it never saw. The retry, the rate-limit
 test and the required checks are `Tools/check-ruleset.py`'s, imported rather than copied:
 that file already asks the same API the same way, and `Tools/test_retry_drift.py` holds
 every copy of the retry equal to the others, so a third would be a third fix to land.
@@ -181,11 +199,16 @@ MIN_STREAK = 2
 # one merge is repaired first, and short enough that an integration nobody maintains is
 # answered within a release cycle.
 DEADLINE_DAYS = 7.0
+# What one page of commits holds: GitHub's maximum, and the read a walk that dates a streak
+# pays per hundred commits it covers. A page is not a bound on the walk: the walk follows
+# the listing onto the next page, because a repository can land a page's worth of commits
+# inside the deadline a streak is given.
+COMMIT_PAGE = 100
 # How many commits a streak may be walked back over to date it. Each older commit costs one
-# read, and only for a check that is already a streak, so the walk stops at the first
-# commit that did not run it red. The bound is what keeps a check red since the repository
-# began from costing a read per commit it has ever had.
-LOOKBACK = 20
+# read, shared by every check that is red on it, so the walk normally stops at the first
+# commit that did not run a check red. This is the bound that keeps a check red since the
+# repository began from costing a read per commit it has ever had.
+WALK_LIMIT = 400
 
 _LOADED = {}
 
@@ -224,7 +247,7 @@ class Repeated(NamedTuple):
     url: str
     # The committer date of the oldest commit that carried the streak, or None when the
     # listing carries no date for it, and how many commits that walk read. The date is a
-    # lower bound on the streak's age, since the walk stops at `LOOKBACK` commits.
+    # lower bound on the streak's age, since the walk stops at `WALK_LIMIT` commits.
     since: Optional[datetime] = None
     depth: int = 0
 
@@ -390,52 +413,120 @@ def repeated_failures(history, required):
     return sorted(found, key=lambda item: (item.app.casefold(), item.context))
 
 
-def dated(repeated, history, older, read_runs, dates, repo, token):
+def dated(
+    repeated,
+    history,
+    older,
+    read_runs,
+    dates,
+    repo,
+    token,
+    more=None,
+):
     """Each streak with the oldest commit that carried it, walked back from the window.
 
-    `history` is the window the streak was found in, newest first, and `older` is the
-    commits past it, newest first. The walk starts at the oldest window commit that ran the
+    `history` is the window the streaks were found in, newest first, and `older` is the
+    commits past it, newest first. The walk starts at the oldest window commit that ran a
     check, then reads commits further back while each one ran it red: a commit that did not
-    report it, ran it green, or was still running it ends the walk there, because the
-    streak may have begun at any of those. So the date reached is a lower bound on the
-    streak's age rather than the day it started, and the report says "at least" for it.
+    report it, ran it green, or was still running it ends that streak's walk there, because
+    it may have begun at any of those. So the date reached is a lower bound on the streak's
+    age rather than the day it started, and the report says "at least" for it.
+
+    One walk dates every streak, because the commits are the same for all of them: each
+    commit's runs are read once and every streak is judged from that read, so a second red
+    check costs a date rather than a second pass over the same history. The walk goes on
+    while any streak still has commits to walk, and each one stops at the first commit that
+    did not run it red or at `WALK_LIMIT` commits, which is the bound that keeps a check red
+    since the repository began affordable.
+
+    The walk does not stop where `older` runs out. `more(page)` reads the next page of
+    commits, because a repository that lands more than a page inside `deadline` would
+    otherwise never date a streak past it: each page costs one read and each commit walked
+    one more. It does not stop once the date reached is old enough to escalate: a commit's
+    date is when it was written, not when it landed, so the first old date in the walk is
+    not the age of the streak, and stopping there would date one as older than it is.
 
     `dates` maps a commit to when it landed, taken from the listing the walk started with,
-    so dating a streak costs no read of its own: that listing already carries every
-    commit's committer date. A commit the listing has no date for is best effort in the
-    same way — the deadline is a reason to fix an integration, not a judgment of the tip —
-    so the streak's notice is left exactly as it was, with a warning naming the commit,
-    rather than failing an audit whose required checks are fine.
+    and each page `more` returns carries its own, so dating a streak costs no read of its
+    own. A commit the listing has no date for is best effort in the same way — the deadline
+    is a reason to fix an integration, not a judgment of the tip — so the streak's notice
+    is left exactly as it was, with a warning naming the commit, rather than failing an
+    audit whose required checks are fine. A read that fails in the walk is best effort for
+    the same reason: the notices keep the dates the walk had reached, with a warning naming
+    the read, because a date short of the streak's age is worth more than failing a tip
+    whose required checks were judged.
     """
-    dated_items = []
+    known = dict(dates)
+    oldest = []
+    depths = []
     for item in repeated:
-        oldest = None
+        carried = None
         for sha, runs in reversed(history):
             if latest_runs(runs).get(item.context) is not None:
-                oldest = sha
+                carried = sha
                 break
-        depth = item.commits
-        # The bound is the walk's own rather than the caller's: a listing longer than the
-        # lookback must not turn one check red since the repository began into a read per
-        # commit it has ever had.
-        for sha in older[: max(LOOKBACK - len(history), 0)]:
-            run = latest_runs(read_runs(repo, sha, token)).get(item.context)
+        oldest.append(carried)
+        depths.append(item.commits)
+    pending = [str(sha) for sha in older]
+    page = 1
+    walking = list(range(len(repeated)))
+    while walking:
+        # A streak at `WALK_LIMIT` is done; the ones beside it still have commits to walk.
+        walking = [index for index in walking if depths[index] < WALK_LIMIT]
+        if not walking:
+            break
+        if not pending:
+            if more is None:
+                break
+            page += 1
+            try:
+                listed = [(str(sha), when) for sha, when in more(page)]
+            except ReadError as error:
+                print(
+                    "warning: could not read the next page of commits while dating "
+                    f"the streaks, so their notices keep the dates the walk reached: "
+                    f"{error}",
+                    file=sys.stderr,
+                )
+                break
+            pending = [sha for sha, _when in listed]
+            if not pending:
+                break
+            for sha, when in listed:
+                known.setdefault(sha, when)
+        sha = pending.pop(0)
+        try:
+            latest = latest_runs(read_runs(repo, sha, token))
+        except ReadError as error:
+            print(
+                f"warning: could not read {sha} while dating the streaks, so their "
+                f"notices keep the dates the walk reached: {error}",
+                file=sys.stderr,
+            )
+            break
+        still = []
+        for index in walking:
+            run = latest.get(repeated[index].context)
             if (
                 run is None
                 or str(run.get("status") or "") != COMPLETED
                 or str(run.get("conclusion") or "") in PASSING_CONCLUSIONS
             ):
-                break
-            oldest = sha
-            depth += 1
-        since = dates.get(oldest) if oldest is not None else None
-        if oldest is not None and since is None:
+                continue
+            oldest[index] = sha
+            depths[index] += 1
+            still.append(index)
+        walking = still
+    dated_items = []
+    for index, item in enumerate(repeated):
+        since = known.get(oldest[index]) if oldest[index] is not None else None
+        if oldest[index] is not None and since is None:
             print(
                 f"warning: could not date the streak on {item.context}: the commit "
-                f"listing carries no date for {oldest}",
+                f"listing carries no date for {oldest[index]}",
                 file=sys.stderr,
             )
-        dated_items.append(item._replace(since=since, depth=depth))
+        dated_items.append(item._replace(since=since, depth=depths[index]))
     return dated_items
 
 
@@ -719,20 +810,29 @@ def check_runs_on(repo, sha, token=None):
     return runs
 
 
-def recent_commits(repo, token=None):
-    """The newest `LOOKBACK` commits and when each landed, newest first.
+def recent_commits(repo, token=None, page=1):
+    """One page of commits and when each landed, newest first.
 
-    The tip is normally the first of them; the audit still judges the tip it read when a
-    listing raced it, so a commit made between the two reads is not judged on either. The
-    listing is longer than the window a streak is found in, because a streak that is older
-    than the window has to be dated from commits past it, and a listing that stopped at
-    the window could never say a check had been red for longer than those commits span.
+    The first page holds `COMMIT_PAGE` commits, which is more than the window a streak is
+    found in: a streak that is older than the window has to be dated from commits past it,
+    and a listing that stopped at the window could never say a check had been red for
+    longer than those commits span. A walk that needs commits older than the first page
+    asks for the next one, so the cost of dating a streak is the commits it actually walks
+    rather than a listing read up front.
 
-    Each commit in the answer carries its own committer date, so the walk dates the oldest
-    commit it reaches from this read rather than asking for that commit again: a date the
-    API does not give is None, left to the walk's warning instead of failing a notice.
+    The tip is normally the first of the first page; the audit still judges the tip it read
+    when a listing raced it, so a commit made between the two reads is not judged on
+    either. Each commit in the answer carries its own committer date, so the walk dates the
+    oldest commit it reaches from these reads rather than asking for that commit again: a
+    date the API does not give is None, left to the walk's warning instead of failing a
+    notice. A page past the end of the branch is an empty list rather than an error, which
+    is how the walk learns it has reached the first commit.
     """
-    answer = api(repo, f"/commits?sha={DEFAULT_BRANCH}&per_page={LOOKBACK}", token)
+    answer = api(
+        repo,
+        f"/commits?sha={DEFAULT_BRANCH}&per_page={COMMIT_PAGE}&page={page}",
+        token,
+    )
     if not isinstance(answer, list):
         raise ReadError(
             f"the API answered for `{DEFAULT_BRANCH}` in {repo} with no commit list, so "
@@ -753,7 +853,7 @@ def recent_commits(repo, token=None):
         except (TypeError, ValueError):
             when = None
         commits.append((sha, when))
-    if not commits:
+    if not commits and page == 1:
         raise ReadError(
             f"the API answered for `{DEFAULT_BRANCH}` in {repo} with no commits, so the "
             "recent commits a streak would be measured over were not read"
@@ -778,9 +878,11 @@ def audit(
 
     Only the window is read for every run. The commits past it are read one at a time, and
     only for a check already found red across the window: a healthy repository pays one
-    listing for them and nothing else, and a repository with a streak pays a read per
-    commit until the streak ends or `LOOKBACK` runs out. Their dates come with that same
-    listing, so dating the streak costs no read of its own.
+    listing page for them and nothing else, and a repository with a streak pays one read
+    per commit, shared by every streak red there, until they all end or `WALK_LIMIT` runs
+    out, with one more listing page per `COMMIT_PAGE` commits walked. Their dates come with
+    those listings, so dating the streak costs no read of its own; a read that fails during
+    that walk warns and leaves the notice as it was rather than failing the tip's judgment.
     """
     read_tip = read_tip or tip_of
     read_runs = read_runs or check_runs_on
@@ -804,7 +906,14 @@ def audit(
         repeated = repeated_failures(history, contexts)
         if repeated:
             repeated = dated(
-                repeated, history, shas[len(window) :], read_runs, dates, repo, token
+                repeated,
+                history,
+                shas[len(window) :],
+                read_runs,
+                dates,
+                repo,
+                token,
+                more=lambda page: read_history(repo, token, page),
             )
     except ReadError as error:
         return Tip("", now()), [], [], [str(error)]

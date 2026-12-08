@@ -88,8 +88,10 @@ makes and the shipped file itself. The limit is the changelog's own — its entr
 wrapped by hand to it — so the check only turns a rule kept by hand into one a run fails.
 
 `Tools/check-doc-width.py` holds the rest of the prose to the same limit: the notes at the
-root, every file under `docs/` and the instructions under `.github/`, with
-`Tools/test_check_doc_width.py` pinning the exemptions and judging every covered file. What
+root, `.github/` with its issue and pull-request templates, every file under `docs/`, each
+release's notes under `release/` and the wheel note under `Tools/wheels/`, with
+`Tools/test_check_doc_width.py` pinning the exemptions, the scope and every covered file.
+What
 cannot be wrapped is counted out — fenced code, a table row, a heading — and so is a line
 holding one run longer than the limit, a link whose URL alone is past it, since no wrap
 brings that line under the limit and the fix would be to move the link, not to break it.

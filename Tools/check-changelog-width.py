@@ -26,20 +26,12 @@ import prose_width  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
 CHANGELOG = ROOT / "CHANGELOG.md"
-# The widest a prose line may be. Every line of CHANGELOG.md was wrapped to this by hand
-# before the check existed, so the number is the file's own, not a new preference.
-LIMIT = prose_width.LIMIT
 NAME = "CHANGELOG.md"
 
 
-def long_lines(text, limit=LIMIT):
-    """Every (line number, columns) past the limit, with fenced code blocks left out."""
-    return prose_width.long_lines(text, limit)
-
-
-def check(text, limit=LIMIT):
+def check(text):
     """The findings for one changelog's text, one line each, ready to print."""
-    return prose_width.check(text, NAME, limit)
+    return prose_width.check(text, NAME)
 
 
 def main(path=CHANGELOG):
@@ -49,11 +41,11 @@ def main(path=CHANGELOG):
         print(finding)
     if findings:
         print(
-            f"{len(findings)} line(s) past {LIMIT} columns: wrap the prose, keeping every "
-            "word, rather than shortening it"
+            f"{len(findings)} line(s) past {prose_width.LIMIT} columns: wrap the prose, "
+            "keeping every word, rather than shortening it"
         )
         return 1
-    print(f"ok {NAME}: no prose line past {LIMIT} columns")
+    print(f"ok {NAME}: no prose line past {prose_width.LIMIT} columns")
     return 0
 
 

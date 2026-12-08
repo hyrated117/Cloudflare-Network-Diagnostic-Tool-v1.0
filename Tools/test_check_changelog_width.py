@@ -63,10 +63,6 @@ class Findings(unittest.TestCase):
             ["CHANGELOG.md:4: 100 columns, 7 past the 93-column limit"],
         )
 
-    def test_a_custom_limit_is_honoured(self):
-        self.assertEqual(check_changelog_width.check("x" * 40, limit=39),
-                         ["CHANGELOG.md:1: 40 columns, 1 past the 39-column limit"])
-
     def test_shipped_changelog_is_wrapped(self):
         self.assertEqual(
             check_changelog_width.check(CHANGELOG.read_text(encoding="utf-8")), []

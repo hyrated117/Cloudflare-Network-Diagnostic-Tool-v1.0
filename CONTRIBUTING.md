@@ -780,8 +780,10 @@ commits of `main` and names a non-required check that concluded red on every one
 that ran it, with the app that reported it and how many of the window's commits it
 covered: that is what the two `Workers Builds` runs from the Cloudflare app do on every
 commit, and neither can block a merge (neither is a required context) nor be repaired by
-any push. A check has to have reported on at least two of those commits to be called a
-streak, and one that passed on any of them is not. That notice has a deadline of seven
+any push. A check has to have concluded red on at least two of those commits to be called
+a streak, and one that passed on any of them is not; a run still queued or in progress is
+not counted either way, so one still queued on the newest commit keeps the streak the
+commits behind it carry. That notice has a deadline of seven
 days (`--deadline-days`), because a sentence printed on every run is one a reader learns to
 skip: the audit walks back past the window while each commit ran the check red and dates
 the oldest commit that carried it — a commit that did not report it, ran it green or was

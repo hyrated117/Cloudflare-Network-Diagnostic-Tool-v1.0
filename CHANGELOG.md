@@ -14,6 +14,15 @@ entries have been removed. The first version in this repository is `1.0.0`.
 ## [Unreleased]
 
 ### Added
+- The main health audit keeps a non-required check's streak while the newest commit's run
+  is still queued: `Tools/check-main-health.py` now leaves a run that has not concluded out
+  of the streak instead of dropping the whole check, because a run still queued is neither
+  red nor green and every push's first minutes carry one. Before this, a merge to `main`
+  silenced both `Workers Builds` notices and their deadlines until their builds had
+  concluded, and a run still queued on an older commit did the same.
+  `Tools/test_check_main_health.py` pins the queued newest commit keeping its streak, the
+  count of commits the notice says it covered, and a check whose only other run is still
+  running not being a streak.
 - Both width checks take `--fix`, which writes the wrap instead of asking for it: each
   reported line is split between two atoms in `Tools/prose_width.py`, so the words, the
   code spans and the links come out as they went in, and `same_atoms()` is the comparison

@@ -14,6 +14,13 @@ entries have been removed. The first version in this repository is `1.0.0`.
 ## [Unreleased]
 
 ### Added
+- `Tools/check-python-width.py` counts the prose lines of `Tools/*.py` and `server/*.py`
+  that run past 93 columns: a line inside a docstring, or one that holds only a comment, is
+  prose and is measured, while a code line is not however long it is, and neither is a
+  trailing comment after code. It is a census rather than a
+  gate — it prints every line past the limit, how many each file holds and the total, and
+  exits 0 — because the tools are not wrapped yet and a check that failed would block the
+  wrapping. `Tools/test_check_python_width.py` pins the reading, the scope and the status.
 - `docs/Workers-Builds.md` names the audit that already reports its failures: the
   paragraph reading the sub-second build timestamps links `Tools/check-main-health.py`
   and `.github/workflows/main-health-audit.yml`, so a reader asking whether anything

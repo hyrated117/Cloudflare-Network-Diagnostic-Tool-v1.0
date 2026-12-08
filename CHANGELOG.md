@@ -19,6 +19,9 @@ entries have been removed. The first version in this repository is `1.0.0`.
   unexpected range, then probes one literal from every expected range — including the NAT64
   prefixes `64:ff9b::/96` and `64:ff9b:1::/48` — and requires both servers to refuse it.
   The expected set is written down, so a range removed from both servers fails too.
+- `Tools/test_check_conformance.py` pins that comparison: the shipped lists are the
+  expected set, and a range removed from or added to one server or both produces a finding
+  naming the server and the range, so a coordinated edit cannot pass either.
 - The ruleset and main-health audits' drill issues name every drill input the dispatch set,
   not only the branch that ran. With both `simulate_drift` and `simulate_failure` ticked,
   the issue used to say `(simulate_failure)` and nothing recorded that drift had been asked

@@ -122,7 +122,7 @@ import urllib.error
 import urllib.request
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import NamedTuple
+from typing import NamedTuple, Optional
 
 HERE = Path(__file__).resolve().parent
 RULESET_AUDIT = HERE / "check-ruleset.py"
@@ -212,7 +212,7 @@ class Repeated(NamedTuple):
     # The committer date of the oldest commit that carried the streak, or None when the
     # listing carries no date for it, and how many commits that walk read. The date is a
     # lower bound on the streak's age, since the walk stops at `LOOKBACK` commits.
-    since: datetime | None = None
+    since: Optional[datetime] = None
     depth: int = 0
 
 

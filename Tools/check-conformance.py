@@ -27,7 +27,7 @@ which is how the Windows job exercises the tracert path and the macOS `trace` jo
 traceroute macOS ships.
 
 The DoH cases are served by a loopback HTTP fixture listening on 127.0.0.1:0: it
-returns JSON bodies of exactly 64 KiB and one byte more, a body nested 2000 deep, and a
+returns JSON bodies of exactly 64 KiB and one byte more, a body nested 20,000 levels deep, and a
 302, so the shared body cap, the shared parse depth and the refused redirect are asserted
 without contacting a DoH provider. `CNDT_DOH_TEST_ORIGIN` names that fixture's origin, so
 the session also proves a second private target is still refused with the switch set.
@@ -87,10 +87,11 @@ CSV_FORMULA_EXPECTED = {
 # `splitlines()` cannot be used to read it back: the whole quoted cell is asserted.
 CSV_FORMULA_GUARDED_CR = "\"'\r=1+1\""
 DOH_REDIRECT_ID = 31
-# A redirect is reported, not followed and not read: the fixture's target answers 200 with
-# a `pad` body, so the status code tells a refused redirect from a followed one, and the
-# 302 carries a body of its own that a server reading the 3xx would return in place of the
-# empty `raw` expected here.
+DOH_UPGRADE_ID = 45
+DOH_IDENTITY_ID = 46
+DOH_REDIRECT_TARGET = "/redirect-target"
+# The fixture records requests to the redirect target. The 302 has a payload of its own
+# that would replace the expected empty raw body if read.
 EXPECTED_DOH_REDIRECT = {"status": "error", "statusCode": 302, "response": {"raw": ""}}
 DOH_BLOCKED_MESSAGE = "url must not target a loopback, private or link-local address"
 # A body nested this deep is past both servers' parse depth, so it is answered as raw
@@ -206,8 +207,9 @@ REQUESTS = [
     # Answered from the hosts file by the system resolver, not by DNS: the one lookup both
     # servers must make through getaddrinfo. `check_hosts_name` asserts the answer below.
     {"jsonrpc": "2.0", "id": HOSTS_NAME_ID, "method": "tools/call", "params": {"name": "dns_check", "arguments": {"domain": "localhost"}}},
-    # Served by the loopback fixture too: a 302 whose target it also serves, so following
-    # the redirect would be visible as a 200 and a body rather than the 302.
+    {"jsonrpc": "2.0", "id": DOH_UPGRADE_ID, "method": "tools/call", "params": {"name": "doh_test", "arguments": {"url": f"http://127.0.0.1:{DOH_PORT_PLACEHOLDER}/upgrade"}}},
+    {"jsonrpc": "2.0", "id": DOH_IDENTITY_ID, "method": "tools/call", "params": {"name": "doh_test", "arguments": {"url": f"http://127.0.0.1:{DOH_PORT_PLACEHOLDER}/identity"}}},
+    # The fixture records hits to the 302's target.
     {"jsonrpc": "2.0", "id": DOH_REDIRECT_ID, "method": "tools/call", "params": {"name": "doh_test", "arguments": {"url": f"http://127.0.0.1:{DOH_PORT_PLACEHOLDER}/redirect"}}},
     # A body nested past the shared parse depth, then a ping: the raw text must come back
     # and the session must still answer (alert #8).
@@ -287,6 +289,8 @@ net.createConnection = function createConnection(options, ...rest) {
 PIN_PYTHON_STUB = '''\
 """Answer the rebinding name for Tools/check-conformance.py."""
 
+import errno
+import os
 import socket
 import sys
 import time
@@ -323,12 +327,30 @@ def getaddrinfo(host, port, *args, **kwargs):
 
 
 socket.getaddrinfo = getaddrinfo
+
+if os.environ.get("CNDT_CONFORMANCE_STUB_DIAL"):
+    def connect(self, sockaddr):
+        print("conformance-pin-dial: %s:%d" % sockaddr[:2], file=sys.stderr)
+        raise ConnectionRefusedError(errno.ECONNREFUSED, "conformance pin dial")
+
+    socket.socket.connect = connect
 '''
 
 # Loaded with `node --require` for the same session, and answers the name the same way.
 PIN_NODE_STUB = """\
 'use strict';
 const dns = require('node:dns');
+if (process.env.CNDT_CONFORMANCE_STUB_DIAL) {
+  // Intercept the address passed to TCP after Node runs its connection-time lookup.
+  const { TCP } = process.binding('tcp_wrap');
+  const { UV_ECONNREFUSED } = process.binding('uv');
+  TCP.prototype.connect = TCP.prototype.connect6 = function (request, address, port) {
+    process.stderr.write(`conformance-pin-dial: ${address}:${port}\\n`);
+    // Complete asynchronously, after the HTTP client has attached its socket listeners.
+    setImmediate(() => request.oncomplete(UV_ECONNREFUSED, this, request, false, false));
+    return 0;
+  };
+}
 let calls = 0;
 let fallbackCalls = 0;
 const pinLookup = () => {
@@ -562,12 +584,33 @@ class DohFixtureHandler(BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(body)
             return
+        if self.path == "/upgrade":
+            # Keep the upgraded socket open so closing it is the client's job.
+            self.protocol_version = "HTTP/1.1"
+            self.connection.settimeout(DOH_BOUNDED_SECONDS)
+            self.close_connection = False
+            self.send_response(101)
+            self.send_header("Connection", "Upgrade")
+            self.send_header("Upgrade", "conformance")
+            self.end_headers()
+            return
+        if self.path in (DOH_REDIRECT_TARGET, "/identity"):
+            if self.path == DOH_REDIRECT_TARGET:
+                self.server.redirect_requests.append(self.path)
+            elif self.headers.get("Accept-Encoding") != "identity":
+                return self.send_error(406)
+            body = b'{"answer":true}'
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
         if self.path == "/redirect":
             # A body on the 3xx itself, so a server that reads a redirect's payload
             # instead of dropping it fails the check rather than passing unseen.
             body = b'{"redirect":true}'
             self.send_response(302)
-            self.send_header("Location", "/doh/1")
+            self.send_header("Location", DOH_REDIRECT_TARGET)
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
             self.wfile.write(body)
@@ -593,6 +636,7 @@ class DohFixtureHandler(BaseHTTPRequestHandler):
 def start_doh_fixture():
     server = ThreadingHTTPServer(("127.0.0.1", 0), DohFixtureHandler)
     server.daemon_threads = True
+    server.redirect_requests = []
     threading.Thread(target=server.serve_forever, daemon=True).start()
     return server
 
@@ -710,7 +754,9 @@ def check_csv_formula(label, normalized):
         fail(f"{label}: the guarded carriage-return cell {CSV_FORMULA_GUARDED_CR!r} is missing from {content!r}")
 
 
-def run_server(command, workdir, label, doh_port):
+def run_server(command, workdir, label, doh_fixture):
+    doh_port = doh_fixture.server_address[1]
+    redirect_count = len(doh_fixture.redirect_requests)
     completed = run(command, build_env(workdir, doh_port), payload(doh_port))
     try:
         decoded = responses(completed)
@@ -739,6 +785,17 @@ def run_server(command, workdir, label, doh_port):
     check_health_scores(label, normalized)
     check_doh_cap(label, normalized)
     check_doh_redirect(label, normalized)
+    if len(doh_fixture.redirect_requests) != redirect_count:
+        fail(f"{label}: the redirect target received requests")
+    results = {response.get("id"): response for response in normalized}
+    for request_id, expected in (
+        (DOH_UPGRADE_ID, {"status": "error", "statusCode": 101, "response": {"raw": ""}}),
+        (DOH_IDENTITY_ID, {"status": "ok", "statusCode": 200, "response": {"answer": True}}),
+    ):
+        structured = ((results.get(request_id) or {}).get("result") or {}).get("structuredContent") or {}
+        actual = {key: structured.get(key) for key in expected}
+        if actual != expected:
+            fail(f"{label}: DoH case {request_id} returned {actual}, expected {expected}")
     check_doh_deep(label, normalized)
     check_doh_scope(label, normalized)
     check_hosts_name(label, normalized)
@@ -823,18 +880,21 @@ def pin_env(workdir, doh_port):
 def check_doh_pin(label, command, workdir, doh_port):
     """The dial must be the address the check accepted, not a second lookup of the name.
 
-    The stub answers the name with a public address first and with the fixture's loopback
-    address after that, which is DNS rebinding. A server that resolves again reaches the
-    fixture and answers its body; one that dials the checked address has to fail, with one
-    lookup and inside the deadline.
+    The stub answers with a permitted address first and loopback on a second lookup.
+    The dial stub records the socket address and refuses the connection without dialing.
     """
     started = time.monotonic()
-    completed = run(command, pin_env(workdir, doh_port), pin_payload(doh_port))
+    env = pin_env(workdir, doh_port)
+    env["CNDT_CONFORMANCE_STUB_DIAL"] = "1"
+    completed = run(command, env, pin_payload(doh_port))
     elapsed = time.monotonic() - started
     answers = {response.get("id"): response for response in responses(completed)}
     structured = ((answers.get(PIN_ID) or {}).get("result") or {}).get("structuredContent") or {}
     if structured.get("status") != "error" or structured.get("response"):
         fail(f"{label}: a rebinding name reached an address the check refused: {json.dumps(structured)[:220]}")
+    dials = re.findall(r"^conformance-pin-dial: (.+)$", completed.stderr, re.MULTILINE)
+    if dials != [f"{PIN_CHECKED}:{doh_port}"]:
+        fail(f"{label}: dialed {dials!r}, expected only {PIN_CHECKED}:{doh_port}")
     lookups = completed.stderr.count(PIN_MARKER)
     if lookups != 1:
         fail(f"{label}: the target was resolved {lookups} times, expected once (the dial resolved it again)")
@@ -1000,11 +1060,11 @@ def main():
             (workdir / "pin-node.cjs").write_text(PIN_NODE_STUB, encoding="utf-8")
             doh_port = doh_fixture.server_address[1]
 
-            expected = run_server(PYTHON_SERVER, workdir, "server/index.py", doh_port)
+            expected = run_server(PYTHON_SERVER, workdir, "server/index.py", doh_fixture)
             if NODE_SERVER is None:
                 fail("node was not found on PATH")
             else:
-                compare(expected, run_server(NODE_SERVER, workdir, "server/index.js", doh_port))
+                compare(expected, run_server(NODE_SERVER, workdir, "server/index.js", doh_fixture))
 
             check_doh_blocks("server/index.py", PYTHON_SERVER, workdir, doh_port)
             check_doh_stall("server/index.py", PYTHON_SERVER, workdir, doh_port)

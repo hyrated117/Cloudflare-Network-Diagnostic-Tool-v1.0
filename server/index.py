@@ -100,6 +100,10 @@ class PinnedHTTPSConnection(PinnedHTTPConnection, http.client.HTTPSConnection):
 
     def connect(self):
         self.sock = self.dial()
+        remaining = self.deadline - time.monotonic()
+        if remaining <= 0:
+            raise TimeoutError(doh_timeout_message())
+        self.sock.settimeout(remaining)
         self.sock = self._context.wrap_socket(self.sock, server_hostname=self.host)
 
 
@@ -283,7 +287,7 @@ def resolve_with_deadline(host, port, deadline):
 def doh_target_addresses(scheme, host, port, deadline):
     """The addresses the request may dial, in resolver order.
 
-    One resolution decides both questions: every answer must be public, and the request
+    One resolution decides both questions: every answer must pass the filter, and the request
     dials only these answers — in this order — so the addresses that were checked are the
     addresses that are dialed and a later, different answer cannot redirect it (CWE-918).
     A literal address is its own answer. A name that does not resolve returns no addresses
@@ -628,10 +632,10 @@ class DiagnosticServer:
             # below would be handed None instead of a name.
             raise ValueError("url must be a valid HTTP(S) URL")
         default_port = 443 if parsed.scheme == "https" else 80
-        # The unquoted name, as urllib handed the host to `http.client`: a percent-encoded
-        # space is a space once decoded, and `http.client` refuses the control character
-        # in it as an invalid URL rather than asking the resolver about the encoded form.
+        # Reject whitespace exposed by percent decoding before it reaches the resolver.
         host = urllib.parse.unquote(parsed.hostname)
+        if any(ch.isspace() for ch in host):
+            raise ValueError("url must be a valid HTTP(S) URL")
         # The deadline starts before the lookup: `getaddrinfo` has no timeout of its own,
         # and the five seconds this tool reports cover resolution as well as the request.
         deadline = time.monotonic() + DOH_TIMEOUT_SECONDS
@@ -666,6 +670,7 @@ class DiagnosticServer:
                 # it too rather than by a window of its own.
                 connection = connection_class(host, port if port is not None else default_port, timeout=max(guard.remaining(), 0.001))
                 connection.pinned = pinned
+                connection.deadline = deadline
                 try:
                     connection.connect()
                 except OSError as exc:
@@ -693,12 +698,10 @@ class DiagnosticServer:
             target = parsed.path or "/"
             if parsed.query:
                 target = f"{target}?{parsed.query}"
-            connection.request("GET", target, headers={"Accept": "application/dns-json", "User-Agent": "Cloudflare-Diagnostic-Tool/1.0"})
+            connection.request("GET", target, headers={"Accept": "application/dns-json", "Accept-Encoding": "identity", "User-Agent": "Cloudflare-Diagnostic-Tool/1.0"})
             response = connection.getresponse()
-            if 300 <= response.status < 400:
-                # A redirect is reported, not followed and not read: the result carries
-                # its status and an empty body, so a 3xx body — or one that stalls —
-                # neither reaches the caller nor holds the request open.
+            if response.status == 101 or 300 <= response.status < 400:
+                # Report protocol switches and redirects without reading their bodies.
                 return self.doh_result(url, response.status, b"")
             payload = read_with_deadline(response, deadline)
             if guard.expired:

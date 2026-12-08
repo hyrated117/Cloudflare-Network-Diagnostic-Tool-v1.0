@@ -170,7 +170,7 @@ const lookupDoh = (host, signal) => new Promise((resolve, reject) => {
 });
 
 // The addresses the request may dial, decided once and checked before the request: every
-// answer the name has must be public, and the connection is pinned to one of them rather
+// answer must pass the address filter, and the connection is pinned to one of them rather
 // than resolving the name again, so a name that answers with a different address a moment
 // later (DNS rebinding) cannot reach a private target. They are returned in resolver order
 // so the request can try the next one when an address cannot be dialed. `null` means the
@@ -217,7 +217,7 @@ const requestDoh = (url, targets, signal) => new Promise((resolve, reject) => {
       port: url.port || undefined,
       path: `${url.pathname || '/'}${url.search}`,
       method: 'GET',
-      headers: { Accept: 'application/dns-json', 'User-Agent': 'Cloudflare-Diagnostic-Tool/1.0' },
+      headers: { Accept: 'application/dns-json', 'Accept-Encoding': 'identity', 'User-Agent': 'Cloudflare-Diagnostic-Tool/1.0' },
       signal,
       // A fresh connection per attempt: a socket the agent pooled for this origin could
       // otherwise carry the request to an address this call did not choose.
@@ -229,6 +229,10 @@ const requestDoh = (url, targets, signal) => new Promise((resolve, reject) => {
         },
       }),
     }, resolve);
+    request.on('upgrade', (response, socket) => {
+      socket.destroy();
+      resolve(response);
+    });
     request.on('socket', (socket) => socket.once('connect', () => { connected = true; }));
     request.on('error', (error) => {
       if (!connected && !signal.aborted && targets && index + 1 < targets.length) {
@@ -388,10 +392,9 @@ class DiagnosticServer {
     }
     try {
       const response = await requestDoh(url, targets, signal);
-      if (response.statusCode >= 300 && response.statusCode < 400) {
-        // A redirect is reported, not followed and not read: the result carries its
-        // status and an empty body, so a 3xx body cannot reach the caller or stall the
-        // request.
+      if (response.statusCode === 101 || (response.statusCode >= 300 && response.statusCode < 400)) {
+        // Report protocol switches and redirects with their status and an empty body.
+        // Neither an upgraded stream nor a 3xx body can stall the request.
         response.destroy();
         return { tool: 'doh_test', url: input, status: 'error', statusCode: response.statusCode, response: { raw: '' }, timestamp: timestamp() };
       }

@@ -2153,7 +2153,7 @@ entries have been removed. The first version in this repository is `1.0.0`.
   every target. `Tools/check-conformance.py` pins the refusal message, a second private
   target refused while the fixture origin is named, the 302 of a redirect that is not
   followed and returns the empty body the fixture's payload would have filled, a
-  2000-deep body answered as raw text with the session still answering the
+  20,000-deep body answered as raw text with the session still answering the
   ping after it, a second session run without the switch, a stalled header phase answered
   with the shared timeout message inside the deadline, and a rebinding name a second
   lookup would point at the fixture: one lookup, no fixture body, and the session still

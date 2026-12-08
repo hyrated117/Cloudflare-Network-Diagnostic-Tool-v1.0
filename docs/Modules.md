@@ -81,7 +81,8 @@ Sends a GET request to a caller-supplied DNS-over-HTTPS endpoint.
 - A URL containing a raw control character (NUL, tab, newline, any C0 control or DEL) is
   rejected with `url must be a valid HTTP(S) URL` rather than stripped or percent-encoded,
   and so is a port that is not a number or is above 65535.
-- Sends `Accept: application/dns-json` and `User-Agent: Cloudflare-Diagnostic-Tool/1.0`.
+- Sends `Accept: application/dns-json`, `Accept-Encoding: identity` and
+  `User-Agent: Cloudflare-Diagnostic-Tool/1.0`.
 - 5 second overall deadline that starts before the name is looked up and covers the
   lookup, the connection, the status line, the headers and the body. Python gives each
   stage the time left, runs the resolver in a thread it stops waiting for at the deadline
@@ -100,13 +101,15 @@ Sends a GET request to a caller-supplied DNS-over-HTTPS endpoint.
   covers `127.0.0.0/8`, `::1`, `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`,
   `100.64.0.0/10`, `169.254.0.0/16`, `fc00::/7`, `fe80::/10`, `0.0.0.0/8`, `::`,
   IPv4-mapped addresses, and a name that resolves to any of them. The name is resolved
-  once, before the request: every answer must be public, and the request dials only those
-  answers, in resolver order, until one connects — so a dual-stack name whose first
-  answer cannot be routed still reaches the next one, while a TLS handshake failure is
+  once, before the request: no answer may match a blocked range. Addresses outside
+  those ranges, including documentation addresses such as `192.0.2.9`, are eligible.
+  The request dials only the checked answers, in resolver order, until one connects.
+  A dual-stack name whose first answer cannot be routed still reaches the next one,
+  while a TLS handshake failure is
   that address's result rather than a reason to try the next (Node retries only a connect
-  that never completed, and Python does the same) — rather than resolving the name again,
-  so a name that answers with a different address a moment later (DNS rebinding) cannot
-  reach the private target. An IP literal is dialed as written and never sent to the
+  that never completed, and Python does the same). Neither server resolves the name
+  again, so a name that answers with a different address a moment later (DNS rebinding)
+  cannot reach the private target. An IP literal is dialed as written and never sent to the
   resolver. Every attempt shares the one deadline. A name with no
   answer is a `domain does not resolve` tool result: neither server falls back to
   resolving it again at connect time. The Host header, and over TLS the certificate check,
@@ -118,7 +121,7 @@ Sends a GET request to a caller-supplied DNS-over-HTTPS endpoint.
 - A redirect is not followed and its body is not read: the 3xx comes back as a result
   carrying its `statusCode` and an empty `raw`, so an allowed endpoint cannot point the
   server at a private target, and a 3xx payload cannot reach the caller or stall the
-  request.
+  request. An HTTP 101 protocol switch also returns its status and an empty `raw`.
 - `CNDT_DOH_TEST_ORIGIN=http://127.0.0.1:PORT` names the single origin the loopback
   fixtures the checks run against are reached at. It opens that origin only: the same
   origin with another scheme, host or port, and every other private address, is still
@@ -135,9 +138,8 @@ Sends a GET request to a caller-supplied DNS-over-HTTPS endpoint.
 
 The result includes `statusCode` and the decoded `response`. The echoed `url` is the
 string the client sent, unchanged — `https://host` keeps no trailing slash — on both
-servers. Note that any public HTTP(S) URL is fetched, not only Cloudflare endpoints —
-treat the tool as a general request helper for what a client can reach; loopback, private
-and link-local targets, and redirects, are refused.
+servers. The tool accepts HTTP(S) endpoints beyond Cloudflare. No resolved address may
+match a blocked range, and redirects are not followed.
 
 ## trace_route
 

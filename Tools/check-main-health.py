@@ -74,7 +74,13 @@ permanently red over the exact condition this paragraph exists to tell apart fro
 red. The same notices are appended to the run's step summary when GitHub provides one,
 and so is every finding that fails the audit, because a run's log is read by nobody who
 was not already looking for a failure and the summary sits on the run's own page; a
-summary that cannot be written is a warning, not a failure.
+summary that cannot be written is a warning, not a failure. Each notice, and each
+`escalate: ` line below, is also printed as a GitHub `::notice` or `::warning` command,
+which the runner turns into an annotation on the check run: both are then read on the
+run's page and through the check run's annotations endpoint, neither of which needs a
+token, where the log the same line also lands in is the half a reader has to be signed
+in for. GitHub keeps ten annotations of each level on a step, so a repository with more
+streaks than that has the rest in the log and the summary.
 
 That notice has a deadline, because a sentence printed on every run is one a reader learns
 to skip. The audit walks back from the window to the first commit that did not run the
@@ -142,6 +148,13 @@ REQUIRED_APP = "github-actions"
 COMPLETED = "completed"
 # Where GitHub hands a step a file whose Markdown it shows on the run's own page.
 STEP_SUMMARY = "GITHUB_STEP_SUMMARY"
+# How many annotations one level may carry on a step: GitHub keeps ten and drops the rest,
+# so a repository with more streaks than that has the remainder in the log and the summary.
+ANNOTATION_LIMIT = 10
+# The titles of the two annotations the report writes. The colon is text here: `annotate()`
+# escapes it, so it cannot start a property of its own.
+STREAK_TITLE = "main health: a non-required check is red on every recent commit"
+DEADLINE_TITLE = "main health: a non-required check is past its deadline"
 # How long a commit may sit on the tip with a required context not reported or not
 # concluded before that is a finding. A push starts this audit before its own checks
 # exist, and a healthy `main` reports every required context within a few minutes, so
@@ -458,6 +471,25 @@ def cell(text):
         # nothing.
         .replace(":", "&#58;")
     )
+
+
+def escaped(text):
+    """A message GitHub's workflow-command parser reads as text, not as another command."""
+    return str(text).replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+
+
+def annotate(level, title, message):
+    """One `::notice` or `::warning` command, so the line lands on the check run.
+
+    GitHub parses a workflow command out of a step's log and shows it on the run's page,
+    and the check run's annotations endpoint answers with it without a token: the log the
+    same line is also in is the half a reader has to be signed in for. The title is a
+    property, so `:`, `,`, `%` and a newline are escaped there and the command cannot end
+    early or gain a property; the message after `::` carries only the three escapes, so a
+    check named with a colon reads as it was named.
+    """
+    where = escaped(title).replace(":", "%3A").replace(",", "%2C")
+    print(f"::{level} title={where}::{escaped(message)}", flush=True)
 
 
 def step_summary(repeated, findings, counts="", escalated=(), deadline=DEADLINE_DAYS):
@@ -894,6 +926,7 @@ def report(
                     "after it landed"
                 )
     escalated = []
+    noticed = 0
     for item in repeated:
         duration = (
             " (a zero-second duration on each, so the timestamps say the run did not "
@@ -910,7 +943,7 @@ def report(
             # deadline it is past, and one issue is filed for it instead of one comment a
             # run. It is still not a `FAIL`: nothing that gates a merge is wrong here.
             escalated.append(item)
-            print(
+            line = (
                 f"escalate: {item.context}: {item.app} concluded {item.conclusion} on "
                 f"every commit of `{DEFAULT_BRANCH}` that ran it for at least "
                 f"{max(int(days), 1)} day(s), back to {item.since:%Y-%m-%d}, past the "
@@ -918,6 +951,11 @@ def report(
                 f"the workflow files one issue for it; it still cannot block a merge: "
                 f"{item.url}"
             )
+            print(line)
+            # The same line as an annotation, so the check run's own page and its public
+            # annotations endpoint carry it without a token, not only the log.
+            if len(escalated) <= ANNOTATION_LIMIT:
+                annotate("warning", DEADLINE_TITLE, line)
             continue
         deadline_note = ""
         if item.since is not None:
@@ -926,13 +964,19 @@ def report(
                 f"{item.since:%Y-%m-%d}, and it reaches the {deadline:g}-day deadline on "
                 f"{item.since + timedelta(days=deadline):%Y-%m-%d})"
             )
-        print(
+        line = (
             f"notice {item.context}: {item.app} concluded {item.conclusion} on all "
             f"{item.commits} of the last {item.total} commits of `{DEFAULT_BRANCH}` "
             f"that ran it{duration}, so no recent commit carries a green verdict from "
             f"it; it is not required, so it cannot block a merge: {item.url}"
             f"{deadline_note}"
         )
+        print(line)
+        # As an annotation too, so the dated notice is on the check run rather than only in
+        # a log a reader has to be signed in to open.
+        noticed += 1
+        if noticed <= ANNOTATION_LIMIT:
+            annotate("notice", STREAK_TITLE, line)
     counts = f"{passed} passed, {red} red, {pending} pending, {missing} missing"
     if repeated:
         counts = (

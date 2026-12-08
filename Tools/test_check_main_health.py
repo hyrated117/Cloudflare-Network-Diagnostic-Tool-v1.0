@@ -46,6 +46,12 @@ a `Validate` run saying so:
   counts, so the page an issue links to says why; a run with nothing to notice writes
   nothing, a summary that cannot be written warns without failing the audit, and the
   report cases isolate the variable so a runner's own summary file is never appended to;
+- the notice and the escalation reach the check run, not only the log: each is printed as
+  a `::notice` or `::warning` workflow command carrying the same words, so the check run's
+  own page and its public annotations endpoint show the dated notice and the `escalate: `
+  line to a reader without a token; a title's colon is escaped as a property, a check
+  named with a `%` or a newline cannot end the command early, a run with nothing to
+  report writes neither, and GitHub's ten-per-level cap is what stops a wider streak;
 - the newest run of a name decides, so a re-run that went green is not held against a
   failure it replaced — and a re-run that went red is not hidden by the success before
   it — but only a run the `github-actions` app reported is the gate: a newer run another
@@ -1052,6 +1058,53 @@ class Report(unittest.TestCase):
         self.assertEqual(0, status, err)
         self.assertIn("past the 7-day deadline", body)
         self.assertIn(WORKERS_APP, body)
+
+    def test_a_streak_notice_is_an_annotation_on_the_check_run(self):
+        with self.audit_with(green() + [workers()]):
+            status, out, err = self.invoke(["--repo", "o/r"])
+        self.assertEqual(0, status, err)
+        notice = [line for line in out.splitlines() if line.startswith("notice ")]
+        self.assertEqual(1, len(notice), out)
+        # The same words twice: the log line, and the command the runner turns into the
+        # annotation the check run answers with when no token is offered.
+        self.assertIn(
+            f"::notice title={main_health.STREAK_TITLE.replace(':', '%3A')}::{notice[0]}",
+            out,
+        )
+        self.assertIn("reaches the 7-day deadline on", notice[0])
+
+    def test_an_escalation_is_a_warning_annotation_on_the_check_run(self):
+        with self.audit_with(green() + [workers()], since_days=9):
+            status, out, err = self.invoke(["--repo", "o/r"])
+        self.assertEqual(0, status, err)
+        escalated = [line for line in out.splitlines() if line.startswith("escalate: ")]
+        self.assertEqual(1, len(escalated), out)
+        self.assertIn(
+            f"::warning title={main_health.DEADLINE_TITLE.replace(':', '%3A')}::"
+            f"{escalated[0]}",
+            out,
+        )
+
+    def test_a_run_with_nothing_to_report_writes_no_annotation(self):
+        with self.audit_with():
+            status, out, err = self.invoke(["--repo", "o/r"])
+        self.assertEqual(0, status, err)
+        self.assertNotIn("::notice", out)
+        self.assertNotIn("::warning", out)
+
+    def test_an_annotation_escapes_what_the_command_parser_reads(self):
+        hostile = "Workers 100%: builds\nsecond line"
+        with self.audit_with(green() + [check_run(hostile, "failure", number=701)]):
+            status, out, err = self.invoke(["--repo", "o/r"])
+        self.assertEqual(0, status, err)
+        annotation = [line for line in out.splitlines() if line.startswith("::notice")]
+        self.assertEqual(1, len(annotation), out)
+        # A percent opens an escape, and a newline would end the command and read as a
+        # second line of its own: both are escaped, so the annotation stays one command.
+        self.assertIn("Workers 100%25: builds%0Asecond line", annotation[0])
+        self.assertEqual(
+            1, sum(1 for line in out.splitlines() if line.startswith("::")), out
+        )
 
     def test_a_streak_that_cannot_be_dated_is_noticed_rather_than_failed(self):
         with self.audit_with(green() + [workers()], undated=True):

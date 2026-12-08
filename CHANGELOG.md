@@ -14,6 +14,14 @@ entries have been removed. The first version in this repository is `1.0.0`.
 ## [Unreleased]
 
 ### Added
+- The main health audit's dated notice and its `escalate: ` line are annotations on its
+  check run as well as log lines: `Tools/check-main-health.py` prints each as a `::notice`
+  or `::warning` workflow command, which GitHub shows on the run's page and answers from
+  the check run's annotations endpoint without a token, where the log needed one. The
+  command escapes a title's colon and a check's `%` or newline, so a check named to look
+  like a command cannot end it early, and GitHub's ten-per-level cap is what stops a wider
+  streak from writing more. `Tools/test_check_main_health.py` pins the notice, the
+  escalation, the escapes and a run with nothing to report writing neither.
 - The main health audit gives a non-required check a deadline rather than noticing it on
   every run forever: it walks back past the five-commit window while each commit ran the
   check red, dates the oldest commit that carried the streak from the listing it already

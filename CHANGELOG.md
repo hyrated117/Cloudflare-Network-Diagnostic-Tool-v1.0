@@ -2170,6 +2170,13 @@ entries have been removed. The first version in this repository is `1.0.0`.
   posted under that name could satisfy the merge gate. Each required context is now held
   to that app's id, and an unpinned context — or one pinned to another app — is reported
   with the id it needs
+- `doh_test` reports a response whose body stops before it is complete as a failed request
+  on both servers. Python's `read1` saw a short `Content-Length` body without raising and
+  answered `status: "ok"` with the partial body, while Node answered the bare stream error
+  `aborted`; both now return `DoH response ended before its body was complete`, for a body
+  framed by `Content-Length` and for a chunked body that ends before its last chunk.
+  `Tools/check-conformance.py` serves both cuts from its loopback fixture and asserts the
+  result on each server.
 
 ### Security
 - `export_results` defuses CSV formula injection (CWE-1236) in both servers: a string cell

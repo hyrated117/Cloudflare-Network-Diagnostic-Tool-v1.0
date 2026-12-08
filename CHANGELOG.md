@@ -13,6 +13,16 @@ entries have been removed. The first version in this repository is `1.0.0`.
 ## [Unreleased]
 
 ### Added
+- The TLS handshake is now tested against the five second deadline instead of assumed.
+  `Tools/check-conformance.py` starts a fixture that completes the TCP connect and then
+  dribbles handshake records without ever finishing one, and asserts that both servers
+  answer `DoH request exceeded 5 seconds` inside the deadline and still answer a ping
+  afterwards; it measured 5.2 s on Python and 5.1 s on Node, so the stage between the
+  connect and the status line is cut like the header and body stages already covered. The
+  same session pins the any-port policy, since its fixture listens on an ephemeral port:
+  restricting `doh_test` to 80 and 443 would refuse the self-hosted endpoints it is
+  pointed at and would close nothing, the address check being the boundary, and that
+  reasoning is now written down in `docs/Modules.md` next to the rule.
 - `docs/Security-Alerts.md` records the 2026-12-08 reading at `7a33d3b` and the dismissal of
   alerts `#4`, `#5`, `#7`, `#8`, `#11` and `#12`, each fixed on `main` by PR #220 or #215:
   the open count is now four, and every dismissed row names its reason and the check that

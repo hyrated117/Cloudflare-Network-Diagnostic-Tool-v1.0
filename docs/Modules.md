@@ -88,7 +88,8 @@ Sends a GET request to a caller-supplied DNS-over-HTTPS endpoint.
   and so is a port that is not a number or is above 65535.
 - Sends `Accept: application/dns-json`, `Accept-Encoding: identity` and
   `User-Agent: Cloudflare-Diagnostic-Tool/1.0`.
-- 5 second deadline over the connection, the status line, the headers and the body. It
+- 5 second deadline over the connection, the TLS handshake an `https` target makes, the
+  status line, the headers and the body. It
   starts once the name is resolved, because resolution is the system resolver's to bound,
   as it is for `dns_check`: `getaddrinfo` and `dns.lookup` have no timeout of their own, so
   a resolver that never answers can hold the call for the resolver's own timeout. That is
@@ -101,10 +102,11 @@ Sends a GET request to a caller-supplied DNS-over-HTTPS endpoint.
   macOS have no equivalent lever, so there the resolver's default is the bound. Everything
   after the lookup is inside the five seconds: Python gives each
   stage the time left and closes the socket when the deadline passes, and Node aborts the
-  request on its signal. An endpoint that drips a byte at a time — header or body —
-  therefore cannot hold the synchronous server open, and a connect that outlives the
-  deadline and a stalled body both come back as the shared `DoH request exceeded 5
-  seconds`. The body is parsed as JSON; a non-JSON body is returned as a `raw` string, and both servers keep
+  request on its signal. An endpoint that drips a byte at a time — handshake, header or
+  body — therefore cannot hold the synchronous server open, and a connect that outlives the
+  deadline, a handshake that never finishes and a stalled body all come back as the shared
+  `DoH request exceeded 5 seconds`. `Tools/check-conformance.py` asserts the handshake case
+  on both servers, since it is the one stage no dripped header or body reaches. The body is parsed as JSON; a non-JSON body is returned as a `raw` string, and both servers keep
   at most the first 4096 characters of it. A body nesting objects or arrays more than 100
   levels deep is not parsed either: it comes back as that same `raw` text, so a hostile
   endpoint cannot exhaust the parser's stack, and both servers answer such a body
@@ -134,7 +136,13 @@ Sends a GET request to a caller-supplied DNS-over-HTTPS endpoint.
   target itself, where this check cannot hold. Node opens a fresh connection for each
   request, so a socket pooled for the origin cannot carry it to an address that call did
   not choose. The check screens the address, not the port: a port the URL names is dialed
-  on that address.
+  on that address, and no port is refused. That is deliberate. A self-hosted resolver often
+  serves DoH on 8443 or 8053, which is exactly the endpoint this tool gets pointed at, so an
+  allowlist of 80 and 443 would refuse a real target; and it would close nothing, because
+  the boundary is the address check — a URL that names a private address is refused whatever
+  port it carries, and a caller who can name a public endpoint can open that port without
+  this tool. `Tools/check-conformance.py` pins the choice: its request to the fixture on an
+  ephemeral port has to complete, so a later change that restricted ports would fail there.
 - A redirect is not followed and its body is not read: the 3xx comes back as a result
   carrying its `statusCode` and an empty `raw`, so an allowed endpoint cannot point the
   server at a private target, and a 3xx payload cannot reach the caller or stall the

@@ -229,15 +229,23 @@ def blocked_doh_targets():
     return targets + list(BLOCKED_DOH_TARGETS)
 
 
-def check_doh_lists():
-    """Each server must declare exactly the expected ranges, or the lists have drifted."""
+def doh_list_findings(python, node):
+    """One finding per server whose declared ranges differ from the expected set."""
     expected = {str(ipaddress.ip_network(cidr)) for cidr in EXPECTED_DOH_RANGES}
-    for label, declared in zip(("server/index.py", "server/index.js"), declared_doh_ranges()):
+    findings = []
+    for label, declared in (("server/index.py", python), ("server/index.js", node)):
         if declared != expected:
-            fail(
+            findings.append(
                 f"{label} declares blocked DoH ranges that differ from the expected set: "
                 f"missing {sorted(expected - declared)}, unexpected {sorted(declared - expected)}"
             )
+    return findings
+
+
+def check_doh_lists():
+    """Each server must declare exactly the expected ranges, or the lists have drifted."""
+    for finding in doh_list_findings(*declared_doh_ranges()):
+        fail(finding)
 
 # Both servers stamp results the same way: UTC, milliseconds, `Z`. The value differs on
 # every call and between the servers; the shape must not, so it is compared.

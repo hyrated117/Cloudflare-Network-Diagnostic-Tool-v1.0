@@ -31,19 +31,30 @@ returns JSON bodies of exactly 64 KiB and one byte more, a body nested 20,000 le
 302, so the shared body cap, the shared parse depth and the refused redirect are asserted
 without contacting a DoH provider. `CNDT_DOH_TEST_ORIGIN` names that fixture's origin, so
 the session also proves a second private target is still refused with the switch set.
+Every range in the expected set is probed with one literal from it, and each server's
+declared list is compared with that set, so neither a one-sided nor a both-sided change
+can pass unnoticed.
 The rebinding case answers a public address to the lookup made before the request and the
 fixture's loopback address to the transport's own, so a server that judged the checked
 answer instead of the connected one would write its request to the fixture; the fixture
-records that, and the case asserts it stays empty.
+records that, and the case asserts it stays empty. A second fixture completes the TCP
+connect and then dribbles TLS handshake records without finishing one, so a handshake that
+never completes — the one stage no dripped header or body reaches — is asserted to come
+back as the shared deadline message on both servers. The DoH fixture the main session
+fetches listens on an ephemeral port, which `check_doh_any_port` turns into the pin on the
+any-port policy `docs/Modules.md` records: a server that restricted ports to 80 and 443
+could not answer it.
 """
 
 import argparse
 import difflib
+import ipaddress
 import json
 import os
 import re
 import shutil
 import socket
+import socketserver
 import subprocess
 import sys
 import tempfile
@@ -98,6 +109,8 @@ DOH_REDIRECT_TARGET = "/redirect-target"
 # that would replace the expected empty raw body if read.
 EXPECTED_DOH_REDIRECT = {"status": "error", "statusCode": 302, "response": {"raw": ""}}
 DOH_BLOCKED_MESSAGE = "url must not target a loopback, private or link-local address"
+DOH_VALID_URL_MESSAGE = "url must be a valid HTTP(S) URL"
+DOH_NO_ANSWER = "domain does not resolve"
 # A body nested this deep is past both servers' parse depth, so it is answered as raw
 # text: Python's parse used to raise RecursionError, which the handler surfaced as a
 # JSON-RPC error, while Node parsed it into a nested value. The ping
@@ -143,18 +156,181 @@ FALLBACK_HOST = "fallback.conformance.test"
 FALLBACK_MARKER = "conformance-fallback: connect"
 FALLBACK_ID = 41
 FALLBACK_PING_ID = 42
+# TCP connects and the TLS handshake starts, but the peer dribbles handshake records and
+# never finishes one: the socket is up, the status line is never reached, and only a
+# deadline covering the handshake ends the request. The ping after it proves the session
+# is not held by it, and the fixture records the accepted connection, so a server that
+# skipped the handshake fails here rather than passing on a connect error.
+TLS_DRIP_ID = 43
+TLS_DRIP_PING_ID = 44
 # Neither case may hold a session past the five second deadline; this leaves room for the
 # process to start and stop around it.
 DOH_BOUNDED_SECONDS = 8
 # Targets a second session, run without the fixture switch, must refuse before connecting.
 BLOCKED_DOH_TARGETS = (
     f"http://127.0.0.1:{DOH_PORT_PLACEHOLDER}/doh/1",
-    "http://10.0.0.1/dns-query",
     "http://169.254.169.254/latest/meta-data/",
-    "http://[::1]/dns-query",
     "http://[64:ff9b::a00:1]/dns-query",
     "http://localhost/dns-query",
 )
+# A trailing-dot name's failure message is the platform's answer, so either of these is
+# accepted for it. An answer that is neither still fails, so a server that answered nothing
+# at all cannot pass by matching the other's silence.
+PLATFORM_DOH_MESSAGES = (DOH_BLOCKED_MESSAGE, DOH_NO_ANSWER)
+# Spellings of private addresses the two URL parsers read differently unless both are held
+# to one answer. Each is (url, the message both servers must fail with), except the
+# trailing-dot name, which accepts either platform outcome (see its entry). The numeric
+# forms name 127.0.0.1: WHATWG parses them as IPv4 and Python does the same arithmetic, so
+# both must judge the address rather than send the spelling to the resolver. Backslashes
+# and IPv6 zone ids are not read the same way by both parsers, so both refuse them as
+# invalid rather than guessing at an address.
+HOSTILE_DOH_URLS = (
+    (f"http://2130706433:{DOH_PORT_PLACEHOLDER}/dns-query", DOH_BLOCKED_MESSAGE),
+    (f"http://017700000001:{DOH_PORT_PLACEHOLDER}/dns-query", DOH_BLOCKED_MESSAGE),
+    (f"http://0177.0.0.1:{DOH_PORT_PLACEHOLDER}/dns-query", DOH_BLOCKED_MESSAGE),
+    (f"http://0x7f000001:{DOH_PORT_PLACEHOLDER}/dns-query", DOH_BLOCKED_MESSAGE),
+    (f"http://0x7f.0.0.1:{DOH_PORT_PLACEHOLDER}/dns-query", DOH_BLOCKED_MESSAGE),
+    (f"http://127.0x.0.1:{DOH_PORT_PLACEHOLDER}/dns-query", DOH_BLOCKED_MESSAGE),
+    (f"http://127.1:{DOH_PORT_PLACEHOLDER}/dns-query", DOH_BLOCKED_MESSAGE),
+    (f"http://127.0.0.01:{DOH_PORT_PLACEHOLDER}/dns-query", DOH_BLOCKED_MESSAGE),
+    (f"http://127.0.0.1.:{DOH_PORT_PLACEHOLDER}/dns-query", DOH_BLOCKED_MESSAGE),
+    (f"http://%31%32%37.0.0.1:{DOH_PORT_PLACEHOLDER}/dns-query", DOH_BLOCKED_MESSAGE),
+    (f"http://127.0.0.1%2e:{DOH_PORT_PLACEHOLDER}/dns-query", DOH_BLOCKED_MESSAGE),
+    (f"http://[::ffff:127.0.0.1]:{DOH_PORT_PLACEHOLDER}/dns-query", DOH_BLOCKED_MESSAGE),
+    (f"http://[0:0:0:0:0:0:0:1]:{DOH_PORT_PLACEHOLDER}/dns-query", DOH_BLOCKED_MESSAGE),
+    (f"http://LOCALHOST:{DOH_PORT_PLACEHOLDER}/dns-query", DOH_BLOCKED_MESSAGE),
+    # Whether a trailing dot still resolves is the platform's answer: macOS, where this
+    # check also runs, answers `localhost.` from its own resolver, and Linux usually does
+    # not. So either refusal is accepted, but one of them must be present: a server that
+    # answered nothing at all fails here, and a server that read the name differently from
+    # the other still fails the agreement check below.
+    (f"http://localhost.:{DOH_PORT_PLACEHOLDER}/dns-query", PLATFORM_DOH_MESSAGES),
+    (f"http://127.0.0.1\\:{DOH_PORT_PLACEHOLDER}/dns-query", DOH_VALID_URL_MESSAGE),
+    (f"http://127.0.0.1\\foo:{DOH_PORT_PLACEHOLDER}/dns-query", DOH_VALID_URL_MESSAGE),
+    (f"http://[::1%25lo]:{DOH_PORT_PLACEHOLDER}/dns-query", DOH_VALID_URL_MESSAGE),
+    (f"http://[fe80::1%25lo]:{DOH_PORT_PLACEHOLDER}/dns-query", DOH_VALID_URL_MESSAGE),
+)
+# The ranges both servers must refuse, written down here so a range cannot disappear from
+# both lists unnoticed: the probes come from this set, and each server's list is compared
+# with it. Keep it in step with a deliberate change to both servers.
+EXPECTED_DOH_RANGES = (
+    "0.0.0.0/8",
+    "10.0.0.0/8",
+    "100.64.0.0/10",
+    "127.0.0.0/8",
+    "169.254.0.0/16",
+    "172.16.0.0/12",
+    "192.168.0.0/16",
+    "::/128",
+    "::1/128",
+    "::ffff:0:0/96",
+    "64:ff9b::/96",
+    "64:ff9b:1::/48",
+    "fc00::/7",
+    "fe80::/10",
+)
+# A numeric spelling of a public address: 134744072 is 8.8.8.8. The corpus above is every
+# private spelling, so a numeric parser that refused each of them — or answered no address
+# at all — would pass it while breaking every numeric URL a caller can legitimately use.
+# This is the spelling that must still canonicalise and stay eligible.
+PUBLIC_NUMERIC_HOST = "134744072"
+PUBLIC_NUMERIC_ADDRESS = "8.8.8.8"
+# Each server's own parser is read directly, not through a request: this URL is public, so
+# requesting it would leave the loopback fixture the whole check otherwise stays inside.
+PYTHON_NUMERIC_PROBE = '''\
+import importlib.util
+import json
+import sys
+
+spec = importlib.util.spec_from_file_location("cndt_server", sys.argv[1])
+module = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(module)
+host = module.numeric_doh_host(sys.argv[2])
+print(json.dumps({"host": host, "blocked": None if host is None else module.blocked_doh_address(host)}))
+'''
+NODE_NUMERIC_PROBE = "process.stdout.write(new URL('http://{}/').hostname)"
+
+
+def source_block(path, start, end):
+    """The text between two markers, or a finding when a server's declaration moved."""
+    source = (REPO_ROOT / path).read_text(encoding="utf-8")
+    _, marker, rest = source.partition(start)
+    block, separator, _ = rest.partition(end)
+    if not marker or not separator:
+        fail(f"{path} no longer declares its blocked ranges between {start!r} and {end!r}")
+        return ""
+    return block
+
+
+def declared_doh_ranges():
+    """The blocked ranges each server declares, as canonical networks."""
+    python_block = source_block("server/index.py", "BLOCKED_DOH_NETWORKS = tuple(", "\n)")
+    node_block = source_block("server/index.js", "const BLOCKED_DOH_RANGES = [", "\n];")
+    python = {
+        str(ipaddress.ip_network(cidr))
+        for cidr in re.findall(r'"([^"]+/[0-9]+)"', python_block)
+    }
+    node = {
+        str(ipaddress.ip_network(f"{address}/{prefix}"))
+        for address, prefix in re.findall(r"\['([^']+)', (\d+),", node_block)
+    }
+    return python, node
+
+
+def blocked_doh_targets():
+    """Every URL both servers must refuse: one per expected range, then the named cases."""
+    targets = []
+    for cidr in EXPECTED_DOH_RANGES:
+        network = ipaddress.ip_network(cidr)
+        address = network.network_address if network.num_addresses == 1 else network.network_address + 1
+        host = f"[{address}]" if network.version == 6 else str(address)
+        targets.append(f"http://{host}/dns-query")
+    return targets + list(BLOCKED_DOH_TARGETS)
+
+
+def doh_list_findings(python, node):
+    """One finding per server whose declared ranges differ from the expected set."""
+    expected = {str(ipaddress.ip_network(cidr)) for cidr in EXPECTED_DOH_RANGES}
+    findings = []
+    for label, declared in (("server/index.py", python), ("server/index.js", node)):
+        if declared != expected:
+            findings.append(
+                f"{label} declares blocked DoH ranges that differ from the expected set: "
+                f"missing {sorted(expected - declared)}, unexpected {sorted(declared - expected)}"
+            )
+    return findings
+
+
+def check_doh_lists():
+    """Each server must declare exactly the expected ranges, or the lists have drifted."""
+    for finding in doh_list_findings(*declared_doh_ranges()):
+        fail(finding)
+
+
+def check_public_numeric_spelling():
+    """A numeric spelling of a public address must still be read as that address.
+
+    A parser taught only to refuse would pass the hostile corpus, so the other direction is
+    asserted: each server's parser reads `134744072` as `8.8.8.8`, Python's does not judge
+    it blocked, and both agree on the canonical form.
+    """
+    completed = run([sys.executable, "-c", PYTHON_NUMERIC_PROBE, str(REPO_ROOT / "server" / "index.py"), PUBLIC_NUMERIC_HOST], dict(os.environ), None)
+    try:
+        answer = json.loads(completed.stdout)
+    except json.JSONDecodeError:
+        answer = None
+        fail(f"server/index.py: numeric_doh_host could not be run on {PUBLIC_NUMERIC_HOST} (exit {completed.returncode}): {(completed.stderr or completed.stdout).strip()[:300]}")
+    if answer is not None:
+        if answer.get("host") != PUBLIC_NUMERIC_ADDRESS:
+            fail(f"server/index.py: numeric_doh_host({PUBLIC_NUMERIC_HOST!r}) answered {answer.get('host')!r}, expected {PUBLIC_NUMERIC_ADDRESS!r}, so a public numeric URL would not reach its address")
+        elif answer.get("blocked"):
+            fail(f"server/index.py: {PUBLIC_NUMERIC_ADDRESS} spelled {PUBLIC_NUMERIC_HOST} is judged blocked, so a public numeric URL would be refused")
+    if NODE_SERVER is None:
+        return
+    completed = run([NODE, "-e", NODE_NUMERIC_PROBE.format(PUBLIC_NUMERIC_HOST)], dict(os.environ), None)
+    host = completed.stdout.strip()
+    if host != PUBLIC_NUMERIC_ADDRESS:
+        fail(f"server/index.js: new URL('http://{PUBLIC_NUMERIC_HOST}/') answered hostname {host!r} (exit {completed.returncode}), expected {PUBLIC_NUMERIC_ADDRESS!r}: the servers no longer read this spelling alike")
 
 # Both servers stamp results the same way: UTC, milliseconds, `Z`. The value differs on
 # every call and between the servers; the shape must not, so it is compared.
@@ -531,6 +707,9 @@ class DohFixtureHandler(BaseHTTPRequestHandler):
     """Answer `/doh/<bytes>` with a JSON body of exactly that many bytes."""
 
     def do_GET(self):
+        # Every request that reaches the fixture is recorded, so a hostile spelling that
+        # escaped the address check is visible even when it also fails to answer.
+        self.server.requests.append(self.path)
         if self.path == "/stall":
             # Accept the connection and write nothing: only a deadline covering the status
             # line and the headers can end this request.
@@ -619,6 +798,7 @@ def start_doh_fixture():
     server.daemon_threads = True
     server.redirect_requests = []
     server.rebind_requests = []
+    server.requests = []
     threading.Thread(target=server.serve_forever, daemon=True).start()
     return server
 
@@ -789,7 +969,7 @@ def run_server(command, workdir, label, doh_fixture):
 def blocked_doh_payload(doh_port):
     """The stdin for the session that runs without the fixture switch."""
     requests = [{"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}}]
-    for index, url in enumerate(BLOCKED_DOH_TARGETS, start=2):
+    for index, url in enumerate(blocked_doh_targets(), start=2):
         requests.append({"jsonrpc": "2.0", "id": index, "method": "tools/call", "params": {"name": "doh_test", "arguments": {"url": url.replace(DOH_PORT_PLACEHOLDER, str(doh_port))}}})
     return "\n".join(json.dumps(request) for request in requests) + "\n"
 
@@ -804,11 +984,63 @@ def check_doh_blocks(label, command, workdir, doh_port):
     env = build_env(workdir, doh_port)
     env.pop("CNDT_DOH_TEST_ORIGIN", None)
     answers = {response.get("id"): response for response in responses(run(command, env, blocked_doh_payload(doh_port)))}
-    for index, url in enumerate(BLOCKED_DOH_TARGETS, start=2):
+    for index, url in enumerate(blocked_doh_targets(), start=2):
         response = answers.get(index) or {}
         message = (response.get("error") or {}).get("message")
         if message != DOH_BLOCKED_MESSAGE:
             fail(f"{label}: {url} was not refused with {DOH_BLOCKED_MESSAGE!r}: {json.dumps(response)[:220]}")
+
+
+def hostile_doh_payload(doh_port):
+    """The stdin for the session that runs the hostile-URL corpus."""
+    requests = [{"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}}]
+    for index, (url, _) in enumerate(HOSTILE_DOH_URLS, start=2):
+        requests.append({"jsonrpc": "2.0", "id": index, "method": "tools/call", "params": {"name": "doh_test", "arguments": {"url": url.replace(DOH_PORT_PLACEHOLDER, str(doh_port))}}})
+    return "\n".join(json.dumps(request) for request in requests) + "\n"
+
+
+def doh_failure_message(response):
+    """What a doh_test call failed with, whether a JSON-RPC error or a tool result."""
+    if response.get("error"):
+        return response["error"].get("message")
+    structured = (response.get("result") or {}).get("structuredContent") or {}
+    return structured.get("error")
+
+
+def check_hostile_doh_urls(workdir, doh_port, fixture):
+    """Every spelling fails as expected, both servers agree, and none reaches the network.
+
+    The expected message is written down rather than only compared with the other server,
+    so both servers agreeing on the wrong answer still fails. The trailing-dot name accepts
+    either platform outcome, but must still answer with a failure and still agree with the
+    other server, because whether the platform resolves it differs. The session runs with
+    the fixture switch off and every URL naming the fixture's own port, so a spelling that
+    escaped the address check would connect and be counted; none may.
+    """
+    reached = len(fixture.requests)
+    outcomes = {}
+    for label, command in (("server/index.py", PYTHON_SERVER), ("server/index.js", NODE_SERVER)):
+        if command is None:
+            fail("server/index.js: node was not found on PATH")
+            continue
+        env = build_env(workdir, doh_port)
+        env.pop("CNDT_DOH_TEST_ORIGIN", None)
+        answers = {response.get("id"): response for response in responses(run(command, env, hostile_doh_payload(doh_port)))}
+        outcomes[label] = {}
+        for index, (url, expected) in enumerate(HOSTILE_DOH_URLS, start=2):
+            message = doh_failure_message(answers.get(index) or {})
+            outcomes[label][url] = message
+            allowed = (expected,) if isinstance(expected, str) else expected
+            if message not in allowed:
+                expected_text = " or ".join(repr(candidate) for candidate in allowed)
+                fail(f"{label}: {url} returned {message!r}, expected {expected_text}")
+    python, node = outcomes.get("server/index.py", {}), outcomes.get("server/index.js", {})
+    for url, _ in HOSTILE_DOH_URLS:
+        if python.get(url) != node.get(url):
+            fail(f"the servers disagree on {url}: Python {python.get(url)!r}, Node {node.get(url)!r}")
+    hit = len(fixture.requests) - reached
+    if hit:
+        fail(f"{hit} hostile URL spelling(s) reached the fixture: {fixture.requests[reached:]}")
 
 
 def stall_payload(doh_port):
@@ -994,12 +1226,96 @@ def live_trace(destination):
             print(f"ok {label}: traced {destination} in {len(output.splitlines())} lines")
 
 
+class TlsDribbleHandler(socketserver.BaseRequestHandler):
+    """Read the ClientHello, then dribble a handshake record that never completes."""
+
+    def handle(self):
+        self.server.connections.append(True)
+        try:
+            self.request.recv(4096)
+            # A record header promising 64 more bytes, then one byte every 100 ms: every
+            # read returns inside the per-socket window, so only the request's own deadline
+            # can end the handshake.
+            self.request.sendall(b"\x16\x03\x03\x00\x40")
+            for _ in range(500):
+                time.sleep(0.1)
+                self.request.sendall(b"\x00")
+        except OSError:
+            return
+
+
+def start_tls_dribble():
+    server = socketserver.ThreadingTCPServer(("127.0.0.1", 0), TlsDribbleHandler)
+    server.daemon_threads = True
+    server.connections = []
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    return server
+
+
+def tls_drip_payload(port):
+    requests = [
+        {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}},
+        {"jsonrpc": "2.0", "id": TLS_DRIP_ID, "method": "tools/call", "params": {"name": "doh_test", "arguments": {"url": f"https://127.0.0.1:{port}/dns-query"}}},
+        {"jsonrpc": "2.0", "id": TLS_DRIP_PING_ID, "method": "ping", "params": {}},
+    ]
+    return "\n".join(json.dumps(request) for request in requests) + "\n"
+
+
+def tls_drip_env(workdir, port):
+    """The dribbler's own https origin is named, so the check accepts that one target."""
+    env = build_env(workdir, port)
+    env["CNDT_DOH_TEST_ORIGIN"] = f"https://127.0.0.1:{port}"
+    return env
+
+
+def check_doh_tls_stall(label, command, workdir, fixture):
+    """A TLS handshake that never completes must be cut at the deadline.
+
+    The fixture completes the TCP connect and then sends handshake bytes that never finish
+    a record, so a server that only bounded each socket read would wait for the next byte
+    inside its own window and never answer. The deadline has to cover the handshake — the
+    one stage of the request no dripped header or body exercises — for the shared message
+    to come back in five seconds.
+    """
+    port = fixture.server_address[1]
+    started = time.monotonic()
+    before = len(fixture.connections)
+    completed = run(command, tls_drip_env(workdir, port), tls_drip_payload(port))
+    elapsed = time.monotonic() - started
+    answers = {response.get("id"): response for response in responses(completed)}
+    structured = ((answers.get(TLS_DRIP_ID) or {}).get("result") or {}).get("structuredContent") or {}
+    if structured.get("status") != "error" or structured.get("error") != DOH_TIMEOUT_MESSAGE:
+        fail(f"{label}: a dribbled TLS handshake returned {json.dumps(structured)[:200]}, expected {DOH_TIMEOUT_MESSAGE!r}")
+    if elapsed > DOH_BOUNDED_SECONDS:
+        fail(f"{label}: a dribbled TLS handshake held the server {elapsed:.1f}s, expected the five second deadline")
+    if len(fixture.connections) == before:
+        fail(f"{label}: the TLS dribble fixture accepted no connection, so the handshake was never attempted")
+    if "result" not in (answers.get(TLS_DRIP_PING_ID) or {}):
+        fail(f"{label}: the session did not answer ping after a dribbled TLS handshake")
+
+
+def check_doh_any_port(label, normalized, doh_port):
+    """The fixture on an ephemeral port must complete on both servers.
+
+    That port is the pin on the any-port policy: a server that accepted only 80 and 443
+    would answer this request with an error. The policy's reasoning is in
+    `docs/Modules.md`, next to the rule.
+    """
+    if doh_port in (80, 443):
+        fail(f"{label}: the fixture was given port {doh_port}, so the any-port policy was not exercised")
+    answers = {response.get("id"): response for response in normalized}
+    structured = ((answers.get(DOH_AT_CAP_ID) or {}).get("result") or {}).get("structuredContent") or {}
+    if structured.get("status") != "ok":
+        fail(f"{label}: the fixture on port {doh_port} returned {json.dumps(structured)[:200]}, expected a completed request")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--live-trace", metavar="DESTINATION", help="also assert a real trace succeeds on both servers (CI uses 127.0.0.1)")
     args = parser.parse_args()
 
     doh_fixture = start_doh_fixture()
+    tls_fixture = start_tls_dribble()
     try:
         with tempfile.TemporaryDirectory() as temporary:
             workdir = Path(temporary)
@@ -1011,28 +1327,38 @@ def main():
             (workdir / "peer-python" / "sitecustomize.py").write_text(PEER_PYTHON_STUB, encoding="utf-8")
             (workdir / "peer-node.cjs").write_text(PEER_NODE_STUB, encoding="utf-8")
             doh_port = doh_fixture.server_address[1]
+            check_doh_lists()
+            check_public_numeric_spelling()
 
             expected = run_server(PYTHON_SERVER, workdir, "server/index.py", doh_fixture)
             if NODE_SERVER is None:
                 fail("node was not found on PATH")
             else:
-                compare(expected, run_server(NODE_SERVER, workdir, "server/index.js", doh_fixture))
+                answered = run_server(NODE_SERVER, workdir, "server/index.js", doh_fixture)
+                compare(expected, answered)
+                check_doh_any_port("server/index.js", answered, doh_port)
+            check_doh_any_port("server/index.py", expected, doh_port)
 
             check_doh_blocks("server/index.py", PYTHON_SERVER, workdir, doh_port)
+            check_hostile_doh_urls(workdir, doh_port, doh_fixture)
             check_doh_stall("server/index.py", PYTHON_SERVER, workdir, doh_port)
             check_doh_peer_check("server/index.py", PYTHON_SERVER, workdir, doh_port, doh_fixture)
             check_doh_fallback("server/index.py", PYTHON_SERVER, workdir, doh_port)
+            check_doh_tls_stall("server/index.py", PYTHON_SERVER, workdir, tls_fixture)
             if NODE_SERVER is not None:
                 check_doh_blocks("server/index.js", NODE_SERVER, workdir, doh_port)
                 check_doh_stall("server/index.js", NODE_SERVER, workdir, doh_port)
                 check_doh_peer_check("server/index.js", NODE_SERVER, workdir, doh_port, doh_fixture)
                 check_doh_fallback("server/index.js", NODE_SERVER, workdir, doh_port)
+                check_doh_tls_stall("server/index.js", NODE_SERVER, workdir, tls_fixture)
             check_doh_literal("server/index.py", PYTHON_SERVER, workdir, doh_port)
             if NODE_SERVER is not None:
                 check_doh_literal("server/index.js", NODE_SERVER, workdir, doh_port)
     finally:
         doh_fixture.shutdown()
         doh_fixture.server_close()
+        tls_fixture.shutdown()
+        tls_fixture.server_close()
 
     if args.live_trace:
         live_trace(args.live_trace)

@@ -271,6 +271,51 @@ def blocked_doh_address(address):
     return any(parsed in network for network in BLOCKED_DOH_NETWORKS if network.version == parsed.version)
 
 
+def numeric_doh_host(host):
+    """The dotted quad a legacy numeric IPv4 host names, or None.
+
+    WHATWG's URL parser, which Node uses, accepts one to four decimal, octal (a leading
+    zero) or hex (`0x`) parts, the last filling the remaining bytes, with one optional
+    trailing dot, and canonicalises the result. Python leaves the spelling alone, and
+    whether `getaddrinfo` accepts it is platform-specific, so the same URL was refused on
+    one server and did not resolve on the other. This does the same arithmetic.
+    """
+    text = host[:-1] if host.endswith(".") else host
+    parts = text.split(".")
+    if not text or not 1 <= len(parts) <= 4:
+        return None
+    numbers = []
+    for part in parts:
+        base = 10
+        if part.startswith(("0x", "0X")):
+            base, part = 16, part[2:]
+            if not part:
+                # WHATWG reads a bare `0x` part as zero rather than as an empty part:
+                # Node canonicalises `127.0x.0.1` to `127.0.0.1`. A genuinely empty part,
+                # as in `127..0.1`, still fails the check below.
+                numbers.append(0)
+                continue
+        elif len(part) > 1 and part.startswith("0"):
+            base, part = 8, part[1:]
+        digits = "0123456789abcdef" if base == 16 else "0123456789" if base == 10 else "01234567"
+        if not part or any(ch not in digits for ch in part.lower()):
+            return None
+        numbers.append(int(part, base))
+    if len(numbers) == 1:
+        if numbers[0] > 0xFFFFFFFF:
+            return None
+        return str(ipaddress.IPv4Address(numbers[0]))
+    if any(number > 255 for number in numbers[:-1]):
+        return None
+    if numbers[-1] >= 256 ** (5 - len(numbers)):
+        return None
+    value = 0
+    for number in numbers[:-1]:
+        value = (value << 8) | number
+    value = (value << (8 * (5 - len(numbers)))) | numbers[-1]
+    return str(ipaddress.IPv4Address(value))
+
+
 def canonical_doh_host(host):
     """An IP literal in canonical form, or the lowercased name.
 
@@ -407,10 +452,11 @@ def json_bracket_depth(text):
     """How deeply brackets nest in `text`, counting only outside string literals.
 
     `json.loads` recurses per level, so a document nested past the recursion limit raises
-    `RecursionError` — not a parse error, which is what the handler used to catch — and
-    took the session with it. The depth is measured before parsing so both servers refuse
-    to parse the same bodies and answer them as raw text; a quote and its escapes are
-    skipped, so a bracket inside a string is not counted.
+    `RecursionError` — not a parse error, which is what the handler used to catch — so
+    the same body got two answers: an error response here, a parsed value in Node. The
+    depth is measured before parsing so both servers refuse to parse the same bodies and
+    answer them as raw text; a quote and its escapes are skipped, so a bracket inside a
+    string is not counted.
     """
     depth = deepest = 0
     in_string = escaped = False
@@ -610,6 +656,11 @@ class DiagnosticServer:
     def doh_test(self, url):
         if not isinstance(url, str):
             raise ValueError("url must be a valid HTTP(S) URL")
+        # WHATWG treats a backslash as a path separator, so Node's parser can turn
+        # `http://127.0.0.1\\x` into a loopback URL. Neither server accepts one: a URL
+        # has no backslash, and refusing it keeps the two parsers on one answer.
+        if "\\" in url:
+            raise ValueError("url must be a valid HTTP(S) URL")
         try:
             parsed = urllib.parse.urlsplit(url)
         except ValueError as exc:
@@ -640,8 +691,13 @@ class DiagnosticServer:
         default_port = 443 if parsed.scheme == "https" else 80
         # Reject whitespace exposed by percent decoding before it reaches the resolver.
         host = urllib.parse.unquote(parsed.hostname)
-        if any(ch.isspace() for ch in host):
+        if any(ch.isspace() for ch in host) or "\\" in host:
             raise ValueError("url must be a valid HTTP(S) URL")
+        if "%" in host:
+            # An IPv6 zone id. WHATWG refuses one, so Node's URL parser rejects the URL;
+            # Python would otherwise hand `fe80::1%eth0` to the resolver.
+            raise ValueError("url must be a valid HTTP(S) URL")
+        host = numeric_doh_host(host) or host
         target_port = port if port is not None else default_port
         fixture = doh_test_origin() == (parsed.scheme, canonical_doh_host(host), target_port)
         try:

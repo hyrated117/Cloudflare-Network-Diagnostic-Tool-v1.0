@@ -31,6 +31,47 @@ entries have been removed. The first version in this repository is `1.0.0`.
   `ok` line, since a hook that refused being behind would block ordinary pushes.
   `Tools/test_pre_push.py` builds throwaway repositories and pins a merged branch, one
   ahead, one behind, a branch whose remote is gone, a detached HEAD and a hook's arguments.
+- The five second deadline now covers the TLS handshake, and is tested rather than
+  assumed: `Tools/check-conformance.py` connects to a fixture that dribbles handshake
+  records it never finishes, and asserts both servers answer `DoH request exceeded 5
+  seconds` and still answer a ping afterwards. The same session's ephemeral port pins the
+  any-port policy, whose reasoning `docs/Modules.md` now records.
+- `docs/Security-Alerts.md` records the 2026-12-08 dismissal of all ten `AI Scan` alerts
+  (`#4`–`#13`), each fixed on `main` by PR #215, PR #220 or the commit that carries it: the
+  open count is zero, and every dismissed row names its reason and the check that pins its
+  fix.
+- `Tools/check-conformance.py` now compares the two servers' DoH blocklists: it reads
+  `BLOCKED_DOH_RANGES` from `server/index.js` and `BLOCKED_DOH_NETWORKS` from
+  `server/index.py`, holds each to the check's own expected set and names any missing or
+  unexpected range, then probes one literal from every expected range — including the NAT64
+  prefixes `64:ff9b::/96` and `64:ff9b:1::/48` — and requires both servers to refuse it.
+  The expected set is written down, so a range removed from both servers fails too.
+- `Tools/test_check_conformance.py` pins that comparison: the shipped lists are the
+  expected set, and a range removed from or added to one server or both produces a finding
+  naming the server and the range, so a coordinated edit cannot pass either.
+- Both servers refuse a URL containing a backslash or an IPv6 zone id with
+  `url must be a valid HTTP(S) URL`, and Python canonicalises legacy numeric IPv4
+  spellings — decimal, octal, hex (a bare `0x` part counts as zero), one to four parts, an
+  optional trailing dot — the way Node's URL parser does, instead of leaving them to the
+  platform resolver.
+  `Tools/check-conformance.py` runs a corpus of those spellings plus percent-encoded hosts
+  and canonical IPv6 forms: both servers must fail each with the same message, and none
+  may reach the loopback fixture. The trailing-dot name `localhost.` may fail either way,
+  since whether a platform resolves it differs — macOS answers it, Linux usually does
+  not — but both servers must still return a failure and agree on it, and the check also
+  reads each server's own numeric parser to require that a public spelling (`134744072`
+  for `8.8.8.8`) is still canonicalised and stays eligible, so the parser cannot over-block.
+- The Workers Builds runbook's Part G names the Builds API route that deletes the two build
+  triggers no file in this repository can remove: `DELETE
+  /accounts/<account id>/builds/triggers/<trigger_uuid>` with a token holding Workers CI
+  Write, the two reads that find the trigger — the build's own record, keyed by the build
+  id the check run carries as its `external_id`, or the Worker's trigger list — and the
+  check that the trigger's `repo_connection.repo_name` is this repository before anything
+  is deleted. The details Cloudflare's pages do not state are tagged **[unconfirmed]**, as
+  the runbook's other unstated details are. A dated reading of `02d4c7c` records the two
+  Workers Builds runs it carried, both failing in the same second, beside the eighteen
+  other checks that ran on it. Both copies and the record's pin move together, and
+  `Tools/check-runbook-copies.py` is what catches them parting.
 - The ruleset and main-health audits' drill issues name every drill input the dispatch set,
   not only the branch that ran. With both `simulate_drift` and `simulate_failure` ticked,
   the issue used to say `(simulate_failure)` and nothing recorded that drift had been asked
@@ -1189,6 +1230,27 @@ entries have been removed. The first version in this repository is `1.0.0`.
   `Validate` and the entries that described them are gone
 
 ### Changed
+- `Tools/check-audit-runs.py` accepts a recorded start that names only its cron, and dates it
+  from the commit that carried it: the newest commit whose parsed `schedule:` gained that
+  cron, read from the checkout's history, with that commit's own committer date as the
+  moment. A watched cron can be moved again. A pinned date alone could not carry a move —
+  the commit that sets a new cron is the one a squash merge creates, so it does not exist
+  while the change is written, and a record naming the old one already failed `Validate` on
+  the drift — and the two spellings claim the same thing: a pinned entry is still held to
+  its commit's date and to the history that set its cron, a derived one has no date to type
+  at all, and an entry naming one half without the other fails rather than aging from a date
+  nothing checks. A checkout whose history cannot answer leaves the wait unstarted rather
+  than dating it from a guess — the other schedules fail with no start point, and the
+  nightly stays `waiting` with its line naming what could not be read — and a shallow
+  checkout's oldest row is not read as an arrival, since its parent lies outside the clone
+  and the cron may have arrived here or before it, which is why
+  `dispatch-stale-audits.yml` fetches the full history as `Validate` does.
+  `Tools/test_check_audit_runs.py` (207 → 214 tests) pins a moved cron landing on the
+  derived entry and being aged from its commit, the latest arrival being the one a restored
+  cron is dated by, a cron no commit carried leaving the start unreadable, a half-written
+  entry being refused, an entry too short to name a cron failing instead of raising, a
+  shallow checkout leaving a derived start unreadable, and the judged run stating the wait
+  end to end.
 - The failures a scheduled audit prints for a dropped cron or a dropped dispatch no longer
   restate the trigger their lead-in just named. A missing cron now reads "… has no schedule
   cron, so a moved tag goes unnoticed until the next merge to `main` or a hand dispatch",
@@ -1196,6 +1258,16 @@ entries have been removed. The first version in this repository is `1.0.0`.
   longer triggers on workflow_dispatch, so a red tip goes unnoticed until the next
   scheduled run or a merge to `main`". `Tools/test_check_workflows.py` holds both, failing
   if either sentence says its trigger twice.
+- `Tools/check-main-health.py` reads the newest five commits of `main`, not only the tip,
+  and names a non-required check that concluded red on every one of them that ran it, with
+  the app and how many of the window's commits it covered. The tip-only rule saw a
+  non-required red only when it lasted zero seconds, so a check that took time and failed
+  on every commit was reported by nothing: the two `Workers Builds` runs are the ones it
+  was written for. A check must have reported on at least two of the commits, and a pass, a
+  run still queued or a required context is not a streak. The notice still does not fail
+  the audit — a check nobody requires cannot gate a merge — and is written to the step
+  summary as well; `Tools/test_check_main_health.py` (67 tests) pins the window, each way a
+  check falls out of it, and the report.
 - `Tools/check-audit-runs.py --dispatch-stale` states the ref on its `queued` line and in the
   summary it ends with. Both were about one ref without naming it: the runs the lookup found
   are on the ref the press judged, and every count in the summary is a count there, so a
@@ -1795,6 +1867,16 @@ entries have been removed. The first version in this repository is `1.0.0`.
   the server does not speak
 
 ### Fixed
+- `Tools/check-audit-runs.py` dates a moved cron from the commit that actually carried it on
+  the checked first-parent line. An ordinary merge that integrates a branch's cron move no
+  longer takes the credit from the branch commit that set it; a merge that puts an older
+  cron back, which no branch commit set, is itself where the cron came back; a branch that
+  changed and restored a cron before integration never reached the checked line and is not
+  an arrival; and a workflow absent from a readable commit is a commit carrying no cron,
+  not an unreadable history. The pinned records are held to the same walk, so a record
+  naming the branch commit of an ordinary merge passes and one naming the merge fails, and
+  `Tools/test_check_audit_runs.py` (214 → 219 tests) pins all four shapes plus fixture
+  assertions that a conflict merge really started (`MERGE_HEAD`, two parents).
 - `Tools/check-runbook-copies.py` counts the doc lines it marks in the step summary from the
   doc's own faults, not by skipping `len(noticed)` positions in the fault list. A notice is
   only ever a doc line, so a refused seal or a state line that fell in the notice range
@@ -2096,7 +2178,8 @@ entries have been removed. The first version in this repository is `1.0.0`.
 - `doh_test` refuses a target that is, or resolves to, a loopback, private or link-local
   address, and no longer follows a redirect: the 3xx comes back as the result with an
   empty body, its own payload left unread, so an allowed endpoint cannot point the server
-  at `localhost`, a LAN service or a cloud metadata address (CWE-918). Both servers apply the same list of ranges, kept per address
+  at `localhost`, a LAN service or a cloud metadata address (CWE-918). Both servers
+  apply the same list of ranges, kept per address
   family so the IPv4-mapped and NAT64 ranges are checked only against IPv6 addresses. The
   address a request actually connects to is
   judged on the live socket, before the request or a TLS handshake is written: the

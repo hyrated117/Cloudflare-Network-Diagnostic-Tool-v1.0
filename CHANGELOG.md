@@ -2117,6 +2117,59 @@ entries have been removed. The first version in this repository is `1.0.0`.
   rows are asserted against written-down text, not only compared server to server: it
   pins a formula-shaped key and the tab and carriage-return triggers as well as the
   `=`, `+`, `-` and `@` ones, so a guard dropped from both servers together still fails.
+- `doh_test` refuses a target that is, or resolves to, a loopback, private or link-local
+  address, and no longer follows a redirect: the 3xx comes back as the result with an
+  empty body, its own payload left unread, so an allowed endpoint cannot point the server
+  at `localhost`, a LAN service or a cloud metadata address (CWE-918). Both servers apply the same list of ranges, kept per address
+  family so the IPv4-mapped and NAT64 ranges are checked only against IPv6 addresses. The
+  name is resolved once and the request dials only the addresses that check accepted —
+  `PinnedHTTPConnection` in Python, the pinned
+  `lookup` in Node, with the URL's name kept for the Host header and the TLS check — so a
+  name that answers with a public address to the check and a private one to the dial (DNS
+  rebinding) no longer reaches the private target. Those addresses are tried in resolver
+  order until one connects, so a dual-stack name whose first answer has no route still
+  reaches the next, as `create_connection` did; only a connect that never completed falls
+  back, so a TLS handshake failure is that address's certificate error rather than being
+  retried on the next one, which Node already did. An IP literal is dialed as written and
+  never sent to the resolver. A name with no answer is a `domain does not resolve` tool
+  result: neither server falls back to resolving it again at connect time, which was a
+  second, unchecked lookup. Neither server consults an environment proxy, which would dial
+  the target where this check cannot hold, and Node opens a fresh connection for each
+  request, so a socket pooled for the origin cannot carry it to an address that call did
+  not choose. Both run the whole request — the name lookup, connect, status line, headers
+  and body — inside one 5 second deadline: the lookup used to run before the deadline
+  started, so a resolver that never answered held the synchronous server for the
+  resolver's own timeout. Python stops waiting for the uncancellable `getaddrinfo` at the
+  deadline, Node races the lookup against the request's abort signal, and an endpoint that
+  drips header or body bytes, or a connect that never answers, cannot hold the server open
+  either (CWE-400); a read with no socket to set a timeout on is waited for only as long
+  as the deadline allows, and a body read that times out on an error status is a tool
+  result rather than an exception out of the handler.
+  A body nesting objects or arrays past 100 levels is not parsed by either server: it
+  comes back as the same `raw` text, where Python's `json.loads` raised `RecursionError`,
+  which the handler surfaced as a JSON-RPC error while Node parsed it into a nested value
+  (CWE-248). The loopback fixtures name their one origin in `CNDT_DOH_TEST_ORIGIN`, so
+  the test switch opens that origin only instead of turning the address check off for
+  every target. `Tools/check-conformance.py` pins the refusal message, a second private
+  target refused while the fixture origin is named, the 302 of a redirect that is not
+  followed and returns the empty body the fixture's payload would have filled, a
+  20,000-deep body answered as raw text with the session still answering the
+  ping after it, a second session run without the switch, a stalled header phase answered
+  with the shared timeout message inside the deadline, and a rebinding name a second
+  lookup would point at the fixture: one lookup, no fixture body, and the session still
+  answering, a dual-stack name whose first answer cannot be dialed answered from the next
+  one, a literal-IP target dialed as itself while the stub offers a different answer for
+  that same literal (none of the resolver's), and a resolver that never answers ending at
+  the deadline with the shared message while the session answers the ping after it; the
+  Node stub now counts the connection-time resolver too, so a request that stops using
+  its pinned `lookup` fails the pin check instead of passing without dialing the checked
+  address.
+  `Tools/test_doh_pinned_address.py` pins the pin itself without a second process: one
+  lookup for both the check and the dial, the Host header, the dialled addresses tried in
+  resolver order after the first one is refused, a TLS handshake failure reported for the
+  address that answered it instead of being retried on the next, a resolver thread the
+  request stops waiting for at a half-second deadline, a header phase cut at the same
+  deadline, and a timed-out error-status body answered as a result.
 
 ## [1.0.1] - 2026-11-25
 

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Differential test: both servers must answer a randomized corpus identically.
 
-`Tools/check-conformance.py` pins 31 hand-written cases. That catches drift in the
+`Tools/check-conformance.py` pins 37 hand-written cases. That catches drift in the
 behaviour someone thought to list, and nothing else. This drives both servers with a
 seeded random corpus plus a fixed set of edge cases and fails on any difference in the
 JSON-RPC responses, so validation rules, error wording, argument defaults, protocol
@@ -11,7 +11,8 @@ The corpus is deterministic: the seed defaults to 20261128 and `--seed` explores
 different one. Nothing here reaches the network, but the success and error paths that
 normally need one are compared too: name resolution is stubbed in both runtimes from one
 table (A, AAAA, both, neither), DoH is served by a loopback fixture (200, 404, 503, a
-redirect, empty, non-JSON, over the 64 KiB cap), `trace_route` runs a shim `traceroute`
+redirect that is not followed, empty, non-JSON, over the 64 KiB cap, and a body nested
+past the shared parse depth), `trace_route` runs a shim `traceroute`
 that succeeds for one destination and exits 1 for another, so a completed trace and a
 failed one are compared field by field (`check-conformance.py` keeps the empty-PATH
 "unavailable" case), and `health_score` — which dials 1.1.1.1 — is not generated;
@@ -98,7 +99,13 @@ IDN_DIVERGENT = {
 # DoH is served by the loopback fixture in main(); the port is filled in by main() too.
 DOH_PORT_PLACEHOLDER = "DOH_PORT"
 DOH_BASE = f"http://127.0.0.1:{DOH_PORT_PLACEHOLDER}"
-DOH_PATHS = ["/ok", "/unicode", "/text", "/long-text", "/empty", "/missing", "/error", "/redirect", "/over"]
+DOH_PATHS = ["/ok", "/unicode", "/text", "/long-text", "/deep", "/empty", "/missing", "/error", "/redirect", "/over"]
+# Past the 100-level parse guard and past the depth `json.loads` recurses to on CPython
+# 3.12 (2000 levels do not reach it), so without the guard the servers would answer
+# differently (alert #8). Both must return the same raw text, truncated at 4096 characters.
+DOH_DEEP_DEPTH = 20000
+DOH_DEEP_BODY = "[" * DOH_DEEP_DEPTH + "]" * DOH_DEEP_DEPTH
+DOH_DEEP_RAW = "[" * 4096
 # The same endpoint with no path at all. Node's URL parser adds the slash, so an echo of
 # the parsed URL differs from the string that was sent; the echo is compared against it.
 DOH_NO_PATH_ID = "doh:(no path)"
@@ -110,6 +117,7 @@ DOH_BODIES = {
     "/unicode": (200, '{"Status":0,"note":"héllo 🙂"}'),
     "/text": (200, "parity fixture: not JSON"),
     "/long-text": (200, "x" * 5000),
+    "/deep": (200, DOH_DEEP_BODY),
     "/empty": (200, ""),
     "/missing": (404, '{"Status":3}'),
     "/error": (503, '{"Status":2}'),
@@ -373,12 +381,15 @@ def start_fixture():
     return server
 
 
-def build_env(workdir):
+def build_env(workdir, doh_port):
     """Stub name resolution and the tracer, keep the fixture off any proxy, and hide
     every other binary."""
     env = {**os.environ}
     env["PATH"] = str(workdir / "bin")
     env["NO_PROXY"] = env["no_proxy"] = "127.0.0.1"
+    # The DoH fixture is loopback, which the servers refuse by default: this names that
+    # one origin, the documented test-only switch (docs/Modules.md).
+    env["CNDT_DOH_TEST_ORIGIN"] = f"http://127.0.0.1:{doh_port}"
     env["PYTHONPATH"] = os.pathsep.join(filter(None, (str(workdir / "python"), env.get("PYTHONPATH"))))
     # Forward slashes: a quoted backslash path in NODE_OPTIONS loses its separators to
     # the option parser, so node would exit before reading a request (see build_env in
@@ -440,7 +451,8 @@ def check_outcomes(label, normalized):
     expect("doh:/empty", {"status": "ok", "statusCode": 200, "response": {"raw": ""}})
     expect("doh:/missing", {"status": "error", "statusCode": 404, "response": {"Status": 3}})
     expect("doh:/error", {"status": "error", "statusCode": 503, "response": {"Status": 2}})
-    expect("doh:/redirect", {"status": "ok", "statusCode": 200})
+    expect("doh:/redirect", {"status": "error", "statusCode": 302})
+    expect("doh:/deep", {"status": "ok", "statusCode": 200, "response": {"raw": DOH_DEEP_RAW}})
     expect("doh:/over", {"status": "error", "statusCode": 200, "error": "DoH response exceeded 64 KiB limit"})
     expect(DOH_NO_PATH_ID, {"status": "ok", "statusCode": 200})
     long_raw = (results.get("doh:/long-text") or {}).get("response", {}).get("raw")
@@ -550,7 +562,7 @@ def main():
             (workdir / "python").mkdir()
             (workdir / "python" / "sitecustomize.py").write_text(PYTHON_DNS_STUB, encoding="utf-8")
             (workdir / "node-dns-stub.cjs").write_text(NODE_DNS_STUB, encoding="utf-8")
-            env = build_env(workdir)
+            env = build_env(workdir, fixture.server_address[1])
             stdin = "\n".join(lines + MALFORMED_LINES) + "\n"
             stdin = stdin.replace(DOH_PORT_PLACEHOLDER, str(fixture.server_address[1]))
             python_responses = check.responses(run_server(python_server, stdin, env))

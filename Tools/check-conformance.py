@@ -10,8 +10,8 @@ the value cannot match because the servers run at different moments) and the tex
 of a tool result, which the runtimes serialize with different whitespace; its payload
 is compared instead.
 
-No request reaches the internet. Everything except `health_score` and the two
-`doh_test` cases is answered without any network access at all: the arguments are
+No request reaches the internet. Everything except `health_score` and the `doh_test`
+cases is answered without any network access at all: the arguments are
 rejected before a lookup, or PATH is emptied so trace_route reports that no
 traceroute tool exists. The `doh_test` cases talk only to the loopback fixture this
 script starts for itself (see below). `health_score` probes 1.1.1.1:443, so the check
@@ -27,8 +27,12 @@ which is how the Windows job exercises the tracert path and the macOS `trace` jo
 traceroute macOS ships.
 
 The DoH cases are served by a loopback HTTP fixture listening on 127.0.0.1:0: it
-returns JSON bodies of exactly 64 KiB and one byte more, so the shared body cap is
-asserted at and just over the limit without contacting a DoH provider.
+returns JSON bodies of exactly 64 KiB and one byte more, a body nested 20,000 levels deep, and a
+302, so the shared body cap, the shared parse depth and the refused redirect are asserted
+without contacting a DoH provider. `CNDT_DOH_TEST_ORIGIN` names that fixture's origin, so
+the session also proves a second private target is still refused with the switch set.
+The rebinding case dials a TEST-NET address, which no network routes, to prove the servers
+dial the address they checked rather than resolving the name again; no request is sent.
 """
 
 import argparse
@@ -42,6 +46,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -83,6 +88,76 @@ CSV_FORMULA_EXPECTED = {
 # A guarded carriage return is quoted as well, so it sits inside one CSV line and
 # `splitlines()` cannot be used to read it back: the whole quoted cell is asserted.
 CSV_FORMULA_GUARDED_CR = "\"'\r=1+1\""
+DOH_REDIRECT_ID = 31
+DOH_UPGRADE_ID = 45
+DOH_IDENTITY_ID = 46
+DOH_REDIRECT_TARGET = "/redirect-target"
+# The fixture records requests to the redirect target. The 302 has a payload of its own
+# that would replace the expected empty raw body if read.
+EXPECTED_DOH_REDIRECT = {"status": "error", "statusCode": 302, "response": {"raw": ""}}
+DOH_BLOCKED_MESSAGE = "url must not target a loopback, private or link-local address"
+# A body nested this deep is past both servers' parse depth, so it is answered as raw
+# text: Python's parse used to raise RecursionError, which the handler surfaced as a
+# JSON-RPC error, while Node parsed it into a nested value. The ping
+# after it proves the session still answers, and the scope case targets another private
+# address in the same session, which names only the fixture origin.
+DOH_DEEP_ID = 32
+DOH_DEEP_PING_ID = 33
+DOH_SCOPE_ID = 34
+# 20000 brackets a side is 40 KB, inside the 64 KiB cap, and past the depth Python's
+# parser can recurse on this platform (2000 does not overflow it; 20000 does, while V8
+# parses 100000 without complaint). This is the depth at which the two servers disagreed:
+# Python raised out of the handler and Node answered a nested value. The answer is the
+# shared raw text, which is the first 4096 characters of the body — all opening brackets.
+DOH_DEEP_DEPTH = 20000
+EXPECTED_DOH_DEEP_RAW = "[" * 4096
+DOH_SCOPE_URL = "http://10.0.0.1/dns-query"
+# A status line and headers that never arrive, then a ping: only a deadline covering them
+# can end the request, and the session must still answer after it.
+DOH_STALL_ID = 35
+DOH_STALL_PING_ID = 36
+DOH_TIMEOUT_MESSAGE = "DoH request exceeded 5 seconds"
+# A name that rebinds: the address check is answered with a public address, and only a
+# second resolution would get the fixture's loopback address. The servers must dial the
+# address they checked, so the fixture is never reached and the name is looked up once.
+PIN_HOST = "rebind.conformance.test"
+PIN_CHECKED = "192.0.2.9"
+PIN_REBOUND = "127.0.0.1"
+PIN_MARKER = "conformance-pin:"
+PIN_ID = 37
+PIN_PING_ID = 38
+# A resolver that never answers: only a lookup bounded by the request's own deadline can
+# end the call. It used to run before the deadline started, so it held the server for the
+# resolver's timeout.
+SLOW_HOST = "slow.conformance.test"
+SLOW_ID = 39
+SLOW_PING_ID = 40
+# A literal-IP target must be dialed as written: the stubs answer `127.0.0.1` itself with a
+# TEST-NET address, so a server that sends the literal to the resolver never reaches the
+# fixture. Node's `net` skips the lookup for an IP literal, which is what this pins.
+LITERAL_HOST = "127.0.0.1"
+LITERAL_MARKER = "conformance-literal: resolved"
+LITERAL_ID = 43
+LITERAL_PING_ID = 44
+# A dual-stack name: its first answer cannot be dialed (nothing listens on `::1`), so only
+# a server that tries the next accepted answer reaches the fixture. Pinning the dial to one
+# answer dropped the fallback `create_connection` used to make.
+FALLBACK_HOST = "fallback.conformance.test"
+FALLBACK_MARKER = "conformance-fallback:"
+FALLBACK_ID = 41
+FALLBACK_PING_ID = 42
+# Neither case may hold a session past the five second deadline; this leaves room for the
+# process to start and stop around it.
+DOH_BOUNDED_SECONDS = 8
+# Targets a second session, run without the fixture switch, must refuse before connecting.
+BLOCKED_DOH_TARGETS = (
+    f"http://127.0.0.1:{DOH_PORT_PLACEHOLDER}/doh/1",
+    "http://10.0.0.1/dns-query",
+    "http://169.254.169.254/latest/meta-data/",
+    "http://[::1]/dns-query",
+    "http://[64:ff9b::a00:1]/dns-query",
+    "http://localhost/dns-query",
+)
 
 # Both servers stamp results the same way: UTC, milliseconds, `Z`. The value differs on
 # every call and between the servers; the shape must not, so it is compared.
@@ -135,6 +210,17 @@ REQUESTS = [
     # Answered from the hosts file by the system resolver, not by DNS: the one lookup both
     # servers must make through getaddrinfo. `check_hosts_name` asserts the answer below.
     {"jsonrpc": "2.0", "id": HOSTS_NAME_ID, "method": "tools/call", "params": {"name": "dns_check", "arguments": {"domain": "localhost"}}},
+    {"jsonrpc": "2.0", "id": DOH_UPGRADE_ID, "method": "tools/call", "params": {"name": "doh_test", "arguments": {"url": f"http://127.0.0.1:{DOH_PORT_PLACEHOLDER}/upgrade"}}},
+    {"jsonrpc": "2.0", "id": DOH_IDENTITY_ID, "method": "tools/call", "params": {"name": "doh_test", "arguments": {"url": f"http://127.0.0.1:{DOH_PORT_PLACEHOLDER}/identity"}}},
+    # The fixture records hits to the 302's target.
+    {"jsonrpc": "2.0", "id": DOH_REDIRECT_ID, "method": "tools/call", "params": {"name": "doh_test", "arguments": {"url": f"http://127.0.0.1:{DOH_PORT_PLACEHOLDER}/redirect"}}},
+    # A body nested past the shared parse depth, then a ping: the raw text must come back
+    # and the session must still answer (alert #8).
+    {"jsonrpc": "2.0", "id": DOH_DEEP_ID, "method": "tools/call", "params": {"name": "doh_test", "arguments": {"url": f"http://127.0.0.1:{DOH_PORT_PLACEHOLDER}/deep"}}},
+    {"jsonrpc": "2.0", "id": DOH_DEEP_PING_ID, "method": "ping", "params": {}},
+    # Another private target while this session names the fixture origin: the switch must
+    # open that one origin, not the address check.
+    {"jsonrpc": "2.0", "id": DOH_SCOPE_ID, "method": "tools/call", "params": {"name": "doh_test", "arguments": {"url": DOH_SCOPE_URL}}},
     {"jsonrpc": "2.0", "method": "notifications/initialized", "params": {}},
 ]
 MALFORMED_LINE = "{not json"
@@ -198,6 +284,127 @@ net.createConnection = function createConnection(options, ...rest) {
     else socket.emit('error', new Error('conformance check: probe blocked'));
   });
   return socket;
+};
+"""
+
+# Prepended to PYTHONPATH for the pinning session; answers the rebinding name differently
+# on the second lookup, which is what a rebinding endpoint does.
+PIN_PYTHON_STUB = '''\
+"""Answer the rebinding name for Tools/check-conformance.py."""
+
+import errno
+import os
+import socket
+import sys
+import time
+
+_calls = 0
+_fallback_calls = 0
+_original = socket.getaddrinfo
+
+
+def getaddrinfo(host, port, *args, **kwargs):
+    global _calls, _fallback_calls
+    if str(host) == "127.0.0.1":
+        # A literal must never reach the resolver: this answer would send it elsewhere.
+        print("conformance-literal: resolved", file=sys.stderr)
+        return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("192.0.2.9", port))]
+    if str(host) == "slow.conformance.test":
+        # Never answers: only a lookup bounded by the request's deadline can end this.
+        time.sleep(30)
+    if str(host) == "fallback.conformance.test":
+        # Two answers in resolver order: nothing listens on ::1, so a server that dials only
+        # the first one never sees the second, and both are reached from this one lookup.
+        _fallback_calls += 1
+        print("conformance-fallback: lookup %d" % _fallback_calls, file=sys.stderr)
+        return [
+            (socket.AF_INET6, socket.SOCK_STREAM, 6, "", ("::1", port, 0, 0)),
+            (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("127.0.0.1", port)),
+        ]
+    if str(host) != "rebind.conformance.test":
+        return _original(host, port, *args, **kwargs)
+    _calls += 1
+    print("conformance-pin: lookup %d" % _calls, file=sys.stderr)
+    address = "192.0.2.9" if _calls == 1 else "127.0.0.1"
+    return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", (address, port))]
+
+
+socket.getaddrinfo = getaddrinfo
+
+if os.environ.get("CNDT_CONFORMANCE_STUB_DIAL"):
+    def connect(self, sockaddr):
+        print("conformance-pin-dial: %s:%d" % sockaddr[:2], file=sys.stderr)
+        raise ConnectionRefusedError(errno.ECONNREFUSED, "conformance pin dial")
+
+    socket.socket.connect = connect
+'''
+
+# Loaded with `node --require` for the same session, and answers the name the same way.
+PIN_NODE_STUB = """\
+'use strict';
+const dns = require('node:dns');
+if (process.env.CNDT_CONFORMANCE_STUB_DIAL) {
+  // Intercept the address passed to TCP after Node runs its connection-time lookup.
+  const { TCP } = process.binding('tcp_wrap');
+  const { UV_ECONNREFUSED } = process.binding('uv');
+  TCP.prototype.connect = TCP.prototype.connect6 = function (request, address, port) {
+    process.stderr.write(`conformance-pin-dial: ${address}:${port}\\n`);
+    // Complete asynchronously, after the HTTP client has attached its socket listeners.
+    setImmediate(() => request.oncomplete(UV_ECONNREFUSED, this, request, false, false));
+    return 0;
+  };
+}
+let calls = 0;
+let fallbackCalls = 0;
+const pinLookup = () => {
+  calls += 1;
+  process.stderr.write(`conformance-pin: lookup ${calls}\\n`);
+  return calls === 1 ? '192.0.2.9' : '127.0.0.1';
+};
+dns.promises.lookup = async (host, options) => {
+  if (host === '127.0.0.1') {
+    // A literal must never reach the resolver: this answer would send it elsewhere.
+    process.stderr.write('conformance-literal: resolved\\n');
+    const literal = [{ address: '192.0.2.9', family: 4 }];
+    return options && options.all ? literal : literal[0];
+  }
+  if (host === 'slow.conformance.test') {
+    // Never answers: only a lookup raced against the request's deadline can end this.
+    return new Promise(() => {});
+  }
+  if (host === 'fallback.conformance.test') {
+    fallbackCalls += 1;
+    process.stderr.write(`conformance-fallback: lookup ${fallbackCalls}\\n`);
+    const answers = [{ address: '::1', family: 6 }, { address: '127.0.0.1', family: 4 }];
+    return options && options.all ? answers : answers[0];
+  }
+  if (host !== 'rebind.conformance.test') throw new Error(`pin stub: unexpected lookup ${host}`);
+  const address = pinLookup();
+  const answers = [{ address, family: 4 }];
+  return options && options.all ? answers : answers[0];
+};
+// The connection-time resolver. If the request ever stops using its pinned `lookup`, this
+// is what answers, so the extra resolution is recorded and the pin check fails instead of
+// passing on a request that never dialed the checked address.
+dns.lookup = (host, options, callback) => {
+  if (typeof options === 'function') {
+    callback = options;
+    options = {};
+  }
+  if (host === '127.0.0.1') {
+    process.stderr.write('conformance-literal: resolved\\n');
+    const literal = [{ address: '192.0.2.9', family: 4 }];
+    if (options && options.all) callback(null, literal);
+    else callback(null, literal[0].address, literal[0].family);
+    return;
+  }
+  if (host !== 'rebind.conformance.test') {
+    callback(Object.assign(new Error(`pin stub: unexpected lookup ${host}`), { code: 'ENOTFOUND' }));
+    return;
+  }
+  const address = pinLookup();
+  if (options && options.all) callback(null, [{ address, family: 4 }]);
+  else callback(null, address, 4);
 };
 """
 
@@ -300,12 +507,17 @@ def compare(expected, actual):
         print(f"ok {len(expected)} responses match")
 
 
-def build_env(workdir):
+def build_env(workdir, doh_port):
     """Empty PATH (so trace_route finds no tool) plus the probe stubs."""
     env = {**os.environ}
     env["PATH"] = str(workdir / "empty")
     # The DoH fixture is loopback; never let a proxy setting intercept it.
     env["NO_PROXY"] = env["no_proxy"] = "127.0.0.1"
+    # The fixture the main session fetches is loopback, which the servers refuse by
+    # default; this names that one origin, which is all the check opens (docs/Modules.md).
+    # `check_doh_blocks` runs a second session without it, and `check_doh_scope` proves a
+    # different private target is refused while it is set.
+    env["CNDT_DOH_TEST_ORIGIN"] = f"http://127.0.0.1:{doh_port}"
     env["PYTHONPATH"] = os.pathsep.join(filter(None, (str(workdir / "python"), env.get("PYTHONPATH"))))
     # A Windows path goes in with forward slashes: NODE_OPTIONS is split with shell-like
     # quoting, so a backslash inside the quotes is an escape and node looks for
@@ -343,6 +555,69 @@ class DohFixtureHandler(BaseHTTPRequestHandler):
     """Answer `/doh/<bytes>` with a JSON body of exactly that many bytes."""
 
     def do_GET(self):
+        if self.path == "/stall":
+            # Accept the connection and write nothing: only a deadline covering the status
+            # line and the headers can end this request.
+            time.sleep(30)
+            return
+        if self.path == "/fallback":
+            # Reached only if the second address the name returned was tried.
+            body = b'{"fallback":"reached"}'
+            self.send_response(200)
+            self.send_header("Content-Type", "application/dns-json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
+        if self.path == "/pinned":
+            # Reached only by a server that resolved the rebinding name a second time.
+            body = b'{"pinned":true}'
+            self.send_response(200)
+            self.send_header("Content-Type", "application/dns-json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
+        if self.path == "/deep":
+            # Brackets only: valid JSON nested past both servers' parse depth.
+            body = b"[" * DOH_DEEP_DEPTH + b"]" * DOH_DEEP_DEPTH
+            self.send_response(200)
+            self.send_header("Content-Type", "application/dns-json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
+        if self.path == "/upgrade":
+            # Keep the upgraded socket open so closing it is the client's job.
+            self.protocol_version = "HTTP/1.1"
+            self.connection.settimeout(DOH_BOUNDED_SECONDS)
+            self.close_connection = False
+            self.send_response(101)
+            self.send_header("Connection", "Upgrade")
+            self.send_header("Upgrade", "conformance")
+            self.end_headers()
+            return
+        if self.path in (DOH_REDIRECT_TARGET, "/identity"):
+            if self.path == DOH_REDIRECT_TARGET:
+                self.server.redirect_requests.append(self.path)
+            elif self.headers.get("Accept-Encoding") != "identity":
+                return self.send_error(406)
+            body = b'{"answer":true}'
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
+        if self.path == "/redirect":
+            # A body on the 3xx itself, so a server that reads a redirect's payload
+            # instead of dropping it fails the check rather than passing unseen.
+            body = b'{"redirect":true}'
+            self.send_response(302)
+            self.send_header("Location", DOH_REDIRECT_TARGET)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
         try:
             size = int(self.path.rsplit("/", 1)[-1])
         except ValueError:
@@ -364,6 +639,7 @@ class DohFixtureHandler(BaseHTTPRequestHandler):
 def start_doh_fixture():
     server = ThreadingHTTPServer(("127.0.0.1", 0), DohFixtureHandler)
     server.daemon_threads = True
+    server.redirect_requests = []
     threading.Thread(target=server.serve_forever, daemon=True).start()
     return server
 
@@ -412,6 +688,48 @@ def check_hosts_name(label, normalized):
         fail(f"{label}: localhost returned {actual!r} with status {structured.get('status')!r}, expected the hosts-file answer {expected}")
 
 
+def check_doh_redirect(label, normalized):
+    """A redirect must come back as its status, not be followed to its target."""
+    response = next((item for item in normalized if item.get("id") == DOH_REDIRECT_ID), None)
+    structured = ((response or {}).get("result") or {}).get("structuredContent") or {}
+    actual = {key: structured.get(key) for key in EXPECTED_DOH_REDIRECT}
+    if actual != EXPECTED_DOH_REDIRECT:
+        fail(f"{label}: a redirected DoH endpoint returned {actual}, expected {EXPECTED_DOH_REDIRECT} (the redirect must not be followed)")
+
+
+def check_doh_deep(label, normalized):
+    """A body past the shared parse depth is raw text, and the session is still there.
+
+    Both servers agreeing is not enough: the depth is asserted from the raw text, so a
+    server that parsed it anyway or returned something else fails here, as does one that
+    stopped answering the ping that follows.
+    """
+    response = next((item for item in normalized if item.get("id") == DOH_DEEP_ID), None)
+    structured = ((response or {}).get("result") or {}).get("structuredContent") or {}
+    expected = {"status": "ok", "statusCode": 200, "response": {"raw": EXPECTED_DOH_DEEP_RAW}}
+    actual = {key: structured.get(key) for key in expected}
+    if actual != expected:
+        detail = json.dumps(actual)[:240]
+        fail(f"{label}: a body nested {DOH_DEEP_DEPTH} deep returned {detail}, expected the raw text")
+    after = next((item for item in normalized if item.get("id") == DOH_DEEP_PING_ID), None)
+    # A ping's result is an empty object, so presence, not truthiness, is the answer.
+    if not after or "result" not in after:
+        fail(f"{label}: the session did not answer ping after a {DOH_DEEP_DEPTH} deep DoH body: {json.dumps(after)[:240]}")
+
+
+def check_doh_scope(label, normalized):
+    """The fixture origin is the only private target the test switch opens.
+
+    This session names the fixture in `CNDT_DOH_TEST_ORIGIN`, so a second private address
+    being refused here proves the switch names one origin instead of turning the address
+    check off for every target.
+    """
+    response = next((item for item in normalized if item.get("id") == DOH_SCOPE_ID), None) or {}
+    message = (response.get("error") or {}).get("message")
+    if message != DOH_BLOCKED_MESSAGE:
+        fail(f"{label}: {DOH_SCOPE_URL} was not refused while the fixture origin was named: {json.dumps(response)[:240]}")
+
+
 def check_csv_numbers(label, normalized):
     """The CSV rows holding numbers must use `JSON.stringify`'s rendering, not Python's."""
     response = next((item for item in normalized if item.get("id") == CSV_NUMBERS_ID), None)
@@ -439,25 +757,265 @@ def check_csv_formula(label, normalized):
         fail(f"{label}: the guarded carriage-return cell {CSV_FORMULA_GUARDED_CR!r} is missing from {content!r}")
 
 
-def run_server(command, workdir, label, doh_port):
-    completed = run(command, build_env(workdir), payload(doh_port))
-    decoded = responses(completed)
+def run_server(command, workdir, label, doh_fixture):
+    doh_port = doh_fixture.server_address[1]
+    redirect_count = len(doh_fixture.redirect_requests)
+    completed = run(command, build_env(workdir, doh_port), payload(doh_port))
+    try:
+        decoded = responses(completed)
+    except RecursionError:
+        # A server that parsed a body nested past its own limit answers a line this
+        # checker cannot decode. Report it rather than dying in the decoder.
+        fail(f"{label}: answered a line nested too deeply to decode, so it parsed a body it should have answered as raw text")
+        return []
     if not decoded:
         # A server that answered nothing is the failure that reads worst, because the
         # only symptom is a response count; name the exit code and what it printed. This
         # is what a mis-quoted preload path looks like.
         fail(f"{label}: answered no responses (exit {completed.returncode}): {(completed.stderr or completed.stdout).strip()[:400]}")
         return []
-    for problem in timestamp_problems(label, decoded):
-        fail(problem)
-    normalized = normalize(decoded)
+    try:
+        for problem in timestamp_problems(label, decoded):
+            fail(problem)
+        normalized = normalize(decoded)
+    except RecursionError:
+        # The shared walkers recurse per level, so a response carrying a parsed over-deep
+        # body hits the checker's own limit. That is the bug this check exists for, so it
+        # is named here instead of surfacing as a traceback.
+        fail(f"{label}: a response body was nested too deeply to compare, so the server parsed a body it should have answered as raw text")
+        return []
     check_probe_stub(label, completed.stderr)
     check_health_scores(label, normalized)
     check_doh_cap(label, normalized)
+    check_doh_redirect(label, normalized)
+    if len(doh_fixture.redirect_requests) != redirect_count:
+        fail(f"{label}: the redirect target received requests")
+    results = {response.get("id"): response for response in normalized}
+    for request_id, expected in (
+        (DOH_UPGRADE_ID, {"status": "error", "statusCode": 101, "response": {"raw": ""}}),
+        (DOH_IDENTITY_ID, {"status": "ok", "statusCode": 200, "response": {"answer": True}}),
+    ):
+        structured = ((results.get(request_id) or {}).get("result") or {}).get("structuredContent") or {}
+        actual = {key: structured.get(key) for key in expected}
+        if actual != expected:
+            fail(f"{label}: DoH case {request_id} returned {actual}, expected {expected}")
+    check_doh_deep(label, normalized)
+    check_doh_scope(label, normalized)
     check_hosts_name(label, normalized)
     check_csv_numbers(label, normalized)
     check_csv_formula(label, normalized)
     return normalized
+
+
+def blocked_doh_payload(doh_port):
+    """The stdin for the session that runs without the fixture switch."""
+    requests = [{"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}}]
+    for index, url in enumerate(BLOCKED_DOH_TARGETS, start=2):
+        requests.append({"jsonrpc": "2.0", "id": index, "method": "tools/call", "params": {"name": "doh_test", "arguments": {"url": url.replace(DOH_PORT_PLACEHOLDER, str(doh_port))}}})
+    return "\n".join(json.dumps(request) for request in requests) + "\n"
+
+
+def check_doh_blocks(label, command, workdir, doh_port):
+    """Every private target must be refused by its message, in a session left unswitched.
+
+    The loopback entry is the same fixture the main session fetches successfully, so a
+    server that merely failed to connect would answer with a network error and fail here
+    rather than pass by accident. This session clears the switch a user's server has unset.
+    """
+    env = build_env(workdir, doh_port)
+    env.pop("CNDT_DOH_TEST_ORIGIN", None)
+    answers = {response.get("id"): response for response in responses(run(command, env, blocked_doh_payload(doh_port)))}
+    for index, url in enumerate(BLOCKED_DOH_TARGETS, start=2):
+        response = answers.get(index) or {}
+        message = (response.get("error") or {}).get("message")
+        if message != DOH_BLOCKED_MESSAGE:
+            fail(f"{label}: {url} was not refused with {DOH_BLOCKED_MESSAGE!r}: {json.dumps(response)[:220]}")
+
+
+def stall_payload(doh_port):
+    requests = [
+        {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}},
+        {"jsonrpc": "2.0", "id": DOH_STALL_ID, "method": "tools/call", "params": {"name": "doh_test", "arguments": {"url": f"http://127.0.0.1:{doh_port}/stall"}}},
+        {"jsonrpc": "2.0", "id": DOH_STALL_PING_ID, "method": "ping", "params": {}},
+    ]
+    return "\n".join(json.dumps(request) for request in requests) + "\n"
+
+
+def check_doh_stall(label, command, workdir, doh_port):
+    """A status line and headers that never arrive must be cut at the deadline.
+
+    A socket timeout cannot do this on its own: each byte that never comes is one blocking
+    read inside its own window. One deadline covers the whole request, so the answer comes
+    back in five seconds with the shared message, and the session answers the ping after it.
+    """
+    started = time.monotonic()
+    completed = run(command, build_env(workdir, doh_port), stall_payload(doh_port))
+    elapsed = time.monotonic() - started
+    answers = {response.get("id"): response for response in responses(completed)}
+    structured = ((answers.get(DOH_STALL_ID) or {}).get("result") or {}).get("structuredContent") or {}
+    if structured.get("status") != "error" or structured.get("error") != DOH_TIMEOUT_MESSAGE:
+        fail(f"{label}: a stalled header phase returned {json.dumps(structured)[:200]}, expected {DOH_TIMEOUT_MESSAGE!r}")
+    if elapsed > DOH_BOUNDED_SECONDS:
+        fail(f"{label}: a stalled header phase held the server {elapsed:.1f}s, expected the five second deadline")
+    # `ping` answers with an empty result object, which is falsy: presence is the test.
+    if "result" not in (answers.get(DOH_STALL_PING_ID) or {}):
+        fail(f"{label}: the session did not answer ping after a stalled header phase")
+
+
+def pin_payload(doh_port):
+    requests = [
+        {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}},
+        {"jsonrpc": "2.0", "id": PIN_ID, "method": "tools/call", "params": {"name": "doh_test", "arguments": {"url": f"http://{PIN_HOST}:{doh_port}/pinned"}}},
+        {"jsonrpc": "2.0", "id": PIN_PING_ID, "method": "ping", "params": {}},
+    ]
+    return "\n".join(json.dumps(request) for request in requests) + "\n"
+
+
+def pin_env(workdir, doh_port):
+    """The fixture switch is off, so the address check judges the name itself."""
+    env = build_env(workdir, doh_port)
+    env.pop("CNDT_DOH_TEST_ORIGIN", None)
+    env["PYTHONPATH"] = str(workdir / "pin-python")
+    env["NODE_OPTIONS"] = f'--require "{(workdir / "pin-node.cjs").as_posix()}"'
+    return env
+
+
+def check_doh_pin(label, command, workdir, doh_port):
+    """The dial must be the address the check accepted, not a second lookup of the name.
+
+    The stub answers with a permitted address first and loopback on a second lookup.
+    The dial stub records the socket address and refuses the connection without dialing.
+    """
+    started = time.monotonic()
+    env = pin_env(workdir, doh_port)
+    env["CNDT_CONFORMANCE_STUB_DIAL"] = "1"
+    completed = run(command, env, pin_payload(doh_port))
+    elapsed = time.monotonic() - started
+    answers = {response.get("id"): response for response in responses(completed)}
+    structured = ((answers.get(PIN_ID) or {}).get("result") or {}).get("structuredContent") or {}
+    if structured.get("status") != "error" or structured.get("response"):
+        fail(f"{label}: a rebinding name reached an address the check refused: {json.dumps(structured)[:220]}")
+    dials = re.findall(r"^conformance-pin-dial: (.+)$", completed.stderr, re.MULTILINE)
+    if dials != [f"{PIN_CHECKED}:{doh_port}"]:
+        fail(f"{label}: dialed {dials!r}, expected only {PIN_CHECKED}:{doh_port}")
+    lookups = completed.stderr.count(PIN_MARKER)
+    if lookups != 1:
+        fail(f"{label}: the target was resolved {lookups} times, expected once (the dial resolved it again)")
+    if elapsed > DOH_BOUNDED_SECONDS:
+        fail(f"{label}: a pinned address that never answers held the server {elapsed:.1f}s, expected the deadline")
+    if "result" not in (answers.get(PIN_PING_ID) or {}):
+        fail(f"{label}: the session did not answer ping after a pinned target")
+
+
+def fallback_payload(doh_port):
+    requests = [
+        {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}},
+        {"jsonrpc": "2.0", "id": FALLBACK_ID, "method": "tools/call", "params": {"name": "doh_test", "arguments": {"url": f"http://{FALLBACK_HOST}:{doh_port}/fallback"}}},
+        {"jsonrpc": "2.0", "id": FALLBACK_PING_ID, "method": "ping", "params": {}},
+    ]
+    return "\n".join(json.dumps(request) for request in requests) + "\n"
+
+
+def fallback_env(workdir, doh_port):
+    """The fixture's own origin is named, so the check accepts both of its answers."""
+    env = pin_env(workdir, doh_port)
+    env["CNDT_DOH_TEST_ORIGIN"] = f"http://{FALLBACK_HOST}:{doh_port}"
+    return env
+
+
+def check_doh_fallback(label, command, workdir, doh_port):
+    """An answer that cannot be dialed must not cost the next one the check accepted.
+
+    The name answers with `::1` first — nothing listens there, so the connect fails before
+    the request is sent — and with the fixture's loopback address second. A server that
+    dials only one answer answers an error; one that tries them in order reaches the
+    fixture's body, from a single resolution.
+    """
+    completed = run(command, fallback_env(workdir, doh_port), fallback_payload(doh_port))
+    answers = {response.get("id"): response for response in responses(completed)}
+    structured = ((answers.get(FALLBACK_ID) or {}).get("result") or {}).get("structuredContent") or {}
+    body = structured.get("response") or {}
+    if structured.get("status") != "ok" or body.get("fallback") != "reached":
+        fail(f"{label}: a dual-stack name whose first answer cannot be dialed returned {json.dumps(structured)[:220]}")
+    lookups = completed.stderr.count(FALLBACK_MARKER)
+    if lookups != 1:
+        fail(f"{label}: the fallback target was resolved {lookups} times, expected once (a fallback re-resolved the name)")
+    if "result" not in (answers.get(FALLBACK_PING_ID) or {}):
+        fail(f"{label}: the session did not answer ping after an address fallback")
+
+
+def lookup_deadline_payload(doh_port):
+    requests = [
+        {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}},
+        {"jsonrpc": "2.0", "id": SLOW_ID, "method": "tools/call", "params": {"name": "doh_test", "arguments": {"url": f"http://{SLOW_HOST}:{doh_port}/pinned"}}},
+        {"jsonrpc": "2.0", "id": SLOW_PING_ID, "method": "ping", "params": {}},
+    ]
+    return "\n".join(json.dumps(request) for request in requests) + "\n"
+
+
+def lookup_deadline_env(workdir, doh_port):
+    """The slow origin is named, so the address check is not what ends the request."""
+    env = pin_env(workdir, doh_port)
+    env["CNDT_DOH_TEST_ORIGIN"] = f"http://{SLOW_HOST}:{doh_port}"
+    return env
+
+
+def check_doh_lookup_deadline(label, command, workdir, doh_port):
+    """A resolver that never answers must end at the deadline, not hold the session.
+
+    The deadline used to start after the target lookup, so a name the resolver never
+    answered held the synchronous server for the resolver's own timeout. The lookup now
+    shares the request's deadline: the call comes back with the shared timeout message and
+    the session answers the ping after it.
+    """
+    started = time.monotonic()
+    completed = run(command, lookup_deadline_env(workdir, doh_port), lookup_deadline_payload(doh_port))
+    elapsed = time.monotonic() - started
+    answers = {response.get("id"): response for response in responses(completed)}
+    structured = ((answers.get(SLOW_ID) or {}).get("result") or {}).get("structuredContent") or {}
+    if structured.get("status") != "error" or structured.get("error") != DOH_TIMEOUT_MESSAGE:
+        fail(f"{label}: a resolver that never answers returned {json.dumps(structured)[:200]}, expected {DOH_TIMEOUT_MESSAGE!r}")
+    if elapsed > DOH_BOUNDED_SECONDS:
+        fail(f"{label}: a resolver that never answers held the server {elapsed:.1f}s, expected the five second deadline")
+    if "result" not in (answers.get(SLOW_PING_ID) or {}):
+        fail(f"{label}: the session did not answer ping after a lookup deadline")
+
+
+def literal_payload(doh_port):
+    requests = [
+        {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}},
+        {"jsonrpc": "2.0", "id": LITERAL_ID, "method": "tools/call", "params": {"name": "doh_test", "arguments": {"url": f"http://{LITERAL_HOST}:{doh_port}/pinned"}}},
+        {"jsonrpc": "2.0", "id": LITERAL_PING_ID, "method": "ping", "params": {}},
+    ]
+    return "\n".join(json.dumps(request) for request in requests) + "\n"
+
+
+def literal_env(workdir, doh_port):
+    """The fixture's own literal origin is named, so the check accepts that one target."""
+    env = pin_env(workdir, doh_port)
+    env["CNDT_DOH_TEST_ORIGIN"] = f"http://{LITERAL_HOST}:{doh_port}"
+    return env
+
+
+def check_doh_literal_pin(label, command, workdir, doh_port):
+    """A literal-IP target is dialed as itself, with no resolver answer in the way.
+
+    `net` connects to an IP literal without asking its lookup, so the checked address is
+    the literal. The stubs answer `127.0.0.1` with a TEST-NET address: a server that sent
+    the literal through the name path would dial that instead and never answer from the
+    fixture.
+    """
+    completed = run(command, literal_env(workdir, doh_port), literal_payload(doh_port))
+    answers = {response.get("id"): response for response in responses(completed)}
+    structured = ((answers.get(LITERAL_ID) or {}).get("result") or {}).get("structuredContent") or {}
+    body = structured.get("response") or {}
+    if structured.get("status") != "ok" or body.get("pinned") is not True:
+        fail(f"{label}: a literal-IP DoH target returned {json.dumps(structured)[:220]}")
+    resolutions = completed.stderr.count(LITERAL_MARKER)
+    if resolutions:
+        fail(f"{label}: the literal target was sent to the resolver {resolutions} times, expected none")
+    if "result" not in (answers.get(LITERAL_PING_ID) or {}):
+        fail(f"{label}: the session did not answer ping after a literal-IP target")
 
 
 def live_trace(destination):
@@ -500,13 +1058,31 @@ def main():
             (workdir / "python").mkdir()
             (workdir / "python" / "sitecustomize.py").write_text(PYTHON_PROBE_STUB, encoding="utf-8")
             (workdir / "node-probe-stub.cjs").write_text(NODE_PROBE_STUB, encoding="utf-8")
+            (workdir / "pin-python").mkdir()
+            (workdir / "pin-python" / "sitecustomize.py").write_text(PIN_PYTHON_STUB, encoding="utf-8")
+            (workdir / "pin-node.cjs").write_text(PIN_NODE_STUB, encoding="utf-8")
             doh_port = doh_fixture.server_address[1]
 
-            expected = run_server(PYTHON_SERVER, workdir, "server/index.py", doh_port)
+            expected = run_server(PYTHON_SERVER, workdir, "server/index.py", doh_fixture)
             if NODE_SERVER is None:
                 fail("node was not found on PATH")
             else:
-                compare(expected, run_server(NODE_SERVER, workdir, "server/index.js", doh_port))
+                compare(expected, run_server(NODE_SERVER, workdir, "server/index.js", doh_fixture))
+
+            check_doh_blocks("server/index.py", PYTHON_SERVER, workdir, doh_port)
+            check_doh_stall("server/index.py", PYTHON_SERVER, workdir, doh_port)
+            check_doh_pin("server/index.py", PYTHON_SERVER, workdir, doh_port)
+            check_doh_fallback("server/index.py", PYTHON_SERVER, workdir, doh_port)
+            check_doh_lookup_deadline("server/index.py", PYTHON_SERVER, workdir, doh_port)
+            if NODE_SERVER is not None:
+                check_doh_blocks("server/index.js", NODE_SERVER, workdir, doh_port)
+                check_doh_stall("server/index.js", NODE_SERVER, workdir, doh_port)
+                check_doh_pin("server/index.js", NODE_SERVER, workdir, doh_port)
+                check_doh_fallback("server/index.js", NODE_SERVER, workdir, doh_port)
+                check_doh_lookup_deadline("server/index.js", NODE_SERVER, workdir, doh_port)
+            check_doh_literal_pin("server/index.py", PYTHON_SERVER, workdir, doh_port)
+            if NODE_SERVER is not None:
+                check_doh_literal_pin("server/index.js", NODE_SERVER, workdir, doh_port)
     finally:
         doh_fixture.shutdown()
         doh_fixture.server_close()

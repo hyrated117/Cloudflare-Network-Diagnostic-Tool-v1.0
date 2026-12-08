@@ -27,8 +27,7 @@ Both now answer a tool result, so the calls that reach a handler are required to
 one and the transcript runs with a `traceroute` shim first on `PATH`, which reaches the
 spawn path without a live trace.
 
-Nothing here needs a network: every request is rejected or fails before anything is
-sent. The `core-checks` job in `ci.yml` and the daily macOS workflow run this as `Test
+Nothing here needs an external network: the DoH encoding case uses a loopback listener. The `core-checks` job in `ci.yml` and the daily macOS workflow run this as `Test
 session survival after a failed tool call`.
 
 Usage: python3 Tools/test_session_survival.py
@@ -36,14 +35,18 @@ Usage: python3 Tools/test_session_survival.py
 
 import json
 import os
+import socketserver
 import subprocess
 import sys
 import tempfile
+import threading
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 SERVER_PY = REPO_ROOT / "server" / "index.py"
 SERVER_JS = REPO_ROOT / "server" / "index.js"
+DOH_ORIGIN_PLACEHOLDER = "DOH_ORIGIN"
+DOH_ENCODING_CASE = "a DoH path the stdlib cannot encode"
 
 # (label, call params, outcome) for requests that fail. "result" means the handler itself
 # must answer with a tool result — a -32602 there would mean an exception escaped it, which
@@ -51,8 +54,8 @@ SERVER_JS = REPO_ROOT / "server" / "index.js"
 # validation refuses the call on purpose, as it does on both servers.
 HOSTILE_CALLS = [
     ("a space in the DoH host", {"name": "doh_test", "arguments": {"url": "http://exa mple.com/"}}, "answer"),
-    ("a percent-encoded space in the DoH host", {"name": "doh_test", "arguments": {"url": "http://exa%20mple.com/"}}, "answer"),
-    ("a DoH path the stdlib cannot encode", {"name": "doh_test", "arguments": {"url": "http://127.0.0.1:1/\u00e9"}}, "result"),
+    ("a percent-encoded space in the DoH host", {"name": "doh_test", "arguments": {"url": "http://exa%20mple.com/"}}, "invalid_url"),
+    (DOH_ENCODING_CASE, {"name": "doh_test", "arguments": {"url": f"{DOH_ORIGIN_PLACEHOLDER}/\u00e9"}}, "result"),
     ("a NUL byte in the domain", {"name": "dns_check", "arguments": {"domain": "a\u0000b"}}, "result"),
     ("a control character in the domain", {"name": "dns_check", "arguments": {"domain": "a\u0001b"}}, "result"),
     ("a lone surrogate destination", {"name": "trace_route", "arguments": {"destination": "\ud800"}}, "result"),
@@ -177,7 +180,7 @@ def session_survives(label, command, env):
         for index, (_, params, _) in enumerate(HOSTILE_CALLS)
     ] + [message for _, message in FOLLOW_UPS]
     payload = "".join(json.dumps(message) + "\n" for message in messages) + NESTED_LINE + "\n"
-    completed = run_server(command, payload, env)
+    completed = run_server(command, payload.replace(DOH_ORIGIN_PLACEHOLDER, env["CNDT_DOH_TEST_ORIGIN"]), env)
     expect(completed.returncode == 0, f"{label} exits 0 at EOF", f"exit {completed.returncode}")
     expect(not completed.stderr.strip(), f"{label} writes nothing to stderr", completed.stderr.strip()[:400])
 
@@ -196,6 +199,12 @@ def session_survives(label, command, env):
             expect(
                 "status" in structured,
                 f"{label} answers a failed call with a tool result ({description})",
+                json.dumps(response)[:300],
+            )
+        elif outcome == "invalid_url":
+            expect(
+                response.get("error", {}).get("code") == -32602,
+                f"{label} rejects an invalid URL ({description})",
                 json.dumps(response)[:300],
             )
         else:
@@ -286,13 +295,35 @@ def node_dispatcher():
 
 
 def main():
-    with tempfile.TemporaryDirectory() as scratch:
+    # BaseRequestHandler does nothing: TCPServer accepts and closes each connection.
+    with tempfile.TemporaryDirectory() as scratch, socketserver.TCPServer(("127.0.0.1", 0), socketserver.BaseRequestHandler) as listener:
         shim = Path(scratch) / "traceroute"
         shim.write_text(TRACE_SHIM, encoding="utf-8")
         shim.chmod(0o755)
-        env = dict(os.environ, PATH=str(scratch) + os.pathsep + os.environ.get("PATH", ""))
-        python = session_survives("python", [sys.executable, str(SERVER_PY)], env)
-        node = session_survives("node", ["node", str(SERVER_JS)], env)
+        # The unencodable path below is a loopback URL, which the servers refuse by
+        # default; naming that one origin is the documented test-only switch
+        # (docs/Modules.md), and the refusal of every other private target is pinned in
+        # Tools/check-conformance.py.
+        env = dict(
+            os.environ,
+            PATH=str(scratch) + os.pathsep + os.environ.get("PATH", ""),
+            CNDT_DOH_TEST_ORIGIN=f"http://127.0.0.1:{listener.server_address[1]}",
+        )
+        thread = threading.Thread(target=listener.serve_forever)
+        thread.start()
+        try:
+            python = session_survives("python", [sys.executable, str(SERVER_PY)], env)
+            node = session_survives("node", ["node", str(SERVER_JS)], env)
+        finally:
+            listener.shutdown()
+            thread.join()
+
+    encoding_result = python.get(DOH_ENCODING_CASE, {})
+    expect(
+        encoding_result.get("status") == "error" and "can't encode character" in encoding_result.get("error", ""),
+        "python reports the DoH request encoding failure",
+        json.dumps(encoding_result)[:300],
+    )
 
     def status(answers, name):
         return (answers.get(name) or {}).get("status", "protocol error")

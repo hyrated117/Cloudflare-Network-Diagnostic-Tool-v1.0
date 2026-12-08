@@ -3,6 +3,8 @@
 /** Cloudflare network diagnostics over newline-delimited JSON-RPC on stdio. */
 import { spawnSync } from 'node:child_process';
 import dns from 'node:dns';
+import http from 'node:http';
+import https from 'node:https';
 import net from 'node:net';
 import { domainToASCII, pathToFileURL } from 'node:url';
 
@@ -13,6 +15,24 @@ const PROTOCOL_VERSION = '2024-11-05';
 const SUPPORTED_PROTOCOL_VERSIONS = new Set([PROTOCOL_VERSION]);
 const TRACE_TIMEOUT_MS = 20000;
 const MAX_DOH_BYTES = 65536;
+const MAX_RAW_CHARS = 4096;
+// Depth either server will parse. Past it a body is answered as raw text instead, so a
+// deeply nested document cannot exhaust the parser's stack (both servers cap it, so the
+// same body gets the same answer).
+const MAX_DOH_JSON_DEPTH = 100;
+// The whole request, connect and headers included; the same deadline server/index.py runs.
+const DOH_TIMEOUT_MS = 5000;
+// One message, and the same string in server/index.py, for a request over its deadline.
+const dohTimeoutMessage = () => `DoH request exceeded ${DOH_TIMEOUT_MS / 1000} seconds`;
+
+// A timer that fired, a socket the guard closed, a lookup raced against the deadline and
+// a stream destroyed by the abort all mean the same thing: the deadline ended the request,
+// not the endpoint.
+const dohTimedOut = (error, signal) =>
+  signal.aborted ||
+  ['TimeoutError', 'AbortError'].includes(error?.name) ||
+  error?.code === 'ABORT_ERR' ||
+  error?.message === dohTimeoutMessage();
 const timestamp = () => new Date().toISOString();
 const DNS_INVALID = 'domain is not a valid hostname';
 // c-ares words "no addresses" as `queryA ENOTFOUND …` where Python's getaddrinfo says
@@ -23,6 +43,211 @@ const DNS_NO_ANSWER = 'domain does not resolve';
 // (CWE-1236); both servers prefix the same apostrophe so the documents stay identical.
 const FORMULA_PREFIXES = ['=', '+', '-', '@', '\t', '\r'];
 const csvText = (text) => (FORMULA_PREFIXES.some((prefix) => text.startsWith(prefix)) ? `'${text}` : text);
+
+// Where a caller-supplied URL must not lead: loopback, RFC1918/ULA private, link-local,
+// "this network", CGNAT, IPv4-mapped and NAT64 addresses. Listed explicitly, and mirrored
+// in server/index.py, so both servers refuse exactly the same targets (CWE-918).
+const BLOCKED_DOH_RANGES = [
+  ['0.0.0.0', 8, 'ipv4'],
+  ['10.0.0.0', 8, 'ipv4'],
+  ['100.64.0.0', 10, 'ipv4'],
+  ['127.0.0.0', 8, 'ipv4'],
+  ['169.254.0.0', 16, 'ipv4'],
+  ['172.16.0.0', 12, 'ipv4'],
+  ['192.168.0.0', 16, 'ipv4'],
+  ['::', 128, 'ipv6'],
+  ['::1', 128, 'ipv6'],
+  ['::ffff:0:0', 96, 'ipv6'],
+  ['64:ff9b::', 96, 'ipv6'],
+  ['64:ff9b:1::', 48, 'ipv6'],
+  ['fc00::', 7, 'ipv6'],
+  ['fe80::', 10, 'ipv6'],
+];
+// One list per family: `BlockList` matches an IPv6 subnet against an IPv4 `check(…,
+// 'ipv4')`, so the IPv4-mapped range (`::ffff:0:0/96`) in a shared list refused every
+// IPv4 target, public ones included.
+const blockedDohV4 = new net.BlockList();
+const blockedDohV6 = new net.BlockList();
+for (const [address, prefix, family] of BLOCKED_DOH_RANGES) {
+  (family === 'ipv4' ? blockedDohV4 : blockedDohV6).addSubnet(address, prefix, family);
+}
+const DOH_BLOCKED_MESSAGE = 'url must not target a loopback, private or link-local address';
+
+const isBlockedDohAddress = (address) => {
+  const family = net.isIP(address);
+  // An address `net.isIP` cannot read is refused rather than guessed at.
+  if (family === 0) return true;
+  return family === 4 ? blockedDohV4.check(address, 'ipv4') : blockedDohV6.check(address, 'ipv6');
+};
+
+// How deeply brackets nest in `text`, counting only outside string literals. A document
+// nested past this is not parsed: an endpoint chooses the body, and a recursive parse of
+// it is a stack that a remote answer can spend. Measuring first keeps both servers on the
+// same answer for the same body, rather than on each parser's own recursion limit.
+const jsonBracketDepth = (text) => {
+  let depth = 0;
+  let deepest = 0;
+  let inString = false;
+  let escaped = false;
+  for (const ch of text) {
+    if (inString) {
+      if (escaped) escaped = false;
+      else if (ch === '\\') escaped = true;
+      else if (ch === '"') inString = false;
+    } else if (ch === '"') {
+      inString = true;
+    } else if (ch === '[' || ch === '{') {
+      depth += 1;
+      if (depth > deepest) {
+        deepest = depth;
+        if (deepest > MAX_DOH_JSON_DEPTH) return deepest;
+      }
+    } else if (ch === ']' || ch === '}') {
+      depth -= 1;
+    }
+  }
+  return deepest;
+};
+
+// `slice` counts UTF-16 units, so it can cut an emoji in half and leave an unpaired
+// surrogate where Python, slicing a str by code point, keeps the whole character at the
+// same count. Truncating by code point keeps both servers' `raw` text identical.
+const truncateRaw = (text) => Array.from(text).slice(0, MAX_RAW_CHARS).join('');
+
+// The decoded body as JSON, or `{"raw": …}` when it is not JSON we will parse. Nesting
+// past `MAX_DOH_JSON_DEPTH` is refused above, so the catch below covers only text that is
+// not valid JSON.
+const parseDohBody = (text) => {
+  if (jsonBracketDepth(text) > MAX_DOH_JSON_DEPTH) return { raw: truncateRaw(text) };
+  try {
+    return JSON.parse(text);
+  } catch {
+    return { raw: truncateRaw(text) };
+  }
+};
+
+// The one origin a loopback test fixture may be reached at, or null. Naming one origin is
+// the point: a switch that turned the check off would leave every private target
+// reachable whenever a deployment's environment happened to carry it, while this one
+// still refuses a different scheme, host or port, and every other private address. A
+// value that is not an HTTP(S) origin without credentials grants nothing.
+const dohTestOrigin = () => {
+  const raw = (process.env.CNDT_DOH_TEST_ORIGIN || '').trim();
+  if (!raw) return null;
+  try {
+    const origin = new URL(raw);
+    if (!['http:', 'https:'].includes(origin.protocol) || origin.username || origin.password) return null;
+    return origin.origin;
+  } catch {
+    return null;
+  }
+};
+
+// `dns.lookup` has no timeout of its own, so the preflight lookup races the request's own
+// deadline: a resolver that never answers used to hold the synchronous server past the
+// five seconds this tool reports. The lookup itself cannot be cancelled, so it is left to
+// settle on its own and only the wait is cut.
+const lookupDoh = (host, signal) => new Promise((resolve, reject) => {
+  // A ref'd timer of its own: an AbortSignal's timer does not keep the event loop alive,
+  // so with nothing else pending the process would exit instead of answering at the
+  // deadline. The signal is still watched, so both ends agree on when the request ends.
+  let settled = false;
+  const finish = (settle, value) => {
+    if (settled) return;
+    settled = true;
+    clearTimeout(timer);
+    signal.removeEventListener('abort', abort);
+    settle(value);
+  };
+  const abort = () => finish(reject, new Error(dohTimeoutMessage()));
+  const timer = setTimeout(abort, DOH_TIMEOUT_MS);
+  if (signal.aborted) {
+    abort();
+    return;
+  }
+  signal.addEventListener('abort', abort, { once: true });
+  dns.promises.lookup(host, { all: true, verbatim: true }).then(
+    (answers) => finish(resolve, answers),
+    (error) => finish(reject, error),
+  );
+});
+
+// The addresses the request may dial, decided once and checked before the request: every
+// answer must pass the address filter, and the connection is pinned to one of them rather
+// than resolving the name again, so a name that answers with a different address a moment
+// later (DNS rebinding) cannot reach a private target. They are returned in resolver order
+// so the request can try the next one when an address cannot be dialed. `null` means the
+// name has no answer, which the request reports without dialing; a lookup the deadline cut
+// is thrown, so it is reported as the timeout it is.
+const dohTargetAddresses = async (url, signal) => {
+  const host = url.hostname.replace(/^\[|\]$/g, '');
+  const fixture = url.origin === dohTestOrigin();
+  const family = net.isIP(host);
+  if (family) {
+    if (!fixture && isBlockedDohAddress(host)) throw new TypeError(DOH_BLOCKED_MESSAGE);
+    return [{ address: host, family }];
+  }
+  let answers;
+  try {
+    answers = await lookupDoh(host, signal);
+  } catch (error) {
+    // A lookup the deadline ended is not a name without an answer.
+    if (signal.aborted) throw error;
+    return null;
+  }
+  if (!fixture && answers.some((answer) => isBlockedDohAddress(answer.address))) {
+    throw new TypeError(DOH_BLOCKED_MESSAGE);
+  }
+  return answers.length ? answers.map((answer) => ({ address: answer.address, family: answer.family })) : null;
+};
+
+// One request, dialed at an address the check accepted: `lookup` answers the connect with
+// that address, while Node keeps the URL's name for the Host header and for the TLS
+// certificate check. The signal covers connect, status line, headers and body, and a
+// redirect is never followed, so the 3xx comes back as the result.
+const requestDoh = (url, targets, signal) => new Promise((resolve, reject) => {
+  const transport = url.protocol === 'https:' ? https : http;
+  const hostname = url.hostname.replace(/^\[|\]$/g, '');
+  // Try the accepted addresses in resolver order, as urllib's create_connection did: a
+  // dual-stack name whose first answer cannot be dialed still reaches the next one. Only a
+  // dial that never completed falls back — nothing is retried once a connection carried
+  // the request — and the shared signal bounds every attempt by the one deadline.
+  const attempt = (index) => {
+    const target = targets ? targets[index] : null;
+    let connected = false;
+    const request = transport.request({
+      hostname,
+      port: url.port || undefined,
+      path: `${url.pathname || '/'}${url.search}`,
+      method: 'GET',
+      headers: { Accept: 'application/dns-json', 'Accept-Encoding': 'identity', 'User-Agent': 'Cloudflare-Diagnostic-Tool/1.0' },
+      signal,
+      // A fresh connection per attempt: a socket the agent pooled for this origin could
+      // otherwise carry the request to an address this call did not choose.
+      agent: false,
+      ...(target && {
+        lookup: (_hostname, options, callback) => {
+          if (options && options.all) callback(null, [{ address: target.address, family: target.family }]);
+          else callback(null, target.address, target.family);
+        },
+      }),
+    }, resolve);
+    request.on('upgrade', (response, socket) => {
+      socket.destroy();
+      resolve(response);
+    });
+    request.on('socket', (socket) => socket.once('connect', () => { connected = true; }));
+    request.on('error', (error) => {
+      if (!connected && !signal.aborted && targets && index + 1 < targets.length) {
+        attempt(index + 1);
+        return;
+      }
+      reject(error);
+    });
+    request.end();
+  };
+  attempt(0);
+});
 // The same ASCII label rules the Python server applies, so both refuse the same names:
 // before resolution for a converted name, and on a resolver rejection for an ASCII one.
 const validHostname = (name) =>
@@ -149,29 +374,51 @@ class DiagnosticServer {
     if (typeof input === 'string' && /[\x00-\x1F\x7F]/.test(input)) {
       throw new TypeError('url must be a valid HTTP(S) URL');
     }
+    // One deadline for the whole request: it is started before the lookup, so the lookup,
+    // the connect, the headers and the body all share it. A 3xx is returned as the result
+    // instead of being followed, so an allowed endpoint cannot redirect the server at a
+    // private target; Python does the same.
+    const signal = AbortSignal.timeout(DOH_TIMEOUT_MS);
+    let targets;
     try {
-      const response = await fetch(url, {
-        headers: { Accept: 'application/dns-json', 'User-Agent': 'Cloudflare-Diagnostic-Tool/1.0' },
-        signal: AbortSignal.timeout(5000),
-      });
+      targets = await dohTargetAddresses(url, signal);
+    } catch (error) {
+      // A target the check refuses is still a protocol error; a lookup the deadline cut is
+      // a tool result, like every other stage the deadline ends.
+      if (!dohTimedOut(error, signal)) throw error;
+      return { tool: 'doh_test', url: input, status: 'error', error: dohTimeoutMessage(), timestamp: timestamp() };
+    }
+    if (!targets) {
+      // No checked address to dial: resolving the name again at connect time is the
+      // unchecked second lookup the pin exists to remove.
+      return { tool: 'doh_test', url: input, status: 'error', error: DNS_NO_ANSWER, timestamp: timestamp() };
+    }
+    try {
+      const response = await requestDoh(url, targets, signal);
+      if (response.statusCode === 101 || (response.statusCode >= 300 && response.statusCode < 400)) {
+        // Report protocol switches and redirects with their status and an empty body.
+        // Neither an upgraded stream nor a 3xx body can stall the request.
+        response.destroy();
+        return { tool: 'doh_test', url: input, status: 'error', statusCode: response.statusCode, response: { raw: '' }, timestamp: timestamp() };
+      }
       // Stop reading at the cap so a remote endpoint cannot make this process
       // buffer an unbounded body; the over-cap case is a tool result, not a
       // protocol error, the same way a timeout is.
       const chunks = [];
       let size = 0;
-      for await (const chunk of response.body ?? []) {
+      for await (const chunk of response) {
         size += chunk.length;
         if (size > MAX_DOH_BYTES) {
-          return { tool: 'doh_test', url: input, status: 'error', statusCode: response.status, error: 'DoH response exceeded 64 KiB limit', timestamp: timestamp() };
+          response.destroy();
+          return { tool: 'doh_test', url: input, status: 'error', statusCode: response.statusCode, error: 'DoH response exceeded 64 KiB limit', timestamp: timestamp() };
         }
         chunks.push(chunk);
       }
       const body = Buffer.concat(chunks, size).toString('utf8');
-      let data;
-      try { data = JSON.parse(body); } catch { data = { raw: body.slice(0, 4096) }; }
-      return { tool: 'doh_test', url: input, status: response.ok ? 'ok' : 'error', statusCode: response.status, response: data, timestamp: timestamp() };
+      const ok = response.statusCode >= 200 && response.statusCode < 300;
+      return { tool: 'doh_test', url: input, status: ok ? 'ok' : 'error', statusCode: response.statusCode, response: parseDohBody(body), timestamp: timestamp() };
     } catch (error) {
-      return { tool: 'doh_test', url: input, status: 'error', error: error.message, timestamp: timestamp() };
+      return { tool: 'doh_test', url: input, status: 'error', error: dohTimedOut(error, signal) ? dohTimeoutMessage() : error.message, timestamp: timestamp() };
     }
   }
 

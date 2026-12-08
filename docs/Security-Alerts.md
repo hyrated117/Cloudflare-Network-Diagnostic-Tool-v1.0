@@ -85,8 +85,8 @@ Six alerts describe behaviour still on `main`, fixed by the two stacked pull req
 - **`#7`** — same commit: Python reads the body against one 5-second deadline instead of
   `urlopen`'s per-socket timeout.
 - **`#8`** — PR #220 commit `51ee76b`: both servers measure bracket depth first and
-  answer a body nested past 100 levels as `raw` text, so Python's `RecursionError` cannot
-  end the session where Node answers.
+  answer a body nested past 100 levels as `raw` text, where Python's `RecursionError`
+  became an error response and Node parsed the body into a nested value.
 
 Merge order matters: #215 is the base of #220, so merge #215 first and retarget #220 to
 `main`; the other order drags the CSV diff into #220 or conflicts.
@@ -118,8 +118,9 @@ different tool's clean upload says nothing about an `ai-scan/*` alert.
 
 `#8` says 2000 nested arrays trigger `RecursionError`. On CPython 3.12 they do not — the
 parse succeeds, and the exception starts near 20000 (V8 parses 100000). The conformance
-case uses **20000**, the depth where the two servers actually disagreed: Python ended the
-session while Node answered raw. The 100-level cap makes both answer the same `raw` text
+case uses **20000**, the depth where the two servers actually disagreed: Python raised out
+of `json.loads` and the handler turned it into an error response, while Node parsed the
+same body into a nested value. The 100-level cap makes both answer the same `raw` text
 well below either figure.
 
 ## Keeping this current

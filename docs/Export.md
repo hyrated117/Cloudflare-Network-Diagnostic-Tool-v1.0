@@ -36,11 +36,12 @@ trace,2
 ```
 
 Both servers build the CSV by hand, not with a CSV library: a cell containing a comma,
-a double quote, LF or CR is wrapped in quotes and its `"` doubled. Every other value is
-rendered the way `JSON.stringify` renders it — a number with its shortest round-tripping
-digits and no `.0` tail, a nested object as compact JSON — so the two servers produce the
-same document, cell for cell. Both flatten only the top level, so a nested structure
-arrives as JSON text in one cell.
+a double quote, LF or CR is wrapped in quotes and its `"` doubled. A string is written as
+its own text — `ok`, not `"ok"` — and a value that is not a string is rendered the way
+`JSON.stringify` renders it: a number with its shortest round-tripping digits and no `.0`
+tail, a boolean as `true` or `false`, a nested object or array as compact JSON. The two
+servers therefore produce the same document, cell for cell. Both flatten only the top
+level, so a nested structure arrives as JSON text in one cell.
 
 A string cell that starts with `=`, `+`, `-`, `@`, a tab or a carriage return is prefixed
 with an apostrophe, so a spreadsheet reads it as text instead of evaluating it as a

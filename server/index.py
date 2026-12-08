@@ -3,6 +3,7 @@
 
 import decimal
 import http.client
+import ipaddress
 import json
 import logging
 import math
@@ -10,10 +11,10 @@ import os
 import socket
 import subprocess
 import sys
+import threading
+import time
 import unicodedata
-import urllib.error
 import urllib.parse
-import urllib.request
 from datetime import datetime, timezone
 
 PROTOCOL_VERSION = "2024-11-05"
@@ -24,11 +25,129 @@ SUPPORTED_PROTOCOL_VERSIONS = (PROTOCOL_VERSION,)
 MAX_DOH_BYTES = 65536
 # Non-JSON bodies are kept only this far, so a remote endpoint cannot stuff the result.
 MAX_RAW_CHARS = 4096
+# Depth either server will parse. Past it a body is answered as raw text instead, so a
+# deeply nested document cannot exhaust the parser's stack (both servers cap it, so the
+# same body gets the same answer).
+MAX_DOH_JSON_DEPTH = 100
 DNS_INVALID = "domain is not a valid hostname"
 # The resolver's own wording is platform- and locale-specific: `getaddrinfo` says
 # "Name or service not known" where c-ares says `queryA ENOTFOUND …`. One message for
 # "no addresses" keeps the two servers' answers identical.
 DNS_NO_ANSWER = "domain does not resolve"
+DOH_BLOCKED_MESSAGE = "url must not target a loopback, private or link-local address"
+# The whole request, body included; see read_with_deadline().
+DOH_TIMEOUT_SECONDS = 5
+# Where a caller-supplied URL must not lead: loopback, RFC1918/ULA private, link-local,
+# "this network", CGNAT, IPv4-mapped and NAT64 addresses. Listed explicitly, and mirrored
+# in server/index.js, so both servers refuse exactly the same targets (CWE-918).
+BLOCKED_DOH_NETWORKS = tuple(
+    ipaddress.ip_network(cidr)
+    for cidr in (
+        "0.0.0.0/8",
+        "10.0.0.0/8",
+        "100.64.0.0/10",
+        "127.0.0.0/8",
+        "169.254.0.0/16",
+        "172.16.0.0/12",
+        "192.168.0.0/16",
+        "::/128",
+        "::1/128",
+        "::ffff:0:0/96",
+        "64:ff9b::/96",
+        "64:ff9b:1::/48",
+        "fc00::/7",
+        "fe80::/10",
+    )
+)
+
+
+def doh_timeout_message():
+    """One message, and the same string in server/index.js, for a request over its deadline."""
+    return f"DoH request exceeded {DOH_TIMEOUT_SECONDS} seconds"
+
+
+class PinnedHTTPConnection(http.client.HTTPConnection):
+    """A connection that dials the address the check accepted, not the name again.
+
+    `http.client` resolves the host when it connects, so a name that answered with a
+    public address to the address check and a private one a moment later (DNS rebinding)
+    still reached the private target. `pinned` is the `(family, sockaddr)` pair the check
+    resolved and accepted; the request keeps the URL's name for its Host header, and the
+    TLS subclass keeps it for the certificate check. A redirect is never followed here,
+    so the 3xx is returned as the result rather than dialing its target.
+    """
+
+    pinned = None
+
+    def dial(self):
+        if self.pinned is None:
+            # A name that did not resolve: the connection reports that on its own.
+            return socket.create_connection((self.host, self.port), self.timeout)
+        family, sockaddr = self.pinned
+        sock = socket.socket(family, socket.SOCK_STREAM)
+        try:
+            sock.settimeout(self.timeout)
+            sock.connect(sockaddr)
+        except BaseException:
+            sock.close()
+            raise
+        return sock
+
+    def connect(self):
+        self.sock = self.dial()
+
+
+class PinnedHTTPSConnection(PinnedHTTPConnection, http.client.HTTPSConnection):
+    """The same pin, then a TLS handshake that verifies the URL's own host name."""
+
+    def connect(self):
+        self.sock = self.dial()
+        remaining = self.deadline - time.monotonic()
+        if remaining <= 0:
+            raise TimeoutError(doh_timeout_message())
+        self.sock.settimeout(remaining)
+        self.sock = self._context.wrap_socket(self.sock, server_hostname=self.host)
+
+
+class DeadlineGuard:
+    """Shut the connection down when the request's whole deadline passes.
+
+    A socket timeout bounds one blocking call, so an endpoint that sends a header byte
+    every few seconds stays inside it indefinitely while the synchronous server answers
+    nothing else. One timer closes the socket at the deadline, failing whichever connect,
+    header or body read is in flight; `expired` says the failure came from the clock
+    rather than from the endpoint, which is what the shared timeout message reports.
+    """
+
+    def __init__(self, expires):
+        self.expires = expires
+        self.expired = False
+        self._socket = None
+        self._timer = None
+
+    def remaining(self):
+        """Seconds left in the deadline; never negative, since a socket refuses one."""
+        return max(0.0, self.expires - time.monotonic())
+
+    def watch(self, sock):
+        self._socket = sock
+        self._timer = threading.Timer(self.remaining(), self._fire)
+        self._timer.daemon = True
+        self._timer.start()
+
+    def _fire(self):
+        self.expired = True
+        try:
+            self._socket.shutdown(socket.SHUT_RDWR)
+        except (AttributeError, OSError):
+            pass
+
+    def stop(self):
+        if self._timer is not None:
+            self._timer.cancel()
+            self._timer = None
+
+
 logging.basicConfig(level=logging.INFO, stream=sys.stderr, format="%(asctime)s - %(name)s - %(levelname)s - %(message)s")
 logger = logging.getLogger(__name__)
 
@@ -102,6 +221,244 @@ def valid_hostname(name):
 # is caller-supplied, so an export opened in Excel or LibreOffice must not run it
 # (CWE-1236); both servers prefix the same apostrophe so the documents stay identical.
 FORMULA_PREFIXES = ("=", "+", "-", "@", "\t", "\r")
+
+
+def blocked_doh_address(address):
+    """Whether one resolved address is one the tool must not dial."""
+    try:
+        parsed = ipaddress.ip_address(address.split("%", 1)[0])
+    except ValueError:
+        return True  # unparseable is refused rather than guessed at
+    return any(parsed in network for network in BLOCKED_DOH_NETWORKS if network.version == parsed.version)
+
+
+def canonical_doh_host(host):
+    """An IP literal in canonical form, or the lowercased name.
+
+    An IPv6 literal has more than one spelling, and `ipaddress` canonicalises it just as
+    the URL parser does in Node, so `http://[0:0:0:0:0:0:0:1]:PORT` and
+    `http://[::1]:PORT` name the same fixture origin on both servers.
+    """
+    try:
+        return str(ipaddress.ip_address(host.split("%", 1)[0]))
+    except ValueError:
+        return host.lower()
+
+
+def doh_test_origin():
+    """The one origin a test fixture may be reached at, or None.
+
+    The loopback fixtures the checks run against cannot be fetched with the address check
+    on, so they name their own origin in `CNDT_DOH_TEST_ORIGIN`. Naming one origin is the
+    point: a switch that turned the check off would leave every private target reachable
+    whenever a deployment's environment happened to carry it, while this one still refuses
+    a different scheme, host or port, and every other private address. A value that is not
+    an HTTP(S) origin without credentials grants nothing.
+    """
+    raw = os.environ.get("CNDT_DOH_TEST_ORIGIN", "").strip()
+    if not raw:
+        return None
+    try:
+        parts = urllib.parse.urlsplit(raw)
+        port = parts.port
+    except ValueError:
+        return None
+    if parts.scheme not in ("http", "https") or not parts.hostname or parts.username or parts.password:
+        return None
+    if port is None:
+        port = 443 if parts.scheme == "https" else 80
+    return (parts.scheme, canonical_doh_host(parts.hostname), port)
+
+
+def resolve_with_deadline(host, port, deadline):
+    """Resolve `host` without letting the resolver outlive the request's deadline.
+
+    `getaddrinfo` has no timeout of its own, so it used to be the one network operation in
+    `doh_test` the five seconds did not bound: a resolver that never answered held the
+    synchronous server for the resolver's own timeout. The lookup runs in a daemon thread
+    and the caller stops waiting for it at the deadline; a lookup cannot be cancelled, so
+    the thread is left to finish on its own and the request is reported as timed out.
+
+    Raises TimeoutError(DOH_TIMEOUT_MESSAGE) at the deadline, or the resolver's own error.
+    """
+    outcome = {}
+
+    def resolve():
+        try:
+            outcome["answers"] = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+        except BaseException as exc:  # noqa: BLE001 - a resolver error is the caller's answer
+            outcome["error"] = exc
+
+    worker = threading.Thread(target=resolve, daemon=True)
+    worker.start()
+    worker.join(max(0.0, deadline - time.monotonic()))
+    if worker.is_alive():
+        raise TimeoutError(doh_timeout_message())
+    if "error" in outcome:
+        raise outcome["error"]
+    return outcome["answers"]
+
+
+def doh_target_addresses(scheme, host, port, deadline):
+    """The addresses the request may dial, in resolver order.
+
+    One resolution decides both questions: every answer must pass the filter, and the request
+    dials only these answers — in this order — so the addresses that were checked are the
+    addresses that are dialed and a later, different answer cannot redirect it (CWE-918).
+    A literal address is its own answer. A name that does not resolve returns no addresses
+    and the request reports `domain does not resolve` without dialing, instead of trying
+    the name again at connect time. `deadline` bounds the lookup, which has no timeout of
+    its own. The exact origin a test fixture declared in `CNDT_DOH_TEST_ORIGIN` is the only
+    exception; see `doh_test_origin` and docs/Modules.md.
+
+    Raises ValueError(DOH_BLOCKED_MESSAGE) when an answer is one the tool must not reach,
+    and TimeoutError(DOH_TIMEOUT_MESSAGE) when the resolver outlives the deadline.
+    """
+    fixture = doh_test_origin() == (scheme, canonical_doh_host(host), port)
+    try:
+        literal = ipaddress.ip_address(host)
+    except ValueError:
+        literal = None
+    if literal is not None:
+        if not fixture and blocked_doh_address(str(literal)):
+            raise ValueError(DOH_BLOCKED_MESSAGE)
+        if literal.version == 6:
+            return [(socket.AF_INET6, (str(literal), port, 0, 0))]
+        return [(socket.AF_INET, (str(literal), port))]
+    try:
+        answers = resolve_with_deadline(host, port, deadline)
+    except TimeoutError:
+        # `TimeoutError` is an `OSError`: report the deadline rather than a name without
+        # an answer, which `doh_test` turns into the shared timeout message.
+        raise
+    except (OSError, UnicodeError):
+        # Unresolvable, or a name the resolver cannot encode: no address to dial.
+        return []
+    if not fixture and any(blocked_doh_address(answer[4][0]) for answer in answers):
+        raise ValueError(DOH_BLOCKED_MESSAGE)
+    return [(answer[0], answer[4]) for answer in answers]
+
+
+def read_with_deadline(response, deadline):
+    """Read the DoH body under one overall deadline, not one timeout per socket call.
+
+    A socket timeout bounds each blocking call, so an endpoint that sends a byte every few
+    seconds keeps a read inside its window forever while the synchronous server answers
+    nothing else. The socket's timeout is set to the time left before each chunk, so the
+    whole body — not each read — is bound by `deadline`; `DeadlineGuard` covers the
+    connect, the status line and the headers the same way.
+
+    `http.client` offers no deadline of its own, so the socket is reached through the
+    response's private `fp.raw._sock` chain; nothing public exposes it. When that chain is
+    not there a read cannot be given a timeout, so it is made in a worker thread and
+    waited for only as long as the deadline allows (`bounded_read`); the loop's own clock
+    check also ends a body that arrives a chunk at a time.
+    """
+    read = getattr(response, "read1", None) or getattr(getattr(response, "fp", None), "read1", None)
+    if read is None:
+        return bounded_read(response.read, MAX_DOH_BYTES + 1, deadline)
+    chunks = []
+    remaining_bytes = MAX_DOH_BYTES + 1
+    while remaining_bytes > 0:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise TimeoutError(doh_timeout_message())
+        handle = getattr(getattr(response, "fp", None), "raw", None)
+        handle = getattr(handle, "_sock", None)
+        size = min(65536, remaining_bytes)
+        if handle is not None:
+            try:
+                handle.settimeout(remaining)
+            except OSError:
+                pass
+            chunk = read(size)
+        else:
+            # No socket to set a timeout on: the read is bounded by the clock instead.
+            chunk = bounded_read(read, size, deadline)
+        if not chunk:
+            break
+        chunks.append(chunk)
+        remaining_bytes -= len(chunk)
+    return b"".join(chunks)
+
+
+def bounded_read(read, size, deadline):
+    """One read, bounded by the deadline even when its socket cannot be reached.
+
+    With the socket in hand the caller sets its timeout to the time left and the read
+    returns or raises on its own. `http.client` exposes no public handle, so when the
+    private `fp.raw._sock` chain is not there nothing can interrupt a read already
+    blocked: it is made in a worker thread and waited for only as long as the deadline
+    allows, and one that outlives it is abandoned with the shared timeout message.
+    """
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        raise TimeoutError(doh_timeout_message())
+    outcome = {}
+
+    def run():
+        try:
+            outcome["chunk"] = read(size)
+        except BaseException as exc:  # noqa: BLE001 - handed back to the caller below
+            outcome["error"] = exc
+
+    worker = threading.Thread(target=run, daemon=True)
+    worker.start()
+    worker.join(remaining)
+    if worker.is_alive():
+        raise TimeoutError(doh_timeout_message())
+    if "error" in outcome:
+        raise outcome["error"]
+    return outcome["chunk"]
+
+
+def json_bracket_depth(text):
+    """How deeply brackets nest in `text`, counting only outside string literals.
+
+    `json.loads` recurses per level, so a document nested past the recursion limit raises
+    `RecursionError` — not a parse error, which is what the handler used to catch — so
+    the same body got two answers: an error response here, a parsed value in Node. The
+    depth is measured before parsing so both servers refuse to parse the same bodies and
+    answer them as raw text; a quote and its escapes are skipped, so a bracket inside a
+    string is not counted.
+    """
+    depth = deepest = 0
+    in_string = escaped = False
+    for ch in text:
+        if in_string:
+            if escaped:
+                escaped = False
+            elif ch == "\\":
+                escaped = True
+            elif ch == '"':
+                in_string = False
+        elif ch == '"':
+            in_string = True
+        elif ch in "[{":
+            depth += 1
+            if depth > deepest:
+                deepest = depth
+                if deepest > MAX_DOH_JSON_DEPTH:
+                    return deepest
+        elif ch in "]}":
+            depth -= 1
+    return deepest
+
+
+def parse_doh_body(text):
+    """The decoded body as JSON, or `{"raw": …}` when it is not JSON we will parse.
+
+    A body nested deeper than `MAX_DOH_JSON_DEPTH` is not parsed: `json.loads` would
+    recurse per level, and an endpoint chooses the body. The `RecursionError` arm is a
+    belt for a future cap: without it, lowering the guess would revive the crash this
+    limit exists to prevent.
+    """
+    if json_bracket_depth(text) > MAX_DOH_JSON_DEPTH:
+        return {"raw": text[:MAX_RAW_CHARS]}
+    try:
+        return json.loads(text)
+    except (json.JSONDecodeError, RecursionError):
+        return {"raw": text[:MAX_RAW_CHARS]}
 
 
 def csv_text(text):
@@ -286,36 +643,113 @@ class DiagnosticServer:
             raise ValueError("url must be a valid HTTP(S) URL") from exc
         if port is not None and not 0 <= port <= 65535:
             raise ValueError("url must be a valid HTTP(S) URL")
+        if not parsed.hostname:
+            # Node's URL parser refuses a hostless authority too; without this the lookup
+            # below would be handed None instead of a name.
+            raise ValueError("url must be a valid HTTP(S) URL")
+        default_port = 443 if parsed.scheme == "https" else 80
+        # Reject whitespace exposed by percent decoding before it reaches the resolver.
+        host = urllib.parse.unquote(parsed.hostname)
+        if any(ch.isspace() for ch in host):
+            raise ValueError("url must be a valid HTTP(S) URL")
+        # The deadline starts before the lookup: `getaddrinfo` has no timeout of its own,
+        # and the five seconds this tool reports cover resolution as well as the request.
+        deadline = time.monotonic() + DOH_TIMEOUT_SECONDS
         try:
-            request = urllib.request.Request(url, headers={"Accept": "application/dns-json", "User-Agent": "Cloudflare-Diagnostic-Tool/1.0"})
-            with urllib.request.urlopen(request, timeout=5) as response:
-                return self.doh_result(url, response.status, response.read(MAX_DOH_BYTES + 1))
+            addresses = doh_target_addresses(parsed.scheme, host, port if port is not None else default_port, deadline)
+        except TimeoutError as exc:
+            # The resolver outlived the deadline; nothing has been dialed.
+            return {"tool": "doh_test", "url": url, "status": "error", "error": str(exc), "timestamp": now()}
+        guard = DeadlineGuard(deadline)
+        connection = None
+        try:
+            connection_class = PinnedHTTPSConnection if parsed.scheme == "https" else PinnedHTTPConnection
+            if not addresses:
+                # Nothing the check accepted is dialable, so this request is a tool result
+                # and no second, unchecked lookup happens at connect time. The constructor
+                # still runs, so `http.client` refuses a host it cannot put on the wire (a
+                # space in it, an empty label) as the invalid URL the Node parser refuses.
+                connection_class(host, port if port is not None else default_port, timeout=max(guard.remaining(), 0.001)).close()
+                return {"tool": "doh_test", "url": url, "status": "error", "error": DNS_NO_ANSWER, "timestamp": now()}
+            # Try the addresses the check accepted in resolver order, as urllib's
+            # create_connection did: a dual-stack name whose first answer cannot be dialed
+            # (an IPv6 address with no route, say) still reaches the next one. Each attempt
+            # gets what is left of the one deadline, so falling back cannot extend it, and
+            # the name is never resolved again.
+            failure = None
+            for pinned in addresses:
+                if guard.remaining() <= 0:
+                    # Out of time between answers: nothing else is dialed, and the report is
+                    # the deadline's rather than the last connection's.
+                    raise TimeoutError(doh_timeout_message())
+                # The timeout is what is left of the deadline, so the connect is bounded by
+                # it too rather than by a window of its own.
+                connection = connection_class(host, port if port is not None else default_port, timeout=max(guard.remaining(), 0.001))
+                connection.pinned = pinned
+                connection.deadline = deadline
+                try:
+                    connection.connect()
+                except OSError as exc:
+                    # Refused, unreachable or out of time on this address: close it and try
+                    # the next, unless the deadline is what ended it.
+                    failure = exc
+                    dialed = connection.sock is not None
+                    connection.close()
+                    connection = None
+                    if dialed or guard.expired:
+                        # The TCP connection was established and something after it failed —
+                        # a TLS handshake, say. That is this address's answer, not a reason
+                        # to try the next one: Node retries only a connect that never
+                        # completed, so a later address succeeding must not hide the URL's
+                        # certificate error.
+                        break
+                    continue
+                break
+            if connection is None:
+                raise failure if failure is not None else OSError("no address to connect to")
+            # Connect, status line, headers and body share one deadline: the guard closes
+            # the socket when it passes, so a drip cannot extend it past the deadline.
+            guard.watch(connection.sock)
+            connection.sock.settimeout(max(guard.remaining(), 0.001))
+            target = parsed.path or "/"
+            if parsed.query:
+                target = f"{target}?{parsed.query}"
+            connection.request("GET", target, headers={"Accept": "application/dns-json", "Accept-Encoding": "identity", "User-Agent": "Cloudflare-Diagnostic-Tool/1.0"})
+            response = connection.getresponse()
+            if response.status == 101 or 300 <= response.status < 400:
+                # Report protocol switches and redirects without reading their bodies.
+                return self.doh_result(url, response.status, b"")
+            payload = read_with_deadline(response, deadline)
+            if guard.expired:
+                # The guard closed the socket at the deadline; the read then sees the end of
+                # the stream, so a short body is a cut request rather than a complete one.
+                raise TimeoutError(doh_timeout_message())
+            return self.doh_result(url, response.status, payload)
         except http.client.InvalidURL as exc:
             # A host `http.client` refuses to put on the wire (a space or an empty label
             # in it, a non-numeric port) is one the Node server's URL parser rejects too,
             # so this is an invalid URL rather than a failed request. It is not an OSError,
             # so before this it escaped the handler and ended the session.
             raise ValueError("url must be a valid HTTP(S) URL") from exc
-        except urllib.error.HTTPError as exc:
-            # urllib raises on 4xx/5xx; a DoH endpoint answering with a status is a
-            # tool result, body and status included, exactly like the Node server.
-            return self.doh_result(url, exc.code, exc.read(MAX_DOH_BYTES + 1))
-        except (urllib.error.URLError, http.client.HTTPException, TimeoutError, OSError, ValueError) as exc:
-            # Everything else here is a request that never completed: a refused or timed
-            # out connection, a body that broke off mid-read (HTTPException), or a URL the
-            # stdlib cannot encode (ValueError, which covers UnicodeError). Node reports
-            # each of these as a tool result, so this must too rather than raise.
-            return {"tool": "doh_test", "url": url, "status": "error", "error": str(exc), "timestamp": now()}
+        except (http.client.HTTPException, TimeoutError, socket.timeout, OSError, ValueError) as exc:
+            # `http.client` does not raise on 4xx/5xx, so everything here is a request
+            # that never completed: a refused or timed-out connection, a body that broke
+            # off mid-read, a read that outlived the deadline — on a 200 or on an error
+            # status, which used to escape the handler and end the session — or a URL the
+            # stdlib cannot encode. Node reports each as a tool result, so this must too.
+            timed_out = guard.expired or isinstance(exc, (TimeoutError, socket.timeout))
+            return {"tool": "doh_test", "url": url, "status": "error", "error": doh_timeout_message() if timed_out else str(exc), "timestamp": now()}
+        finally:
+            guard.stop()
+            if connection is not None:
+                connection.close()
 
     def doh_result(self, url, status, payload):
         """The tool result for a DoH response body; over-cap is an outcome, not -32602."""
         if len(payload) > MAX_DOH_BYTES:
             return {"tool": "doh_test", "url": url, "status": "error", "statusCode": status, "error": "DoH response exceeded 64 KiB limit", "timestamp": now()}
         text = payload.decode("utf-8", errors="replace")
-        try:
-            data = json.loads(text)
-        except json.JSONDecodeError:
-            data = {"raw": text[:MAX_RAW_CHARS]}
+        data = parse_doh_body(text)
         return {"tool": "doh_test", "url": url, "status": "ok" if 200 <= status < 300 else "error", "statusCode": status, "response": data, "timestamp": now()}
 
     def trace_route(self, destination):

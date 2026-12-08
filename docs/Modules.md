@@ -81,9 +81,53 @@ Sends a GET request to a caller-supplied DNS-over-HTTPS endpoint.
 - A URL containing a raw control character (NUL, tab, newline, any C0 control or DEL) is
   rejected with `url must be a valid HTTP(S) URL` rather than stripped or percent-encoded,
   and so is a port that is not a number or is above 65535.
-- Sends `Accept: application/dns-json` and `User-Agent: Cloudflare-Diagnostic-Tool/1.0`.
-- 5 second timeout. The body is parsed as JSON; a non-JSON body is returned as a
-  `raw` string, and both servers keep at most the first 4096 characters of it.
+- Sends `Accept: application/dns-json`, `Accept-Encoding: identity` and
+  `User-Agent: Cloudflare-Diagnostic-Tool/1.0`.
+- 5 second overall deadline that starts before the name is looked up and covers the
+  lookup, the connection, the status line, the headers and the body. Python gives each
+  stage the time left, runs the resolver in a thread it stops waiting for at the deadline
+  (a lookup cannot be cancelled), and closes the socket when the deadline passes; Node
+  races the lookup against the request's abort signal and aborts the request. An endpoint
+  that drips a byte at a time — header or body — therefore cannot hold the synchronous
+  server open, and a resolver that never answers, a connect that outlives the deadline and
+  a stalled body all come back as the shared `DoH request exceeded 5 seconds`. The body
+  is parsed as JSON; a non-JSON body is returned as a `raw` string, and both servers keep
+  at most the first 4096 characters of it. A body nesting objects or arrays more than 100
+  levels deep is not parsed either: it comes back as that same `raw` text, so a hostile
+  endpoint cannot exhaust the parser's stack, and both servers answer such a body
+  identically.
+- A URL whose host is, or resolves to, a loopback, private or link-local address is
+  rejected with `url must not target a loopback, private or link-local address`. That
+  covers `127.0.0.0/8`, `::1`, `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`,
+  `100.64.0.0/10`, `169.254.0.0/16`, `fc00::/7`, `fe80::/10`, `0.0.0.0/8`, `::`,
+  IPv4-mapped addresses, NAT64 (`64:ff9b::/96`, `64:ff9b:1::/48`), and a name that
+  resolves to any of them. The name is resolved once, before the request: no answer may
+  match a blocked range. Addresses outside
+  those ranges, including documentation addresses such as `192.0.2.9`, are eligible.
+  The request dials only the checked answers, in resolver order, until one connects.
+  A dual-stack name whose first answer cannot be routed still reaches the next one,
+  while a TLS handshake failure is
+  that address's result rather than a reason to try the next (Node retries only a connect
+  that never completed, and Python does the same). Neither server resolves the name
+  again, so a name that answers with a different address a moment later (DNS rebinding)
+  cannot reach the private target. An IP literal is dialed as written and never sent to the
+  resolver. Every attempt shares the one deadline. A name with no
+  answer is a `domain does not resolve` tool result: neither server falls back to
+  resolving it again at connect time. The Host header, and over TLS the certificate check,
+  stay the URL's name. The request does not go through an environment proxy: a proxy dials
+  the target itself, where this check cannot hold. Node opens a fresh connection for each
+  request, so a socket pooled for the origin cannot carry it to an address that call did
+  not choose. The check screens the address, not the port: a port the URL names is dialed
+  on that address.
+- A redirect is not followed and its body is not read: the 3xx comes back as a result
+  carrying its `statusCode` and an empty `raw`, so an allowed endpoint cannot point the
+  server at a private target, and a 3xx payload cannot reach the caller or stall the
+  request. An HTTP 101 protocol switch also returns its status and an empty `raw`.
+- `CNDT_DOH_TEST_ORIGIN=http://127.0.0.1:PORT` names the single origin the loopback
+  fixtures the checks run against are reached at. It opens that origin only: the same
+  origin with another scheme, host or port, and every other private address, is still
+  refused. Leave it unset otherwise — a switch that disabled the address check would
+  leave every private target reachable if it were ever set in a deployment.
 - Both servers stop reading at 64 KiB. A larger body returns a normal result with
   `"status": "error"`, the HTTP `statusCode` and the message
   `DoH response exceeded 64 KiB limit` — a tool result rather than a JSON-RPC error,
@@ -95,9 +139,8 @@ Sends a GET request to a caller-supplied DNS-over-HTTPS endpoint.
 
 The result includes `statusCode` and the decoded `response`. The echoed `url` is the
 string the client sent, unchanged — `https://host` keeps no trailing slash — on both
-servers. Note that any HTTP(S)
-URL is fetched, not only Cloudflare endpoints — treat the tool as a general request
-helper when reviewing what a client can reach.
+servers. The tool accepts HTTP(S) endpoints beyond Cloudflare. No resolved address may
+match a blocked range, and redirects are not followed.
 
 ## trace_route
 

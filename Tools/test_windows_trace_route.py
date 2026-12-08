@@ -62,10 +62,11 @@ FAILURE_TEXT = "tracert: write error: The semaphore timeout period has expired."
 WINDOWS_WORKDIR = PureWindowsPath("D:/a/_temp/1a2b3c")
 
 # Each harness that hides node's surroundings behind a stubbed preload, and the stub it
-# names. The builder takes the workdir, plus the log paths test_injection.py records to.
+# names. The builder takes the workdir and its DoH fixture's port, plus the log paths
+# test_injection.py records to.
 HARNESSES = (
-    ("Tools/check-conformance.py", "node-probe-stub.cjs", lambda module: module.build_env(WINDOWS_WORKDIR)),
-    ("Tools/test_parity.py", "node-dns-stub.cjs", lambda module: module.build_env(WINDOWS_WORKDIR)),
+    ("Tools/check-conformance.py", "node-probe-stub.cjs", lambda module: module.build_env(WINDOWS_WORKDIR, 4444)),
+    ("Tools/test_parity.py", "node-dns-stub.cjs", lambda module: module.build_env(WINDOWS_WORKDIR, 4444)),
     ("Tools/test_injection.py", "node-resolver-stub.cjs", lambda module: module.build_env(WINDOWS_WORKDIR, "trace.log", "dns.log")),
 )
 

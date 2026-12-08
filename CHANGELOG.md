@@ -23,6 +23,9 @@ entries have been removed. The first version in this repository is `1.0.0`.
   unexpected range, then probes one literal from every expected range — including the NAT64
   prefixes `64:ff9b::/96` and `64:ff9b:1::/48` — and requires both servers to refuse it.
   The expected set is written down, so a range removed from both servers fails too.
+- `Tools/test_check_conformance.py` pins that comparison: the shipped lists are the
+  expected set, and a range removed from or added to one server or both produces a finding
+  naming the server and the range, so a coordinated edit cannot pass either.
 - The Workers Builds runbook's Part G names the Builds API route that deletes the two build
   triggers no file in this repository can remove: `DELETE
   /accounts/<account id>/builds/triggers/<trigger_uuid>` with a token holding Workers CI

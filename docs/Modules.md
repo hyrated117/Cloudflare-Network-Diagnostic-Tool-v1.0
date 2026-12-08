@@ -85,7 +85,16 @@ Sends a GET request to a caller-supplied DNS-over-HTTPS endpoint.
 - Accepts `http` and `https` only; URLs containing credentials are rejected.
 - A URL containing a raw control character (NUL, tab, newline, any C0 control or DEL) is
   rejected with `url must be a valid HTTP(S) URL` rather than stripped or percent-encoded,
-  and so is a port that is not a number or is above 65535.
+  and so is a port that is not a number or is above 65535. A backslash, or an IPv6 zone id
+  (`[fe80::1%25eth0]`), is rejected the same way: the WHATWG parser Node uses would read a
+  backslash as a path separator, and Python's resolver would read a zone id as part of the
+  address, so neither is accepted as a spelling of a host.
+- Legacy numeric IPv4 spellings are canonicalised before the address is judged: decimal
+  (`2130706433`), octal (`0177.0.0.1`), hex (`0x7f000001`, where a bare `0x` part counts as
+  zero in `127.0x.0.1`), one to four parts with the last filling the remaining bytes
+  (`127.1`), and one optional trailing dot. Node's URL parser already does this and Python
+  does the same arithmetic, so both refuse the spelling as the private address it names
+  rather than leaving it to the platform's resolver.
 - Sends `Accept: application/dns-json`, `Accept-Encoding: identity` and
   `User-Agent: Cloudflare-Diagnostic-Tool/1.0`.
 - 5 second deadline over the connection, the TLS handshake an `https` target makes, the

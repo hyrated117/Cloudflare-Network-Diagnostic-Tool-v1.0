@@ -14,6 +14,13 @@ entries have been removed. The first version in this repository is `1.0.0`.
 ## [Unreleased]
 
 ### Added
+- `Tools/check-python-width.py` counts the prose lines of `Tools/*.py` and `server/*.py`
+  that run past 93 columns: a line inside a docstring, or one whose first character other
+  than its indentation is `#`, is prose and is measured, while a code line is not however
+  long it is, and neither is a trailing comment after code. It is a census rather than a
+  gate — it prints every line past the limit, how many each file holds and the total, and
+  exits 0 — because the tools are not wrapped yet and a check that failed would block the
+  wrapping. `Tools/test_check_python_width.py` pins the reading, the scope and the status.
 - `Tools/check-workflows.py` holds the alert-register guard to the three files it diffs and
   to `--report-only` on the line that runs the base branch's checker, so an edit that drops
   one path or the flag fails the pull request instead of leaving every run green with the

@@ -14,6 +14,13 @@ entries have been removed. The first version in this repository is `1.0.0`.
 ## [Unreleased]
 
 ### Added
+- `Tools/check-workflows.py` holds the alert-register guard to the three files it diffs and
+  to `--report-only` on the line that runs the base branch's checker, so an edit that drops
+  one path or the flag fails the pull request instead of leaving every run green with the
+  comparison gone. The flag is held on the interpreter line rather than as a word anywhere
+  in the step, because the step also asks whether the base copy knows it.
+  `Tools/test_check_workflows.py` pins each dropped path, a guard whose diff is gone, a
+  comparison without the flag, a flag named only in the probe and the shipped workflow.
 - The alert-register check runs on a pull request too, report-only:
   `Tools/check-security-alerts.py --report-only` compares the register with the
   code-scanning API exactly as the merge run does, prints each finding as a `::warning` on
@@ -450,7 +457,7 @@ entries have been removed. The first version in this repository is `1.0.0`.
   the job's `always()` or its two guards, either verification from `needs`,
   `issues: write`, the title, the tag, a token or repository, pipefail, either asset, the
   digest comparison, the pinned lookup, the cap or the closer fails `Validate`; it takes
-  the workflow-check count from twenty to 25.
+  the workflow-check count to 26.
 - `verify-release.yml` carries a `simulate_failure` drill, so its report and close steps run
   on GitHub instead of waiting for a broken release. Both steps are the half a passing
   verification never reaches, and the only other way to reach them is a release whose
@@ -1068,7 +1075,7 @@ entries have been removed. The first version in this repository is `1.0.0`.
   which are clean today so any finding fails the job. `shellcheck` is installed in the
   job from its pinned release tarball and checked against the asset's SHA-256, so the
   runner image cannot move it
-- `Tools/check-workflows.py` plus a `Validate` step, asserting the 25 rules that fail
+- `Tools/check-workflows.py` plus a `Validate` step, asserting the 26 rules that fail
   silently on GitHub. It fails when `ci.yml`, `codeql.yml`, `dependency-review.yml` or
   `security-scan.yml` puts a `branches`/`branches-ignore` filter back on `pull_request` or
   drops the trigger (a filter only matches a listed base branch, so it skips a pull request

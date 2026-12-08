@@ -10,14 +10,19 @@ scope is pinned too, so a place the rule covers cannot drop out of it and the tw
 deliberately leaves alone cannot be pulled in by a tidy-up, and every covered file in this
 checkout is judged by this test rather than only on the run after an edit.
 
+The wrap the check's `--fix` writes is pinned on its own: a split line keeps its atoms, a
+list item and a quote keep their markers, a short line is never joined to its neighbour,
+and every covered file is already at the point where another wrap would change nothing.
+
     python3 Tools/test_check_doc_width.py
 
-Stdlib only, and nothing here writes.
+Stdlib only, and the one write is into a temporary directory rather than this checkout.
 """
 
 import importlib.util
 import pathlib
 import sys
+import tempfile
 import unittest
 
 TOOLS = pathlib.Path(__file__).resolve().parent
@@ -113,6 +118,84 @@ class Atoms(unittest.TestCase):
         self.assertEqual(prose_width.text_column("- bullet"), 2)
         self.assertEqual(prose_width.text_column("10. step"), 4)
         self.assertEqual(prose_width.text_column("  - [ ] task"), 8)
+
+
+class Wrap(unittest.TestCase):
+    paragraph = "word " * 30
+
+    def test_a_long_line_is_split_under_the_limit(self):
+        pieces = prose_width.wrap(self.paragraph.rstrip())
+        self.assertGreater(len(pieces), 1)
+        self.assertTrue(all(len(piece) <= prose_width.LIMIT for piece in pieces))
+
+    def test_not_a_word_changes(self):
+        line = "Use `a b c` and [the report](https://e.test/r) " + self.paragraph
+        pieces = prose_width.wrap(line.rstrip())
+        self.assertGreater(len(pieces), 1)
+        self.assertTrue(prose_width.same_atoms(line.rstrip(), pieces))
+        self.assertEqual(" ".join(pieces), line.rstrip())
+
+    def test_a_short_line_is_left_alone(self):
+        self.assertEqual(prose_width.wrap("- a bullet that fits"), ["- a bullet that fits"])
+
+    def test_nothing_is_joined(self):
+        text = "- short\n- " + self.paragraph.rstrip() + "\n- also short\n"
+        rewritten, wrapped = prose_width.wrap_text(text)
+        self.assertEqual(wrapped, 1)
+        self.assertTrue(rewritten.startswith("- short\n- word word"))
+        self.assertTrue(rewritten.endswith("- also short\n"))
+
+    def test_a_list_item_continues_under_its_text(self):
+        line = "- " + self.paragraph
+        pieces = prose_width.wrap(line.rstrip())
+        self.assertEqual(pieces[0][:2], "- ")
+        for piece in pieces[1:]:
+            self.assertTrue(piece.startswith("  "), piece)
+        self.assertTrue(prose_width.same_atoms(line.rstrip(), pieces))
+
+    def test_a_quote_repeats_its_marker(self):
+        line = "> " + self.paragraph
+        pieces = prose_width.wrap(line.rstrip())
+        self.assertGreater(len(pieces), 1)
+        for piece in pieces:
+            self.assertTrue(piece.startswith("> "), piece)
+        self.assertTrue(prose_width.same_atoms(line.rstrip(), pieces))
+
+    def test_a_hard_break_survives_the_wrap(self):
+        pieces = prose_width.wrap(self.paragraph.rstrip() + "  ")
+        self.assertTrue(pieces[-1].endswith("  "))
+
+    def test_an_unwrappable_line_is_left_alone(self):
+        line = "x" * 120
+        self.assertEqual(prose_width.wrap(line), [line])
+
+    def test_the_exemptions_hold_for_a_fix_too(self):
+        text = "| " + "a" * 120 + " |\n# " + "a" * 120 + "\n"
+        self.assertEqual(
+            prose_width.wrap_text(text, tables=True, headings=True)[0], text
+        )
+
+    def test_wrapping_twice_changes_nothing_more(self):
+        once, _ = prose_width.wrap_text("- " + self.paragraph + "\n")
+        twice, wrapped = prose_width.wrap_text(once)
+        self.assertEqual((wrapped, twice), (0, once))
+
+    def test_every_covered_file_is_already_wrapped(self):
+        for name in check_doc_width.documents(ROOT):
+            text = (ROOT / name).read_text(encoding="utf-8")
+            rewritten, wrapped = prose_width.wrap_text(
+                text, **check_doc_width.EXEMPTIONS
+            )
+            self.assertEqual((wrapped, rewritten), (0, text), name)
+
+    def test_fix_wraps_a_file_in_place(self):
+        with tempfile.TemporaryDirectory() as root:
+            path = pathlib.Path(root) / "doc.md"
+            path.write_text("- " + self.paragraph.rstrip() + "\n", encoding="utf-8")
+            self.assertEqual(len(check_doc_width.check(pathlib.Path(root))), 1)
+            self.assertEqual(check_doc_width.fix(pathlib.Path(root)), 1)
+            self.assertEqual(check_doc_width.check(pathlib.Path(root)), [])
+            self.assertTrue(path.read_text(encoding="utf-8").endswith("word\n"))
 
 
 class Scope(unittest.TestCase):

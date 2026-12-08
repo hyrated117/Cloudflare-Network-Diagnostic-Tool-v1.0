@@ -24,6 +24,12 @@ for such a line, and the line is reported nowhere else.
 break, so the check and any wrap that fixes the file agree on which lines are fixable and
 which cannot be.
 
+`wrap()` is the other half of that reading. It splits one over-long line between two atoms
+and never inside one, so the pieces are the same words, code spans and links in the same
+order — `same_atoms()` checks that, and `wrap_text()` applies it to a whole text with the
+same exemptions the check made. A wrap only adds breaks: a line already inside the limit is
+never touched, so two short lines are never joined into one.
+
 Stdlib only, and nothing here reads or writes a file.
 """
 
@@ -34,6 +40,8 @@ LIMIT = 93
 FENCE = re.compile(r"^\s*(```|~~~)")
 TABLE = re.compile(r"^\s*\|")
 HEADING = re.compile(r"^ {0,3}#{1,6}\s")
+# The quote markers at the start of a line, which a continuation of it repeats.
+QUOTE = re.compile(r"^(?: {0,3}> ?)+")
 # A run a wrap may not break: a code span, an inline link or image, or an autolink. The
 # patterns are deliberately simple — a link whose text holds a `]` is split as words, which
 # is what the author wrote anyway, and a URL with an unbalanced `)` is quoted in a fence.
@@ -84,6 +92,90 @@ def fixable(line):
     """
     longest = max((len(run) for run in atoms(line.strip())), default=0)
     return text_column(line) + longest <= LIMIT
+
+
+def continuation(line):
+    """The prefix a wrapped continuation of `line` starts with.
+
+    A list item's continuation is indented past its marker so it stays in the item, and a
+    quoted paragraph's repeats the quote, since a line without the marker has left it.
+    """
+    quoted = QUOTE.match(line)
+    quote = quoted.group() if quoted else ""
+    return quote + " " * max(0, text_column(line) - len(quote))
+
+
+def wrap(line):
+    """The lines `line` becomes when it is split between its atoms.
+
+    Only a line past the limit is split, and only where one atom ends and the next begins,
+    so the words, the code spans and the links come out as the same ones in the same
+    order, and `same_atoms()` is what says so. A line already inside the limit comes back
+    as it is, and so does one no wrap could bring under it: splitting that one would add
+    breaks and leave the long run past the limit anyway. Nothing is joined — the pieces
+    are this line's own, never this line and its neighbour's last.
+    """
+    text = line.rstrip()
+    if len(text) <= LIMIT or not fixable(line):
+        return [line]
+    start = text_column(line)
+    words = atoms(text[start:])
+    if not words:
+        return [line]
+    prefix, indent = line[:start], continuation(line)
+
+    def extend(head, word):
+        return head + ("" if not head or head.endswith(" ") else " ") + word
+
+    pieces, current = [], prefix
+    for word in words:
+        grown = extend(current, word)
+        if len(grown) <= LIMIT:
+            current = grown
+            continue
+        if current.strip():
+            pieces.append(current)
+        current = extend(indent, word)
+    if current.strip():
+        pieces.append(current)
+    if len(pieces) < 2:
+        return [line]
+    pieces[-1] += line[len(text) :]
+    return pieces
+
+
+def same_atoms(before, after):
+    """Whether `after` says exactly what `before` said: its atoms, in its order.
+
+    A wrap's claim is that it changed the shape of a sentence and not what the sentence
+    says, so the comparison is between the atoms past each line's own marker: a list
+    item's continuation is indented and a quote's repeats the quote, and neither is a word.
+    """
+    rest = [atom for line in after for atom in atoms(line[text_column(line) :])]
+    return rest == atoms(before[text_column(before) :])
+
+
+def wrap_text(text, **flags):
+    """`text` with every line a check reports split between its atoms, and how many were.
+
+    The flags are `long_lines`', so a text is rewritten by exactly the rule that reported
+    it: a table row, a heading and a line no wrap can fix stay where they are and stay
+    reported. Every other line is copied through byte for byte, so nothing is joined and
+    a line inside the limit cannot move.
+    """
+    reported = {number for number, _ in long_lines(text, **flags)}
+    pieces, wrapped = [], 0
+    for number, raw in enumerate(text.splitlines(keepends=True), 1):
+        body = raw.rstrip("\r\n")
+        ending = raw[len(body) :]
+        if number in reported:
+            split = wrap(body)
+            if len(split) > 1:
+                pieces.append((ending or "\n").join(split) + ending)
+                wrapped += 1
+                continue
+        pieces.append(raw)
+    return "".join(pieces), wrapped
 
 
 def long_lines(text, tables=False, headings=False, unbreakable=False):

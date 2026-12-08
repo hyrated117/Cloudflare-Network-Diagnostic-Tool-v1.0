@@ -22,6 +22,13 @@ repository does not own, so the rule stops at the note's edge and the doc keeps 
 wrapping.
 
     python3 Tools/check-doc-width.py
+    python3 Tools/check-doc-width.py --fix
+
+The second form writes the wrap instead of asking for it: each reported line is split
+between two atoms, so the words, the code spans and the links come out unchanged, and a
+line already inside the limit is never touched, so nothing is joined. It prints the lines
+it split and re-checks the tree, so what it cannot fix — a line holding one run longer
+than the limit — is still a finding and still an exit 1.
 
 Stdlib only, and nothing here leaves this checkout.
 """
@@ -49,6 +56,9 @@ CHANGELOG = "CHANGELOG.md"
 # The runbook and the record beside it: one text, pinned by digest, outside this tree's
 # wrapping. See the docstring.
 PINNED = ("docs/Workers-Builds.md", "docs/Workers-Builds.artifact.md")
+# The exemptions a reference document gets, which `--fix` wraps by too, so the line the
+# check reports is the line it splits.
+EXEMPTIONS = {"tables": True, "headings": True, "unbreakable": True}
 
 
 def documents(root=ROOT):
@@ -66,20 +76,28 @@ def check(root=ROOT):
     findings = []
     for name in documents(root):
         text = (root / name).read_text(encoding="utf-8")
-        findings.extend(
-            prose_width.check(
-                text,
-                name,
-                tables=True,
-                headings=True,
-                unbreakable=True,
-            )
-        )
+        findings.extend(prose_width.check(text, name, **EXEMPTIONS))
     return findings
 
 
-def main(root=ROOT):
+def fix(root=ROOT):
+    """Split every reported line in place; the count of lines that were wrapped."""
+    wrapped = 0
+    for name in documents(root):
+        path = root / name
+        text = path.read_text(encoding="utf-8")
+        rewritten, count = prose_width.wrap_text(text, **EXEMPTIONS)
+        if count:
+            path.write_text(rewritten, encoding="utf-8")
+            print(f"{name}: wrapped {count} line(s)")
+            wrapped += count
+    return wrapped
+
+
+def main(root=ROOT, rewrite=False):
     """Print every line past the limit; 1 if there is one, 0 when the files are wrapped."""
+    if rewrite:
+        fix(root)
     findings = check(root)
     for finding in findings:
         print(finding)
@@ -97,4 +115,8 @@ def main(root=ROOT):
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    unknown = [argument for argument in sys.argv[1:] if argument != "--fix"]
+    if unknown:
+        print(f"usage: python3 Tools/check-doc-width.py [--fix], not {unknown[0]!r}")
+        sys.exit(2)
+    sys.exit(main(rewrite="--fix" in sys.argv[1:]))

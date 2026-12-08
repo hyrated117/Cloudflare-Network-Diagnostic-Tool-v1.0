@@ -14,6 +14,12 @@ entries have been removed. The first version in this repository is `1.0.0`.
 ## [Unreleased]
 
 ### Added
+- `docs/Workers-Builds.md` names the audit that already reports its failures: the
+  paragraph reading the sub-second build timestamps links `Tools/check-main-health.py`
+  and `.github/workflows/main-health-audit.yml`, so a reader asking whether anything
+  watches the streak sees that every `Main health` run names both checks with that
+  zero-second duration, dates the streak against a seven-day deadline and files one issue
+  once it passes it, without failing, since neither check is required.
 - `Tools/check-workflows.py` holds the alert-register guard to the three files it diffs and
   to `--report-only` on the line that runs the base branch's checker, so an edit that drops
   one path or the flag fails the pull request instead of leaving every run green with the

@@ -24,10 +24,14 @@ entries have been removed. The first version in this repository is `1.0.0`.
   without a green suite depending on an alert list another merge can move. The job decides
   that from a three-dot diff against its base branch rather than from a `paths:` filter,
   which scopes the whole workflow: listing the register there would also stop the
-  dependency audit running on a pull request that changes a lockfile.
-  `Tools/test_check_security_alerts.py` pins the
-  report-only verdict, its warning annotation, the `ok` line a matching register prints and
-  a refused read passing as a warning.
+  dependency audit running on a pull request that changes a lockfile. The diff turns rename
+  detection off, so moving the register away counts as changing it, and a pull request that
+  touches none of the three writes a line to the step summary saying the comparison was
+  skipped. The comparison a pull request gets runs the base branch's checker, because the
+  job hands `security-events: read` to whatever it executes and the branch's own copy could
+  read every alert record the repository holds. `Tools/test_check_security_alerts.py` pins
+  the report-only verdict, its warning annotation, the `ok` line a matching register prints
+  and a refused read passing as a warning.
 - Both width checks take `--fix`, which writes the wrap instead of asking for it: each
   reported line is split between two atoms in `Tools/prose_width.py`, so the words, the
   code spans and the links come out as they went in, and `same_atoms()` is the comparison

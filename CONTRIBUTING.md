@@ -112,11 +112,13 @@ root, `.github/` with its issue and pull-request templates, every file under `do
 release's notes under `release/` and the wheel note under `Tools/wheels/`, with
 `Tools/test_check_doc_width.py` pinning the exemptions, the scope and every covered file.
 What
-cannot be wrapped is counted out — fenced code, a table row, a heading — and so is a line
-holding one run longer than the limit, a link whose URL alone is past it, since no wrap
-brings that line under the limit and the fix would be to move the link, not to break it.
-`docs/Workers-Builds.md` and the record beside it are left alone: that text is the app's,
-and `Tools/check-runbook-copies.py` compares the two copies line by line. Both checks read
+cannot be wrapped is counted out — fenced code, a table row, a heading — and so is a run
+longer than the limit, a link whose URL alone is past it, since no wrap brings that run
+under the limit and the fix would be to move the link, not to break it. The exemption is
+the run's and not the line's: the prose beside it is still measured and wrapped, so only
+the line left holding the link is over. A table row is counted out of the failure and
+printed as a note instead — how many rows are past the limit — since a row is its table's
+format and a break inside one ends it. Both checks read
 their rules from `Tools/prose_width.py`, so the number and the exemptions are written once.
 Both take `--fix`, which writes the wrap instead of asking for it: each reported line is
 split between two of its atoms, so every word, code span and link comes out as it went in,

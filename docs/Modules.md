@@ -100,8 +100,9 @@ Sends a GET request to a caller-supplied DNS-over-HTTPS endpoint.
   rejected with `url must not target a loopback, private or link-local address`. That
   covers `127.0.0.0/8`, `::1`, `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`,
   `100.64.0.0/10`, `169.254.0.0/16`, `fc00::/7`, `fe80::/10`, `0.0.0.0/8`, `::`,
-  IPv4-mapped addresses, and a name that resolves to any of them. The name is resolved
-  once, before the request: no answer may match a blocked range. Addresses outside
+  IPv4-mapped addresses, NAT64 (`64:ff9b::/96`, `64:ff9b:1::/48`), and a name that
+  resolves to any of them. The name is resolved once, before the request: no answer may
+  match a blocked range. Addresses outside
   those ranges, including documentation addresses such as `192.0.2.9`, are eligible.
   The request dials only the checked answers, in resolver order, until one connects.
   A dual-stack name whose first answer cannot be routed still reaches the next one,

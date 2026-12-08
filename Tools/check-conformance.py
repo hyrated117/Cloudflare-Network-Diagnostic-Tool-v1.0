@@ -10,8 +10,8 @@ the value cannot match because the servers run at different moments) and the tex
 of a tool result, which the runtimes serialize with different whitespace; its payload
 is compared instead.
 
-No request reaches the internet. Everything except `health_score` and the two
-`doh_test` cases is answered without any network access at all: the arguments are
+No request reaches the internet. Everything except `health_score` and the `doh_test`
+cases is answered without any network access at all: the arguments are
 rejected before a lookup, or PATH is emptied so trace_route reports that no
 traceroute tool exists. The `doh_test` cases talk only to the loopback fixture this
 script starts for itself (see below). `health_score` probes 1.1.1.1:443, so the check
@@ -31,6 +31,8 @@ returns JSON bodies of exactly 64 KiB and one byte more, a body nested 20,000 le
 302, so the shared body cap, the shared parse depth and the refused redirect are asserted
 without contacting a DoH provider. `CNDT_DOH_TEST_ORIGIN` names that fixture's origin, so
 the session also proves a second private target is still refused with the switch set.
+The rebinding case dials a TEST-NET address, which no network routes, to prove the servers
+dial the address they checked rather than resolving the name again; no request is sent.
 """
 
 import argparse
@@ -95,8 +97,8 @@ DOH_REDIRECT_TARGET = "/redirect-target"
 EXPECTED_DOH_REDIRECT = {"status": "error", "statusCode": 302, "response": {"raw": ""}}
 DOH_BLOCKED_MESSAGE = "url must not target a loopback, private or link-local address"
 # A body nested this deep is past both servers' parse depth, so it is answered as raw
-# text: Python's parse used to raise RecursionError out of the handler and end the session,
-# while Node answered raw, so the same body got two answers and one dead server. The ping
+# text: Python's parse used to raise RecursionError, which the handler surfaced as a
+# JSON-RPC error, while Node parsed it into a nested value. The ping
 # after it proves the session still answers, and the scope case targets another private
 # address in the same session, which names only the fixture origin.
 DOH_DEEP_ID = 32
@@ -153,6 +155,7 @@ BLOCKED_DOH_TARGETS = (
     "http://10.0.0.1/dns-query",
     "http://169.254.169.254/latest/meta-data/",
     "http://[::1]/dns-query",
+    "http://[64:ff9b::a00:1]/dns-query",
     "http://localhost/dns-query",
 )
 

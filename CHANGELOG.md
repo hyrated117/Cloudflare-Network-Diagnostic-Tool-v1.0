@@ -2121,9 +2121,9 @@ entries have been removed. The first version in this repository is `1.0.0`.
   address, and no longer follows a redirect: the 3xx comes back as the result with an
   empty body, its own payload left unread, so an allowed endpoint cannot point the server
   at `localhost`, a LAN service or a cloud metadata address (CWE-918). Both servers apply the same list of ranges, kept per address
-  family: Node's `BlockList` matched the IPv4-mapped range against every IPv4 check, so it
-  had been refusing public targets too. The name is resolved once and the request dials
-  only the addresses that check accepted — `PinnedHTTPConnection` in Python, the pinned
+  family so the IPv4-mapped and NAT64 ranges are checked only against IPv6 addresses. The
+  name is resolved once and the request dials only the addresses that check accepted —
+  `PinnedHTTPConnection` in Python, the pinned
   `lookup` in Node, with the URL's name kept for the Host header and the TLS check — so a
   name that answers with a public address to the check and a private one to the dial (DNS
   rebinding) no longer reaches the private target. Those addresses are tried in resolver
@@ -2146,8 +2146,8 @@ entries have been removed. The first version in this repository is `1.0.0`.
   as the deadline allows, and a body read that times out on an error status is a tool
   result rather than an exception out of the handler.
   A body nesting objects or arrays past 100 levels is not parsed by either server: it
-  comes back as the same `raw` text, where Python's `json.loads` used to raise
-  `RecursionError` out of the handler and end the session while Node answered raw
+  comes back as the same `raw` text, where Python's `json.loads` raised `RecursionError`,
+  which the handler surfaced as a JSON-RPC error while Node parsed it into a nested value
   (CWE-248). The loopback fixtures name their one origin in `CNDT_DOH_TEST_ORIGIN`, so
   the test switch opens that origin only instead of turning the address check off for
   every target. `Tools/check-conformance.py` pins the refusal message, a second private

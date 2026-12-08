@@ -45,8 +45,8 @@ const FORMULA_PREFIXES = ['=', '+', '-', '@', '\t', '\r'];
 const csvText = (text) => (FORMULA_PREFIXES.some((prefix) => text.startsWith(prefix)) ? `'${text}` : text);
 
 // Where a caller-supplied URL must not lead: loopback, RFC1918/ULA private, link-local,
-// "this network", CGNAT and IPv4-mapped addresses. Listed explicitly, and mirrored in
-// server/index.py, so both servers refuse exactly the same targets (CWE-918).
+// "this network", CGNAT, IPv4-mapped and NAT64 addresses. Listed explicitly, and mirrored
+// in server/index.py, so both servers refuse exactly the same targets (CWE-918).
 const BLOCKED_DOH_RANGES = [
   ['0.0.0.0', 8, 'ipv4'],
   ['10.0.0.0', 8, 'ipv4'],
@@ -58,6 +58,8 @@ const BLOCKED_DOH_RANGES = [
   ['::', 128, 'ipv6'],
   ['::1', 128, 'ipv6'],
   ['::ffff:0:0', 96, 'ipv6'],
+  ['64:ff9b::', 96, 'ipv6'],
+  ['64:ff9b:1::', 48, 'ipv6'],
   ['fc00::', 7, 'ipv6'],
   ['fe80::', 10, 'ipv6'],
 ];
@@ -112,8 +114,9 @@ const jsonBracketDepth = (text) => {
 // same count. Truncating by code point keeps both servers' `raw` text identical.
 const truncateRaw = (text) => Array.from(text).slice(0, MAX_RAW_CHARS).join('');
 
-// The decoded body as JSON, or `{"raw": …}` when it is not JSON we will parse. `JSON.parse`
-// throws a `RangeError` past its own nesting limit, which the catch below also covers.
+// The decoded body as JSON, or `{"raw": …}` when it is not JSON we will parse. Nesting
+// past `MAX_DOH_JSON_DEPTH` is refused above, so the catch below covers only text that is
+// not valid JSON.
 const parseDohBody = (text) => {
   if (jsonBracketDepth(text) > MAX_DOH_JSON_DEPTH) return { raw: truncateRaw(text) };
   try {

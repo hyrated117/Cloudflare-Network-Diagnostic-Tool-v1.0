@@ -38,8 +38,8 @@ DOH_BLOCKED_MESSAGE = "url must not target a loopback, private or link-local add
 # The whole request, body included; see read_with_deadline().
 DOH_TIMEOUT_SECONDS = 5
 # Where a caller-supplied URL must not lead: loopback, RFC1918/ULA private, link-local,
-# "this network", CGNAT and IPv4-mapped addresses. Listed explicitly, and mirrored in
-# server/index.js, so both servers refuse exactly the same targets (CWE-918).
+# "this network", CGNAT, IPv4-mapped and NAT64 addresses. Listed explicitly, and mirrored
+# in server/index.js, so both servers refuse exactly the same targets (CWE-918).
 BLOCKED_DOH_NETWORKS = tuple(
     ipaddress.ip_network(cidr)
     for cidr in (
@@ -53,6 +53,8 @@ BLOCKED_DOH_NETWORKS = tuple(
         "::/128",
         "::1/128",
         "::ffff:0:0/96",
+        "64:ff9b::/96",
+        "64:ff9b:1::/48",
         "fc00::/7",
         "fe80::/10",
     )
@@ -230,6 +232,19 @@ def blocked_doh_address(address):
     return any(parsed in network for network in BLOCKED_DOH_NETWORKS if network.version == parsed.version)
 
 
+def canonical_doh_host(host):
+    """An IP literal in canonical form, or the lowercased name.
+
+    An IPv6 literal has more than one spelling, and `ipaddress` canonicalises it just as
+    the URL parser does in Node, so `http://[0:0:0:0:0:0:0:1]:PORT` and
+    `http://[::1]:PORT` name the same fixture origin on both servers.
+    """
+    try:
+        return str(ipaddress.ip_address(host.split("%", 1)[0]))
+    except ValueError:
+        return host.lower()
+
+
 def doh_test_origin():
     """The one origin a test fixture may be reached at, or None.
 
@@ -252,7 +267,7 @@ def doh_test_origin():
         return None
     if port is None:
         port = 443 if parts.scheme == "https" else 80
-    return (parts.scheme, parts.hostname.lower(), port)
+    return (parts.scheme, canonical_doh_host(parts.hostname), port)
 
 
 def resolve_with_deadline(host, port, deadline):
@@ -299,7 +314,7 @@ def doh_target_addresses(scheme, host, port, deadline):
     Raises ValueError(DOH_BLOCKED_MESSAGE) when an answer is one the tool must not reach,
     and TimeoutError(DOH_TIMEOUT_MESSAGE) when the resolver outlives the deadline.
     """
-    fixture = doh_test_origin() == (scheme, host.lower(), port)
+    fixture = doh_test_origin() == (scheme, canonical_doh_host(host), port)
     try:
         literal = ipaddress.ip_address(host)
     except ValueError:

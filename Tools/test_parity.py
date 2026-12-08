@@ -11,7 +11,8 @@ The corpus is deterministic: the seed defaults to 20261128 and `--seed` explores
 different one. Nothing here reaches the network, but the success and error paths that
 normally need one are compared too: name resolution is stubbed in both runtimes from one
 table (A, AAAA, both, neither), DoH is served by a loopback fixture (200, 404, 503, a
-a redirect that is not followed, empty, non-JSON, over the 64 KiB cap, a body nested past the shared parse depth), `trace_route` runs a shim `traceroute`
+redirect that is not followed, empty, non-JSON, over the 64 KiB cap, and a body nested
+past the shared parse depth), `trace_route` runs a shim `traceroute`
 that succeeds for one destination and exits 1 for another, so a completed trace and a
 failed one are compared field by field (`check-conformance.py` keeps the empty-PATH
 "unavailable" case), and `health_score` — which dials 1.1.1.1 — is not generated;
@@ -99,9 +100,12 @@ IDN_DIVERGENT = {
 DOH_PORT_PLACEHOLDER = "DOH_PORT"
 DOH_BASE = f"http://127.0.0.1:{DOH_PORT_PLACEHOLDER}"
 DOH_PATHS = ["/ok", "/unicode", "/text", "/long-text", "/deep", "/empty", "/missing", "/error", "/redirect", "/over"]
-# Past both servers' parse depth, so it must come back as raw text on both rather than be
-# parsed to each runtime's own recursion limit (alert #8).
-DOH_DEEP_BODY = "[" * 2000 + "]" * 2000
+# Past the 100-level parse guard and past the depth `json.loads` recurses to on CPython
+# 3.12 (2000 levels do not reach it), so without the guard the servers would answer
+# differently (alert #8). Both must return the same raw text, truncated at 4096 characters.
+DOH_DEEP_DEPTH = 20000
+DOH_DEEP_BODY = "[" * DOH_DEEP_DEPTH + "]" * DOH_DEEP_DEPTH
+DOH_DEEP_RAW = "[" * 4096
 # The same endpoint with no path at all. Node's URL parser adds the slash, so an echo of
 # the parsed URL differs from the string that was sent; the echo is compared against it.
 DOH_NO_PATH_ID = "doh:(no path)"
@@ -448,7 +452,7 @@ def check_outcomes(label, normalized):
     expect("doh:/missing", {"status": "error", "statusCode": 404, "response": {"Status": 3}})
     expect("doh:/error", {"status": "error", "statusCode": 503, "response": {"Status": 2}})
     expect("doh:/redirect", {"status": "error", "statusCode": 302})
-    expect("doh:/deep", {"status": "ok", "statusCode": 200, "response": {"raw": DOH_DEEP_BODY}})
+    expect("doh:/deep", {"status": "ok", "statusCode": 200, "response": {"raw": DOH_DEEP_RAW}})
     expect("doh:/over", {"status": "error", "statusCode": 200, "error": "DoH response exceeded 64 KiB limit"})
     expect(DOH_NO_PATH_ID, {"status": "ok", "statusCode": 200})
     long_raw = (results.get("doh:/long-text") or {}).get("response", {}).get("raw")

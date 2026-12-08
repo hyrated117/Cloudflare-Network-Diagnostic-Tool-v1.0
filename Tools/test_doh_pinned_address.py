@@ -74,9 +74,17 @@ class Fixture(BaseHTTPRequestHandler):
             self.wfile.write(body)
             return
         if self.path == "/stall":
-            # Accept the connection and write nothing: the status line and headers never
-            # arrive, so only a deadline that covers them can end the request.
-            time.sleep(30)
+            # Drip an unterminated header a byte at a time. Each write returns inside the
+            # per-socket window, so only a deadline covering the header phase ends it.
+            self.wfile.write(b"HTTP/1.1 200 OK\r\nX-Drip: ")
+            self.wfile.flush()
+            for _ in range(300):
+                time.sleep(0.1)
+                try:
+                    self.wfile.write(b"a")
+                    self.wfile.flush()
+                except OSError:
+                    return
             return
         if self.path == "/drip-error":
             # An error status whose body is promised and then never finished. Reading it
@@ -325,44 +333,45 @@ def check_blocked_name(module, port):
     expect(resolution.calls == [PINNED_NAME], "the refusal looked the name up once", f"{len(resolution.calls)} lookups")
 
 
-def check_header_deadline(module, port):
-    """A status line and headers that never arrive are cut at the deadline."""
+def check_deadline(module, port, path, label):
+    """A request that never finishes is cut at the deadline, as a tool result."""
     budget = 0.5
     module.DOH_TIMEOUT_SECONDS = budget
     try:
         with with_origin(f"http://127.0.0.1:{port}"):
-            elapsed, error, result = timed(module, f"http://127.0.0.1:{port}/stall")
+            elapsed, error, result = timed(module, f"http://127.0.0.1:{port}{path}")
     finally:
         module.DOH_TIMEOUT_SECONDS = 5
-    expect(error is None, "a stalled header phase is a tool result, not an exception", repr(error))
+    expect(error is None, f"a {label} is a tool result, not an exception", repr(error))
     result = result or {}
-    expect(result.get("status") == "error", "a stalled header phase is an error result", json.dumps(result)[:200])
+    expect(result.get("status") == "error", f"a {label} is an error result", json.dumps(result)[:200])
     expect(
         result.get("error") == f"DoH request exceeded {budget} seconds",
-        "the cut carries the shared timeout message",
+        f"the {label} cut carries the shared timeout message",
         repr(result.get("error")),
     )
-    expect(elapsed < 2, "the header wait ends at the deadline, not later", f"{elapsed:.2f}s")
+    expect(elapsed < 2, f"the {label} ends at the deadline, not later", f"{elapsed:.2f}s")
+
+
+def check_header_deadline(module, port):
+    """A header phase that drips a byte at a time is cut at the deadline."""
+    check_deadline(module, port, "/stall", "stalled header phase")
 
 
 def check_error_body_deadline(module, port):
     """A timeout while reading an error status's body is a tool result, not an escape."""
-    budget = 0.5
-    module.DOH_TIMEOUT_SECONDS = budget
-    try:
-        with with_origin(f"http://127.0.0.1:{port}"):
-            elapsed, error, result = timed(module, f"http://127.0.0.1:{port}/drip-error")
-    finally:
-        module.DOH_TIMEOUT_SECONDS = 5
-    expect(error is None, "a timed-out error body does not escape the handler", repr(error))
-    result = result or {}
-    expect(result.get("status") == "error", "a timed-out error body is an error result", json.dumps(result)[:200])
+    check_deadline(module, port, "/drip-error", "timed-out error body")
+
+
+def check_origin_ipv6_spelling(module):
+    """An expanded IPv6 literal names the same fixture origin as its compressed form."""
+    with with_origin("http://[0:0:0:0:0:0:0:1]:9"):
+        targets = module.doh_target_addresses("http", "::1", 9, time.monotonic() + 1)
     expect(
-        result.get("error") == f"DoH request exceeded {budget} seconds",
-        "the error-body cut carries the shared timeout message",
-        repr(result.get("error")),
+        targets == [(socket.AF_INET6, ("::1", 9, 0, 0))],
+        "an expanded IPv6 origin matches the compressed literal",
+        repr(targets),
     )
-    expect(elapsed < 2, "the error-body read ends at the deadline", f"{elapsed:.2f}s")
 
 
 def main():
@@ -375,6 +384,7 @@ def main():
         check_lookup_deadline(module, port)
         check_tls_failure(module, port)
         check_blocked_name(module, port)
+        check_origin_ipv6_spelling(module)
         check_header_deadline(module, port)
         check_error_body_deadline(module, port)
     finally:

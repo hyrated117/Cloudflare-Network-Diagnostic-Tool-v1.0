@@ -25,7 +25,11 @@ cannot start failing) without a `Validate` run saying so:
   written as `::error` annotations on the register and to the run's step summary;
 - a refused read names `security-events: read`, while a rate-limited 403 (`x-ratelimit-
   remaining: 0`, `retry-after`, or a body that says "rate limit") is reported as the
-  quota and never as the permission — the two share a status but not a fix.
+  quota and never as the permission — the two share a status but not a fix;
+- `--report-only`, the mode a pull request runs in, turns the same findings into warnings
+  on the register, writes the step summary with that verdict and exits 0, and a refused
+  read is a warning there too — a branch must not turn red because another merge moved the
+  tab, which is the run on the merge's job to report.
 
     python3 Tools/test_check_security_alerts.py
 
@@ -400,6 +404,81 @@ class Reporting(unittest.TestCase):
             self.assertIn("::error file=docs/Security-Alerts.md::", output.getvalue())
             with open(path, encoding="utf-8") as handle:
                 self.assertIn("#14 is open", handle.read())
+
+
+class ReportOnly(unittest.TestCase):
+    """A pull request's run reports what it finds and stays green.
+
+    The mode exists because the register records what GitHub stores, not what the commit
+    under test changes: a branch must not turn red because another merge moved the tab, and
+    the run on the merge is what fails on the same findings.
+    """
+
+    def test_a_disagreement_is_a_warning_and_the_run_stays_green(self):
+        def api(_repo, state, _tool, _token=None):
+            if state == "open":
+                return [alert(14, "open")]
+            return [alert(number) for number in range(4, 14)]
+
+        output = io.StringIO()
+        with tempfile.TemporaryDirectory() as directory:
+            path = os.path.join(directory, "summary.md")
+            with mock.patch.object(check, "api_alerts", side_effect=api):
+                with mock.patch.dict(os.environ, {"GITHUB_STEP_SUMMARY": path}):
+                    with contextlib.redirect_stdout(output):
+                        with contextlib.redirect_stderr(io.StringIO()):
+                            status = check.main(
+                                ["--repo", "owner/name", "--report-only"]
+                            )
+            with open(path, encoding="utf-8") as handle:
+                written = handle.read()
+        self.assertEqual(status, 0)
+        text = output.getvalue()
+        self.assertIn("::warning file=docs/Security-Alerts.md::", text)
+        self.assertNotIn("::error", text)
+        self.assertNotIn("FAIL:", text)
+        self.assertIn("this run is report-only", text)
+        self.assertIn("report-only", written)
+        self.assertIn("#14 is open", written)
+
+    def test_a_matching_register_says_so_and_writes_no_summary(self):
+        text = (HERE.parent / "docs" / "Security-Alerts.md").read_text(encoding="utf-8")
+        reading, problems = check.read_register(text)
+        self.assertEqual(problems, [])
+        open_alerts, dismissed_alerts = answers(sorted(reading.rows.items()))
+
+        def api(_repo, state, _tool, _token=None):
+            return open_alerts if state == "open" else dismissed_alerts
+
+        output = io.StringIO()
+        with tempfile.TemporaryDirectory() as directory:
+            path = os.path.join(directory, "summary.md")
+            with mock.patch.object(check, "api_alerts", side_effect=api):
+                with mock.patch.dict(os.environ, {"GITHUB_STEP_SUMMARY": path}):
+                    with contextlib.redirect_stdout(output):
+                        status = check.main(
+                            ["--repo", "owner/name", "--report-only"]
+                        )
+            self.assertFalse(os.path.exists(path))
+        self.assertEqual(status, 0)
+        self.assertIn("ok docs/Security-Alerts.md", output.getvalue())
+        self.assertIn("(report-only run)", output.getvalue())
+
+    def test_a_refused_read_is_a_warning_and_the_run_stays_green(self):
+        def api(_repo, _state, _tool, _token=None):
+            raise check.ReadError(
+                "HTTP 403 reading the code-scanning API: refused. This read needs an "
+                "authenticated token with `security-events: read`"
+            )
+
+        output = io.StringIO()
+        with mock.patch.object(check, "api_alerts", side_effect=api):
+            with contextlib.redirect_stdout(output):
+                with contextlib.redirect_stderr(io.StringIO()):
+                    status = check.main(["--repo", "owner/name", "--report-only"])
+        self.assertEqual(status, 0)
+        self.assertIn("::warning file=docs/Security-Alerts.md::", output.getvalue())
+        self.assertIn("security-events: read", output.getvalue())
 
 
 def http_error(code, body=b'{"message": "error"}', headers=None):

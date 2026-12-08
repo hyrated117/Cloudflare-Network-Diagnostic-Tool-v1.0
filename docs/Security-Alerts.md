@@ -168,12 +168,17 @@ the `Open alerts` and `Dismissed` rows and every alert row, asks the code-scanni
 it holds for that tool in each state, and fails naming the alert or the row when the two
 disagree — an open alert with no row here, a row for an alert the API does not hold, a
 dismissal that has not landed, or a reading table it can no longer parse. A dismissal that
-arrives after a reading therefore fails the next run instead of sitting here unnoticed, and
+arrives after a reading therefore fails the next run instead of sitting here unnoticed.
 `.github/workflows/security-scan.yml` runs that check on every push to `main`, weekly by
-cron and on demand, with `security-events: read`. Pull requests skip it: this file records
-what GitHub stores, not what the commit under test changes. What the check cannot judge is
-a date or a fix — a row that names the wrong day, or a pull request that never landed, is
-still read by nobody. The repository's scheduled CodeQL workflow covers the `actions`,
-`javascript-typescript` and `python` query packs on its own cadence, and those alerts are
-not the ones listed here: CodeQL reports none open, and all ten come from the `AI Scan`
-tool, whose one analysis of 2026-11-22 is the only one this repository has.
+cron and on demand, with `security-events: read`. A pull request that changes this file,
+the check or that workflow diffs itself against its base branch and runs it too,
+report-only: each finding is a warning on the pull request and the run stays green, since
+this file records what GitHub stores rather than what the commit under test changes, and
+the run on the merge judges the reading for real. That path list is in the job, not on the
+trigger, where it would also stop the workflow's dependency audit running on a pull
+request that changes a lockfile. What the check cannot judge is a date or a fix — a row
+that names the wrong day, or a pull request that never landed, is still read by nobody.
+The repository's scheduled CodeQL workflow covers the `actions`, `javascript-typescript`
+and `python` query packs on its own cadence, and those alerts are not the ones listed
+here: CodeQL reports none open, and all ten come from the `AI Scan` tool, whose one
+analysis of 2026-11-22 is the only one this repository has.

@@ -4,7 +4,13 @@ on:
   push:
     branches: [ main ]
   # Every pull request, whichever branch it targets, for the same reason as codeql.yml:
-  # a `branches: [main]` filter would silently skip one based anywhere else.
+  # a `branches: [main]` filter would silently skip one based anywhere else. No `paths:`
+  # filter either, and not only because it would skip a pull request based elsewhere: a
+  # path filter on a trigger decides for the whole workflow, so listing the register here
+  # would also stop `npm-audit` running on a pull request that changes a lockfile, the one
+  # it exists for. The alert-register job is the only one that needs a change to the
+  # register or to what compares it, so it asks for one itself, in a step that can lose
+  # only its own run.
   pull_request:
   schedule:
     - cron: '0 2 * * 0'
@@ -55,14 +61,22 @@ jobs:
   # check in this repository stayed green. `Tools/check-security-alerts.py` asks the API for
   # the open and dismissed alerts and compares the register's counts and rows with them.
   #
-  # The run is skipped on pull requests, the way the ruleset and main-health audits are kept
-  # off required checks: the register records what GitHub stores, not what the commit under
-  # test changes, so a branch must not turn red because another merge moved the tab. Every
-  # push to `main` still judges the register within seconds of the merge that changed it,
-  # and the weekly cron and a dispatch judge one no merge touches.
+  # A pull request that changes the register runs the same comparison, report-only: every
+  # finding is a `::warning` on the file and the run stays green, because the register
+  # records what GitHub stores, not what the commit under test changes, and another merge
+  # can move the tab while the branch is open. That is also why nothing requires this
+  # check, so a register edit is compared with the tab it describes before merge without
+  # the suite depending on an alert list the pull request does not control. Every push to
+  # `main` judges it for real within seconds of the merge that changed it, and the weekly
+  # cron and a dispatch judge one no merge touches.
+  #
+  # The path list is not on the trigger: `paths:` would scope the whole workflow and take
+  # the dependency audit with it. The step below diffs the pull request against its base
+  # branch instead, so an unrelated change carries no warning about a file it never touched
+  # while every job in this file still starts. The guard withholds only a step it knows
+  # does not apply: a diff it cannot read fails the job rather than skipping the comparison.
   alert-register:
     name: Alert register matches the code-scanning API
-    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -76,13 +90,44 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          # The guard below diffs against the base branch, which a shallow clone holds
+          # only as a single commit with no common ancestor to compare from.
+          fetch-depth: 0
 
-      # Stdlib only, so there is nothing to install. The script prints one `FAIL` line per
-      # disagreement and names the alert, the count row or the missing table row to fix. It
-      # also writes each finding as an `::error` annotation on the register — where a commit
-      # and a pull request show it — and to the run's step summary, because a red row in a
-      # list nobody watches is the silence this replaces.
+      # Scoped here rather than on the trigger, for the reason the job's comment gives.
+      # `github.base_ref` names the branch the pull request targets, and a merge commit's
+      # first parent is that branch's tip, so the three-dot diff is exactly what the pull
+      # request changes. A pull request that changes all three files, one of them or the
+      # register by another name is compared; anything else is left to the merge, the cron
+      # and a dispatch, which run the check for real.
+      - name: Note whether this pull request changes the register
+        id: register
+        if: github.event_name == 'pull_request'
+        env:
+          BASE: ${{ github.base_ref }}
+        run: |
+          changed=$(git diff --name-only "origin/${BASE}...HEAD")
+          hit=false
+          for path in docs/Security-Alerts.md Tools/check-security-alerts.py .github/workflows/security-scan.yml; do
+            if grep -qxF "$path" <<<"$changed"; then
+              hit=true
+            fi
+          done
+          echo "changed=$hit" >> "$GITHUB_OUTPUT"
+
+      # Stdlib only, so there is nothing to install. The script names the alert, the count
+      # row or the missing table row to fix on one line per disagreement, writes each
+      # finding as an annotation on the register — where a commit and a pull request show
+      # it — and to the run's step summary, because a red row in a list nobody watches is
+      # the silence this replaces. `github.event_name` is what started the run, and the
+      # argument is `--report-only` for a pull request and empty for everything else, so one
+      # command runs both ways: on this event each finding is a `::warning` and the run
+      # stays green, and a merge, a cron or a dispatch fails on them as it always has.
       - name: Compare the register with the alerts GitHub holds
+        # Skipped only for a pull request the guard above found untouched the register. A
+        # push, the cron and a dispatch always run it, and a guard step that cannot read the
+        # diff fails this job rather than skipping the comparison quietly.
+        if: github.event_name != 'pull_request' || steps.register.outputs.changed == 'true'
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: python3 Tools/check-security-alerts.py
+        run: python3 Tools/check-security-alerts.py ${{ github.event_name == 'pull_request' && '--report-only' || '' }}

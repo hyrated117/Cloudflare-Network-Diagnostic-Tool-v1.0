@@ -14,6 +14,20 @@ entries have been removed. The first version in this repository is `1.0.0`.
 ## [Unreleased]
 
 ### Added
+- The alert-register check runs on a pull request too, report-only:
+  `Tools/check-security-alerts.py --report-only` compares the register with the
+  code-scanning API exactly as the merge run does, prints each finding as a `::warning` on
+  the file, writes the run's step summary and exits 0 whatever it finds, while every push
+  to `main` still fails on the same findings. `.github/workflows/security-scan.yml` runs
+  the job for a pull request that changes `docs/Security-Alerts.md`, the check or that
+  workflow, so a register edited before merge is compared against the tab it describes
+  without a green suite depending on an alert list another merge can move. The job decides
+  that from a three-dot diff against its base branch rather than from a `paths:` filter,
+  which scopes the whole workflow: listing the register there would also stop the
+  dependency audit running on a pull request that changes a lockfile.
+  `Tools/test_check_security_alerts.py` pins the
+  report-only verdict, its warning annotation, the `ok` line a matching register prints and
+  a refused read passing as a warning.
 - Both width checks take `--fix`, which writes the wrap instead of asking for it: each
   reported line is split between two atoms in `Tools/prose_width.py`, so the words, the
   code spans and the links come out as they went in, and `same_atoms()` is the comparison

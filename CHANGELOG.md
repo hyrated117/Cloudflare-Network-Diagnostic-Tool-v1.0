@@ -1866,6 +1866,12 @@ entries have been removed. The first version in this repository is `1.0.0`.
   the server does not speak
 
 ### Fixed
+- Part G's step 2 now says the trigger listing carries the same `repo_connection.repo_name`
+  as the build record, not a `repo_name` of its own: the listing route's result nests it
+  under `repo_connection` — Cloudflare's API reference and its own Workers Builds types both
+  show that shape — so an operator following the step was looking for a field the answer
+  does not carry. The stop check is unchanged. Both copies and the record's pin move
+  together, and `Tools/check-runbook-copies.py` is what catches them parting.
 - `Tools/check-audit-runs.py` dates a moved cron from the commit that actually carried it on
   the checked first-parent line. An ordinary merge that integrates a branch's cron move no
   longer takes the credit from the branch commit that set it; a merge that puts an older

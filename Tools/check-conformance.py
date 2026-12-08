@@ -31,12 +31,15 @@ returns JSON bodies of exactly 64 KiB and one byte more, a body nested 20,000 le
 302, so the shared body cap, the shared parse depth and the refused redirect are asserted
 without contacting a DoH provider. `CNDT_DOH_TEST_ORIGIN` names that fixture's origin, so
 the session also proves a second private target is still refused with the switch set.
+Every range either server declares is probed with one literal from it, and the two
+lists are compared, so a range added to one server alone fails here.
 The rebinding case dials a TEST-NET address, which no network routes, to prove the servers
 dial the address they checked rather than resolving the name again; no request is sent.
 """
 
 import argparse
 import difflib
+import ipaddress
 import json
 import os
 import re
@@ -158,6 +161,45 @@ BLOCKED_DOH_TARGETS = (
     "http://[64:ff9b::a00:1]/dns-query",
     "http://localhost/dns-query",
 )
+
+
+def declared_doh_ranges():
+    """The blocked ranges each server declares, as canonical networks."""
+    node_source = (REPO_ROOT / "server" / "index.js").read_text(encoding="utf-8")
+    node_block = node_source.split("const BLOCKED_DOH_RANGES = [", 1)[1].split("\n];", 1)[0]
+    node = {
+        str(ipaddress.ip_network(f"{address}/{prefix}"))
+        for address, prefix in re.findall(r"\['([^']+)', (\d+),", node_block)
+    }
+    python_source = (REPO_ROOT / "server" / "index.py").read_text(encoding="utf-8")
+    python_block = python_source.split("BLOCKED_DOH_NETWORKS = tuple(", 1)[1].split("\n)", 1)[0]
+    python = {
+        str(ipaddress.ip_network(cidr))
+        for cidr in re.findall(r'"([^"]+/[0-9]+)"', python_block)
+    }
+    return python, node
+
+
+def blocked_doh_targets():
+    """Every URL both servers must refuse: one per declared range, then the named cases."""
+    python, node = declared_doh_ranges()
+    targets = []
+    for cidr in sorted(python | node):
+        network = ipaddress.ip_network(cidr)
+        address = network.network_address if network.num_addresses == 1 else network.network_address + 1
+        host = f"[{address}]" if network.version == 6 else str(address)
+        targets.append(f"http://{host}/dns-query")
+    return list(dict.fromkeys(targets + list(BLOCKED_DOH_TARGETS)))
+
+
+def check_doh_lists():
+    """Both servers must declare the same ranges, or the duplicated lists have drifted."""
+    python, node = declared_doh_ranges()
+    if python != node:
+        fail(
+            "the servers declare different blocked DoH ranges: "
+            f"Python only {sorted(python - node)}, Node only {sorted(node - python)}"
+        )
 
 # Both servers stamp results the same way: UTC, milliseconds, `Z`. The value differs on
 # every call and between the servers; the shape must not, so it is compared.
@@ -810,7 +852,7 @@ def run_server(command, workdir, label, doh_fixture):
 def blocked_doh_payload(doh_port):
     """The stdin for the session that runs without the fixture switch."""
     requests = [{"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}}]
-    for index, url in enumerate(BLOCKED_DOH_TARGETS, start=2):
+    for index, url in enumerate(blocked_doh_targets(), start=2):
         requests.append({"jsonrpc": "2.0", "id": index, "method": "tools/call", "params": {"name": "doh_test", "arguments": {"url": url.replace(DOH_PORT_PLACEHOLDER, str(doh_port))}}})
     return "\n".join(json.dumps(request) for request in requests) + "\n"
 
@@ -825,7 +867,7 @@ def check_doh_blocks(label, command, workdir, doh_port):
     env = build_env(workdir, doh_port)
     env.pop("CNDT_DOH_TEST_ORIGIN", None)
     answers = {response.get("id"): response for response in responses(run(command, env, blocked_doh_payload(doh_port)))}
-    for index, url in enumerate(BLOCKED_DOH_TARGETS, start=2):
+    for index, url in enumerate(blocked_doh_targets(), start=2):
         response = answers.get(index) or {}
         message = (response.get("error") or {}).get("message")
         if message != DOH_BLOCKED_MESSAGE:
@@ -1069,6 +1111,7 @@ def main():
             else:
                 compare(expected, run_server(NODE_SERVER, workdir, "server/index.js", doh_fixture))
 
+            check_doh_lists()
             check_doh_blocks("server/index.py", PYTHON_SERVER, workdir, doh_port)
             check_doh_stall("server/index.py", PYTHON_SERVER, workdir, doh_port)
             check_doh_pin("server/index.py", PYTHON_SERVER, workdir, doh_port)

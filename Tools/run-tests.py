@@ -74,7 +74,8 @@ NOT_HERE = {
     ),
     "check-security-alerts.py": (
         "asks the code-scanning API what it holds; security-scan.yml runs it on every "
-        "push to main, weekly by cron and on demand"
+        "push to main, weekly by cron, on demand and report-only for a pull request "
+        "that changes the register"
     ),
     "check-verify-release.py": (
         "asks the Actions API for every published release's verifier run; "

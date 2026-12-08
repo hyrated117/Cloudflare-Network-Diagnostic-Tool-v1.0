@@ -95,6 +95,10 @@ EXPECTED_DOH_TRUNCATED = {"status": "error", "error": "DoH response ended before
 DOH_RESET_ID = 49
 DOH_CHUNKED_RESET_ID = 50
 DOH_RESET_PING_ID = 51
+# The reset fixture waits this long after the first bytes before it resets, so the reader
+# has taken the headers: a reset discards what the peer has not read yet, and Windows then
+# reports the lost headers instead of a body cut short (see ResetFixtureHandler).
+RESET_SETTLE_SECONDS = 0.5
 # The CSV cases with numbers and a lone surrogate in them: `compare()` proves both
 # servers' text is identical, and `check_csv_numbers` pins the direction a shared
 # mistake would hide. The ids are labels, not an order: `compare()` pairs the servers
@@ -1330,6 +1334,12 @@ class ResetFixtureHandler(socketserver.BaseRequestHandler):
     bytes that were written are discarded and the read reports the reset itself. That is
     what an endpoint, or anything between it and the tool, does when it drops a connection
     mid-body, and it must not decide the tool's answer.
+
+    The reset is sent after `RESET_SETTLE_SECONDS`: a reset throws away whatever the peer
+    has not read yet, and Windows otherwise loses the headers with it, so the tool there
+    reports a refused connection rather than a body cut short. The reader is already
+    blocked in a read when the first bytes arrive, so the pause is what makes the cut land
+    mid-body on every platform.
     """
 
     def handle(self):
@@ -1354,6 +1364,7 @@ class ResetFixtureHandler(socketserver.BaseRequestHandler):
                 b"Content-Length: 100\r\n\r\n"
             )
             self.request.sendall(b'{"Status":')
+        time.sleep(RESET_SETTLE_SECONDS)
         self.request.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
         self.request.close()
 

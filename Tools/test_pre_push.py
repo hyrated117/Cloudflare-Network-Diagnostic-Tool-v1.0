@@ -247,6 +247,21 @@ class LiveRead(Repository):
             lines = self.verdicts(live=True)
         self.assertIn("the merge retired it", lines[-1][1])
 
+    def test_a_merged_branch_the_remote_deleted_warns_even_with_a_new_commit(self):
+        # The case this tool exists for: the work merged, the branch was deleted, and one
+        # commit was added locally. The tip is new work, but the name is still retired, and
+        # the last fetch's tracking ref is the evidence that says so.
+        self.at(BASE, self.commit())
+        self.at(TRACKING, self.git("rev-parse", "HEAD"))
+        self.commit("two.txt", "two\n")
+        with self.patch((0, "")):
+            lines = self.verdicts(live=True)
+            status = self.status(["--live"])[0]
+        self.assertEqual(lines[0][0], "ok", lines)
+        self.assertEqual(lines[-1][0], "warn", lines)
+        self.assertIn("the merge retired it", lines[-1][1])
+        self.assertEqual(status, 1)
+
     def test_the_remote_naming_the_same_commit_passes(self):
         self.at(BASE, self.commit())
         tip = self.commit("two.txt", "two\n")

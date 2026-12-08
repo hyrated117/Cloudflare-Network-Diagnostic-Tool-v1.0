@@ -37,7 +37,9 @@ entries have been removed. The first version in this repository is `1.0.0`.
   without that second read the case the tool exists for would report as work to push. A
   shallow checkout is refused rather than answered: a count or an ancestry test that stops
   at the shallow boundary is a guess, so the refusal names `git fetch --unshallow` and
-  fetches nothing itself. `Tools/test_pre_push.py` builds throwaway repositories and pins a
+  fetches nothing itself. A branch the merge retired is still read as retired when a commit
+  has been added locally afterwards, because the last fetch's tracking ref is evidence that
+  the name existed and that the work on it landed. `Tools/test_pre_push.py` builds throwaway repositories and pins a
   merged branch, one ahead, one behind, a branch whose remote is gone, a detached HEAD, a
   shallow clone and a hook's arguments.
 - The five second deadline now covers the TLS handshake, and is tested rather than

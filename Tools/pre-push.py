@@ -9,6 +9,12 @@ closed. The same read catches the quieter case — a branch whose every commit i
 `main`, pushed again by habit — and, without failing the push, a branch so far behind
 `main` that the run its checks report is against a tree main no longer has.
 
+A retired branch is read from the branch, not from the tip being pushed. Adding one commit
+to a merged branch makes the tip new work, but the name the merge deleted would still be
+recreated, so a remote branch that is gone while the last fetch's tracking ref is at a
+commit already in `main` is the retired case whatever the tip says. Only a branch with no
+such evidence is reported as one the push would create.
+
 "Already in `main`" is read two ways, because this repository squash-merges: a branch's
 commits may be ancestors of `main`, or — the usual case — the merge wrote one new commit
 carrying their changes and left the branch's own commits where they were. `git cherry`
@@ -209,12 +215,26 @@ def verdicts(cwd=ROOT, branch=None, base="origin/main", remote="origin", live=Fa
             (ERROR, f"could not ask {remote} for {name}; the last fetch is all this read found")
         )
     elif there is None:
+        before = commit_named(f"refs/remotes/{name}", cwd)
         if merged:
             lines.append(
                 (
                     WARN,
                     f"{name} does not exist, and every commit here is already in {base}: "
                     f"the merge retired it, and this push would recreate it at {tip[:12]}",
+                )
+            )
+        elif before and already_in(base_tip, before, cwd):
+            # The tip itself carrying new work does not make a retired branch new: one
+            # commit added to a merged branch reads as fresh work, and this push would
+            # still recreate the name the merge deleted. The last fetch's tracking ref is
+            # the evidence that it existed and that the work on it landed.
+            lines.append(
+                (
+                    WARN,
+                    f"{name} is gone, but the last fetch had it at {before[:12]} and that "
+                    f"work is in {base}: the merge retired it, and this push would "
+                    f"recreate it at {tip[:12]}",
                 )
             )
         else:

@@ -40,7 +40,10 @@ answer instead of the connected one would write its request to the fixture; the 
 records that, and the case asserts it stays empty. A second fixture completes the TCP
 connect and then dribbles TLS handshake records without finishing one, so a handshake that
 never completes — the one stage no dripped header or body reaches — is asserted to come
-back as the shared deadline message on both servers. The DoH fixture the main session
+back as the shared deadline message on both servers. A third fixture answers with the
+first bytes of a body and then resets the connection, so a body the peer cuts with a TCP
+reset — rather than ending short of a clean end of stream — is asserted to come back as the
+shared incomplete-body message on both servers. The DoH fixture the main session
 fetches listens on an ephemeral port, which `check_doh_any_port` turns into the pin on the
 any-port policy `docs/Modules.md` records: a server that restricted ports to 80 and 443
 could not answer it.
@@ -55,6 +58,7 @@ import re
 import shutil
 import socket
 import socketserver
+import struct
 import subprocess
 import sys
 import tempfile
@@ -83,6 +87,14 @@ EXPECTED_DOH_OVER_CAP = {"status": "error", "statusCode": 200, "error": "DoH res
 DOH_TRUNCATED_ID = 47
 DOH_CHUNKED_TRUNCATED_ID = 48
 EXPECTED_DOH_TRUNCATED = {"status": "error", "error": "DoH response ended before its body was complete"}
+# The same cut made by a TCP reset instead of a clean end of stream. Python's body read
+# raises the platform's own `ConnectionResetError` for it, which used to reach the caller
+# as the tool's error while Node answered the shared incomplete-body message, so the two
+# servers disagreed on the answer to the same cut. The fixture writes part of a
+# `Content-Length` body, and part of a chunked one, then resets the connection.
+DOH_RESET_ID = 49
+DOH_CHUNKED_RESET_ID = 50
+DOH_RESET_PING_ID = 51
 # The CSV cases with numbers and a lone surrogate in them: `compare()` proves both
 # servers' text is identical, and `check_csv_numbers` pins the direction a shared
 # mistake would hide. The ids are labels, not an order: `compare()` pairs the servers
@@ -1311,6 +1323,93 @@ def start_tls_dribble():
     return server
 
 
+class ResetFixtureHandler(socketserver.BaseRequestHandler):
+    """Answer with the start of a body, then reset the connection under the reader.
+
+    `SO_LINGER` 0 makes `close()` send a TCP reset instead of ending the stream, so the
+    bytes that were written are discarded and the read reports the reset itself. That is
+    what an endpoint, or anything between it and the tool, does when it drops a connection
+    mid-body, and it must not decide the tool's answer.
+    """
+
+    def handle(self):
+        request = b""
+        while b"\r\n\r\n" not in request:
+            chunk = self.request.recv(4096)
+            if not chunk:
+                break
+            request += chunk
+        target = request.split(b" ")[1] if b" " in request else b"/"
+        self.server.requests.append(target.decode("ascii", "replace"))
+        if target == b"/reset-chunked":
+            self.request.sendall(
+                b"HTTP/1.1 200 OK\r\nContent-Type: application/dns-json\r\n"
+                b"Transfer-Encoding: chunked\r\n\r\n"
+            )
+            body = b'{"Status":'
+            self.request.sendall(b"%x\r\n" % len(body) + body + b"\r\n")
+        else:
+            self.request.sendall(
+                b"HTTP/1.1 200 OK\r\nContent-Type: application/dns-json\r\n"
+                b"Content-Length: 100\r\n\r\n"
+            )
+            self.request.sendall(b'{"Status":')
+        self.request.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
+        self.request.close()
+
+
+def start_reset_fixture():
+    server = socketserver.ThreadingTCPServer(("127.0.0.1", 0), ResetFixtureHandler)
+    server.daemon_threads = True
+    server.requests = []
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    return server
+
+
+def reset_payload(port):
+    requests = [
+        {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}},
+        {"jsonrpc": "2.0", "id": DOH_RESET_ID, "method": "tools/call", "params": {"name": "doh_test", "arguments": {"url": f"http://127.0.0.1:{port}/reset"}}},
+        {"jsonrpc": "2.0", "id": DOH_CHUNKED_RESET_ID, "method": "tools/call", "params": {"name": "doh_test", "arguments": {"url": f"http://127.0.0.1:{port}/reset-chunked"}}},
+        {"jsonrpc": "2.0", "id": DOH_RESET_PING_ID, "method": "ping", "params": {}},
+    ]
+    return "\n".join(json.dumps(request) for request in requests) + "\n"
+
+
+def check_doh_reset(label, command, workdir, fixture):
+    """A body a reset cuts must be the shared incomplete-body result.
+
+    Comparing the servers is not enough: they disagreed, so the expected result is written
+    down as well. Python's body read let the platform's own `ConnectionResetError` through
+    while Node answered the incomplete-body message, so the tool's answer depended on the
+    runtime and the platform's socket. The fixture serves a `Content-Length` body and a
+    chunked one, resetting the connection after the first bytes of each, and the session
+    must still answer a ping afterwards.
+    """
+    port = fixture.server_address[1]
+    before = len(fixture.requests)
+    completed = run(command, build_env(workdir, port), reset_payload(port))
+    answers = {response.get("id"): response for response in responses(completed)}
+    for name, request_id in (
+        ("a body cut by a reset", DOH_RESET_ID),
+        ("a chunked body cut by a reset", DOH_CHUNKED_RESET_ID),
+    ):
+        result = (answers.get(request_id) or {}).get("result")
+        if not isinstance(result, dict):
+            fail(f"{label}: {name} returned a JSON-RPC error, not a tool result: {json.dumps(answers.get(request_id))[:220]}")
+            continue
+        structured = result.get("structuredContent") or {}
+        actual = {key: structured.get(key) for key in EXPECTED_DOH_TRUNCATED}
+        if actual != EXPECTED_DOH_TRUNCATED:
+            fail(f"{label}: {name} returned {actual}, expected {EXPECTED_DOH_TRUNCATED}")
+        elif not result.get("isError"):
+            fail(f"{label}: {name} is not marked isError")
+    if len(fixture.requests) == before:
+        fail(f"{label}: the reset fixture received no request, so no body was reset")
+    if "result" not in (answers.get(DOH_RESET_PING_ID) or {}):
+        fail(f"{label}: the session did not answer ping after a reset body")
+
+
 def tls_drip_payload(port):
     requests = [
         {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}},
@@ -1375,6 +1474,7 @@ def main():
 
     doh_fixture = start_doh_fixture()
     tls_fixture = start_tls_dribble()
+    reset_fixture = start_reset_fixture()
     try:
         with tempfile.TemporaryDirectory() as temporary:
             workdir = Path(temporary)
@@ -1404,12 +1504,14 @@ def main():
             check_doh_peer_check("server/index.py", PYTHON_SERVER, workdir, doh_port, doh_fixture)
             check_doh_fallback("server/index.py", PYTHON_SERVER, workdir, doh_port)
             check_doh_tls_stall("server/index.py", PYTHON_SERVER, workdir, tls_fixture)
+            check_doh_reset("server/index.py", PYTHON_SERVER, workdir, reset_fixture)
             if NODE_SERVER is not None:
                 check_doh_blocks("server/index.js", NODE_SERVER, workdir, doh_port)
                 check_doh_stall("server/index.js", NODE_SERVER, workdir, doh_port)
                 check_doh_peer_check("server/index.js", NODE_SERVER, workdir, doh_port, doh_fixture)
                 check_doh_fallback("server/index.js", NODE_SERVER, workdir, doh_port)
                 check_doh_tls_stall("server/index.js", NODE_SERVER, workdir, tls_fixture)
+                check_doh_reset("server/index.js", NODE_SERVER, workdir, reset_fixture)
             check_doh_literal("server/index.py", PYTHON_SERVER, workdir, doh_port)
             if NODE_SERVER is not None:
                 check_doh_literal("server/index.js", NODE_SERVER, workdir, doh_port)
@@ -1418,6 +1520,8 @@ def main():
         doh_fixture.server_close()
         tls_fixture.shutdown()
         tls_fixture.server_close()
+        reset_fixture.shutdown()
+        reset_fixture.server_close()
 
     if args.live_trace:
         live_trace(args.live_trace)

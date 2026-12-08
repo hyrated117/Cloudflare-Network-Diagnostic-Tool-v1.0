@@ -82,8 +82,8 @@ A tool that completes but fails returns a normal result with
 - `403`/`429` usually means rate limiting or a provider that expects `POST`; this
   tool always sends `GET` with `Accept: application/dns-json`.
 - `status: "error"` also covers TLS failures, the 5 second timeout, and a body that
-  stops before it is complete, whether a `Content-Length` it does not fill or a chunked
-  stream without its last chunk (reported as
+  stops before it is complete, whether a `Content-Length` it does not fill, a chunked
+  stream without its last chunk, or a connection the peer resets mid-body (reported as
   `DoH response ended before its body was complete`).
 - Non-JSON bodies come back as `{"raw": …}`, cut to the first 4096 characters on both
   servers. Both stop reading at 64 KiB and return

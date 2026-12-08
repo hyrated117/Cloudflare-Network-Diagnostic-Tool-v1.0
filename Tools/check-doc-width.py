@@ -1,10 +1,13 @@
 #!/usr/bin/env python3
 """Fail when a prose line of this repository's Markdown runs past 93 columns.
 
-Every Markdown file the repository's authors write is covered: the notes at the root, the
-files under `docs/` and the instructions under `.github/`. `CHANGELOG.md` has its own check
-in `Tools/check-changelog-width.py`, written before this one, so it is left to that rather
-than measured twice.
+Every Markdown file the repository's authors write is covered. `SOURCES` names each place
+they write one — the notes at the root, `.github/` with its issue and pull-request
+templates, `docs/`, each release's notes under `release/<version>/`, and the wheel note
+beside `Tools/wheels/` — rather than scanning the tree, so a place added later is a line
+there and the generated trees a checkout holds (`node_modules`, a virtualenv) are never
+read. `CHANGELOG.md` has its own check in `Tools/check-changelog-width.py`, written before
+this one, so it is left to that rather than measured twice.
 
 What is not prose is counted out, and `Tools/prose_width.py` says why for each: fenced code,
 table rows and headings. A line holding one unbreakable run longer than the limit — a URL, a
@@ -30,6 +33,17 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import prose_width  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
+# Where this repository's authors write Markdown. Each place is named, so one added later is
+# a line here rather than a directory nothing scans, and a generated tree inside the
+# checkout is never measured because no pattern reaches into one.
+SOURCES = (
+    "*.md",
+    ".github/*.md",
+    ".github/ISSUE_TEMPLATE/*.md",
+    "Tools/wheels/*.md",
+    "docs/*.md",
+    "release/*/*.md",
+)
 # Measured by Tools/check-changelog-width.py instead, so one file has one owner.
 CHANGELOG = "CHANGELOG.md"
 # The runbook and the record beside it: one text, pinned by digest, outside this tree's
@@ -40,7 +54,7 @@ PINNED = ("docs/Workers-Builds.md", "docs/Workers-Builds.artifact.md")
 def documents(root=ROOT):
     """The Markdown files this rule covers, as paths relative to the root, sorted."""
     found = set()
-    for pattern in ("*.md", ".github/*.md", "docs/*.md"):
+    for pattern in SOURCES:
         for path in root.glob(pattern):
             if path.is_file():
                 found.add(path.relative_to(root).as_posix())

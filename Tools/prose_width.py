@@ -76,17 +76,17 @@ def text_column(line):
     return column
 
 
-def fixable(line, limit=LIMIT):
+def fixable(line):
     """Whether wrapping this line could bring it under the limit at all.
 
     A line whose longest unbreakable run does not fit beside its own text column cannot be
     wrapped to the limit: the run is what is too long, not the line.
     """
     longest = max((len(run) for run in atoms(line.strip())), default=0)
-    return text_column(line) + longest <= limit
+    return text_column(line) + longest <= LIMIT
 
 
-def long_lines(text, limit=LIMIT, tables=False, headings=False, unbreakable=False):
+def long_lines(text, tables=False, headings=False, unbreakable=False):
     """Yield `(line number, columns)` for every line past the limit.
 
     Fenced code is always skipped. A table row is skipped when `tables` is set and a heading
@@ -98,23 +98,23 @@ def long_lines(text, limit=LIMIT, tables=False, headings=False, unbreakable=Fals
         if FENCE.match(line):
             inside = not inside
             continue
-        if inside or len(line) <= limit:
+        if inside or len(line) <= LIMIT:
             continue
         if tables and TABLE.match(line):
             continue
         if headings and HEADING.match(line):
             continue
-        if unbreakable and not fixable(line, limit):
+        if unbreakable and not fixable(line):
             continue
         yield number, len(line)
 
 
-def check(text, name, limit=LIMIT, tables=False, headings=False, unbreakable=False):
+def check(text, name, tables=False, headings=False, unbreakable=False):
     """The findings for one file's text, one line each, ready to print."""
     return [
         f"{name}:{number}: {columns} columns, "
-        f"{columns - limit} past the {limit}-column limit"
+        f"{columns - LIMIT} past the {LIMIT}-column limit"
         for number, columns in long_lines(
-            text, limit, tables=tables, headings=headings, unbreakable=unbreakable
+            text, tables=tables, headings=headings, unbreakable=unbreakable
         )
     ]

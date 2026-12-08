@@ -29,8 +29,9 @@ entries have been removed. The first version in this repository is `1.0.0`.
   undated case.
 - `Tools/check-doc-width.py` holds the rest of the Markdown prose to the 93 columns the
   changelog is held to — `README.md`, `CONTRIBUTING.md`, the other notes at the root, every
-  file under `docs/` and `.github/copilot-instructions.md` — and wraps the 28 paragraphs
-  that had drifted past it, every word unchanged. The rules live in `Tools/prose_width.py`,
+  file under `docs/`, `.github/` with its issue and pull-request templates, each release's
+  notes and the wheel note — and wraps the 29 paragraphs that had drifted past it, a release
+  note among them, every word unchanged. The rules live in `Tools/prose_width.py`,
   which the changelog check now reads too: fenced code, table rows and headings cannot be
   wrapped, and a line holding one run longer than the limit — a link whose URL alone is past
   it — is left alone rather than broken. `docs/Workers-Builds.md` and the record beside it

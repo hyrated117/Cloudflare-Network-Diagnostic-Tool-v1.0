@@ -6,9 +6,9 @@ The rule is pinned both ways: a wrapped text stays quiet, and a line past the li
 reported with its own line number and width. Each exemption has a case of its own — a fence,
 a table row, a heading, a line no wrap could fix — and a case that says the exemption is not
 wider than that: a line holding a link everything else fits inside is still reported. The
-scope is pinned too, so the two files the rule deliberately leaves alone cannot be pulled in
-by a tidy-up, and every covered file in this checkout is judged by this test rather than
-only on the run after an edit.
+scope is pinned too, so a place the rule covers cannot drop out of it and the two files it
+deliberately leaves alone cannot be pulled in by a tidy-up, and every covered file in this
+checkout is judged by this test rather than only on the run after an edit.
 
     python3 Tools/test_check_doc_width.py
 
@@ -69,12 +69,6 @@ class Findings(unittest.TestCase):
             ["doc.md:4: 100 columns, 7 past the 93-column limit"],
         )
 
-    def test_a_custom_limit_is_honoured(self):
-        self.assertEqual(
-            prose_width.check("x" * 40, "doc.md", limit=39),
-            ["doc.md:1: 40 columns, 1 past the 39-column limit"],
-        )
-
 
 class Exemptions(unittest.TestCase):
     row = "| `" + "a" * 120 + "` |"
@@ -95,7 +89,7 @@ class Exemptions(unittest.TestCase):
 
     def test_a_link_that_fits_is_still_reported(self):
         text = "Use " + LONG + "[issues](https://github.com/o/r/issues) to report it"
-        self.assertTrue(prose_width.fixable(text, prose_width.LIMIT))
+        self.assertTrue(prose_width.fixable(text))
         self.assertEqual(len(findings(text, unbreakable=True)), 1)
 
     def test_a_long_word_is_not_a_reason_to_wrap(self):
@@ -132,6 +126,15 @@ class Scope(unittest.TestCase):
         documents = check_doc_width.documents(ROOT)
         self.assertIn("CONTRIBUTING.md", documents)
         self.assertIn("docs/Architecture.md", documents)
+
+    def test_every_authored_place_is_in(self):
+        documents = check_doc_width.documents(ROOT)
+        for name in (
+            ".github/ISSUE_TEMPLATE/bug_report.md",
+            "Tools/wheels/README.md",
+            "release/v1.0.0/release-notes.md",
+        ):
+            self.assertIn(name, documents)
 
     def test_every_covered_file_is_wrapped(self):
         self.assertEqual(check_doc_width.check(ROOT), [])

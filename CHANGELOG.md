@@ -19,17 +19,6 @@ entries have been removed. The first version in this repository is `1.0.0`.
   unexpected range, then probes one literal from every expected range — including the NAT64
   prefixes `64:ff9b::/96` and `64:ff9b:1::/48` — and requires both servers to refuse it.
   The expected set is written down, so a range removed from both servers fails too.
-- The Workers Builds runbook's Part G names the Builds API route that deletes the two build
-  triggers no file in this repository can remove: `DELETE
-  /accounts/<account id>/builds/triggers/<trigger_uuid>` with a token holding Workers CI
-  Write, the two reads that find the trigger — the build's own record, keyed by the build
-  id the check run carries as its `external_id`, or the Worker's trigger list — and the
-  check that the trigger's `repo_connection.repo_name` is this repository before anything
-  is deleted. The details Cloudflare's pages do not state are tagged **[unconfirmed]**, as
-  the runbook's other unstated details are. A dated reading of `02d4c7c` records the two
-  Workers Builds runs it carried, both failing in the same second, beside the eighteen
-  other checks that ran on it. Both copies and the record's pin move together, and
-  `Tools/check-runbook-copies.py` is what catches them parting.
 - The ruleset and main-health audits' drill issues name every drill input the dispatch set,
   not only the branch that ran. With both `simulate_drift` and `simulate_failure` ticked,
   the issue used to say `(simulate_failure)` and nothing recorded that drift had been asked
@@ -1188,27 +1177,6 @@ entries have been removed. The first version in this repository is `1.0.0`.
   `Validate` and the entries that described them are gone
 
 ### Changed
-- `Tools/check-audit-runs.py` accepts a recorded start that names only its cron, and dates it
-  from the commit that carried it: the newest commit whose parsed `schedule:` gained that
-  cron, read from the checkout's history, with that commit's own committer date as the
-  moment. A watched cron can be moved again. A pinned date alone could not carry a move —
-  the commit that sets a new cron is the one a squash merge creates, so it does not exist
-  while the change is written, and a record naming the old one already failed `Validate` on
-  the drift — and the two spellings claim the same thing: a pinned entry is still held to
-  its commit's date and to the history that set its cron, a derived one has no date to type
-  at all, and an entry naming one half without the other fails rather than aging from a date
-  nothing checks. A checkout whose history cannot answer leaves the wait unstarted rather
-  than dating it from a guess — the other schedules fail with no start point, and the
-  nightly stays `waiting` with its line naming what could not be read — and a shallow
-  checkout's oldest row is not read as an arrival, since its parent lies outside the clone
-  and the cron may have arrived here or before it, which is why
-  `dispatch-stale-audits.yml` fetches the full history as `Validate` does.
-  `Tools/test_check_audit_runs.py` (207 → 214 tests) pins a moved cron landing on the
-  derived entry and being aged from its commit, the latest arrival being the one a restored
-  cron is dated by, a cron no commit carried leaving the start unreadable, a half-written
-  entry being refused, an entry too short to name a cron failing instead of raising, a
-  shallow checkout leaving a derived start unreadable, and the judged run stating the wait
-  end to end.
 - The failures a scheduled audit prints for a dropped cron or a dropped dispatch no longer
   restate the trigger their lead-in just named. A missing cron now reads "… has no schedule
   cron, so a moved tag goes unnoticed until the next merge to `main` or a hand dispatch",
@@ -1815,16 +1783,6 @@ entries have been removed. The first version in this repository is `1.0.0`.
   the server does not speak
 
 ### Fixed
-- `Tools/check-audit-runs.py` dates a moved cron from the commit that actually carried it on
-  the checked first-parent line. An ordinary merge that integrates a branch's cron move no
-  longer takes the credit from the branch commit that set it; a merge that puts an older
-  cron back, which no branch commit set, is itself where the cron came back; a branch that
-  changed and restored a cron before integration never reached the checked line and is not
-  an arrival; and a workflow absent from a readable commit is a commit carrying no cron,
-  not an unreadable history. The pinned records are held to the same walk, so a record
-  naming the branch commit of an ordinary merge passes and one naming the merge fails, and
-  `Tools/test_check_audit_runs.py` (214 → 219 tests) pins all four shapes plus fixture
-  assertions that a conflict merge really started (`MERGE_HEAD`, two parents).
 - `Tools/check-runbook-copies.py` counts the doc lines it marks in the step summary from the
   doc's own faults, not by skipping `len(noticed)` positions in the fault list. A notice is
   only ever a doc line, so a refused seal or a state line that fell in the notice range
@@ -2128,29 +2086,28 @@ entries have been removed. The first version in this repository is `1.0.0`.
   empty body, its own payload left unread, so an allowed endpoint cannot point the server
   at `localhost`, a LAN service or a cloud metadata address (CWE-918). Both servers apply the same list of ranges, kept per address
   family so the IPv4-mapped and NAT64 ranges are checked only against IPv6 addresses. The
-  name is resolved once and the request dials only the addresses that check accepted —
-  `PinnedHTTPConnection` in Python, the pinned
-  `lookup` in Node, with the URL's name kept for the Host header and the TLS check — so a
-  name that answers with a public address to the check and a private one to the dial (DNS
-  rebinding) no longer reaches the private target. Those addresses are tried in resolver
-  order until one connects, so a dual-stack name whose first answer has no route still
-  reaches the next, as `create_connection` did; only a connect that never completed falls
-  back, so a TLS handshake failure is that address's certificate error rather than being
-  retried on the next one, which Node already did. An IP literal is dialed as written and
-  never sent to the resolver. A name with no answer is a `domain does not resolve` tool
-  result: neither server falls back to resolving it again at connect time, which was a
-  second, unchecked lookup. Neither server consults an environment proxy, which would dial
-  the target where this check cannot hold, and Node opens a fresh connection for each
-  request, so a socket pooled for the origin cannot carry it to an address that call did
-  not choose. Both run the whole request — the name lookup, connect, status line, headers
-  and body — inside one 5 second deadline: the lookup used to run before the deadline
-  started, so a resolver that never answered held the synchronous server for the
-  resolver's own timeout. Python stops waiting for the uncancellable `getaddrinfo` at the
-  deadline, Node races the lookup against the request's abort signal, and an endpoint that
-  drips header or body bytes, or a connect that never answers, cannot hold the server open
-  either (CWE-400); a read with no socket to set a timeout on is waited for only as long
-  as the deadline allows, and a body read that times out on an error status is a tool
-  result rather than an exception out of the handler.
+  address a request actually connects to is
+  judged on the live socket, before the request or a TLS handshake is written: the
+  transport resolves and connects as it always does — `socket.create_connection` walks
+  every answer, and Node's `autoSelectFamily` tries them — so a dual-stack name whose
+  first answer has no route still reaches the next, and a name that answers with a public
+  address to the lookup made before the request and a private one when the transport looks
+  it up again (DNS rebinding) is refused on the address it reached. A name whose every
+  answer is blocked is refused before it connects, an IP literal is dialed as written and
+  never sent to the resolver, and a name with no answer is a `domain does not resolve`
+  tool result. A name that also has a public answer is dialed and may reach it; only the
+  address that connects decides. That peer check replaces the pinned dial and its answer
+  list, the fallback loop and the TLS-retry rule that went with them, and it leaves the
+  second lookup bounded by the system resolver. Neither server consults an environment
+  proxy, which would dial the target where this check cannot hold, and Node opens a fresh
+  connection for each request, so a socket pooled for the origin cannot carry it to an
+  address that call did not choose. The 5 second deadline covers the connection, the
+  status line, the headers and the body: resolution has no timeout of its own and is the
+  system resolver's to bound, so the deadline starts once the name is resolved. An
+  endpoint that drips header or body bytes, or a connect that never answers, cannot hold
+  the server open (CWE-400); a read with no socket to set a timeout on is waited for only
+  as long as the deadline allows, and a body read that times out on an error status is a
+  tool result rather than an exception out of the handler.
   A body nesting objects or arrays past 100 levels is not parsed by either server: it
   comes back as the same `raw` text, where Python's `json.loads` raised `RecursionError`,
   which the handler surfaced as a JSON-RPC error while Node parsed it into a nested value
@@ -2161,21 +2118,20 @@ entries have been removed. The first version in this repository is `1.0.0`.
   followed and returns the empty body the fixture's payload would have filled, a
   20,000-deep body answered as raw text with the session still answering the
   ping after it, a second session run without the switch, a stalled header phase answered
-  with the shared timeout message inside the deadline, and a rebinding name a second
-  lookup would point at the fixture: one lookup, no fixture body, and the session still
-  answering, a dual-stack name whose first answer cannot be dialed answered from the next
-  one, a literal-IP target dialed as itself while the stub offers a different answer for
-  that same literal (none of the resolver's), and a resolver that never answers ending at
-  the deadline with the shared message while the session answers the ping after it; the
-  Node stub now counts the connection-time resolver too, so a request that stops using
-  its pinned `lookup` fails the pin check instead of passing without dialing the checked
-  address.
-  `Tools/test_doh_pinned_address.py` pins the pin itself without a second process: one
-  lookup for both the check and the dial, the Host header, the dialled addresses tried in
-  resolver order after the first one is refused, a TLS handshake failure reported for the
-  address that answered it instead of being retried on the next, a resolver thread the
-  request stops waiting for at a half-second deadline, a header phase cut at the same
-  deadline, and a timed-out error-status body answered as a result.
+  with the shared timeout message inside the deadline, and a rebinding name whose
+  connection-time lookup points at the fixture: refused as a JSON-RPC error, with the
+  fixture recording no request, and the session still answering; a dual-stack name whose
+  first answer cannot be dialed answered from the next one, and a literal-IP target dialed
+  as itself while the stub offers a different answer for that same literal (none of the
+  resolver's).
+  `Tools/test_doh_peer_check.py` (which replaces `test_doh_pinned_address.py`) pins the
+  peer check without a second process: a name with a public pre-flight answer and a
+  loopback connection answer refused with nothing written to the fixture, a mixed answer
+  dialed rather than refused up front, a name with nothing but blocked answers refused
+  before connecting, the transport's own fallback reaching the fixture after the first
+  answer is refused, an IP literal dialed as itself with no resolver call, a name with no
+  answer returned as the shared result, a TLS handshake failure reported rather than
+  retried, and a header phase and an error-status body cut at the same deadline.
 
 ## [1.0.1] - 2026-11-25
 

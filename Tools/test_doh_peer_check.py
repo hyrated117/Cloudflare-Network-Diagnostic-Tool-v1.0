@@ -1,0 +1,426 @@
+#!/usr/bin/env python3
+"""`doh_test` must judge the address it actually reached, inside one deadline.
+
+The address check used to resolve the name itself and pin the dial to the answers it had
+accepted, which carried an answer list, a fallback loop and a rule for which failure after
+the TCP connect belonged to the address. The request is now connected by the transport —
+`socket.create_connection` walks `getaddrinfo`'s answers, so a dual-stack name whose first
+answer has no route still reaches the next — and the peer is judged on the live socket
+before the request is written. What this file pins:
+
+- a name whose pre-flight answer is public and whose connection-time answer is the
+  fixture's loopback is refused on the peer, with nothing written to the fixture (DNS
+  rebinding cannot reach a private target, because no address is trusted until it is the
+  one connected to);
+- a name with a public answer among its answers is dialed rather than refused up front;
+  only when every answer is blocked is the name refused before anything connects;
+- a name whose first answer cannot be dialed still reaches the next one, without this code
+  walking the list;
+- an IP literal is dialed as written and never handed to the resolver;
+- a name that does not resolve is the shared tool result and nothing is dialed;
+- a TLS handshake failure is that request's result, not a reason to redial;
+- the deadline still bounds the header phase and an error status's body.
+
+Nothing here reaches the network: the fixture is a loopback HTTP server, and resolution is
+stubbed in the loaded module, so every name answers from this file alone.
+
+Usage: python3 Tools/test_doh_peer_check.py
+"""
+
+import importlib.util
+import json
+import os
+import socket
+import ssl
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+SERVER = Path(__file__).resolve().parent.parent / "server" / "index.py"
+# Pre-flight answers are public and the connection-time answers are the fixture's loopback.
+PEER_NAME = "peer.test"
+MIXED_NAME = "mixed.test"
+FALLBACK_NAME = "fallback.test"
+PRIVATE_NAME = "private.test"
+UNRESOLVED_NAME = "unresolved.test"
+
+failures = []
+
+
+def expect(condition, label, detail=""):
+    if condition:
+        print(f"ok {label}")
+    else:
+        print(f"FAIL {label}" + (f": {detail}" if detail else ""))
+        failures.append(label)
+
+
+def load_server():
+    spec = importlib.util.spec_from_file_location("cndt_server_doh_peer", SERVER)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+class Fixture(BaseHTTPRequestHandler):
+    """Answer the Host header, stall before the status line, and drip an error body."""
+
+    def do_GET(self):
+        self.server.hits.append(self.path)
+        if self.path == "/host":
+            body = json.dumps({"host": self.headers.get("Host")}).encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
+        if self.path == "/stall":
+            # Drip an unterminated header a byte at a time. Each write returns inside the
+            # per-socket window, so only a deadline covering the header phase ends it.
+            self.wfile.write(b"HTTP/1.1 200 OK\r\nX-Drip: ")
+            self.wfile.flush()
+            for _ in range(300):
+                time.sleep(0.1)
+                try:
+                    self.wfile.write(b"a")
+                    self.wfile.flush()
+                except OSError:
+                    return
+            return
+        if self.path == "/drip-error":
+            # An error status whose body is promised and then never finished. Reading it
+            # used to raise out of the handler when it timed out.
+            self.send_response(500)
+            self.send_header("Content-Length", "10")
+            self.end_headers()
+            self.wfile.write(b"x")
+            self.wfile.flush()
+            time.sleep(30)
+            return
+        self.send_error(404)
+
+    def log_message(self, *args):
+        pass
+
+
+def start_fixture():
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Fixture)
+    server.daemon_threads = True
+    server.hits = []
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    return server
+
+
+class Resolution:
+    """Answers this file's names: the pre-flight lookup, then the transport's own.
+
+    Each name has a sequence of answers; the last one repeats. So the first lookup is what
+    the server does before the request and the second is what `create_connection` gets when
+    it dials, which is exactly the pair a rebinding name is made of.
+    """
+
+    def __init__(self, port):
+        self.port = port
+        self.calls = []
+        self.index = {}
+        self.table = {
+            # Public to the pre-flight, loopback to the dial: only a peer check refuses it.
+            PEER_NAME: [[("192.0.2.9", socket.AF_INET)], [("127.0.0.1", socket.AF_INET)]],
+            # A public answer among the private ones, so the name must be dialed rather
+            # than refused before connecting.
+            MIXED_NAME: [[("127.0.0.1", socket.AF_INET), ("192.0.2.9", socket.AF_INET)], [("127.0.0.1", socket.AF_INET)]],
+            # Nothing listens on `::1`, so only the transport's own fallback reaches the
+            # second answer.
+            FALLBACK_NAME: [[("192.0.2.9", socket.AF_INET)], [("::1", socket.AF_INET6), ("127.0.0.1", socket.AF_INET)]],
+            # Nothing but blocked answers: refused before anything is dialed.
+            PRIVATE_NAME: [[("127.0.0.1", socket.AF_INET)]],
+            # No answer at all.
+            UNRESOLVED_NAME: [[]],
+        }
+        self.original = socket.getaddrinfo
+
+    def __enter__(self):
+        def getaddrinfo(host, port, *args, **kwargs):
+            name = str(host)
+            if name not in self.table:
+                return self.original(host, port, *args, **kwargs)
+            self.calls.append(name)
+            position = self.index.get(name, 0)
+            self.index[name] = position + 1
+            sequence = self.table[name]
+            answers = sequence[min(position, len(sequence) - 1)]
+            return [
+                (
+                    family,
+                    socket.SOCK_STREAM,
+                    6,
+                    "",
+                    (address, port, 0, 0) if family == socket.AF_INET6 else (address, port),
+                )
+                for address, family in answers
+            ]
+
+        socket.getaddrinfo = getaddrinfo
+        return self
+
+    def __exit__(self, *exception):
+        socket.getaddrinfo = self.original
+
+
+def with_origin(origin):
+    """Set the fixture switch for one call, and unset it whatever the call does."""
+
+    class Switch:
+        def __enter__(self):
+            os.environ["CNDT_DOH_TEST_ORIGIN"] = origin
+
+        def __exit__(self, *exception):
+            os.environ.pop("CNDT_DOH_TEST_ORIGIN", None)
+
+    return Switch()
+
+
+def counting_dials(module):
+    """Record every dial the connection makes, around a check that inspects it."""
+    dials = []
+    original = module.CheckedHTTPConnection.dial
+
+    def dial(self):
+        dials.append(self.host)
+        return original(self)
+
+    module.CheckedHTTPConnection.dial = dial
+
+    class Dials:
+        def __enter__(self):
+            return dials
+
+        def __exit__(self, *exception):
+            module.CheckedHTTPConnection.dial = original
+
+    return Dials()
+
+
+def timed(module, url):
+    started = time.monotonic()
+    try:
+        result = module.DiagnosticServer().doh_test(url)
+    except Exception as error:  # noqa: BLE001 - an escaping exception is the finding
+        return time.monotonic() - started, error, None
+    return time.monotonic() - started, None, result
+
+
+def check_peer_check(module, port, fixture):
+    """A rebinding name is refused on the address it connected to, before the request."""
+    before = len(fixture.hits)
+    with counting_dials(module) as dials, Resolution(port) as resolution:
+        _elapsed, error, result = timed(module, f"http://{PEER_NAME}:{port}/host")
+    expect(
+        isinstance(error, ValueError) and str(error) == module.DOH_BLOCKED_MESSAGE,
+        "a name that connects to a blocked address is refused",
+        repr(error) if error else json.dumps(result)[:200],
+    )
+    expect(result is None, "a refused peer is an exception, not a tool result", json.dumps(result)[:200])
+    expect(dials == [PEER_NAME], "the refused name is dialed once, by the transport", repr(dials))
+    expect(
+        resolution.calls == [PEER_NAME, PEER_NAME],
+        "the pre-flight and the connection each look the name up",
+        f"{len(resolution.calls)} lookups",
+    )
+    expect(fixture.hits[before:] == [], "nothing is written to the address the check refused", repr(fixture.hits[before:]))
+
+
+def check_mixed_answer(module, port, fixture):
+    """A name that also has a public answer is dialed, not refused before connecting."""
+    before = len(fixture.hits)
+    with counting_dials(module) as dials, Resolution(port) as resolution:
+        _elapsed, error, result = timed(module, f"http://{MIXED_NAME}:{port}/host")
+    expect(
+        isinstance(error, ValueError) and str(error) == module.DOH_BLOCKED_MESSAGE,
+        "the private peer of a mixed answer is refused",
+        repr(error) if error else json.dumps(result)[:200],
+    )
+    expect(len(resolution.calls) == 2, "a mixed answer reaches the dial rather than the pre-flight", f"{len(resolution.calls)} lookups")
+    expect(dials == [MIXED_NAME], "the mixed name is dialed once", repr(dials))
+    expect(fixture.hits[before:] == [], "the mixed name's blocked peer never receives the request", repr(fixture.hits[before:]))
+
+
+def check_transport_fallback(module, port, fixture):
+    """An answer that cannot be dialed must not cost the next answer the fixture.
+
+    The name answers with `::1` first, where nothing listens, and the loopback fixture
+    second. `socket.create_connection` walks those answers itself, so this code no longer
+    carries a fallback loop of its own.
+    """
+    before = len(fixture.hits)
+    with counting_dials(module) as dials, Resolution(port) as resolution, with_origin(f"http://{FALLBACK_NAME}:{port}"):
+        _elapsed, error, result = timed(module, f"http://{FALLBACK_NAME}:{port}/host")
+    expect(error is None, "an address that cannot be dialed is not an exception", repr(error))
+    result = result or {}
+    expect(result.get("status") == "ok", "the answer after it completes the request", json.dumps(result)[:200])
+    expect(
+        (result.get("response") or {}).get("host") == f"{FALLBACK_NAME}:{port}",
+        "the Host header stays the URL's name after the fallback",
+        json.dumps(result.get("response")),
+    )
+    expect(dials == [FALLBACK_NAME], "the transport makes the one dial, not this code", repr(dials))
+    expect(len(resolution.calls) == 2, "the fallback resolves through the transport's own lookup", f"{len(resolution.calls)} lookups")
+    expect(fixture.hits[before:] == ["/host"], "the fixture is reached once", repr(fixture.hits[before:]))
+
+
+def check_private_name(module, port):
+    """A name with nothing but blocked answers is refused before anything connects."""
+    with counting_dials(module) as dials, Resolution(port) as resolution:
+        _elapsed, error, result = timed(module, f"http://{PRIVATE_NAME}:{port}/host")
+    expect(
+        isinstance(error, ValueError) and str(error) == module.DOH_BLOCKED_MESSAGE,
+        "a name that resolves only to loopback is refused",
+        repr(error) if error else json.dumps(result)[:200],
+    )
+    expect(dials == [], "nothing is dialed for a name the pre-flight refused", repr(dials))
+    expect(resolution.calls == [PRIVATE_NAME], "the refusal is decided from one lookup", f"{len(resolution.calls)} lookups")
+
+
+def check_unresolved(module, port):
+    """A name with no answer is the shared tool result, and nothing is dialed."""
+    with counting_dials(module) as dials, Resolution(port) as resolution:
+        _elapsed, error, result = timed(module, f"http://{UNRESOLVED_NAME}:{port}/host")
+    expect(error is None, "a name that does not resolve is a tool result, not an exception", repr(error))
+    result = result or {}
+    expect(result.get("error") == module.DNS_NO_ANSWER, "it carries the shared message", repr(result.get("error")))
+    expect(dials == [], "nothing is dialed for a name with no answer", repr(dials))
+    expect(resolution.calls == [UNRESOLVED_NAME], "the lookup is made once", f"{len(resolution.calls)} lookups")
+
+
+def check_literal_not_resolved(module, port, fixture):
+    """A literal is dialed as written, so the resolver is never asked about it."""
+    before = len(fixture.hits)
+    with counting_dials(module) as dials, Resolution(port) as resolution, with_origin(f"http://127.0.0.1:{port}"):
+        _elapsed, error, result = timed(module, f"http://127.0.0.1:{port}/host")
+    expect(error is None, "a literal target completes", repr(error))
+    result = result or {}
+    expect(result.get("status") == "ok", "the fixture answers the literal target", json.dumps(result)[:200])
+    expect(resolution.calls == [], "the literal is never sent to the resolver", f"{resolution.calls} lookups")
+    expect(dials == ["127.0.0.1"], "the literal is dialed as itself", repr(dials))
+    expect(fixture.hits[before:] == ["/host"], "the fixture is reached once", repr(fixture.hits[before:]))
+
+
+def check_tls_failure(module, port):
+    """A TLS failure is reported for the request that made it, not retried."""
+    attempts = []
+
+    class FakeConnection:
+        """Establishes the socket, then fails the handshake, as `wrap_socket` would."""
+
+        def __init__(self, host, port, timeout=None):
+            self.host = host
+            self.port = port
+            self.timeout = timeout
+            self.sock = None
+
+        def connect(self):
+            attempts.append(self.host)
+            self.sock = object()
+            raise ssl.SSLError("certificate verify failed")
+
+        def close(self):
+            self.sock = None
+
+    original = module.CheckedHTTPSConnection
+    module.CheckedHTTPSConnection = FakeConnection
+    try:
+        with Resolution(port):
+            _elapsed, error, result = timed(module, f"https://{FALLBACK_NAME}:{port}/host")
+    finally:
+        module.CheckedHTTPSConnection = original
+    expect(error is None, "a TLS failure is a tool result, not an exception", repr(error))
+    result = result or {}
+    expect(result.get("status") == "error", "a TLS failure is an error result", json.dumps(result)[:200])
+    expect(
+        "certificate verify failed" in (result.get("error") or ""),
+        "the certificate error is the result",
+        repr(result.get("error")),
+    )
+    expect(len(attempts) == 1, "a TLS failure does not dial again", f"{len(attempts)} attempts")
+
+
+def check_origin_ipv6_spelling(module):
+    """An expanded IPv6 literal names the same fixture origin as its compressed form."""
+    with with_origin("http://[0:0:0:0:0:0:0:1]:9"):
+        _elapsed, error, result = timed(module, "http://[::1]:9/dns-query")
+    expect(
+        error is None and (result or {}).get("error") != module.DOH_BLOCKED_MESSAGE,
+        "an expanded IPv6 literal names the same fixture origin as its compressed form",
+        repr(error) if error else json.dumps(result)[:200],
+    )
+
+
+def check_header_deadline(module, port):
+    """A status line and headers that never arrive are cut at the deadline."""
+    budget = 0.5
+    module.DOH_TIMEOUT_SECONDS = budget
+    try:
+        with with_origin(f"http://127.0.0.1:{port}"):
+            elapsed, error, result = timed(module, f"http://127.0.0.1:{port}/stall")
+    finally:
+        module.DOH_TIMEOUT_SECONDS = 5
+    expect(error is None, "a stalled header phase is a tool result, not an exception", repr(error))
+    result = result or {}
+    expect(result.get("status") == "error", "a stalled header phase is an error result", json.dumps(result)[:200])
+    expect(
+        result.get("error") == f"DoH request exceeded {budget} seconds",
+        "the cut carries the shared timeout message",
+        repr(result.get("error")),
+    )
+    expect(elapsed < 2, "the header wait ends at the deadline, not later", f"{elapsed:.2f}s")
+
+
+def check_error_body_deadline(module, port):
+    """A timeout while reading an error status's body is a tool result, not an escape."""
+    budget = 0.5
+    module.DOH_TIMEOUT_SECONDS = budget
+    try:
+        with with_origin(f"http://127.0.0.1:{port}"):
+            elapsed, error, result = timed(module, f"http://127.0.0.1:{port}/drip-error")
+    finally:
+        module.DOH_TIMEOUT_SECONDS = 5
+    expect(error is None, "a timed-out error body does not escape the handler", repr(error))
+    result = result or {}
+    expect(result.get("status") == "error", "a timed-out error body is an error result", json.dumps(result)[:200])
+    expect(
+        result.get("error") == f"DoH request exceeded {budget} seconds",
+        "the error-body cut carries the shared timeout message",
+        repr(result.get("error")),
+    )
+    expect(elapsed < 2, "the error-body read ends at the deadline", f"{elapsed:.2f}s")
+
+
+def main():
+    module = load_server()
+    fixture = start_fixture()
+    port = fixture.server_address[1]
+    try:
+        check_peer_check(module, port, fixture)
+        check_mixed_answer(module, port, fixture)
+        check_transport_fallback(module, port, fixture)
+        check_private_name(module, port)
+        check_unresolved(module, port)
+        check_literal_not_resolved(module, port, fixture)
+        check_tls_failure(module, port)
+        check_origin_ipv6_spelling(module)
+        check_header_deadline(module, port)
+        check_error_body_deadline(module, port)
+    finally:
+        fixture.shutdown()
+        fixture.server_close()
+    if failures:
+        print(f"{len(failures)} peer-check check(s) failed", flush=True)
+        return 1
+    print("DoH peer check: the address that connects is judged, after the transport's own fallback")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

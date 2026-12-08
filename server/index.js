@@ -143,110 +143,77 @@ const dohTestOrigin = () => {
   }
 };
 
-// `dns.lookup` has no timeout of its own, so the preflight lookup races the request's own
-// deadline: a resolver that never answers used to hold the synchronous server past the
-// five seconds this tool reports. The lookup itself cannot be cancelled, so it is left to
-// settle on its own and only the wait is cut.
-const lookupDoh = (host, signal) => new Promise((resolve, reject) => {
-  // A ref'd timer of its own: an AbortSignal's timer does not keep the event loop alive,
-  // so with nothing else pending the process would exit instead of answering at the
-  // deadline. The signal is still watched, so both ends agree on when the request ends.
-  let settled = false;
-  const finish = (settle, value) => {
-    if (settled) return;
-    settled = true;
-    clearTimeout(timer);
-    signal.removeEventListener('abort', abort);
-    settle(value);
-  };
-  const abort = () => finish(reject, new Error(dohTimeoutMessage()));
-  const timer = setTimeout(abort, DOH_TIMEOUT_MS);
-  if (signal.aborted) {
-    abort();
-    return;
-  }
-  signal.addEventListener('abort', abort, { once: true });
-  dns.promises.lookup(host, { all: true, verbatim: true }).then(
-    (answers) => finish(resolve, answers),
-    (error) => finish(reject, error),
-  );
-});
+// A target the request must not reach. Thrown rather than returned, because a refused
+// target is a protocol error like a refused literal, while a request that never completed
+// is a tool result.
+class BlockedDoHTarget extends TypeError {}
 
-// The addresses the request may dial, decided once and checked before the request: every
-// answer must pass the address filter, and the connection is pinned to one of them rather
-// than resolving the name again, so a name that answers with a different address a moment
-// later (DNS rebinding) cannot reach a private target. They are returned in resolver order
-// so the request can try the next one when an address cannot be dialed. `null` means the
-// name has no answer, which the request reports without dialing; a lookup the deadline cut
-// is thrown, so it is reported as the timeout it is.
-const dohTargetAddresses = async (url, signal) => {
-  const host = url.hostname.replace(/^\[|\]$/g, '');
-  const fixture = url.origin === dohTestOrigin();
-  const family = net.isIP(host);
-  if (family) {
-    if (!fixture && isBlockedDohAddress(host)) throw new TypeError(DOH_BLOCKED_MESSAGE);
-    return [{ address: host, family }];
-  }
-  let answers;
+// The addresses a name has, or an empty list when it does not resolve. This lookup runs
+// before the request only to refuse a name whose every answer is one the tool must not
+// reach; the transport looks the name up again when it connects, and the address that
+// actually connects is the one checked before anything is written (`requestDoh`).
+// `dns.lookup` has no timeout of its own, so resolution is bounded by the system resolver,
+// as `dns_check` is: the request's five seconds start after it (docs/Modules.md).
+const lookupDoh = async (host) => {
   try {
-    answers = await lookupDoh(host, signal);
-  } catch (error) {
-    // A lookup the deadline ended is not a name without an answer.
-    if (signal.aborted) throw error;
-    return null;
+    const answers = await dns.promises.lookup(host, { all: true, verbatim: true });
+    return answers.map((answer) => answer.address);
+  } catch {
+    return [];
   }
-  if (!fixture && answers.some((answer) => isBlockedDohAddress(answer.address))) {
-    throw new TypeError(DOH_BLOCKED_MESSAGE);
-  }
-  return answers.length ? answers.map((answer) => ({ address: answer.address, family: answer.family })) : null;
 };
 
-// One request, dialed at an address the check accepted: `lookup` answers the connect with
-// that address, while Node keeps the URL's name for the Host header and for the TLS
-// certificate check. The signal covers connect, status line, headers and body, and a
-// redirect is never followed, so the 3xx comes back as the result.
-const requestDoh = (url, targets, signal) => new Promise((resolve, reject) => {
+// The address an established socket reached, without IPv4-mapped framing, or null when the
+// socket has none.
+const socketPeer = (socket) => {
+  const address = socket.remoteAddress;
+  if (!address) return null;
+  return address.startsWith('::ffff:') ? address.slice(7) : address;
+};
+
+// One request, judged on the address it actually reached. The transport resolves and
+// connects as it always does — `autoSelectFamily` tries every answer, so a dual-stack name
+// whose first answer has no route still reaches the next — and the peer is checked on the
+// connected socket before the request is written (Node emits `socket` and flushes the
+// request after it, and a TLS handshake starts from the same place), so a name that answers
+// with a different address a moment later (DNS rebinding) cannot reach a private target.
+// Node keeps the URL's name for the Host header and the certificate check. The signal
+// covers connect, status line, headers and body, and a redirect is never followed, so the
+// 3xx comes back as the result.
+const requestDoh = (url, fixture, signal) => new Promise((resolve, reject) => {
   const transport = url.protocol === 'https:' ? https : http;
   const hostname = url.hostname.replace(/^\[|\]$/g, '');
-  // Try the accepted addresses in resolver order, as urllib's create_connection did: a
-  // dual-stack name whose first answer cannot be dialed still reaches the next one. Only a
-  // dial that never completed falls back — nothing is retried once a connection carried
-  // the request — and the shared signal bounds every attempt by the one deadline.
-  const attempt = (index) => {
-    const target = targets ? targets[index] : null;
-    let connected = false;
-    const request = transport.request({
-      hostname,
-      port: url.port || undefined,
-      path: `${url.pathname || '/'}${url.search}`,
-      method: 'GET',
-      headers: { Accept: 'application/dns-json', 'Accept-Encoding': 'identity', 'User-Agent': 'Cloudflare-Diagnostic-Tool/1.0' },
-      signal,
-      // A fresh connection per attempt: a socket the agent pooled for this origin could
-      // otherwise carry the request to an address this call did not choose.
-      agent: false,
-      ...(target && {
-        lookup: (_hostname, options, callback) => {
-          if (options && options.all) callback(null, [{ address: target.address, family: target.family }]);
-          else callback(null, target.address, target.family);
-        },
-      }),
-    }, resolve);
-    request.on('upgrade', (response, socket) => {
-      socket.destroy();
-      resolve(response);
-    });
-    request.on('socket', (socket) => socket.once('connect', () => { connected = true; }));
-    request.on('error', (error) => {
-      if (!connected && !signal.aborted && targets && index + 1 < targets.length) {
-        attempt(index + 1);
-        return;
+  const request = transport.request({
+    hostname,
+    port: url.port || undefined,
+    path: `${url.pathname || '/'}${url.search}`,
+    method: 'GET',
+    headers: { Accept: 'application/dns-json', 'Accept-Encoding': 'identity', 'User-Agent': 'Cloudflare-Diagnostic-Tool/1.0' },
+    signal,
+    // A fresh connection: a socket the agent pooled for this origin could otherwise carry
+    // the request to an address this call did not choose.
+    agent: false,
+    // Node 18.13 and later, the two versions CI runs: the transport tries every resolved
+    // address itself, rather than this code walking a list and deciding when to retry.
+    autoSelectFamily: true,
+  }, resolve);
+  request.on('socket', (socket) => {
+    socket.once('connect', () => {
+      const peer = socketPeer(socket);
+      if (!fixture && peer && isBlockedDohAddress(peer)) {
+        // Refuse the address that answered, before Node flushes the request or starts a
+        // TLS handshake: this is the check the request is guaranteed by.
+        socket.destroy();
+        reject(new BlockedDoHTarget(DOH_BLOCKED_MESSAGE));
       }
-      reject(error);
     });
-    request.end();
-  };
-  attempt(0);
+  });
+  request.on('upgrade', (response, socket) => {
+    socket.destroy();
+    resolve(response);
+  });
+  request.on('error', reject);
+  request.end();
 });
 // The same ASCII label rules the Python server applies, so both refuse the same names:
 // before resolution for a converted name, and on a resolver rejection for an ASCII one.
@@ -374,27 +341,32 @@ class DiagnosticServer {
     if (typeof input === 'string' && /[\x00-\x1F\x7F]/.test(input)) {
       throw new TypeError('url must be a valid HTTP(S) URL');
     }
-    // One deadline for the whole request: it is started before the lookup, so the lookup,
-    // the connect, the headers and the body all share it. A 3xx is returned as the result
-    // instead of being followed, so an allowed endpoint cannot redirect the server at a
-    // private target; Python does the same.
+    const host = url.hostname.replace(/^\[|\]$/g, '');
+    const port = url.port ? Number(url.port) : url.protocol === 'https:' ? 443 : 80;
+    const fixture = url.origin === dohTestOrigin();
+    if (net.isIP(host)) {
+      // A literal is judged before dialing: nothing has to connect to know where it leads,
+      // and a refused one is never dialed at all.
+      if (!fixture && isBlockedDohAddress(host)) throw new TypeError(DOH_BLOCKED_MESSAGE);
+    } else {
+      const answers = await lookupDoh(host);
+      if (!answers.length) {
+        // Nothing to dial: the shared message rather than the resolver's own wording.
+        return { tool: 'doh_test', url: input, status: 'error', error: DNS_NO_ANSWER, timestamp: timestamp() };
+      }
+      // A name with nothing but blocked answers is refused before it is dialed. One that
+      // also has a public answer is dialed, and the address it reaches is checked before
+      // the request is written (`requestDoh`): that check is the guarantee, this is what
+      // refuses `localhost` and the other private-only names (docs/Modules.md).
+      if (!fixture && answers.every(isBlockedDohAddress)) throw new TypeError(DOH_BLOCKED_MESSAGE);
+    }
+    // One deadline for everything after the lookup: resolution is the system resolver's to
+    // bound, and this covers the connect, the status line, the headers and the body. A 3xx
+    // is returned as the result instead of being followed, so an allowed endpoint cannot
+    // redirect the server at a private target; Python does the same.
     const signal = AbortSignal.timeout(DOH_TIMEOUT_MS);
-    let targets;
     try {
-      targets = await dohTargetAddresses(url, signal);
-    } catch (error) {
-      // A target the check refuses is still a protocol error; a lookup the deadline cut is
-      // a tool result, like every other stage the deadline ends.
-      if (!dohTimedOut(error, signal)) throw error;
-      return { tool: 'doh_test', url: input, status: 'error', error: dohTimeoutMessage(), timestamp: timestamp() };
-    }
-    if (!targets) {
-      // No checked address to dial: resolving the name again at connect time is the
-      // unchecked second lookup the pin exists to remove.
-      return { tool: 'doh_test', url: input, status: 'error', error: DNS_NO_ANSWER, timestamp: timestamp() };
-    }
-    try {
-      const response = await requestDoh(url, targets, signal);
+      const response = await requestDoh(url, fixture, signal);
       if (response.statusCode === 101 || (response.statusCode >= 300 && response.statusCode < 400)) {
         // Report protocol switches and redirects with their status and an empty body.
         // Neither an upgraded stream nor a 3xx body can stall the request.
@@ -418,6 +390,11 @@ class DiagnosticServer {
       const ok = response.statusCode >= 200 && response.statusCode < 300;
       return { tool: 'doh_test', url: input, status: ok ? 'ok' : 'error', statusCode: response.statusCode, response: parseDohBody(body), timestamp: timestamp() };
     } catch (error) {
+      if (error instanceof BlockedDoHTarget) throw error;
+      if (error?.code === 'ENOTFOUND' || (typeof error?.code === 'string' && error.code.startsWith('EAI_'))) {
+        // The connection-time lookup failed: the shared message, not the resolver's wording.
+        return { tool: 'doh_test', url: input, status: 'error', error: DNS_NO_ANSWER, timestamp: timestamp() };
+      }
       return { tool: 'doh_test', url: input, status: 'error', error: dohTimedOut(error, signal) ? dohTimeoutMessage() : error.message, timestamp: timestamp() };
     }
   }

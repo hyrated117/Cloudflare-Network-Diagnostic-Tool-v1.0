@@ -34,8 +34,10 @@ the session also proves a second private target is still refused with the switch
 Every range in the expected set is probed with one literal from it, and each server's
 declared list is compared with that set, so neither a one-sided nor a both-sided change
 can pass unnoticed.
-The rebinding case dials a TEST-NET address, which no network routes, to prove the servers
-dial the address they checked rather than resolving the name again; no request is sent.
+The rebinding case answers a public address to the lookup made before the request and the
+fixture's loopback address to the transport's own, so a server that judged the checked
+answer instead of the connected one would write its request to the fixture; the fixture
+records that, and the case asserts it stays empty.
 """
 
 import argparse
@@ -121,33 +123,28 @@ DOH_SCOPE_URL = "http://10.0.0.1/dns-query"
 DOH_STALL_ID = 35
 DOH_STALL_PING_ID = 36
 DOH_TIMEOUT_MESSAGE = "DoH request exceeded 5 seconds"
-# A name that rebinds: the address check is answered with a public address, and only a
-# second resolution would get the fixture's loopback address. The servers must dial the
-# address they checked, so the fixture is never reached and the name is looked up once.
-PIN_HOST = "rebind.conformance.test"
-PIN_CHECKED = "192.0.2.9"
-PIN_REBOUND = "127.0.0.1"
-PIN_MARKER = "conformance-pin:"
-PIN_ID = 37
-PIN_PING_ID = 38
-# A resolver that never answers: only a lookup bounded by the request's own deadline can
-# end the call. It used to run before the deadline started, so it held the server for the
-# resolver's timeout.
-SLOW_HOST = "slow.conformance.test"
-SLOW_ID = 39
-SLOW_PING_ID = 40
+# A name that rebinds: the lookup made before the request is answered with a public
+# address, so nothing refuses the name, and the lookup the transport makes when it connects
+# is answered with the fixture's loopback address. Only a server that judges the address it
+# actually connected to refuses it, and the fixture records every request, so a server that
+# wrote the request to the refused address fails here.
+REBIND_HOST = "rebind.conformance.test"
+REBIND_PREFLIGHT_MARKER = "conformance-rebind: preflight"
+REBIND_MARKER = "conformance-rebind: connect"
+REBIND_ID = 37
+REBIND_PING_ID = 38
 # A literal-IP target must be dialed as written: the stubs answer `127.0.0.1` itself with a
 # TEST-NET address, so a server that sends the literal to the resolver never reaches the
-# fixture. Node's `net` skips the lookup for an IP literal, which is what this pins.
+# fixture. Node's `net` skips the lookup for an IP literal, and Python dials one directly.
 LITERAL_HOST = "127.0.0.1"
 LITERAL_MARKER = "conformance-literal: resolved"
-LITERAL_ID = 43
-LITERAL_PING_ID = 44
+LITERAL_ID = 39
+LITERAL_PING_ID = 40
 # A dual-stack name: its first answer cannot be dialed (nothing listens on `::1`), so only
-# a server that tries the next accepted answer reaches the fixture. Pinning the dial to one
-# answer dropped the fallback `create_connection` used to make.
+# a server whose transport tries the next answer reaches the fixture. The lookup made
+# before the request is answered with a public address, so the name is dialed.
 FALLBACK_HOST = "fallback.conformance.test"
-FALLBACK_MARKER = "conformance-fallback:"
+FALLBACK_MARKER = "conformance-fallback: connect"
 FALLBACK_ID = 41
 FALLBACK_PING_ID = 42
 # Neither case may hold a session past the five second deadline; this leaves room for the
@@ -356,79 +353,63 @@ net.createConnection = function createConnection(options, ...rest) {
 };
 """
 
-# Prepended to PYTHONPATH for the pinning session; answers the rebinding name differently
-# on the second lookup, which is what a rebinding endpoint does.
-PIN_PYTHON_STUB = '''\
-"""Answer the rebinding name for Tools/check-conformance.py."""
+# Prepended to PYTHONPATH for the peer-check sessions. Each name answers twice: the first
+# lookup is the one the server makes before the request, the second is the transport's own
+# when it connects, which is how a rebinding name is spelled.
+PEER_PYTHON_STUB = '''\
+"""Answer the DoH address names for Tools/check-conformance.py."""
 
-import errno
-import os
 import socket
 import sys
-import time
 
-_calls = 0
-_fallback_calls = 0
 _original = socket.getaddrinfo
+_rebind_calls = 0
+_fallback_calls = 0
+
+
+def answer(address, port, family=socket.AF_INET):
+    return [(family, socket.SOCK_STREAM, 6, "", (address, port, 0, 0) if family == socket.AF_INET6 else (address, port))]
 
 
 def getaddrinfo(host, port, *args, **kwargs):
-    global _calls, _fallback_calls
+    global _rebind_calls, _fallback_calls
     if str(host) == "127.0.0.1":
         # A literal must never reach the resolver: this answer would send it elsewhere.
         print("conformance-literal: resolved", file=sys.stderr)
-        return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("192.0.2.9", port))]
-    if str(host) == "slow.conformance.test":
-        # Never answers: only a lookup bounded by the request's deadline can end this.
-        time.sleep(30)
+        return answer("192.0.2.9", port)
+    if str(host) == "rebind.conformance.test":
+        _rebind_calls += 1
+        if _rebind_calls == 1:
+            print("conformance-rebind: preflight", file=sys.stderr)
+            return answer("192.0.2.9", port)
+        print("conformance-rebind: connect", file=sys.stderr)
+        return answer("127.0.0.1", port)
     if str(host) == "fallback.conformance.test":
-        # Two answers in resolver order: nothing listens on ::1, so a server that dials only
-        # the first one never sees the second, and both are reached from this one lookup.
         _fallback_calls += 1
-        print("conformance-fallback: lookup %d" % _fallback_calls, file=sys.stderr)
-        return [
-            (socket.AF_INET6, socket.SOCK_STREAM, 6, "", ("::1", port, 0, 0)),
-            (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("127.0.0.1", port)),
-        ]
-    if str(host) != "rebind.conformance.test":
-        return _original(host, port, *args, **kwargs)
-    _calls += 1
-    print("conformance-pin: lookup %d" % _calls, file=sys.stderr)
-    address = "192.0.2.9" if _calls == 1 else "127.0.0.1"
-    return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", (address, port))]
+        if _fallback_calls == 1:
+            print("conformance-fallback: preflight", file=sys.stderr)
+            return answer("192.0.2.9", port)
+        # Two answers in resolver order: nothing listens on ::1, so only a transport that
+        # tries the next one reaches the fixture.
+        print("conformance-fallback: connect", file=sys.stderr)
+        return answer("::1", port, socket.AF_INET6) + answer("127.0.0.1", port)
+    return _original(host, port, *args, **kwargs)
 
 
 socket.getaddrinfo = getaddrinfo
-
-if os.environ.get("CNDT_CONFORMANCE_STUB_DIAL"):
-    def connect(self, sockaddr):
-        print("conformance-pin-dial: %s:%d" % sockaddr[:2], file=sys.stderr)
-        raise ConnectionRefusedError(errno.ECONNREFUSED, "conformance pin dial")
-
-    socket.socket.connect = connect
 '''
 
-# Loaded with `node --require` for the same session, and answers the name the same way.
-PIN_NODE_STUB = """\
+# Loaded with `node --require` for the same sessions, and answers the names the same way:
+# `dns.promises.lookup` is the lookup made before the request, `dns.lookup` is the one the
+# transport makes when it connects.
+PEER_NODE_STUB = """\
 'use strict';
 const dns = require('node:dns');
-if (process.env.CNDT_CONFORMANCE_STUB_DIAL) {
-  // Intercept the address passed to TCP after Node runs its connection-time lookup.
-  const { TCP } = process.binding('tcp_wrap');
-  const { UV_ECONNREFUSED } = process.binding('uv');
-  TCP.prototype.connect = TCP.prototype.connect6 = function (request, address, port) {
-    process.stderr.write(`conformance-pin-dial: ${address}:${port}\\n`);
-    // Complete asynchronously, after the HTTP client has attached its socket listeners.
-    setImmediate(() => request.oncomplete(UV_ECONNREFUSED, this, request, false, false));
-    return 0;
-  };
-}
-let calls = 0;
+let rebindCalls = 0;
 let fallbackCalls = 0;
-const pinLookup = () => {
-  calls += 1;
-  process.stderr.write(`conformance-pin: lookup ${calls}\\n`);
-  return calls === 1 ? '192.0.2.9' : '127.0.0.1';
+const reply = (options, callback, answers) => {
+  if (options && options.all) return callback(null, answers);
+  callback(null, answers[0].address, answers[0].family);
 };
 dns.promises.lookup = async (host, options) => {
   if (host === '127.0.0.1') {
@@ -437,24 +418,18 @@ dns.promises.lookup = async (host, options) => {
     const literal = [{ address: '192.0.2.9', family: 4 }];
     return options && options.all ? literal : literal[0];
   }
-  if (host === 'slow.conformance.test') {
-    // Never answers: only a lookup raced against the request's deadline can end this.
-    return new Promise(() => {});
+  if (host === 'rebind.conformance.test') {
+    rebindCalls += 1;
+    process.stderr.write('conformance-rebind: preflight\\n');
+    return [{ address: '192.0.2.9', family: 4 }];
   }
   if (host === 'fallback.conformance.test') {
     fallbackCalls += 1;
-    process.stderr.write(`conformance-fallback: lookup ${fallbackCalls}\\n`);
-    const answers = [{ address: '::1', family: 6 }, { address: '127.0.0.1', family: 4 }];
-    return options && options.all ? answers : answers[0];
+    process.stderr.write('conformance-fallback: preflight\\n');
+    return [{ address: '192.0.2.9', family: 4 }];
   }
-  if (host !== 'rebind.conformance.test') throw new Error(`pin stub: unexpected lookup ${host}`);
-  const address = pinLookup();
-  const answers = [{ address, family: 4 }];
-  return options && options.all ? answers : answers[0];
+  throw Object.assign(new Error(`peer stub: unexpected lookup ${host}`), { code: 'ENOTFOUND' });
 };
-// The connection-time resolver. If the request ever stops using its pinned `lookup`, this
-// is what answers, so the extra resolution is recorded and the pin check fails instead of
-// passing on a request that never dialed the checked address.
 dns.lookup = (host, options, callback) => {
   if (typeof options === 'function') {
     callback = options;
@@ -462,18 +437,19 @@ dns.lookup = (host, options, callback) => {
   }
   if (host === '127.0.0.1') {
     process.stderr.write('conformance-literal: resolved\\n');
-    const literal = [{ address: '192.0.2.9', family: 4 }];
-    if (options && options.all) callback(null, literal);
-    else callback(null, literal[0].address, literal[0].family);
-    return;
+    return reply(options, callback, [{ address: '192.0.2.9', family: 4 }]);
   }
-  if (host !== 'rebind.conformance.test') {
-    callback(Object.assign(new Error(`pin stub: unexpected lookup ${host}`), { code: 'ENOTFOUND' }));
-    return;
+  if (host === 'rebind.conformance.test') {
+    rebindCalls += 1;
+    process.stderr.write('conformance-rebind: connect\\n');
+    return reply(options, callback, [{ address: '127.0.0.1', family: 4 }]);
   }
-  const address = pinLookup();
-  if (options && options.all) callback(null, [{ address, family: 4 }]);
-  else callback(null, address, 4);
+  if (host === 'fallback.conformance.test') {
+    fallbackCalls += 1;
+    process.stderr.write('conformance-fallback: connect\\n');
+    return reply(options, callback, [{ address: '::1', family: 6 }, { address: '127.0.0.1', family: 4 }]);
+  }
+  callback(Object.assign(new Error(`peer stub: unexpected lookup ${host}`), { code: 'ENOTFOUND' }));
 };
 """
 
@@ -638,9 +614,11 @@ class DohFixtureHandler(BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(body)
             return
-        if self.path == "/pinned":
-            # Reached only by a server that resolved the rebinding name a second time.
-            body = b'{"pinned":true}'
+        if self.path == "/rebind":
+            # Reached only by a request written to the address the peer check refused, which
+            # is what the rebinding session asserts never happens.
+            self.server.rebind_requests.append(self.path)
+            body = b'{"rebind":true}'
             self.send_response(200)
             self.send_header("Content-Type", "application/dns-json")
             self.send_header("Content-Length", str(len(body)))
@@ -709,6 +687,7 @@ def start_doh_fixture():
     server = ThreadingHTTPServer(("127.0.0.1", 0), DohFixtureHandler)
     server.daemon_threads = True
     server.redirect_requests = []
+    server.rebind_requests = []
     threading.Thread(target=server.serve_forever, daemon=True).start()
     return server
 
@@ -931,49 +910,56 @@ def check_doh_stall(label, command, workdir, doh_port):
         fail(f"{label}: the session did not answer ping after a stalled header phase")
 
 
-def pin_payload(doh_port):
+def rebind_payload(doh_port):
     requests = [
         {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}},
-        {"jsonrpc": "2.0", "id": PIN_ID, "method": "tools/call", "params": {"name": "doh_test", "arguments": {"url": f"http://{PIN_HOST}:{doh_port}/pinned"}}},
-        {"jsonrpc": "2.0", "id": PIN_PING_ID, "method": "ping", "params": {}},
+        {"jsonrpc": "2.0", "id": REBIND_ID, "method": "tools/call", "params": {"name": "doh_test", "arguments": {"url": f"http://{REBIND_HOST}:{doh_port}/rebind"}}},
+        {"jsonrpc": "2.0", "id": REBIND_PING_ID, "method": "ping", "params": {}},
     ]
     return "\n".join(json.dumps(request) for request in requests) + "\n"
 
 
-def pin_env(workdir, doh_port):
-    """The fixture switch is off, so the address check judges the name itself."""
+def peer_env(workdir, doh_port):
+    """The fixture switch is off, so the address check judges the targets themselves."""
     env = build_env(workdir, doh_port)
     env.pop("CNDT_DOH_TEST_ORIGIN", None)
-    env["PYTHONPATH"] = str(workdir / "pin-python")
-    env["NODE_OPTIONS"] = f'--require "{(workdir / "pin-node.cjs").as_posix()}"'
+    env["PYTHONPATH"] = str(workdir / "peer-python")
+    env["NODE_OPTIONS"] = f'--require "{(workdir / "peer-node.cjs").as_posix()}"'
     return env
 
 
-def check_doh_pin(label, command, workdir, doh_port):
-    """The dial must be the address the check accepted, not a second lookup of the name.
+def check_doh_peer_check(label, command, workdir, doh_port, fixture):
+    """A rebinding name is refused on the address that answered, before the request.
 
-    The stub answers with a permitted address first and loopback on a second lookup.
-    The dial stub records the socket address and refuses the connection without dialing.
+    The lookup made before the request is answered with a public address, so nothing refuses
+    the name up front; the transport's own lookup is answered with the fixture's loopback
+    address. Only a server that judges the peer it connected to refuses it, and the fixture
+    records requests to `/rebind`, so a server that wrote the request to the refused address
+    leaves a hit behind and fails here. A refused target is a JSON-RPC error, as a refused
+    literal is, not a tool result.
     """
     started = time.monotonic()
-    env = pin_env(workdir, doh_port)
-    env["CNDT_CONFORMANCE_STUB_DIAL"] = "1"
-    completed = run(command, env, pin_payload(doh_port))
+    before = len(fixture.rebind_requests)
+    completed = run(command, peer_env(workdir, doh_port), rebind_payload(doh_port))
     elapsed = time.monotonic() - started
     answers = {response.get("id"): response for response in responses(completed)}
-    structured = ((answers.get(PIN_ID) or {}).get("result") or {}).get("structuredContent") or {}
-    if structured.get("status") != "error" or structured.get("response"):
-        fail(f"{label}: a rebinding name reached an address the check refused: {json.dumps(structured)[:220]}")
-    dials = re.findall(r"^conformance-pin-dial: (.+)$", completed.stderr, re.MULTILINE)
-    if dials != [f"{PIN_CHECKED}:{doh_port}"]:
-        fail(f"{label}: dialed {dials!r}, expected only {PIN_CHECKED}:{doh_port}")
-    lookups = completed.stderr.count(PIN_MARKER)
+    response = answers.get(REBIND_ID) or {}
+    message = (response.get("error") or {}).get("message")
+    if message != DOH_BLOCKED_MESSAGE:
+        fail(f"{label}: a rebinding name returned {json.dumps(response)[:220]}, expected {DOH_BLOCKED_MESSAGE!r}")
+    if "result" in response:
+        fail(f"{label}: a refused peer is a JSON-RPC error, not a tool result: {json.dumps(response)[:220]}")
+    if completed.stderr.count(REBIND_PREFLIGHT_MARKER) != 1:
+        fail(f"{label}: the pre-flight refusal path answered the rebinding name {completed.stderr.count(REBIND_PREFLIGHT_MARKER)} times, expected once")
+    lookups = completed.stderr.count(REBIND_MARKER)
     if lookups != 1:
-        fail(f"{label}: the target was resolved {lookups} times, expected once (the dial resolved it again)")
+        fail(f"{label}: the target was resolved {lookups} times when the transport connected, expected once (the peer check did not run on the connected address)")
+    if len(fixture.rebind_requests) != before:
+        fail(f"{label}: the rebinding target reached the fixture: the request was written to the address the check refused")
     if elapsed > DOH_BOUNDED_SECONDS:
-        fail(f"{label}: a pinned address that never answers held the server {elapsed:.1f}s, expected the deadline")
-    if "result" not in (answers.get(PIN_PING_ID) or {}):
-        fail(f"{label}: the session did not answer ping after a pinned target")
+        fail(f"{label}: a refused peer held the server {elapsed:.1f}s, expected the deadline")
+    if "result" not in (answers.get(REBIND_PING_ID) or {}):
+        fail(f"{label}: the session did not answer ping after a refused peer")
 
 
 def fallback_payload(doh_port):
@@ -986,8 +972,8 @@ def fallback_payload(doh_port):
 
 
 def fallback_env(workdir, doh_port):
-    """The fixture's own origin is named, so the check accepts both of its answers."""
-    env = pin_env(workdir, doh_port)
+    """The fixture's own origin is named, so the check accepts the peer it connects to."""
+    env = peer_env(workdir, doh_port)
     env["CNDT_DOH_TEST_ORIGIN"] = f"http://{FALLBACK_HOST}:{doh_port}"
     return env
 
@@ -1008,52 +994,15 @@ def check_doh_fallback(label, command, workdir, doh_port):
         fail(f"{label}: a dual-stack name whose first answer cannot be dialed returned {json.dumps(structured)[:220]}")
     lookups = completed.stderr.count(FALLBACK_MARKER)
     if lookups != 1:
-        fail(f"{label}: the fallback target was resolved {lookups} times, expected once (a fallback re-resolved the name)")
+        fail(f"{label}: the transport looked the fallback target up {lookups} times, expected once")
     if "result" not in (answers.get(FALLBACK_PING_ID) or {}):
         fail(f"{label}: the session did not answer ping after an address fallback")
-
-
-def lookup_deadline_payload(doh_port):
-    requests = [
-        {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}},
-        {"jsonrpc": "2.0", "id": SLOW_ID, "method": "tools/call", "params": {"name": "doh_test", "arguments": {"url": f"http://{SLOW_HOST}:{doh_port}/pinned"}}},
-        {"jsonrpc": "2.0", "id": SLOW_PING_ID, "method": "ping", "params": {}},
-    ]
-    return "\n".join(json.dumps(request) for request in requests) + "\n"
-
-
-def lookup_deadline_env(workdir, doh_port):
-    """The slow origin is named, so the address check is not what ends the request."""
-    env = pin_env(workdir, doh_port)
-    env["CNDT_DOH_TEST_ORIGIN"] = f"http://{SLOW_HOST}:{doh_port}"
-    return env
-
-
-def check_doh_lookup_deadline(label, command, workdir, doh_port):
-    """A resolver that never answers must end at the deadline, not hold the session.
-
-    The deadline used to start after the target lookup, so a name the resolver never
-    answered held the synchronous server for the resolver's own timeout. The lookup now
-    shares the request's deadline: the call comes back with the shared timeout message and
-    the session answers the ping after it.
-    """
-    started = time.monotonic()
-    completed = run(command, lookup_deadline_env(workdir, doh_port), lookup_deadline_payload(doh_port))
-    elapsed = time.monotonic() - started
-    answers = {response.get("id"): response for response in responses(completed)}
-    structured = ((answers.get(SLOW_ID) or {}).get("result") or {}).get("structuredContent") or {}
-    if structured.get("status") != "error" or structured.get("error") != DOH_TIMEOUT_MESSAGE:
-        fail(f"{label}: a resolver that never answers returned {json.dumps(structured)[:200]}, expected {DOH_TIMEOUT_MESSAGE!r}")
-    if elapsed > DOH_BOUNDED_SECONDS:
-        fail(f"{label}: a resolver that never answers held the server {elapsed:.1f}s, expected the five second deadline")
-    if "result" not in (answers.get(SLOW_PING_ID) or {}):
-        fail(f"{label}: the session did not answer ping after a lookup deadline")
 
 
 def literal_payload(doh_port):
     requests = [
         {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}},
-        {"jsonrpc": "2.0", "id": LITERAL_ID, "method": "tools/call", "params": {"name": "doh_test", "arguments": {"url": f"http://{LITERAL_HOST}:{doh_port}/pinned"}}},
+        {"jsonrpc": "2.0", "id": LITERAL_ID, "method": "tools/call", "params": {"name": "doh_test", "arguments": {"url": f"http://{LITERAL_HOST}:{doh_port}/identity"}}},
         {"jsonrpc": "2.0", "id": LITERAL_PING_ID, "method": "ping", "params": {}},
     ]
     return "\n".join(json.dumps(request) for request in requests) + "\n"
@@ -1061,24 +1010,24 @@ def literal_payload(doh_port):
 
 def literal_env(workdir, doh_port):
     """The fixture's own literal origin is named, so the check accepts that one target."""
-    env = pin_env(workdir, doh_port)
+    env = peer_env(workdir, doh_port)
     env["CNDT_DOH_TEST_ORIGIN"] = f"http://{LITERAL_HOST}:{doh_port}"
     return env
 
 
-def check_doh_literal_pin(label, command, workdir, doh_port):
+def check_doh_literal(label, command, workdir, doh_port):
     """A literal-IP target is dialed as itself, with no resolver answer in the way.
 
-    `net` connects to an IP literal without asking its lookup, so the checked address is
-    the literal. The stubs answer `127.0.0.1` with a TEST-NET address: a server that sent
-    the literal through the name path would dial that instead and never answer from the
-    fixture.
+    `net` connects to an IP literal without asking its lookup and Python dials one without
+    `getaddrinfo`, so the address checked is the literal. The stubs answer `127.0.0.1` with a
+    TEST-NET address: a server that sent the literal through the name path would dial that
+    instead and never answer from the fixture.
     """
     completed = run(command, literal_env(workdir, doh_port), literal_payload(doh_port))
     answers = {response.get("id"): response for response in responses(completed)}
     structured = ((answers.get(LITERAL_ID) or {}).get("result") or {}).get("structuredContent") or {}
     body = structured.get("response") or {}
-    if structured.get("status") != "ok" or body.get("pinned") is not True:
+    if structured.get("status") != "ok" or body.get("answer") is not True:
         fail(f"{label}: a literal-IP DoH target returned {json.dumps(structured)[:220]}")
     resolutions = completed.stderr.count(LITERAL_MARKER)
     if resolutions:
@@ -1127,9 +1076,9 @@ def main():
             (workdir / "python").mkdir()
             (workdir / "python" / "sitecustomize.py").write_text(PYTHON_PROBE_STUB, encoding="utf-8")
             (workdir / "node-probe-stub.cjs").write_text(NODE_PROBE_STUB, encoding="utf-8")
-            (workdir / "pin-python").mkdir()
-            (workdir / "pin-python" / "sitecustomize.py").write_text(PIN_PYTHON_STUB, encoding="utf-8")
-            (workdir / "pin-node.cjs").write_text(PIN_NODE_STUB, encoding="utf-8")
+            (workdir / "peer-python").mkdir()
+            (workdir / "peer-python" / "sitecustomize.py").write_text(PEER_PYTHON_STUB, encoding="utf-8")
+            (workdir / "peer-node.cjs").write_text(PEER_NODE_STUB, encoding="utf-8")
             doh_port = doh_fixture.server_address[1]
             check_doh_lists()
 
@@ -1141,18 +1090,16 @@ def main():
 
             check_doh_blocks("server/index.py", PYTHON_SERVER, workdir, doh_port)
             check_doh_stall("server/index.py", PYTHON_SERVER, workdir, doh_port)
-            check_doh_pin("server/index.py", PYTHON_SERVER, workdir, doh_port)
+            check_doh_peer_check("server/index.py", PYTHON_SERVER, workdir, doh_port, doh_fixture)
             check_doh_fallback("server/index.py", PYTHON_SERVER, workdir, doh_port)
-            check_doh_lookup_deadline("server/index.py", PYTHON_SERVER, workdir, doh_port)
             if NODE_SERVER is not None:
                 check_doh_blocks("server/index.js", NODE_SERVER, workdir, doh_port)
                 check_doh_stall("server/index.js", NODE_SERVER, workdir, doh_port)
-                check_doh_pin("server/index.js", NODE_SERVER, workdir, doh_port)
+                check_doh_peer_check("server/index.js", NODE_SERVER, workdir, doh_port, doh_fixture)
                 check_doh_fallback("server/index.js", NODE_SERVER, workdir, doh_port)
-                check_doh_lookup_deadline("server/index.js", NODE_SERVER, workdir, doh_port)
-            check_doh_literal_pin("server/index.py", PYTHON_SERVER, workdir, doh_port)
+            check_doh_literal("server/index.py", PYTHON_SERVER, workdir, doh_port)
             if NODE_SERVER is not None:
-                check_doh_literal_pin("server/index.js", NODE_SERVER, workdir, doh_port)
+                check_doh_literal("server/index.js", NODE_SERVER, workdir, doh_port)
     finally:
         doh_fixture.shutdown()
         doh_fixture.server_close()

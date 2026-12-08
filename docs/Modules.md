@@ -121,10 +121,12 @@ Sends a GET request to a caller-supplied DNS-over-HTTPS endpoint.
   levels deep is not parsed either: it comes back as that same `raw` text, so a hostile
   endpoint cannot exhaust the parser's stack, and both servers answer such a body
   identically. A body that stops before it is complete — a `Content-Length` it does not
-  fill, or a chunked stream that ends before its last chunk — is a failed request rather
-  than a short success: both servers return
-  `DoH response ended before its body was complete`, and `Tools/check-conformance.py`
-  serves both cuts from its loopback fixture and asserts the result on each server.
+  fill, a chunked stream that ends before its last chunk, or a connection the peer resets
+  with the body unfinished — is a failed request rather than a short success: both servers
+  return `DoH response ended before its body was complete`, so a reset cannot surface as
+  the platform's own error on one of them. `Tools/check-conformance.py` serves a
+  `Content-Length` body and a chunked one cut short from its loopback fixture, resets both
+  from another, and asserts the result on each server.
 - A URL whose host is a loopback, private or link-local address is rejected with
   `url must not target a loopback, private or link-local address`. That covers
   `127.0.0.0/8`, `::1`, `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`,

@@ -28,15 +28,17 @@ disagreement is therefore read a second time: a real one survives it, and a race
 and the run says which happened rather than reporting a move as a wrong register.
 
 The read needs `security-events: read`, and `.github/workflows/security-scan.yml` passes
-`GITHUB_TOKEN` with it. That job skips pull requests: the register records what GitHub
-stores, not what the commit under test changes, so a pull request's run must not turn red
-because another merge moved the tab. A failure is also written where it is read — an
-`::error` annotation on the file for each finding, and the findings on the run's step
-summary — because a red row in a list nobody watches is what this replaced. The retry and
-the rate-limit wording are `Tools/check-ruleset.py`'s, imported rather than copied the way
-`Tools/check-main-health.py` uses them, so a flaky read is not reported as drift.
+`GITHUB_TOKEN` with it. The register records what GitHub stores, not what the commit under
+test changes, so a pull request's run must not turn red because another merge moved the
+tab: `--report-only` runs the same comparison, prints each finding as a `::warning` and
+writes the step summary as it would otherwise, and exits 0 whatever it finds, while the run
+on the merge still fails. A finding is also written where it is read — an annotation on the
+file, and the findings on the run's step summary — because a red row in a list nobody
+watches is what this replaced. The retry and the rate-limit wording are
+`Tools/check-ruleset.py`'s, imported rather than copied the way `Tools/check-main-health.py`
+uses them, so a flaky read is not reported as drift.
 
-    python3 Tools/check-security-alerts.py [--repo owner/name]
+    python3 Tools/check-security-alerts.py [--repo owner/name] [--report-only]
 """
 
 import argparse
@@ -70,6 +72,10 @@ ANNOTATION_BUDGET = 10
 STEP_SUMMARY = "GITHUB_STEP_SUMMARY"
 OPEN = "open"
 DISMISSED = "dismissed"
+# The two levels a finding is written at. An error fails the run; a warning reports the
+# same finding on a pull request, where the register's reading is compared but not enforced.
+ERROR = "error"
+WARNING = "warning"
 
 _LOADED = {}
 
@@ -461,25 +467,26 @@ def annotated(problem):
     return flat.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
 
 
-def annotate(problems):
+def annotate(problems, level=ERROR):
     """Write each finding on the register's file, up to the ten a step may carry."""
     for problem in problems[:ANNOTATION_BUDGET]:
-        print(f"::error file={REGISTER_NAME}::{annotated(problem)}")
+        print(f"::{level} file={REGISTER_NAME}::{annotated(problem)}")
     if len(problems) > ANNOTATION_BUDGET:
         print(
             f"{len(problems) - ANNOTATION_BUDGET} further finding(s) are in the log above"
         )
 
 
-def step_summary(problems):
+def step_summary(problems, report_only=False):
     """Append the findings to the run's step summary, when the run has one.
 
     A run's log is read by nobody who was not already looking for a failure, so the
     summary is the one surface a run shows on its own page; the weekly cron is the only
-    run that sees an alert dismissed out of band, and its page is where that is read.
-    Writing it is best effort: a summary that cannot be written must not change the
-    verdict, so the failure is a warning line, never a `FAIL`. A green run writes nothing,
-    so the file's presence keeps meaning the page said something.
+    run that sees an alert dismissed out of band, and its page is where that is read, and
+    a pull request's run is where a register edited before merge is read beside the tab it
+    describes. Writing it is best effort: a summary that cannot be written must not change
+    the verdict, so the failure is a warning line, never a `FAIL`. A green run writes
+    nothing, so the file's presence keeps meaning the page said something.
     """
     path = os.environ.get(STEP_SUMMARY)
     if not path or not problems:
@@ -489,8 +496,15 @@ def step_summary(problems):
         "",
         f"`{REGISTER_NAME}` disagrees with the code-scanning API; each line below is one "
         "disagreement.",
-        "",
     ]
+    if report_only:
+        rows += [
+            "",
+            "This run is report-only, since it judged a pull request: each finding is a "
+            "warning and the run stays green. The run on the merge judges the same "
+            "reading for real.",
+        ]
+    rows.append("")
     rows += [f"- {problem}" for problem in problems]
     rows.append("")
     try:
@@ -510,6 +524,14 @@ def main(argv=None):
         "--repo",
         default=os.environ.get("GITHUB_REPOSITORY"),
         help="owner/name; defaults to $GITHUB_REPOSITORY, which a workflow sets",
+    )
+    parser.add_argument(
+        "--report-only",
+        action="store_true",
+        help=(
+            "print each finding as a warning and exit 0; a pull request runs this way, "
+            "since the register records GitHub's state rather than the commit under test"
+        ),
     )
     args = parser.parse_args(argv)
 
@@ -535,9 +557,20 @@ def main(argv=None):
         problems = audit(text, read)
 
     for problem in problems:
-        print(f"FAIL: {problem}", file=sys.stderr)
+        if args.report_only:
+            print(f"WARNING: {problem}")
+        else:
+            print(f"FAIL: {problem}", file=sys.stderr)
     if problems:
-        annotate(problems)
+        annotate(problems, WARNING if args.report_only else ERROR)
+        if args.report_only:
+            print(
+                f"{len(problems)} register finding(s); this run is report-only, so each "
+                "is a warning and the run stays green — the run on the merge to `main` "
+                "fails on them instead"
+            )
+            step_summary(problems, report_only=True)
+            return 0
         print(
             f"{len(problems)} register check(s) failed; the reading in {REGISTER_NAME} "
             "disagrees with the code-scanning API",
@@ -546,10 +579,11 @@ def main(argv=None):
         step_summary(problems)
         return 1
 
+    note = " (report-only run)" if args.report_only else ""
     print(
         f"ok {REGISTER_NAME}: {reading.open_count} open and "
         f"{reading.dismissed_count} dismissed {reading.tool} alert(s) match the "
-        "code-scanning API, and every row names an alert it holds"
+        f"code-scanning API, and every row names an alert it holds{note}"
     )
     return 0
 

@@ -21,18 +21,33 @@ name: Main health
 # fix either.
 #
 # That notice has a deadline, so it does not become a line a reader learns to skip: past
-# those five commits the audit keeps walking back while each commit ran the check red, dates
-# the oldest one that carried the streak, and once that is older than seven days prints an
-# `escalate: ` line instead of the notice. Both the notice and that line are also printed
-# as a `::notice` or `::warning` command, which the runner turns into an annotation on this
-# job's check run: the dated notice and the escalation are then read on the run's page and
-# through the check run's annotations endpoint, neither of which needs a token, where the
-# log they also land in is the half a reader has to be signed in for. The last step below
-# turns those lines into one
+# those five commits the audit keeps walking back while each commit ran the check red, onto
+# the next page of commits when the listing it read runs out, dates the oldest one that
+# carried the streak, and once that is older than seven days prints an `escalate: ` line
+# instead of the notice. One walk dates every red check, reading each commit's runs once,
+# and it stops there, at the first commit that did not run the check red, or at `WALK_LIMIT`
+# commits, so dating a streak past that deadline costs one read per commit it walks rather
+# than one per commit the repository has ever had. The pages it reads are pinned to the tip
+# this run judged rather than the branch name, so a push between two of them cannot shift
+# the history under the walk, and the walk stops at a budget measured from the start of the
+# run — `WALK_SECONDS`, seven of the ten minutes `timeout-minutes` allows — so a slow API
+# cannot leave the runner to cancel the job before the audit prints its verdict. That budget
+# keeps one read's worst case, retries included, back from the end: the clock is read before
+# a read rather than during one, and the read the walk starts last can still time out and
+# retry. A read that fails in that walk keeps the notice, and warns, rather than failing a
+# run whose required checks were judged. Both the
+# notice and that line are also printed as a `::notice` or `::warning` command, which the
+# runner turns into an annotation on this job's check run: the dated notice and the
+# escalation are then read on the run's page and through the check run's annotations
+# endpoint, neither of which needs a token, where the log they also land in is the half a
+# reader has to be signed in for. The last step below turns those lines into one
 # issue, found by its title: a run every fifteen minutes would otherwise file ninety-six a
 # day, and a comment per run would bury the one sentence a reader needs. A run that prints
 # none closes it, so an issue left behind by a check that went green does not read as
-# current. It is still not a failure, for the same reason the notice never was one.
+# current — unless the walk stopped on its budget, which the audit says in one `walk: `
+# line: a walk that stopped short of the deadline dated nothing past it, so the run's
+# silence is not a clear and the issue stays open for a run that can date the streak.
+# It is still not a failure, for the same reason the notice never was one.
 #
 # The fault is a tip and a tip moves: both of those reds cleared within the hour, one by the
 # next merge and one by a re-run, which is why the run a merge starts matters more than any
@@ -383,9 +398,12 @@ jobs:
       # streak past it is printed as an `escalate: ` line instead. This step turns those
       # lines into one issue, found by its title, so a run every fifteen minutes files one
       # issue rather than ninety-six comments; a run that prints none closes it, so an issue
-      # left behind by a check that went green does not read as current. It runs on success
-      # because a run that failed already has its own issue from the step above, and one run
-      # with two issues is two places to read.
+      # left behind by a check that went green does not read as current. A walk that stopped
+      # on its budget is the exception: it dated nothing past the deadline, and the audit
+      # says so in one `walk: ` line, so this step leaves the issue open rather than ending
+      # a deadline over a streak it could not date. It runs on success because a run that
+      # failed already has its own issue from the step above, and one run with two issues is
+      # two places to read.
       - name: File one issue for a non-required check past its deadline
         if: success()
         env:
@@ -399,6 +417,10 @@ jobs:
           # exits 0 with the escalation filed nowhere.
           set -o pipefail
           escalated=$(grep '^escalate: ' main-health.log || true)
+          # A walk that stopped on its budget has not dated a streak past the deadline it
+          # stopped short of, so its run printing no escalation is not a clear: the audit
+          # says so in a `walk: ` line, and only a walk that finished may close the issue.
+          walk=$(sed -n 's/^walk: \([a-z]*\).*/\1/p' main-health.log | head -1)
           number=$(gh issue list --state open --limit 1000 --json number,title --jq ".[] | select(.title == \"$DEADLINE_ISSUE\") | .number" | head -1)
           run_url="${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
           if [ -n "$escalated" ]; then
@@ -411,5 +433,9 @@ jobs:
               gh issue create --title "$DEADLINE_ISSUE" --body "$body"
             fi
           elif [ -n "$number" ]; then
-            gh issue close "$number" --comment "The main health audit on run $run_url no longer finds a non-required check red past its deadline, so this issue closes. Another one that reaches the deadline files a new issue."
+            if [ "$walk" = 'incomplete' ]; then
+              echo "::notice::the streak walk stopped on its budget on this run, so no escalation line here is not a clear: the deadline issue stays open for a run that can date the streak"
+            else
+              gh issue close "$number" --comment "The main health audit on run $run_url no longer finds a non-required check red past its deadline, so this issue closes. Another one that reaches the deadline files a new issue."
+            fi
           fi

@@ -60,7 +60,10 @@ the claim branch, where it would still print for a real failure,
 and a pin review whose check is required on `main`: a trigger-level `paths` filter fails because GitHub then
 creates no run at all for a pull request that changes anything else, while the filter
 inside the job — a step output the audit is gated on, in a job named for the required
-check — passes, and the checks `main` requires from `ci.yml`: a `paths`,
+check — passes, and a `security-scan.yml` whose guard step stops naming one of the three
+files it diffs, or whose comparison runs the base branch's checker without
+`--report-only`, each fail, while the shipped workflow passes, and the checks `main`
+requires from `ci.yml`: a `paths`,
 `paths-ignore` or `types` filter on its trigger, a matrix leg renamed, dropped or added, a
 required job renamed or removed, a job that gained an `if:` and a renamed job in
 `core-checks.yml` each fail, while the five jobs and their two legs pass, and the daily
@@ -4519,6 +4522,28 @@ class DeadlineEscalationRule(unittest.TestCase):
         self.assertIn("never closes its issue", problems[0])
 
     @unittest.skipUnless(HAVE_YAML, "check-workflows.py imports PyYAML inside main()")
+    def test_a_step_that_ignores_a_stopped_walk_fails(self):
+        # A walk that stopped on its budget dated nothing past the deadline it stopped
+        # short of, so the run's silence is not a clear and the issue has to stay open.
+        data = self.shipped()
+        step = self.escalator(data)
+        step["run"] = step["run"].replace(
+            'if [ "$walk" = \'incomplete\' ]; then', "if false; then", 1
+        )
+        problems = self.failures(data)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("stopped on the budget", problems[0])
+
+    @unittest.skipUnless(HAVE_YAML, "check-workflows.py imports PyYAML inside main()")
+    def test_a_step_that_does_not_read_the_walk_line_fails(self):
+        data = self.shipped()
+        step = self.escalator(data)
+        step["run"] = step["run"].replace("s/^walk: ", "s/^NOTICE", 1)
+        problems = self.failures(data)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("`walk: ` line", problems[0])
+
+    @unittest.skipUnless(HAVE_YAML, "check-workflows.py imports PyYAML inside main()")
     def test_a_step_that_reads_another_line_fails(self):
         data = self.shipped()
         step = self.escalator(data)
@@ -5675,6 +5700,153 @@ class PinReviewRule(unittest.TestCase):
             / ".github"
             / "workflows"
             / check_workflows.REVIEW_WORKFLOW
+        )
+        data = yaml.safe_load(path.read_text(encoding="utf-8"))
+        self.assertEqual(self.failures(data), [])
+
+
+class AlertRegisterRule(unittest.TestCase):
+    """The register's pull-request comparison must name its three files and report only."""
+
+    def setUp(self):
+        check_workflows.problems.clear()
+
+    def failures(self, data):
+        quiet(check_workflows.check_alert_register, "security-scan.yml", data)
+        return check_workflows.problems
+
+    def workflow(self):
+        guard = (
+            'changed=$(git diff --no-renames --name-only "origin/${BASE}...HEAD")\n'
+            "hit=false\n"
+            "for path in docs/Security-Alerts.md Tools/check-security-alerts.py "
+            ".github/workflows/security-scan.yml; do\n"
+            '  if grep -qxF "$path" <<<"$changed"; then\n'
+            "    hit=true\n"
+            "  fi\n"
+            "done\n"
+            'echo "changed=$hit" >> "$GITHUB_OUTPUT"\n'
+        )
+        compare = (
+            'if [ "$EVENT" = pull_request ]; then\n'
+            "  work=$(mktemp -d)\n"
+            '  python3 "$work/Tools/check-security-alerts.py" --report-only\n'
+            "else\n"
+            "  python3 Tools/check-security-alerts.py\n"
+            "fi\n"
+        )
+        return {
+            "on": {"pull_request": None, "push": {"branches": ["main"]}},
+            "jobs": {
+                "alert-register": {
+                    "name": "Alert register matches the code-scanning API",
+                    "runs-on": "ubuntu-latest",
+                    "timeout-minutes": 10,
+                    "steps": [
+                        {"id": "register", "run": guard},
+                        {
+                            "if": "steps.register.outputs.changed == 'true'",
+                            "run": compare,
+                        },
+                    ],
+                }
+            },
+        }
+
+    def steps(self, data):
+        return data["jobs"]["alert-register"]["steps"]
+
+    def assert_fails(self, data, expected):
+        problems = self.failures(data)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn(expected, problems[0])
+
+    def test_the_shipped_shape_passes(self):
+        self.assertEqual(self.failures(self.workflow()), [])
+
+    def test_missing_file_fails(self):
+        problems = self.failures(None)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("is missing", problems[0])
+
+    def test_no_jobs_fails(self):
+        data = self.workflow()
+        data["jobs"] = {}
+        self.assert_fails(data, "has no jobs mapping")
+
+    def test_a_guard_without_the_diff_fails(self):
+        data = self.workflow()
+        self.steps(data)[0]["run"] = 'echo "changed=true" >> "$GITHUB_OUTPUT"'
+        self.assert_fails(data, "has no step running `git diff --no-renames`")
+
+    def test_a_guard_without_the_path_loop_fails(self):
+        data = self.workflow()
+        self.steps(data)[0]["run"] = (
+            'changed=$(git diff --no-renames --name-only "origin/${BASE}...HEAD")\n'
+            'echo "changed=true" >> "$GITHUB_OUTPUT"\n'
+        )
+        self.assert_fails(data, "has no `for path in` loop")
+
+    def test_a_dropped_register_path_fails(self):
+        data = self.workflow()
+        self.steps(data)[0]["run"] = self.steps(data)[0]["run"].replace(
+            "docs/Security-Alerts.md ", ""
+        )
+        self.assert_fails(data, "never names 'docs/Security-Alerts.md'")
+
+    def test_a_dropped_checker_path_fails(self):
+        data = self.workflow()
+        self.steps(data)[0]["run"] = self.steps(data)[0]["run"].replace(
+            "Tools/check-security-alerts.py ", ""
+        )
+        self.assert_fails(data, "never names 'Tools/check-security-alerts.py'")
+
+    def test_a_dropped_workflow_path_fails(self):
+        data = self.workflow()
+        self.steps(data)[0]["run"] = self.steps(data)[0]["run"].replace(
+            " .github/workflows/security-scan.yml", ""
+        )
+        self.assert_fails(data, "never names '.github/workflows/security-scan.yml'")
+
+    def test_a_path_named_only_in_the_summary_fails(self):
+        data = self.workflow()
+        run = self.steps(data)[0]["run"].replace("docs/Security-Alerts.md ", "")
+        self.steps(data)[0]["run"] = (
+            run + 'echo "none of docs/Security-Alerts.md changed"\n'
+        )
+        self.assert_fails(data, "never names 'docs/Security-Alerts.md'")
+
+    def test_a_comparison_without_the_mode_fails(self):
+        data = self.workflow()
+        self.steps(data)[1]["run"] = self.steps(data)[1]["run"].replace(
+            " --report-only", ""
+        )
+        self.assert_fails(data, "with --report-only")
+
+    def test_the_mode_named_only_in_the_probe_fails(self):
+        data = self.workflow()
+        compare = self.steps(data)[1]["run"].replace(" --report-only", "")
+        self.steps(data)[1]["run"] = (
+            compare
+            + 'if grep -qF -- "--report-only" "$work/Tools/check-security-alerts.py"; '
+            "then :; fi\n"
+        )
+        self.assert_fails(data, "with --report-only")
+
+    def test_a_missing_comparison_fails(self):
+        data = self.workflow()
+        self.steps(data)[1]["run"] = "python3 Tools/check-links.py"
+        self.assert_fails(data, "has no step running Tools/check-security-alerts.py")
+
+    @unittest.skipUnless(HAVE_YAML, "the shipped workflow is parsed from disk")
+    def test_the_shipped_workflow_passes(self):
+        import yaml
+
+        path = (
+            pathlib.Path(__file__).resolve().parent.parent
+            / ".github"
+            / "workflows"
+            / check_workflows.ALERT_WORKFLOW
         )
         data = yaml.safe_load(path.read_text(encoding="utf-8"))
         self.assertEqual(self.failures(data), [])

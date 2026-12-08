@@ -5,7 +5,9 @@ The rule is pinned both ways: a wrapped file stays quiet, and every way a line c
 the limit is reported with the line number and the columns it took. The boundary is pinned
 on its own, since an off-by-one there is the difference between a rule and a rule that never
 fires. The shipped changelog is held to it too, so the file the check exists for is judged by
-its own self-test rather than only on the run after an edit.
+its own self-test rather than only on the run after an edit. The `--fix` wrap is pinned
+alongside the rule: a long entry is split without losing a word, and the shipped file is
+already at the point where another wrap would change nothing.
 
     python3 Tools/test_check_changelog_width.py
 
@@ -62,6 +64,16 @@ class Findings(unittest.TestCase):
             check_changelog_width.check(text),
             ["CHANGELOG.md:4: 100 columns, 7 past the 93-column limit"],
         )
+
+    def test_a_long_entry_is_split_without_losing_a_word(self):
+        rewritten, wrapped = check_changelog_width.wrap("- " + "word " * 30 + "\n")
+        self.assertEqual(wrapped, 1)
+        self.assertEqual(check_changelog_width.check(rewritten), [])
+        self.assertEqual(rewritten.count("word"), 30)
+
+    def test_wrapping_the_shipped_changelog_changes_nothing(self):
+        text = CHANGELOG.read_text(encoding="utf-8")
+        self.assertEqual(check_changelog_width.wrap(text), (text, 0))
 
     def test_shipped_changelog_is_wrapped(self):
         self.assertEqual(

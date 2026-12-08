@@ -393,10 +393,19 @@ def read_with_deadline(response, deadline):
     not there a read cannot be given a timeout, so it is made in a worker thread and
     waited for only as long as the deadline allows (`bounded_read`); the loop's own clock
     check also ends a body that arrives a chunk at a time.
+
+    A connection the peer resets mid-body is raised as the cut it is —
+    `http.client.IncompleteRead` — rather than as the platform's own `ConnectionResetError`,
+    so the caller answers it with the shared incomplete-body message, the way it answers a
+    body that ends short of its `Content-Length`.
     """
     read = getattr(response, "read1", None) or getattr(getattr(response, "fp", None), "read1", None)
     if read is None:
-        return bounded_read(response.read, MAX_DOH_BYTES + 1, deadline)
+        try:
+            return bounded_read(response.read, MAX_DOH_BYTES + 1, deadline)
+        except ConnectionResetError:
+            # A reset is the body stopping short, not a different answer: see the loop below.
+            raise http.client.IncompleteRead(b"") from None
     chunks = []
     remaining_bytes = MAX_DOH_BYTES + 1
     ended = False
@@ -407,15 +416,23 @@ def read_with_deadline(response, deadline):
         handle = getattr(getattr(response, "fp", None), "raw", None)
         handle = getattr(handle, "_sock", None)
         size = min(65536, remaining_bytes)
-        if handle is not None:
-            try:
-                handle.settimeout(remaining)
-            except OSError:
-                pass
-            chunk = read(size)
-        else:
-            # No socket to set a timeout on: the read is bounded by the clock instead.
-            chunk = bounded_read(read, size, deadline)
+        try:
+            if handle is not None:
+                try:
+                    handle.settimeout(remaining)
+                except OSError:
+                    pass
+                chunk = read(size)
+            else:
+                # No socket to set a timeout on: the read is bounded by the clock instead.
+                chunk = bounded_read(read, size, deadline)
+        except ConnectionResetError:
+            # The peer reset the connection with the body unfinished, and the platform's
+            # error for that must not become the tool's answer: Node's stream reports the
+            # same cut as an incomplete message. Raising it as the cut the `IncompleteRead`
+            # arm in `doh_test` already answers gives both servers the shared message, with
+            # the deadline still winning when the clock closed the socket.
+            raise http.client.IncompleteRead(b"") from None
         if not chunk:
             ended = True
             break

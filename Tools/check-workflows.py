@@ -3,7 +3,7 @@
 unpinned code, drop half of a command without saying so, discard a command's failure, or
 cancel a run that is waiting for a runner.
 
-All 25 checks are about failures GitHub reports as nothing at all.
+All 26 checks are about failures GitHub reports as nothing at all.
 Triggers: a `branches:` filter on `pull_request` only matches a pull request whose base
 branch is listed. `main` is the only long-lived branch, so the filter looks harmless,
 but a pull request from a fork targets the fork's own branch, and the filter skips
@@ -295,6 +295,20 @@ interpreter rather than name it in an `echo`; set `GITHUB_TOKEN` to
 quota fails every lookup with `HTTP 403`; and hold only `contents: read`, because the
 lookups need nothing else.
 
+Alert register on a pull request: `.github/workflows/security-scan.yml` compares
+`docs/Security-Alerts.md` with the code-scanning API for a pull request that changes the
+register, the checker or that workflow, report-only, because the register records what
+GitHub stores rather than what the branch changes. Its path list sits in a guard step and
+not on the trigger: a `paths:` filter scopes the whole workflow, so listing the register
+there would also stop the dependency audit running on a pull request that changes a
+lockfile. Three things make that arrangement silent when dropped — a path left out of the
+path list its `git diff --no-renames` feeds, so the pull request that edits that one file
+is compared on the merge alone, and `--report-only` missing from the interpreter line
+that runs the base branch's checker, so a branch is failed over a tab another merge can
+move. The line is held rather than the word, because the step also asks whether the base
+copy knows the flag, and a guard that only greps for it would pass with the comparison
+running for real.
+
 Stale-audit repair: `.github/workflows/dispatch-stale-audits.yml` starts an audit that
 `Tools/check-audit-runs.py` reports as stale, and it is held apart from the audits
 because it is the one workflow here that writes to the Actions API. The watchdog runs
@@ -485,6 +499,35 @@ REVIEW_FILTERS = ("paths", "paths-ignore")
 # `steps.<id>.outputs.<name>` in the audit step's `if:`, which is the gate the paths
 # filter became once it moved out of the trigger.
 REVIEW_GATE = re.compile(r"steps\.([\w-]+)\.outputs\.")
+# The alert register's pull-request comparison: `security-scan.yml` diffs a pull request
+# against its base branch in a guard step, because a `paths:` filter on the trigger scopes
+# the whole workflow and would stop the dependency audit running on a pull request that
+# changes a lockfile. The three paths are what the comparison is for, and `--report-only`
+# keeps a merge's verdict off the branch; a drop of either reads as "nothing to compare"
+# on every pull request, with no run saying so.
+ALERT_WORKFLOW = "security-scan.yml"
+ALERT_REGISTER = "docs/Security-Alerts.md"
+ALERT_SCRIPT = "Tools/check-security-alerts.py"
+ALERT_GUARD_PATHS = (
+    ALERT_REGISTER,
+    ALERT_SCRIPT,
+    ".github/workflows/" + ALERT_WORKFLOW,
+)
+ALERT_GUARD_DIFF = "git diff --no-renames"
+# The guard's path list: `for path in docs/... Tools/... .github/...; do`. The loop is
+# held rather than the step's text, because the step also prints those paths in the
+# summary sentence it writes when it skips, which names a path it no longer checks.
+ALERT_PATH_LOOP = re.compile(r"\bfor\s+path\s+in\s+([^;\n]+)")
+ALERT_MODE = "--report-only"
+# The interpreter line that runs the base branch's checker report-only. It is the line and
+# not the word, because the step also asks whether the base copy knows the flag: a guard
+# that greps for it would pass with the comparison running for real.
+ALERT_MODE_CALL = re.compile(
+    r"\bpython3?(?:\.\d+)?\b[^\n;&|]*"
+    + re.escape(ALERT_SCRIPT)
+    + r"\b[^\n;&|]*"
+    + re.escape(ALERT_MODE)
+)
 
 
 def audit_invocation(script):
@@ -836,6 +879,7 @@ SCHEDULED_AUDITS = (
         # is dropped: the deadline becomes a log line nobody reads.
         "escalation": {
             "marker": "escalate: ",
+            "walk": "walk: ",
             "log": "main-health.log",
             "title": "DEADLINE_ISSUE",
             "never": (
@@ -4109,6 +4153,23 @@ past 65,536 characters is refused with a 422 that files nothing.
                     "prints no escalation, so an issue over a check that went green "
                     "outlives the fault it names"
                 )
+            # A walk that stopped on its budget dated nothing past the deadline it stopped
+            # short of, and the audit says so in one line. Closing on that run's silence
+            # ends a deadline over a streak nobody dated, and the next run slow enough to
+            # stop again reads the closed issue as current.
+            walk = escalation["walk"]
+            if f"s/^{walk}" not in escalating:
+                fail(
+                    f"{label}: the escalation step does not read the `{walk}` line the "
+                    "audit prints when its walk stops on the budget, so a run too slow "
+                    "to date a streak would close the deadline issue it could not judge"
+                )
+            elif '"$walk" = \'incomplete\'' not in escalating:
+                fail(
+                    f"{label}: the escalation step closes its issue on a run whose walk "
+                    "stopped on the budget, so a deadline no push fixed is ended by a "
+                    "run that could not date the streak"
+                )
 
     # `gh` with no token refuses the write, so a step that omits it announces nothing and
     # the failure it exists to report never reaches the issue list.
@@ -4782,6 +4843,90 @@ def check_pin_review(label, data):
         )
 
 
+def check_alert_register(label, data):
+    """The register's pull-request comparison must name its three files and report only.
+
+    `security-scan.yml` decides in a step whether a pull request touches the register, the
+    checker or the workflow, because a `paths:` filter on the trigger would also stop the
+    dependency audit on a pull request that changes a lockfile. Both halves of that
+    decision are invisible when dropped: a path left out of the diff leaves the pull
+    request that edits that file compared on the merge alone, and a comparison run
+    without `--report-only` fails a branch over a tab another merge can move. The checker
+    compared is the base branch's, so the line held is the one that runs it with the flag,
+    not any mention of the flag.
+    """
+    if data is None:
+        return fail(
+            f"{label} is missing; a pull request would no longer compare the register "
+            "with the code-scanning API before merge"
+        )
+
+    before = len(problems)
+    jobs = data.get("jobs")
+    if not isinstance(jobs, dict) or not jobs:
+        return fail(f"{label} has no jobs mapping, so the comparison cannot run")
+
+    steps = [
+        step
+        for job in jobs.values()
+        if isinstance(job, dict)
+        for step in job.get("steps") or []
+        if isinstance(step, dict)
+    ]
+
+    guard = next(
+        (step for step in steps if ALERT_GUARD_DIFF in str(step.get("run") or "")),
+        None,
+    )
+    if guard is None:
+        fail(
+            f"{label} has no step running `{ALERT_GUARD_DIFF}`, so nothing limits the "
+            "comparison to a pull request that changes the register, the checker or "
+            "this workflow"
+        )
+    else:
+        script = str(guard.get("run") or "")
+        loop = ALERT_PATH_LOOP.search(script)
+        listed = loop.group(1).split() if loop else []
+        if not listed:
+            fail(
+                f"{label}: the step that decides whether to compare the register has "
+                "no `for path in` loop over the files it diffs, so nothing reads the "
+                "paths the diff returned"
+            )
+        else:
+            for path in ALERT_GUARD_PATHS:
+                if path not in listed:
+                    fail(
+                        f"{label}: the loop the guard's diff feeds never names {path!r}, "
+                        "so a pull request that changes only that file is compared on "
+                        "the merge alone"
+                    )
+
+    invocation = audit_invocation(ALERT_SCRIPT)
+    comparing = [
+        step for step in steps if invocation.search(str(step.get("run") or ""))
+    ]
+    if not comparing:
+        fail(
+            f"{label} has no step running {ALERT_SCRIPT}, so nothing compares the "
+            "register with the code-scanning API"
+        )
+    elif not any(
+        ALERT_MODE_CALL.search(str(step.get("run") or "")) for step in comparing
+    ):
+        fail(
+            f"{label}: no step runs {ALERT_SCRIPT} with {ALERT_MODE}, so a pull request "
+            "is failed over a register another merge can move instead of warned"
+        )
+
+    if len(problems) == before:
+        print(
+            f"ok {label}: compares the register on a pull request that changes one of "
+            "its three files, report-only"
+        )
+
+
 RUNNER = "run-tests.py"
 # The documents that tell a reader how to run the checks. Each must point at the runner
 # rather than list the suite: that list is the one a check added tomorrow is missing from,
@@ -4812,6 +4957,10 @@ WORKFLOW_MENTION = re.compile(r"([A-Za-z0-9_.-]+\.ya?ml)\b")
 # Python in `Tools/` that is not a check. Each is named once with what it is instead,
 # because a script outside both families is run by nothing and nothing else says so.
 NOT_CHECKS = {
+    "pre-push.py": (
+        "reads the branch checked out here and says what pushing it would do; a "
+        "workflow has no branch of its own to judge, and the read writes nothing"
+    ),
     "stamp-version.py": (
         "writes a version bump into the tree; the release procedure runs it by hand, "
         "and a workflow that ran it would rewrite files instead of checking them"
@@ -5397,6 +5546,13 @@ def main():
     elif REVIEW_WORKFLOW in loaded:
         check_pin_review(f".github/workflows/{REVIEW_WORKFLOW}", loaded[REVIEW_WORKFLOW])
 
+    if ALERT_WORKFLOW not in present:
+        check_alert_register(f".github/workflows/{ALERT_WORKFLOW}", None)
+    elif ALERT_WORKFLOW in loaded:
+        check_alert_register(
+            f".github/workflows/{ALERT_WORKFLOW}", loaded[ALERT_WORKFLOW]
+        )
+
     if DISPATCH_WORKFLOW not in present:
         fail(f".github/workflows/{DISPATCH_WORKFLOW} is missing")
     else:
@@ -5422,7 +5578,8 @@ def main():
             "action the allow-list refuses, continuations, piped statuses, concurrency, "
             "Copilot setup steps, scheduled "
             "macOS checks, macOS calls in a gate, the release's dispatch of the "
-            "verifier, the report a failed verification files, the shared checks "
+            "verifier, the report a failed verification files, the alert register's "
+            "pull-request comparison, the shared checks "
             "workflow, the scheduled audits, the daily run "
             "that judges a quiet tip of main, the weekly CodeQL cron the watch ages, "
             "the suite "

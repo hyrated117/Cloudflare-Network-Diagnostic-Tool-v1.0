@@ -139,6 +139,7 @@ Stdlib only.
 """
 
 import contextlib
+import hashlib
 import importlib.util
 import io
 import os
@@ -211,19 +212,37 @@ def schedule_at(folder, commit, path):
     sit inside another's (`0 2 * * *` is in `10 2 * * *`), so what counts is the value the
     `schedule:` block declares. Whitespace is collapsed, as the nightly's reader holds
     `23  5 * * *` and `23 5 * * *` to be the same schedule.
+
+    An empty list is a commit that can be read and does not carry the file: a branch that
+    deleted the workflow does not declare a cron there, which is a different answer from a
+    revision git cannot read at all. `ls-tree` separates the two before `show` is asked for
+    contents, because `show` fails the same way for a missing path and a missing object.
     """
+    status, listing, complaint = git(
+        "ls-tree", "--name-only", commit, "--", path, cwd=folder
+    )
+    if status != 0:
+        return None
+    if not listing.strip():
+        return []
     status, shown, complaint = git("show", f"{commit}:{path}", cwd=folder)
     if status != 0:
         return None
     return [" ".join(cron.split()) for cron in check_audit_runs.crons_in(shown)]
 
 
-def parent_of(folder, commit):
-    """The commit `commit` sits on, or None for a root commit."""
-    status, resolved, complaint = git("rev-parse", "--verify", f"{commit}^", cwd=folder)
-    if status != 0 or not resolved.strip():
+def parents_of(folder, commit):
+    """The parents of `commit` in order, `[]` for a root commit, or None if unreadable."""
+    status, line, complaint = git("rev-list", "--parents", "-n", "1", commit, cwd=folder)
+    if status != 0 or not line.strip():
         return None
-    return resolved.strip()
+    return line.split()[1:]
+
+
+def parent_of(folder, commit):
+    """The commit `commit` sits on, or None for a root commit or one that cannot be read."""
+    parents = parents_of(folder, commit)
+    return parents[0] if parents else None
 
 
 def sets_cron(folder, commit, path, cron):
@@ -233,8 +252,11 @@ def sets_cron(folder, commit, path, cron):
     question: a commit that drops `0 1 * * *` from the schedule and quotes it in a comment
     leaves the string's count unchanged, and a move from `10 2 * * *` to `0 2 * * *` leaves
     `0 2 * * *`'s count unchanged because it was inside the old value all along, so both
-    are invisible to `git log -S` and the commit that set the cron would be missed. None
-    when either revision cannot be read.
+    are invisible to `git log -S` and the commit that set the cron would be missed.
+
+    False when the commit carries the workflow without that cron — a branch that deleted
+    the file did not set anything — and None only when a revision cannot be read, which is
+    a different failure from a history that does not contain the cron.
     """
     here = schedule_at(folder, commit, path)
     if here is None:
@@ -247,7 +269,76 @@ def sets_cron(folder, commit, path, cron):
         # cron, first landed.
         return True
     there = schedule_at(folder, before, path)
-    return there is None or cron not in there
+    if there is None:
+        return None
+    return cron not in there
+
+
+def branch_setter(folder, first, second, path, cron):
+    """The newest commit on a merged branch that set `cron`, and whether it was readable.
+
+    Only commits reachable from the branch but not from the first parent are considered,
+    so the branch's own change is credited rather than a merge that merely carried it.
+    """
+    status, listing, complaint = git("rev-list", second, f"^{first}", cwd=folder)
+    if status != 0:
+        return None, True
+    for row in listing.split():
+        touched = sets_cron(folder, row, path, cron)
+        if touched is None:
+            return None, True
+        if touched:
+            return row, False
+    return None, False
+
+
+def newest_setter(folder, commit, path, cron):
+    """The commit that put `cron` on the first-parent line at `commit`, or None.
+
+    Walks first parents, because a side branch's cron change that never reached the
+    branch that is checked — changed and restored before integration — is not where the
+    active schedule started. A commit that gains the cron over its first parent is the
+    setter unless it is a merge whose other parent already carried the cron and whose own
+    branch set it: that is ordinary integration, and the branch commit is the one that
+    set the cron. When no branch commit set it, the value came from the shared ancestor,
+    so the merge that put it back is the setter. The second answer is True only when a
+    revision could not be read.
+    """
+    status, start, complaint = git("rev-parse", "--verify", f"{commit}^{{commit}}", cwd=folder)
+    if status != 0 or not start.strip():
+        return None, True
+    current = start.strip()
+    while True:
+        here = schedule_at(folder, current, path)
+        if here is None:
+            return None, True
+        parents = parents_of(folder, current)
+        if parents is None:
+            return None, True
+        if cron not in here:
+            if not parents:
+                return None, False
+            current = parents[0]
+            continue
+        if not parents:
+            return current, False
+        there = schedule_at(folder, parents[0], path)
+        if there is None:
+            return None, True
+        if cron in there:
+            current = parents[0]
+            continue
+        for other in parents[1:]:
+            carried = schedule_at(folder, other, path)
+            if carried is None:
+                return None, True
+            if cron in carried:
+                setter, unreadable = branch_setter(folder, parents[0], other, path, cron)
+                if unreadable:
+                    return None, True
+                if setter:
+                    return setter, False
+        return current, False
 
 
 def pin_problem(workflow, entry, folder=REPO):
@@ -256,10 +347,12 @@ def pin_problem(workflow, entry, folder=REPO):
     `folder` is the repository to read, so a test can build one whose history it knows.
     Three facts make a moment a pin rather than a note: the commit is in this checkout, the
     workflow at that commit's own `schedule:` declares the cron the entry names, and it is
-    the newest commit whose `schedule:` gained that cron over the revision before it — so a
-    move counts, a comment quoting the cron does not, and a restored cron belongs to the
-    commit that restored it. The fourth is the date: the commit's own committer date, in
-    UTC, has to be the moment recorded.
+    the commit that put that cron on the first-parent line — so a move counts, a comment
+    quoting the cron does not, a merge that restores an older cron is the commit that
+    restored it, and a merge that merely integrates a branch's move leaves the credit with
+    the branch commit. A branch change that never reached the checked line, because it was
+    changed and restored before integration, is not a start at all. The fourth is the date:
+    the commit's own committer date, in UTC, has to be the moment recorded.
 
     The entry's commit is resolved to a full one first, with `^{commit}` so a tag names the
     commit it peels to and nothing else, and every read after that is of that full sha.
@@ -273,7 +366,7 @@ def pin_problem(workflow, entry, folder=REPO):
         "rev-parse", "--verify", f"{commit}^{{commit}}", cwd=folder
     )
     if status != 0 or not resolved.strip():
-        said = complaint.strip().splitlines()[-1] if complaint.strip() else "git said nothing"
+        said = " ".join(complaint.split()) or "git said nothing"
         return (
             f"{workflow}: {commit} is not a commit in this checkout carrying the workflow, "
             f"so the record names a commit this cannot read ({said})"
@@ -291,18 +384,9 @@ def pin_problem(workflow, entry, folder=REPO):
             f"{workflow}: the workflow at {commit} carries no cron {cron!r}, so that commit "
             "is not where the entry's cron landed"
         )
-    status, history, complaint = git("log", "--format=%H", "--", path, cwd=folder)
-    if status != 0:
-        return f"{workflow}: the commits that touched {path} could not be read"
-    rows = [row.strip() for row in history.splitlines() if row.strip()]
-    newest = None
-    for row in rows:
-        touched = sets_cron(folder, row, path, wanted)
-        if touched is None:
-            return f"{workflow}: the commits that set {cron!r} could not be read"
-        if touched:
-            newest = row
-            break
+    newest, unreadable = newest_setter(folder, "HEAD", path, wanted)
+    if unreadable:
+        return f"{workflow}: the commits that set {cron!r} could not be read"
     if newest != full:
         named = newest[:7] if newest else "no commit"
         return (
@@ -1952,6 +2036,64 @@ class Pins(unittest.TestCase):
         )
         return self.commit(folder, when, message)
 
+    def dated(self, when):
+        """The environment one fixture commit or merge is made in, dated `when`."""
+        return {
+            **os.environ,
+            "GIT_AUTHOR_DATE": when,
+            "GIT_COMMITTER_DATE": when,
+            "GIT_AUTHOR_NAME": "Test",
+            "GIT_AUTHOR_EMAIL": "test@example.com",
+            "GIT_COMMITTER_NAME": "Test",
+            "GIT_COMMITTER_EMAIL": "test@example.com",
+        }
+
+    def checkout(self, folder, *args):
+        """`git checkout` inside the fixture, failing the test if it does not happen."""
+        subprocess.run(
+            ["git", "checkout", *args],
+            cwd=str(folder),
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            check=True,
+        )
+
+    def merge(self, folder, branch, when, message):
+        """Start `git merge --no-ff <branch>` at `when`, leaving a conflict to the caller.
+
+        `MERGE_HEAD` is asserted because the fixture resolves the conflict and commits:
+        if the merge never started — an unsigned branch with `merge.verifySignatures`,
+        or any other refusal — that commit is a linear restore, and the assertions about
+        which commit set the cron would pass without ever testing a merge.
+        """
+        done = subprocess.run(
+            ["git", "-c", "commit.gpgsign=false", "merge", "--no-ff", "-m", message, branch],
+            cwd=str(folder),
+            env=self.dated(when),
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            check=False,
+        )
+        self.assertIn(done.returncode, (0, 1), "the fixture merge neither ran nor conflicted")
+        status = git("rev-parse", "--verify", "MERGE_HEAD", cwd=folder)[0]
+        self.assertEqual(status, 0, "the fixture merge left no MERGE_HEAD to resolve")
+
+    def merge_clean(self, folder, branch, when, message):
+        """`git merge --no-ff <branch>` that completes, returning the merge commit."""
+        subprocess.run(
+            ["git", "-c", "commit.gpgsign=false", "merge", "--no-ff", "-m", message, branch],
+            cwd=str(folder),
+            env=self.dated(when),
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            check=True,
+        )
+        merged = git("rev-parse", "HEAD", cwd=folder)[1].strip()
+        self.assertEqual(
+            len(parents_of(folder, merged) or []), 2, "the fixture merge is not a merge"
+        )
+        return merged
+
     @contextlib.contextmanager
     def moved_cron(self):
         """A repository whose second commit moves a workflow's cron."""
@@ -2060,6 +2202,152 @@ class Pins(unittest.TestCase):
         self.assertIn("is not the newest commit that set the cron '0 1 * * *'", stale)
         self.assertIn(back[:7], stale)
 
+    def test_an_ordinary_merge_keeps_the_commit_that_moved_the_cron(self):
+        # A merge that integrates a branch's cron move did not set the cron itself: the
+        # branch commit did. Crediting the merge would fail a pin that names the commit
+        # both parents still carry, and would date a derived entry from the merge.
+        with tempfile.TemporaryDirectory() as folder:
+            history = self.repository(folder)
+            self.landed(
+                history, "0 1 * * *", "2026-12-01T09:00:00+00:00", "add the schedule"
+            )
+            self.checkout(history, "-q", "-b", "move")
+            moved = self.landed(
+                history, "0 2 * * *", "2026-12-02T09:00:00+00:00", "move the cron"
+            )
+            self.checkout(history, "-q", "-")
+            (pathlib.Path(folder) / "README.md").write_text("main\n", encoding="utf-8")
+            self.commit(history, "2026-12-03T09:00:00+00:00", "unrelated work")
+            merged = self.merge_clean(
+                history, "move", "2026-12-04T09:00:00+00:00", "merge the cron move"
+            )
+            self.assertIsNone(
+                pin_problem(
+                    "one.yml", ("2026-12-02T09:00:00Z", "0 2 * * *", moved), history
+                )
+            )
+            consumed = pin_problem(
+                "one.yml", ("2026-12-04T09:00:00Z", "0 2 * * *", merged), history
+            )
+            arrived = check_audit_runs.arrival("one.yml", "0 2 * * *", history)
+        self.assertIn("is not the newest commit that set the cron '0 2 * * *'", consumed)
+        self.assertIn(moved[:7], consumed)
+        self.assertEqual(arrived[0], moved)
+        self.assertEqual(arrived[1], datetime(2026, 12, 2, 9, 0, tzinfo=timezone.utc))
+
+    def test_a_cron_changed_and_restored_on_a_side_branch_is_not_the_start(self):
+        # The branch changed A to B and back to A before it was integrated, so the checked
+        # line's schedule never moved: the original commit is still where A started, and the
+        # branch's restore is not a start a pin or a derived entry may name.
+        with tempfile.TemporaryDirectory() as folder:
+            history = self.repository(folder)
+            added = self.landed(
+                history, "0 1 * * *", "2026-12-01T09:00:00+00:00", "add the schedule"
+            )
+            self.checkout(history, "-q", "-b", "experiment")
+            self.landed(
+                history, "0 2 * * *", "2026-12-02T09:00:00+00:00", "try another hour"
+            )
+            restored = self.landed(
+                history, "0 1 * * *", "2026-12-03T09:00:00+00:00", "put the hour back"
+            )
+            self.checkout(history, "-q", "-")
+            (pathlib.Path(folder) / "README.md").write_text("main\n", encoding="utf-8")
+            self.commit(history, "2026-12-04T09:00:00+00:00", "unrelated work")
+            self.merge_clean(
+                history, "experiment", "2026-12-05T09:00:00+00:00", "merge the experiment"
+            )
+            self.assertIsNone(
+                pin_problem(
+                    "one.yml", ("2026-12-01T09:00:00Z", "0 1 * * *", added), history
+                )
+            )
+            problem = pin_problem(
+                "one.yml", ("2026-12-03T09:00:00Z", "0 1 * * *", restored), history
+            )
+            arrived = check_audit_runs.arrival("one.yml", "0 1 * * *", history)
+        self.assertIn("is not the newest commit that set the cron '0 1 * * *'", problem)
+        self.assertIn(added[:7], problem)
+        self.assertEqual(arrived[0], added)
+
+    def test_a_branch_that_deleted_the_workflow_does_not_unset_the_cron(self):
+        # The merge keeps the first parent's copy, so the deletion never reached the checked
+        # line. A workflow absent at a commit is not a cron it removed, and is not a history
+        # this cannot read: the move on the first parent remains the commit to name.
+        with tempfile.TemporaryDirectory() as folder:
+            history = self.repository(folder)
+            self.landed(
+                history, "0 1 * * *", "2026-12-01T09:00:00+00:00", "add the schedule"
+            )
+            self.checkout(history, "-q", "-b", "removal")
+            (pathlib.Path(folder) / ".github" / "workflows" / "one.yml").unlink()
+            self.commit(history, "2026-12-02T09:00:00+00:00", "drop the workflow")
+            self.checkout(history, "-q", "-")
+            moved = self.landed(
+                history, "0 2 * * *", "2026-12-03T09:00:00+00:00", "move the cron"
+            )
+            self.merge(
+                history, "removal", "2026-12-04T09:00:00+00:00", "merge the removal"
+            )
+            path = pathlib.Path(folder) / ".github" / "workflows" / "one.yml"
+            path.write_text("on:\n  schedule:\n    - cron: '0 2 * * *'\n", encoding="utf-8")
+            merged = self.commit(
+                history, "2026-12-04T09:00:00+00:00", "merge the removal"
+            )
+            self.assertEqual(len(parents_of(history, merged)), 2)
+            self.assertIsNone(
+                pin_problem(
+                    "one.yml", ("2026-12-03T09:00:00Z", "0 2 * * *", moved), history
+                )
+            )
+            arrived = check_audit_runs.arrival("one.yml", "0 2 * * *", history)
+        self.assertEqual(arrived[0], moved)
+
+    def test_a_merge_that_restores_a_cron_is_the_commit_that_set_it(self):
+        # A branch cut before the move, whose conflict is resolved to its own schedule, puts
+        # the older cron back in the merge. That merge is where the cron came back, so the
+        # pin and the derived entry both have to name it, not the commit whose value it
+        # restored.
+        with tempfile.TemporaryDirectory() as folder:
+            history = self.repository(folder)
+            added = self.landed(
+                history, "0 1 * * *", "2026-12-01T09:00:00+00:00", "add the schedule"
+            )
+            self.checkout(history, "-q", "-b", "annotation")
+            path = pathlib.Path(folder) / ".github" / "workflows" / "one.yml"
+            path.write_text(
+                "on:\n  schedule:\n    - cron: '0 1 * * *'  # keep this one\n",
+                encoding="utf-8",
+            )
+            self.commit(history, "2026-12-02T09:00:00+00:00", "annotate the cron")
+            self.checkout(history, "-q", "-")
+            self.landed(
+                history, "0 2 * * *", "2026-12-03T09:00:00+00:00", "move the cron"
+            )
+            self.merge(
+                history, "annotation", "2026-12-04T09:00:00+00:00", "merge the annotation"
+            )
+            path.write_text(
+                "on:\n  schedule:\n    - cron: '0 1 * * *'  # keep this one\n",
+                encoding="utf-8",
+            )
+            restored = self.commit(
+                history, "2026-12-04T09:00:00+00:00", "merge the annotation"
+            )
+            self.assertEqual(len(parents_of(history, restored)), 2, "the restore is not a merge")
+            self.assertIsNone(
+                pin_problem(
+                    "one.yml", ("2026-12-04T09:00:00Z", "0 1 * * *", restored), history
+                )
+            )
+            problem = pin_problem(
+                "one.yml", ("2026-12-01T09:00:00Z", "0 1 * * *", added), history
+            )
+            arrived = check_audit_runs.arrival("one.yml", "0 1 * * *", history)
+        self.assertIn("is not the newest commit that set the cron '0 1 * * *'", problem)
+        self.assertIn(restored[:7], problem)
+        self.assertEqual(arrived[0], restored)
+
     def test_restoring_a_removed_cron_is_the_commit_that_set_it(self):
         # A revert reintroduces the cron, so the restore is the newest commit whose
         # schedule gained it: the pin has to name the restore, not the commit it reverted.
@@ -2143,6 +2431,58 @@ class Pins(unittest.TestCase):
                 "one.yml", ("2026-12-05T09:30:00Z", "0 2 * * *", "deadbee"), history
             )
         self.assertIn("deadbee is not a commit in this checkout", problem)
+
+    def ambiguous(self, folder):
+        """A short id two objects in the fixture share, so git's read of it is refused.
+
+        Two blobs whose ids start with the same four hex digits make `rev-parse
+        --verify` print the reason above the fatal that ends it, which is a complaint of
+        several lines rather than one.
+        """
+        algorithm = git("rev-parse", "--show-object-format", cwd=folder)[1].strip()
+        digest_of = getattr(hashlib, algorithm or "sha1")
+        seen = {}
+        shared = None
+        for n in range(20000):
+            body = f"idle {n}".encode()
+            blob = b"blob " + str(len(body)).encode() + b"\0" + body
+            digest = digest_of(blob).hexdigest()
+            if digest[:4] in seen:
+                shared = (seen[digest[:4]], body)
+                break
+            seen[digest[:4]] = body
+        self.assertIsNotNone(shared, "no two fixture blobs share a four-digit prefix")
+        for body in shared:
+            subprocess.run(
+                ["git", "hash-object", "-w", "--stdin"],
+                cwd=str(folder),
+                input=body,
+                stdout=subprocess.DEVNULL,
+                check=True,
+            )
+        return digest[:4]
+
+    def test_a_refusal_quotes_all_of_gits_complaint_not_only_its_last_line(self):
+        # An ambiguous short id makes git say why on the lines above `fatal: Needed a
+        # single revision`, so a refusal that keeps only the last line drops the reason a
+        # pin needs to act on: the whole complaint is quoted, joined onto one line.
+        # `LC_ALL=C` so git words it in English under any runner locale: the assertions
+        # quote its text, and a translated git would fail a check that holds.
+        with self.moved_cron() as (history, _, _), mock.patch.dict(
+            os.environ, {"LC_ALL": "C"}
+        ):
+            prefix = self.ambiguous(history)
+            refused = f"{prefix}^{{commit}}"
+            complaint = git("rev-parse", "--verify", refused, cwd=history)[2]
+            problem = pin_problem(
+                "one.yml", ("2026-12-05T09:30:00Z", "0 2 * * *", prefix), history
+            )
+        said = complaint.strip().splitlines()
+        self.assertIn("ambiguous", complaint)
+        self.assertGreater(len(said), 1, complaint)
+        for line in said:
+            self.assertIn(" ".join(line.split()), problem)
+        self.assertIn("fatal: Needed a single revision", problem)
 
     @contextlib.contextmanager
     def moved_schedule(self):

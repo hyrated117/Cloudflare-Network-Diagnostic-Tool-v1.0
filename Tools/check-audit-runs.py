@@ -499,12 +499,17 @@ def schedule_at(commit, name, root=ROOT):
 
     Parsed with `crons_in` rather than matched as text, so a cron quoted in a comment or
     printed by a step is not an arrival, and spacing is collapsed so `0  9 * * *` and
-    `0 9 * * *` are one schedule. None means the file is not in that commit, which is a
-    different answer from a file that declares no cron.
+    `0 9 * * *` are one schedule. An empty list is a commit that can be read and does not
+    carry the file — a branch that deleted the workflow declares no cron there — while
+    None is a revision git cannot read at all. `cat-file` separates the two before `show`
+    is asked for contents, because `show` fails the same way for a missing path and a
+    missing object.
     """
+    if git_out("cat-file", "-e", f"{commit}^{{commit}}", root=root) is None:
+        return None
     shown = git_out("show", f"{commit}:.github/workflows/{name}", root=root)
     if shown is None:
-        return None
+        return []
     return [" ".join(cron.split()) for cron in crons_in(shown)]
 
 
@@ -528,51 +533,103 @@ def committer_date(body):
 
 
 def arrival(name, cron, root=ROOT):
-    """(full sha, moment) of the newest commit whose `schedule:` gained `cron`, or None.
+    """(full sha, moment) of the commit that put `cron` on the first-parent line, or None.
 
     This is the date a record written without a moment is aged from, and it is why a cron
     can be moved at all: the commit that sets a new cron is the one the merge creates, so
     no record can name it while the change is written, but it is in the history the branch
     is checked in — as the branch's own commit before the merge and as the squash commit
-    after it. The newest commit that gained the cron is the one that set it, which is the
-    rule the pinned records are held to as well, so a comment quoting the cron is not one,
-    a move is, and a cron restored after a removal belongs to the commit that restored it.
-    None when the history cannot be read, or when no commit carries the cron at all —
-    including every commit in a shallow checkout, whose oldest row has its parent outside
-    the clone: the cron may have arrived before that boundary, so reading the boundary as
-    the arrival would date the wait from a commit that did not set it. The parent's own
-    `schedule:` is read for the same reason rather than trusted as absent when `git show`
-    cannot produce it.
+    after it.
+
+    The walk follows first parents, because a side branch's cron change that never reached
+    the checked line — changed and restored before integration — is not where the active
+    schedule started. A commit that gained the cron over its first parent is the setter,
+    unless it is a merge whose other parent already carried the cron and whose branch set
+    it: that is ordinary integration, and the branch commit is the one that set the cron.
+    When no branch commit set it, the value came from the shared ancestor, so the merge
+    that put it back is the setter. A commit that can be read without the workflow declares
+    no cron there; an unreadable revision is no date at all.
+
+    None when the history cannot be read, or when no commit carries the cron — including
+    every commit in a shallow checkout, whose oldest row has its parent outside the clone:
+    the cron may have arrived before that boundary, so reading the boundary as the arrival
+    would date the wait from a commit that did not set it.
     """
     shallow = git_out("rev-parse", "--is-shallow-repository", root=root)
     if shallow is None or shallow.strip() == "true":
         return None
     wanted = " ".join(cron.split())
-    rows = git_out("log", "--format=%H", "--", f".github/workflows/{name}", root=root)
-    if rows is None:
+    tip = git_out("rev-parse", "--verify", "HEAD^{commit}", root=root)
+    if tip is None or not tip.strip():
         return None
-    for row in rows.split():
-        here = schedule_at(row, name, root)
-        if here is None or wanted not in here:
-            continue
-        parents = git_out("rev-list", "--parents", "-n", "1", row, root=root)
-        if parents is None:
-            return None
-        fields = parents.split()
-        if len(fields) > 1:
-            before = schedule_at(fields[1], name, root)
-            if before is None:
-                # The parent's tree is not in this checkout, so whether the cron arrived
-                # here or earlier cannot be told: an answer invented for it would date the
-                # wait from a commit that may not be the one that set the cron.
-                return None
-            if wanted in before:
-                continue
-        # A root commit has no revision to differ from: it is where the cron first landed.
+
+    def dated(row):
         body = git_out("cat-file", "commit", row, root=root)
         moment = committer_date(body) if body is not None else None
         return (row, moment) if moment is not None else None
-    return None
+
+    def branch_setter(first, second):
+        """(newest branch commit that set the cron, unreadable) reachable only from second."""
+        rows = git_out(
+            "log",
+            "--format=%H",
+            second,
+            f"^{first}",
+            "--",
+            f".github/workflows/{name}",
+            root=root,
+        )
+        if rows is None:
+            return None, True
+        for row in rows.split():
+            here = schedule_at(row, name, root)
+            if here is None:
+                return None, True
+            if wanted not in here:
+                continue
+            parents = git_out("rev-list", "--parents", "-n", "1", row, root=root)
+            if parents is None:
+                return None, True
+            fields = parents.split()
+            if len(fields) > 1:
+                before = schedule_at(fields[1], name, root)
+                if before is None:
+                    return None, True
+                if wanted in before:
+                    continue
+            return row, False
+        return None, False
+
+    current = tip.strip()
+    while True:
+        here = schedule_at(current, name, root)
+        if here is None:
+            return None
+        parents = git_out("rev-list", "--parents", "-n", "1", current, root=root)
+        if parents is None:
+            return None
+        fields = parents.split()
+        if wanted in here:
+            if len(fields) == 1:
+                return dated(current)
+            before = schedule_at(fields[1], name, root)
+            if before is None:
+                return None
+            if wanted not in before:
+                for other in fields[2:]:
+                    carried = schedule_at(other, name, root)
+                    if carried is None:
+                        return None
+                    if wanted in carried:
+                        setter, unreadable = branch_setter(fields[1], other)
+                        if unreadable:
+                            return None
+                        if setter is not None:
+                            return dated(setter)
+                return dated(current)
+        if len(fields) == 1:
+            return None
+        current = fields[1]
 
 
 def scheduled_workflows(directory=WORKFLOWS):

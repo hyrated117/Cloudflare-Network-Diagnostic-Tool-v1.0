@@ -4812,6 +4812,10 @@ WORKFLOW_MENTION = re.compile(r"([A-Za-z0-9_.-]+\.ya?ml)\b")
 # Python in `Tools/` that is not a check. Each is named once with what it is instead,
 # because a script outside both families is run by nothing and nothing else says so.
 NOT_CHECKS = {
+    "pre-push.py": (
+        "reads the branch checked out here and says what pushing it would do; a "
+        "workflow has no branch of its own to judge, and the read writes nothing"
+    ),
     "stamp-version.py": (
         "writes a version bump into the tree; the release procedure runs it by hand, "
         "and a workflow that ran it would rewrite files instead of checking them"

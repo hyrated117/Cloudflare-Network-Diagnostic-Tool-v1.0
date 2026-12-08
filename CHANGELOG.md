@@ -39,12 +39,28 @@ entries have been removed. The first version in this repository is `1.0.0`.
   read every alert record the repository holds. `Tools/test_check_security_alerts.py` pins
   the report-only verdict, its warning annotation, the `ok` line a matching register prints
   and a refused read passing as a warning.
+- The main health audit keeps a non-required check's streak while the newest commit's run
+  is still queued: `Tools/check-main-health.py` now leaves a run that has not concluded out
+  of the streak instead of dropping the whole check, because a run still queued is neither
+  red nor green and every push's first minutes carry one. Before this, a merge to `main`
+  silenced both `Workers Builds` notices and their deadlines until their builds had
+  concluded, and a run still queued on an older commit did the same.
+  `Tools/test_check_main_health.py` pins the queued newest commit keeping its streak, the
+  count of commits the notice says it covered, and a check whose only other run is still
+  running not being a streak.
+- The width checks exempt a run past the limit — a link whose URL alone is over — rather
+  than the whole line, so the prose beside such a link is measured and wrapped and a
+  sentence that is itself too long around one is fixed until only the link is over. The
+  four lines in this tree whose only long run is a link still pass.
+  `Tools/check-doc-width.py` also prints how many table rows are past the limit, counted
+  out of the failure because a row is its table's format, and
+  `Tools/test_check_doc_width.py` pins both.
 - Both width checks take `--fix`, which writes the wrap instead of asking for it: each
   reported line is split between two atoms in `Tools/prose_width.py`, so the words, the
   code spans and the links come out as they went in, and `same_atoms()` is the comparison
   that says so. A line already inside the limit is never touched, so a wrap only adds
-  breaks and never joins two, and a line holding one run past the limit is left whole and
-  still reported, since splitting it would add breaks and leave that run over anyway.
+  breaks and never joins two, and a run past the limit is left whole on a line of its own,
+  with the prose beside it wrapped until nothing else in the line is over.
   `Tools/test_check_doc_width.py` pins the atoms, the marker a list item and a quote keep,
   and that every covered file is already at the point where a second wrap changes nothing;
   `Tools/test_check_changelog_width.py` pins the same for the changelog itself.
@@ -117,9 +133,24 @@ entries have been removed. The first version in this repository is `1.0.0`.
   requires cannot gate a merge and no push repairs a build that fails before it reads the
   tree. A listing that carries no date for the commit the walk reached leaves the notice
   as it was and warns, rather than failing a tip whose required checks are fine, and so
-  does a read that fails in the walk: the notice keeps the dates the walk reached.
-  `Tools/test_check_main_health.py` pins the walk, its bound, the shared read for two
-  reds, the failed-read fallback, the deadline and the undated case.
+  does a read that fails in the walk: the notice keeps the dates the walk reached. Every
+  page of that listing asks for the tip the audit judged rather than the branch name, so a
+  push between two pages cannot shift the history under the walk and spend its bound on a
+  commit it already read, and the walk stops at a wall-clock budget measured from the
+  audit's start — `WALK_SECONDS`, seven of the job's ten minutes — keeping the dates it
+  reached rather than leaving a slow API to have the runner cancel the job before the
+  audit prints the tip it already judged. That budget holds one read's worst case back,
+  since the walk reads its clock before a read rather than during one: the read it starts
+  last can still time out and retry, and the room kept for it is counted from the attempts
+  and the delay `Tools/check-ruleset.py` retries with, so a read begun at the end still
+  lands inside the job. A walk that stops on that budget says so in one `walk: incomplete`
+  line, and the workflow leaves the deadline issue open on it instead of reading a run that
+  escalated nothing as a clear: a walk that stopped short of the deadline never dated the
+  streak past it, so the issue stays for a run that can. `Tools/test_check_main_health.py`
+  pins the walk, its bound, the
+  shared read for two reds, the pinned pages, the budget, the room one read needs inside
+  it, the line a stopped walk prints, the failed-read fallback, the deadline and the
+  undated case.
 - `Tools/check-doc-width.py` holds the rest of the Markdown prose to the 93 columns the
   changelog is held to — `README.md`, `CONTRIBUTING.md`, the other notes at the root, every
   file under `docs/`, `.github/` with its issue and pull-request templates, each release's

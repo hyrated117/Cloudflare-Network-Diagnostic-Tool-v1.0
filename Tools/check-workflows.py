@@ -879,6 +879,7 @@ SCHEDULED_AUDITS = (
         # is dropped: the deadline becomes a log line nobody reads.
         "escalation": {
             "marker": "escalate: ",
+            "walk": "walk: ",
             "log": "main-health.log",
             "title": "DEADLINE_ISSUE",
             "never": (
@@ -4151,6 +4152,23 @@ past 65,536 characters is refused with a 422 that files nothing.
                     f"{label}: the escalation step never closes its issue when a run "
                     "prints no escalation, so an issue over a check that went green "
                     "outlives the fault it names"
+                )
+            # A walk that stopped on its budget dated nothing past the deadline it stopped
+            # short of, and the audit says so in one line. Closing on that run's silence
+            # ends a deadline over a streak nobody dated, and the next run slow enough to
+            # stop again reads the closed issue as current.
+            walk = escalation["walk"]
+            if f"s/^{walk}" not in escalating:
+                fail(
+                    f"{label}: the escalation step does not read the `{walk}` line the "
+                    "audit prints when its walk stops on the budget, so a run too slow "
+                    "to date a streak would close the deadline issue it could not judge"
+                )
+            elif '"$walk" = \'incomplete\'' not in escalating:
+                fail(
+                    f"{label}: the escalation step closes its issue on a run whose walk "
+                    "stopped on the budget, so a deadline no push fixed is ended by a "
+                    "run that could not date the streak"
                 )
 
     # `gh` with no token refuses the write, so a step that omits it announces nothing and

@@ -26,8 +26,10 @@ a `Validate` run saying so:
   many of the window's commits it covered: that is what the two `Workers Builds` runs do
   on every commit, and nothing else looked at them; it is reported without failing the
   audit, since a check nobody requires cannot gate a merge. A check that passed on any of
-  those commits, reported on only one of them, was still running on any of them, or is a
-  required context is not reported, and the newest run of a name on each commit decides;
+  those commits, concluded red on fewer than two of them, or is a required context is not
+  reported; a run still queued or in progress is not counted, so one still queued on the
+  newest commit keeps the streak the commits behind it carry, and the newest concluded run
+  of a name on each commit decides;
 - that notice has a deadline, so it is not repeated forever: the streak is dated by walking
   back past the window while every commit ran it red, the walk ends at the first commit
   that did not report it, ran it green, or was still running it, and the date reached is a
@@ -43,7 +45,15 @@ a `Validate` run saying so:
   twice, and a listing that carries no date for the commit it reached leaves the notice as
   it was with a warning, rather than failing an audit whose required checks are fine; one
   walk dates every streak, reading each commit's runs once for all of them, and a read that
-  fails inside it keeps the notice with a warning instead of failing the audit;
+  fails inside it keeps the notice with a warning instead of failing the audit; the pages
+  are pinned to the tip the audit judged, so a push between two of them cannot shift the
+  history under the walk, and the walk stops at a wall-clock budget measured from the
+  audit's start, keeping the dates it reached rather than leaving the job to be cancelled
+  mid-read; it also keeps one read's worst case back from that budget, retries included,
+  so the read it starts last still finishes inside the job; a walk that stops on that
+  budget prints one `walk: incomplete` line, which the workflow reads before it closes the
+  deadline issue, because a run that escalated nothing after a stopped walk is not a
+  clear;
 - the run's step summary is written to `$GITHUB_STEP_SUMMARY` when the variable is set:
   a green run shows its streak notices on its own page rather than only in a log nobody
   reads, and a run that fails writes every finding it printed — a red required context, a
@@ -399,7 +409,28 @@ class RepeatedFailures(unittest.TestCase):
         window = recent(with_lint("failure"), with_lint("failure"))
         self.assertEqual([], main_health.repeated_failures(window, REQUIRED))
 
-    def test_a_check_still_running_on_a_recent_commit_is_not_a_streak(self):
+    def test_a_check_still_queued_on_the_newest_commit_keeps_its_streak(self):
+        window = recent(
+            green()
+            + [
+                workers(
+                    number=700,
+                    conclusion="",
+                    status="queued",
+                    started=None,
+                    completed=None,
+                )
+            ],
+            green() + [workers(number=701)],
+            green() + [workers(number=702)],
+        )
+        found = main_health.repeated_failures(window, REQUIRED)
+        self.assertEqual(1, len(found), found)
+        self.assertEqual(2, found[0].commits)
+        self.assertEqual(3, found[0].total)
+        self.assertTrue(found[0].instant)
+
+    def test_a_check_still_running_on_its_only_concluded_commit_is_not_a_streak(self):
         window = recent(
             green() + [workers(number=700)],
             green() + [workers(number=701, conclusion="", status="in_progress")],
@@ -707,6 +738,144 @@ class Deadline(unittest.TestCase):
         self.assertEqual(7, dated[0].depth)
         self.assertEqual(FIXED - timedelta(minutes=30), dated[0].since)
 
+    def test_the_walk_stops_when_its_budget_has_run_out(self):
+        # The job gives the audit ten minutes. A walk with no clock of its own could spend
+        # them on reads that succeed, and the runner would cancel the job before the audit
+        # printed the tip it had already judged.
+        history = recent(green() + [workers()], green() + [workers()])
+        older = ["c" * 40, "d" * 40]
+        reads = []
+        out, err = io.StringIO(), io.StringIO()
+
+        def read_runs(_repo, sha, _token=None):
+            reads.append(sha)
+            return green() + [workers()]
+
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            dated = main_health.dated(
+                self.streak(),
+                history,
+                older,
+                read_runs,
+                {sha: FIXED - timedelta(days=2) for sha, _runs in history},
+                "o/r",
+                None,
+                budget=0,
+            )
+        # No read starts once the budget is spent: nothing was walked, so the notice keeps
+        # the date of the oldest window commit it already had.
+        self.assertEqual([], reads)
+        self.assertIn("0 commit(s)", err.getvalue())
+        self.assertIn("0-second budget", err.getvalue())
+        self.assertEqual(2, dated[0].depth)
+        self.assertEqual(FIXED - timedelta(days=2), dated[0].since)
+        # The line the workflow reads before it closes the deadline issue: nothing was
+        # dated past the deadline here, so this run's silence is not a clear.
+        self.assertEqual(
+            ["walk: incomplete"],
+            [
+                line.split(" (")[0]
+                for line in out.getvalue().splitlines()
+                if line.startswith("walk: ")
+            ],
+        )
+
+    def test_the_budget_is_checked_before_each_commit(self):
+        history = recent(green() + [workers()], green() + [workers()])
+        older = ["c" * 40, "d" * 40, "e" * 40]
+        # One read's worst case plus 175 seconds: the walk may start a read until 175 have
+        # gone, because the read it starts then can still finish inside the budget.
+        budget = main_health.read_seconds() + 175
+        ticks = iter(range(0, 1000, 100))
+
+        def clock():
+            return FIXED + timedelta(seconds=next(ticks))
+
+        reads = []
+        out, err = io.StringIO(), io.StringIO()
+
+        def read_runs(_repo, sha, _token=None):
+            reads.append(sha)
+            return green() + [workers()]
+
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            dated = main_health.dated(
+                self.streak(),
+                history,
+                older,
+                read_runs,
+                {
+                    sha: FIXED
+                    for sha in older + [sha for sha, _runs in history]
+                },
+                "o/r",
+                None,
+                budget=budget,
+                clock=clock,
+            )
+        # The clock reads 100 seconds at the first check and 200 at the second, so one
+        # commit is read inside the 175 seconds and the walk stops before the next.
+        self.assertEqual([older[0]], reads)
+        self.assertEqual(3, dated[0].depth)
+        self.assertIn("1 commit(s)", err.getvalue())
+        self.assertIn(f"{budget:g}-second budget", err.getvalue())
+
+    def test_the_walk_keeps_room_for_one_retried_read(self):
+        # A read's retries are not inside the walk's clock: it is read before a read, not
+        # during one. So the budget has to keep one read's worst case in hand at the end,
+        # or a read begun just inside it can run past the job's ten minutes.
+        module = main_health.support()
+        worst = module.ATTEMPTS * main_health.TIMEOUT + sum(
+            module.RETRY_DELAY * 2 ** attempt for attempt in range(module.ATTEMPTS - 1)
+        )
+        self.assertEqual(worst, main_health.read_seconds())
+        history = recent(green() + [workers()], green() + [workers()])
+        # The second reading is exactly the budget less one read, so no read starts: the
+        # last one it could start would have had a read's worth of time to finish in.
+        ticks = iter([0, main_health.WALK_SECONDS - worst])
+        reads = []
+        out, err = io.StringIO(), io.StringIO()
+
+        def clock():
+            return FIXED + timedelta(seconds=next(ticks))
+
+        def read_runs(_repo, sha, _token=None):
+            reads.append(sha)
+            return green() + [workers()]
+
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            dated = main_health.dated(
+                self.streak(),
+                history,
+                ["c" * 40],
+                read_runs,
+                {sha: FIXED for sha, _runs in history},
+                "o/r",
+                None,
+                clock=clock,
+            )
+        self.assertEqual([], reads)
+        self.assertIn("0 commit(s)", err.getvalue())
+        self.assertIn("one retried read", err.getvalue())
+        self.assertEqual(2, dated[0].depth)
+
+    def test_a_walk_that_finishes_prints_no_walk_line(self):
+        # The workflow closes the deadline issue on a run that printed none, so a walk that
+        # finished must print none: its silence there is the clear.
+        history = recent(green() + [workers()], green() + [workers()])
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            main_health.dated(
+                self.streak(),
+                history,
+                [],
+                lambda *_a, **_k: green() + [workers()],
+                {sha: FIXED for sha, _runs in history},
+                "o/r",
+                None,
+            )
+        self.assertNotIn("walk:", out.getvalue())
+
     def test_a_streak_that_cannot_be_dated_keeps_its_notice_and_warns(self):
         # A listing that carries no date for the commit the walk reached: the notice is
         # left as it was and the warning names it, rather than the audit failing over a
@@ -776,9 +945,12 @@ class Report(unittest.TestCase):
                 return runs_for(sha)
             return green() if runs is None else runs
 
-        def read_history(_repo, _token=None, page=1):
+        def read_history(_repo, _token=None, page=1, at=None):
             # The tip first, then older commits, so the window is what the case says it is
-            # without a second network reader.
+            # without a second network reader. Every case hands one page, so a second asks
+            # past the end, as the API does for a history shorter than one page.
+            if page > 1:
+                return []
             commits = history if history is not None else [tip] + [
                 f"{index:040x}" for index in range(2, main_health.HISTORY + 1)
             ]
@@ -946,6 +1118,22 @@ class Report(unittest.TestCase):
         self.assertEqual(1, status)
         self.assertIn("FAIL: HTTP 503 reading", err)
         self.assertNotIn("ok ", out)
+
+    def test_the_walk_budget_is_what_the_audit_has_left(self):
+        # The budget is measured from the audit's own start, so the reads before the walk
+        # are inside it rather than on top of it.
+        seen = {}
+
+        def dated(items, *args, **kwargs):
+            seen.update(kwargs)
+            return items
+
+        with self.audit_with(runs=green() + [workers()]):
+            with mock.patch.object(main_health, "dated", dated):
+                status, out, err = self.invoke(["--repo", "o/r"])
+        self.assertEqual(0, status, err)
+        # The clock is held still, so nothing of the budget has been spent yet.
+        self.assertEqual(main_health.WALK_SECONDS, seen["budget"])
 
     def test_a_streak_is_reported_without_failing(self):
         with self.audit_with(green() + [workers()]):
@@ -1221,6 +1409,34 @@ class Report(unittest.TestCase):
         self.assertIn("1 past the escalation deadline", out)
         self.assertEqual("", err)
 
+    def test_a_walk_stopped_on_its_budget_does_not_read_as_a_clear(self):
+        # Only a walk that finishes can date this streak past the deadline: the window's
+        # commits are an hour old and the commits past it a month. With the budget spent
+        # before its first read the walk stops at the window, so the streak is noticed at
+        # an hour old instead of escalated, and the line the workflow reads says so.
+        tip = "a" * 40
+        window = [tip] + [
+            f"{index:040x}" for index in range(2, main_health.HISTORY + 1)
+        ]
+        older = [f"{index:040x}" for index in range(20, 25)]
+        dates = {sha: FIXED - timedelta(hours=1) for sha in window}
+        dates.update({sha: FIXED - timedelta(days=30) for sha in older})
+        with self.audit_with(
+            history=window + older,
+            dates=dates,
+            runs_for=lambda _sha: green() + [workers()],
+        ):
+            status, out, err = self.invoke(["--repo", "o/r"])
+            self.assertEqual(0, status, err)
+            self.assertIn("escalate: ", out)
+            with mock.patch.object(main_health, "WALK_SECONDS", 0.0):
+                status, out, err = self.invoke(["--repo", "o/r"])
+        self.assertEqual(0, status, err)
+        self.assertNotIn("escalate: ", out)
+        self.assertIn(f"notice {WORKERS}", out)
+        self.assertIn("walk: incomplete", out)
+        self.assertIn("budget", err)
+
     def test_the_deadline_can_be_set_on_the_command_line(self):
         with self.audit_with(green() + [workers()], since_days=1):
             status, out, _err = self.invoke(
@@ -1334,7 +1550,7 @@ class Reads(unittest.TestCase):
                     "sha": "abc123",
                     "commit": {"committer": {"date": "2026-12-04T03:41:42Z"}},
                 }
-            if path == f"/commits?sha=main&per_page={main_health.COMMIT_PAGE}&page=1":
+            if path == f"/commits?sha=abc123&per_page={main_health.COMMIT_PAGE}&page=1":
                 return [{"sha": "abc123"}, {"sha": "def456"}]
             return {"check_runs": green()}
 
@@ -1351,8 +1567,9 @@ class Reads(unittest.TestCase):
             [
                 ("o/r", "/commits/main"),
                 # `all`, not `latest`: GitHub's `latest` keeps one run per name, so a
-                # stranger's newer run would hide the app's own run from the audit.
-                ("o/r", f"/commits?sha=main&per_page={main_health.COMMIT_PAGE}&page=1"),
+                # stranger's newer run would hide the app's own run from the audit. The
+                # listing asks for the tip the audit judged, not the branch name.
+                ("o/r", f"/commits?sha=abc123&per_page={main_health.COMMIT_PAGE}&page=1"),
                 ("o/r", "/commits/abc123/check-runs?filter=all&per_page=100&page=1"),
                 ("o/r", "/commits/def456/check-runs?filter=all&per_page=100&page=1"),
             ],
@@ -1371,7 +1588,7 @@ class Reads(unittest.TestCase):
                     "sha": "abc123",
                     "commit": {"committer": {"date": "2026-12-04T03:41:42Z"}},
                 }
-            if path == f"/commits?sha=main&per_page={main_health.COMMIT_PAGE}&page=1":
+            if path == f"/commits?sha=abc123&per_page={main_health.COMMIT_PAGE}&page=1":
                 return [
                     {
                         "sha": "abc123",
@@ -1382,7 +1599,7 @@ class Reads(unittest.TestCase):
                         "commit": {"committer": {"date": "2026-12-03T03:41:42Z"}},
                     },
                 ]
-            if path == f"/commits?sha=main&per_page={main_health.COMMIT_PAGE}&page=2":
+            if path == f"/commits?sha=abc123&per_page={main_health.COMMIT_PAGE}&page=2":
                 # The walk asks past the page it was handed; this branch ends there, which
                 # is how it learns it has nothing older to date the streak from.
                 return []
@@ -1406,6 +1623,48 @@ class Reads(unittest.TestCase):
         self.assertEqual(5, len(asked), asked)
         self.assertIn("page=2", asked[-1])
 
+    def test_every_history_page_is_pinned_to_the_tip_it_judged(self):
+        # A push between two page reads moves the listing under the walk: page two then
+        # starts with a commit page one already carried, and the walk spends its bound on
+        # a history that shifted. Every page asks for the judged tip instead.
+        asked = []
+        runs = green() + [workers()]
+
+        def api(_repo, path, _token=None):
+            asked.append(path)
+            if path == "/commits/main":
+                return {
+                    "sha": "abc123",
+                    "commit": {"committer": {"date": "2026-12-04T03:41:42Z"}},
+                }
+            if path.startswith(f"/commits?sha=abc123&per_page={main_health.COMMIT_PAGE}"):
+                if path.endswith("page=1"):
+                    return [
+                        {
+                            "sha": "abc123",
+                            "commit": {
+                                "committer": {"date": "2026-12-04T03:41:42Z"}
+                            },
+                        },
+                        {
+                            "sha": "def456",
+                            "commit": {
+                                "committer": {"date": "2026-12-03T03:41:42Z"}
+                            },
+                        },
+                    ]
+                return []
+            return {"check_runs": runs}
+
+        with mock.patch.object(main_health, "api", api):
+            main_health.audit("o/r", required=REQUIRED)
+
+        pages = [path for path in asked if path.startswith("/commits?")]
+        self.assertEqual(2, len(pages), asked)
+        for path in pages:
+            self.assertIn("sha=abc123", path)
+        self.assertEqual(1, asked.count("/commits/main"), asked)
+
     def test_every_page_of_check_runs_is_read(self):
         # A full first page of runs this audit ignores and the required contexts on the
         # second: reading one page would judge every required context missing.
@@ -1428,7 +1687,9 @@ class Reads(unittest.TestCase):
             tip, outcomes, repeated, problems = main_health.audit(
                 "o/r",
                 read_tip=lambda _repo, _token=None: main_health.Tip("abc123", FIXED),
-                read_history=lambda _repo, _token=None, page=1: [("abc123", FIXED)],
+                read_history=lambda _repo, _token=None, page=1, at=None: [
+                    ("abc123", FIXED)
+                ],
             )
 
         self.assertEqual([], problems)
@@ -1476,7 +1737,7 @@ class Reads(unittest.TestCase):
                 "o/r",
                 required=REQUIRED,
                 read_tip=lambda _repo, _token=None: main_health.Tip(commits[0], FIXED),
-                read_history=lambda _repo, _token=None, page=1: [
+                read_history=lambda _repo, _token=None, page=1, at=None: [
                     (sha, FIXED) for sha in commits
                 ],
                 read_runs=read_runs,
@@ -1488,7 +1749,7 @@ class Reads(unittest.TestCase):
         self.assertIn("could not read", err.getvalue())
 
     def test_a_history_that_cannot_be_read_is_not_judged(self):
-        def read_history(_repo, _token=None, page=1):
+        def read_history(_repo, _token=None, page=1, at=None):
             raise main_health.ReadError(
                 "HTTP 503 reading https://api.github.com/x: no answer"
             )
@@ -1552,7 +1813,9 @@ class Reads(unittest.TestCase):
                 tip, _outcomes, _repeated, problems = main_health.audit(
                     "o/r",
                     read_runs=lambda _repo, _sha, _token=None: green(),
-                    read_history=lambda _repo, _token=None, page=1: [("abc123", FIXED)],
+                    read_history=lambda _repo, _token=None, page=1, at=None: [
+                        ("abc123", FIXED)
+                    ],
                     required=REQUIRED,
                 )
         self.assertEqual("abc123", tip.sha)

@@ -4522,6 +4522,28 @@ class DeadlineEscalationRule(unittest.TestCase):
         self.assertIn("never closes its issue", problems[0])
 
     @unittest.skipUnless(HAVE_YAML, "check-workflows.py imports PyYAML inside main()")
+    def test_a_step_that_ignores_a_stopped_walk_fails(self):
+        # A walk that stopped on its budget dated nothing past the deadline it stopped
+        # short of, so the run's silence is not a clear and the issue has to stay open.
+        data = self.shipped()
+        step = self.escalator(data)
+        step["run"] = step["run"].replace(
+            'if [ "$walk" = \'incomplete\' ]; then', "if false; then", 1
+        )
+        problems = self.failures(data)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("stopped on the budget", problems[0])
+
+    @unittest.skipUnless(HAVE_YAML, "check-workflows.py imports PyYAML inside main()")
+    def test_a_step_that_does_not_read_the_walk_line_fails(self):
+        data = self.shipped()
+        step = self.escalator(data)
+        step["run"] = step["run"].replace("s/^walk: ", "s/^NOTICE", 1)
+        problems = self.failures(data)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("`walk: ` line", problems[0])
+
+    @unittest.skipUnless(HAVE_YAML, "check-workflows.py imports PyYAML inside main()")
     def test_a_step_that_reads_another_line_fails(self):
         data = self.shipped()
         step = self.escalator(data)

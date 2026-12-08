@@ -16,9 +16,11 @@ Three kinds of line cannot be wrapped, so a caller may count them out:
   rather than a wrapping one.
 
 A line can also hold one unbreakable run longer than the limit: a URL, a `[text](url)` link
-or a code span with no space in it. No wrapping brings that under the limit — the fix is to
-move the link out of the sentence, not to break it — so a caller that opts in is not failed
-for such a line, and the line is reported nowhere else.
+or a code span with no space in it. No wrapping brings that run under the limit — the fix is
+to move the link out of the sentence, not to break it — so a caller that opts in does not
+fail it and leaves it whole. The exemption is the run's and not the line's: the prose
+beside it is still measured, so a sentence that is itself too long around a long link is
+reported and wrapped until the link is the only thing over.
 
 `atoms()` is what the exemption rests on. It splits a line into the runs a wrap may not
 break, so the check and any wrap that fixes the file agree on which lines are fixable and
@@ -84,14 +86,32 @@ def text_column(line):
     return column
 
 
-def fixable(line):
-    """Whether wrapping this line could bring it under the limit at all.
+def oversize(line):
+    """The atoms of `line` that no wrap could fit beside its own text column."""
+    column = text_column(line)
+    return [run for run in atoms(line.strip()) if column + len(run) > LIMIT]
 
-    A line whose longest unbreakable run does not fit beside its own text column cannot be
-    wrapped to the limit: the run is what is too long, not the line.
+
+def prose_columns(line):
+    """The columns of `line` a wrap could shorten: the line less its oversize atoms.
+
+    A run longer than the limit cannot be broken, so its own width is not the prose's and
+    is counted out. The words on either side of it, and the breaks between them, are still
+    measured: a sentence that is itself too long around a long link is reported, and a wrap
+    fixes it by leaving the link alone on a line of its own.
     """
-    longest = max((len(run) for run in atoms(line.strip())), default=0)
-    return text_column(line) + longest <= LIMIT
+    return len(line) - sum(len(run) for run in oversize(line))
+
+
+def fixable(line):
+    """Whether a wrap could bring this line's prose under the limit.
+
+    A run longer than the limit cannot be broken; the wrap puts it on a line of its own,
+    where it is the only thing over. So a line is fixable exactly when the prose that
+    remains beside those runs is itself past the limit — a line that is one long run and
+    nothing else has no break in it to make.
+    """
+    return prose_columns(line) > LIMIT
 
 
 def continuation(line):
@@ -111,9 +131,10 @@ def wrap(line):
     Only a line past the limit is split, and only where one atom ends and the next begins,
     so the words, the code spans and the links come out as the same ones in the same
     order, and `same_atoms()` is what says so. A line already inside the limit comes back
-    as it is, and so does one no wrap could bring under it: splitting that one would add
-    breaks and leave the long run past the limit anyway. Nothing is joined — the pieces
-    are this line's own, never this line and its neighbour's last.
+    as it is, and so does one whose prose already fits beside its long runs: there is no
+    break to add that would leave less over. A long run is placed whole on a continuation
+    of its own. Nothing is joined — the pieces are this line's own, never this line and
+    its neighbour's last.
     """
     text = line.rstrip()
     if len(text) <= LIMIT or not fixable(line):
@@ -127,14 +148,13 @@ def wrap(line):
     def extend(head, word):
         return head + ("" if not head or head.endswith(" ") else " ") + word
 
-    pieces, current = [], prefix
+    pieces, current, placed = [], prefix, False
     for word in words:
         grown = extend(current, word)
-        if len(grown) <= LIMIT:
-            current = grown
+        if len(grown) <= LIMIT or not placed:
+            current, placed = grown, True
             continue
-        if current.strip():
-            pieces.append(current)
+        pieces.append(current)
         current = extend(indent, word)
     if current.strip():
         pieces.append(current)
@@ -197,6 +217,23 @@ def long_lines(text, tables=False, headings=False, unbreakable=False):
         if headings and HEADING.match(line):
             continue
         if unbreakable and not fixable(line):
+            continue
+        yield number, len(line)
+
+
+def long_table_rows(text):
+    """Yield `(line number, columns)` for every table row past the limit.
+
+    A row is counted out of the width check, because its columns are its format and a break
+    inside one ends the table, so this is a census rather than a finding: nothing fails on
+    it, and it is here for deciding whether the tables need a rule of their own.
+    """
+    inside = False
+    for number, line in enumerate(text.splitlines(), 1):
+        if FENCE.match(line):
+            inside = not inside
+            continue
+        if inside or len(line) <= LIMIT or not TABLE.match(line):
             continue
         yield number, len(line)
 

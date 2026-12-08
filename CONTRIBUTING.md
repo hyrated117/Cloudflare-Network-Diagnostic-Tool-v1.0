@@ -112,11 +112,13 @@ root, `.github/` with its issue and pull-request templates, every file under `do
 release's notes under `release/` and the wheel note under `Tools/wheels/`, with
 `Tools/test_check_doc_width.py` pinning the exemptions, the scope and every covered file.
 What
-cannot be wrapped is counted out — fenced code, a table row, a heading — and so is a line
-holding one run longer than the limit, a link whose URL alone is past it, since no wrap
-brings that line under the limit and the fix would be to move the link, not to break it.
-`docs/Workers-Builds.md` and the record beside it are left alone: that text is the app's,
-and `Tools/check-runbook-copies.py` compares the two copies line by line. Both checks read
+cannot be wrapped is counted out — fenced code, a table row, a heading — and so is a run
+longer than the limit, a link whose URL alone is past it, since no wrap brings that run
+under the limit and the fix would be to move the link, not to break it. The exemption is
+the run's and not the line's: the prose beside it is still measured and wrapped, so only
+the line left holding the link is over. A table row is counted out of the failure and
+printed as a note instead — how many rows are past the limit — since a row is its table's
+format and a break inside one ends it. Both checks read
 their rules from `Tools/prose_width.py`, so the number and the exemptions are written once.
 Both take `--fix`, which writes the wrap instead of asking for it: each reported line is
 split between two of its atoms, so every word, code span and link comes out as it went in,
@@ -780,8 +782,10 @@ commits of `main` and names a non-required check that concluded red on every one
 that ran it, with the app that reported it and how many of the window's commits it
 covered: that is what the two `Workers Builds` runs from the Cloudflare app do on every
 commit, and neither can block a merge (neither is a required context) nor be repaired by
-any push. A check has to have reported on at least two of those commits to be called a
-streak, and one that passed on any of them is not. That notice has a deadline of seven
+any push. A check has to have concluded red on at least two of those commits to be called
+a streak, and one that passed on any of them is not; a run still queued or in progress is
+not counted either way, so one still queued on the newest commit keeps the streak the
+commits behind it carry. That notice has a deadline of seven
 days (`--deadline-days`), because a sentence printed on every run is one a reader learns to
 skip: the audit walks back past the window while each commit ran the check red and dates
 the oldest commit that carried it — a commit that did not report it, ran it green or was
@@ -797,15 +801,27 @@ at the first commit that did not run the check red, or at `WALK_LIMIT` commits, 
 red since the repository began still costs a read per commit walked rather than per commit
 that has ever landed, and it walks to that boundary rather than stopping once the date is
 old enough to escalate: a commit's date is when it was written, not when it landed, and
-this branch carries a commit dated 2026-11-28 that merged in December. Past the deadline
+this branch carries a commit dated 2026-11-28 that merged in December. Every page of that
+listing asks for the tip the audit already judged rather than the branch name, so a push
+between two pages cannot shift the boundary and hand the walk a commit it has already read,
+and the walk stops at a wall-clock budget measured from the audit's start — seven of the
+job's ten minutes — keeping the dates it reached rather than leaving the runner to cancel
+the job before it prints the tip it judged. That budget keeps the worst case of one read
+back, retries included, because the walk reads its clock before a read rather than during
+one: the read it starts last can still time out and retry, and the room left for it is
+what keeps that read inside the ten minutes too. A walk that stops on that budget has not
+dated a streak past the deadline it stopped short of, so it prints one `walk: incomplete`
+line, and the workflow's last step leaves the deadline issue open on it rather than reading
+a run that escalated nothing as a clear. Past the deadline
 it prints one `escalate: ` line instead of the notice. The workflow's last step files one
 issue for those lines, found by its title and closed by a run that prints none, so a run
 every fifteen minutes files one issue rather than ninety-six; a listing that carries no
 date leaves the notice as it was and warns, since a deadline is not worth failing a tip
 over; so does a read that fails in the walk, which keeps the dates the walk reached rather
 than failing the run. `Tools/check-workflows.py` holds that step to filing once rather
-than per run, to closing the issue on a run that prints none, and to running only on a
-pass, so the escalation cannot quietly go back to being a log line. Those notices are
+than per run, to closing the issue on a run that prints none, to leaving it open when the
+walk stopped on its budget, and to running only on a pass, so the escalation cannot quietly
+go back to being a log line. Those notices are
 printed and counted but do not fail the run, since a red audit would then never go green
 over a condition no merge could fix, and they are appended to the step summary, the one
 surface a green run shows on its own page. A run that fails writes that summary too: every

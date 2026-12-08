@@ -1,0 +1,86 @@
+#!/usr/bin/env python3
+"""Fail when a prose line of this repository's Markdown runs past 93 columns.
+
+Every Markdown file the repository's authors write is covered: the notes at the root, the
+files under `docs/` and the instructions under `.github/`. `CHANGELOG.md` has its own check
+in `Tools/check-changelog-width.py`, written before this one, so it is left to that rather
+than measured twice.
+
+What is not prose is counted out, and `Tools/prose_width.py` says why for each: fenced code,
+table rows and headings. A line holding one unbreakable run longer than the limit — a URL, a
+`[text](url)` link — is not failed either, since no wrap can bring it under the limit.
+
+Two files are out of scope rather than out of compliance. `docs/Workers-Builds.md` and
+`docs/Workers-Builds.artifact.md` are one text in two places: the artifact's own words and
+the copy a reader finds in the tree, compared line by line by
+`Tools/check-runbook-copies.py` and pinned by the digest in `docs/Workers-Builds.state`.
+Re-wrapping either copy would either break that comparison or rewrite a document this
+repository does not own, so the rule stops at the note's edge and the doc keeps the app's
+wrapping.
+
+    python3 Tools/check-doc-width.py
+
+Stdlib only, and nothing here leaves this checkout.
+"""
+
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import prose_width  # noqa: E402
+
+ROOT = Path(__file__).resolve().parent.parent
+# Measured by Tools/check-changelog-width.py instead, so one file has one owner.
+CHANGELOG = "CHANGELOG.md"
+# The runbook and the record beside it: one text, pinned by digest, outside this tree's
+# wrapping. See the docstring.
+PINNED = ("docs/Workers-Builds.md", "docs/Workers-Builds.artifact.md")
+
+
+def documents(root=ROOT):
+    """The Markdown files this rule covers, as paths relative to the root, sorted."""
+    found = set()
+    for pattern in ("*.md", ".github/*.md", "docs/*.md"):
+        for path in root.glob(pattern):
+            if path.is_file():
+                found.add(path.relative_to(root).as_posix())
+    return sorted(found - {CHANGELOG, *PINNED})
+
+
+def check(root=ROOT):
+    """Every finding across the covered files, one line each, ready to print."""
+    findings = []
+    for name in documents(root):
+        text = (root / name).read_text(encoding="utf-8")
+        findings.extend(
+            prose_width.check(
+                text,
+                name,
+                tables=True,
+                headings=True,
+                unbreakable=True,
+            )
+        )
+    return findings
+
+
+def main(root=ROOT):
+    """Print every line past the limit; 1 if there is one, 0 when the files are wrapped."""
+    findings = check(root)
+    for finding in findings:
+        print(finding)
+    if findings:
+        print(
+            f"{len(findings)} line(s) past {prose_width.LIMIT} columns: wrap the prose, "
+            "keeping every word, rather than shortening it"
+        )
+        return 1
+    print(
+        f"ok {len(documents(root))} Markdown files: no prose line past "
+        f"{prose_width.LIMIT} columns"
+    )
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,8 +1,10 @@
 # 🔐 Security Policy  
 Cloudflare Network Diagnostic Tool • MCP Servers • Installers • Documentation
 
-This document defines the security expectations, reporting process, and hardening guidelines for this repository.  
-The goal is to ensure safe execution of diagnostics, secure MCP server behavior, and protection of user systems.
+This document defines the security expectations, reporting process, and hardening guidelines
+for this repository.  
+The goal is to ensure safe execution of diagnostics, secure MCP server behavior, and
+protection of user systems.
 
 ---
 

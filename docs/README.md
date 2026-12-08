@@ -52,4 +52,5 @@ Project roadmap and planned features.
 
 ---
 
-For API documentation and technical specifications, refer to the source code comments and inline documentation.
+For API documentation and technical specifications, refer to the source code comments and
+inline documentation.

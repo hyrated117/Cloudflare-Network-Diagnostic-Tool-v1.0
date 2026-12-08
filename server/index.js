@@ -24,6 +24,10 @@ const MAX_DOH_JSON_DEPTH = 100;
 const DOH_TIMEOUT_MS = 5000;
 // One message, and the same string in server/index.py, for a request over its deadline.
 const dohTimeoutMessage = () => `DoH request exceeded ${DOH_TIMEOUT_MS / 1000} seconds`;
+// A body that stops before it is complete: a Content-Length it does not fill, or a chunked
+// stream that ends before its last chunk. The stream reports both as `aborted`; the shared
+// message says what happened and matches server/index.py.
+const DOH_INCOMPLETE_MESSAGE = 'DoH response ended before its body was complete';
 
 // A timer that fired, a socket the guard closed, a lookup raced against the deadline and
 // a stream destroyed by the abort all mean the same thing: the deadline ended the request,
@@ -367,8 +371,9 @@ class DiagnosticServer {
     // is returned as the result instead of being followed, so an allowed endpoint cannot
     // redirect the server at a private target; Python does the same.
     const signal = AbortSignal.timeout(DOH_TIMEOUT_MS);
+    let response;
     try {
-      const response = await requestDoh(url, fixture, signal);
+      response = await requestDoh(url, fixture, signal);
       if (response.statusCode === 101 || (response.statusCode >= 300 && response.statusCode < 400)) {
         // Report protocol switches and redirects with their status and an empty body.
         // Neither an upgraded stream nor a 3xx body can stall the request.
@@ -397,7 +402,15 @@ class DiagnosticServer {
         // The connection-time lookup failed: the shared message, not the resolver's wording.
         return { tool: 'doh_test', url: input, status: 'error', error: DNS_NO_ANSWER, timestamp: timestamp() };
       }
-      return { tool: 'doh_test', url: input, status: 'error', error: dohTimedOut(error, signal) ? dohTimeoutMessage() : error.message, timestamp: timestamp() };
+      if (dohTimedOut(error, signal)) {
+        return { tool: 'doh_test', url: input, status: 'error', error: dohTimeoutMessage(), timestamp: timestamp() };
+      }
+      // A response whose body stopped early: the stream sees an incomplete message, so the
+      // result is a failed request rather than `aborted` alone.
+      if (response && response.complete === false) {
+        return { tool: 'doh_test', url: input, status: 'error', error: DOH_INCOMPLETE_MESSAGE, timestamp: timestamp() };
+      }
+      return { tool: 'doh_test', url: input, status: 'error', error: error.message, timestamp: timestamp() };
     }
   }
 

@@ -76,6 +76,13 @@ DOH_AT_CAP_ID = 26
 DOH_OVER_CAP_ID = 27
 HOSTS_NAME_ID = 28
 EXPECTED_DOH_OVER_CAP = {"status": "error", "statusCode": 200, "error": "DoH response exceeded 64 KiB limit"}
+# A 200 whose body stops before it is complete. Python's `read1` sees a short
+# Content-Length body without raising while Node's stream reports `aborted`, so the two used
+# to disagree on whether the request succeeded. Both must answer the shared incomplete-body
+# error, whether the body is framed by a Content-Length or by chunks.
+DOH_TRUNCATED_ID = 47
+DOH_CHUNKED_TRUNCATED_ID = 48
+EXPECTED_DOH_TRUNCATED = {"status": "error", "error": "DoH response ended before its body was complete"}
 # The CSV cases with numbers and a lone surrogate in them: `compare()` proves both
 # servers' text is identical, and `check_csv_numbers` pins the direction a shared
 # mistake would hide. The ids are labels, not an order: `compare()` pairs the servers
@@ -384,6 +391,10 @@ REQUESTS = [
     # servers must make through getaddrinfo. `check_hosts_name` asserts the answer below.
     {"jsonrpc": "2.0", "id": HOSTS_NAME_ID, "method": "tools/call", "params": {"name": "dns_check", "arguments": {"domain": "localhost"}}},
     {"jsonrpc": "2.0", "id": DOH_UPGRADE_ID, "method": "tools/call", "params": {"name": "doh_test", "arguments": {"url": f"http://127.0.0.1:{DOH_PORT_PLACEHOLDER}/upgrade"}}},
+    # A body that promises 100 bytes and sends 10: a cut response, not a short success.
+    {"jsonrpc": "2.0", "id": DOH_TRUNCATED_ID, "method": "tools/call", "params": {"name": "doh_test", "arguments": {"url": f"http://127.0.0.1:{DOH_PORT_PLACEHOLDER}/truncated"}}},
+    # The same cut on a chunked body: one chunk, then the stream ends without its last one.
+    {"jsonrpc": "2.0", "id": DOH_CHUNKED_TRUNCATED_ID, "method": "tools/call", "params": {"name": "doh_test", "arguments": {"url": f"http://127.0.0.1:{DOH_PORT_PLACEHOLDER}/truncated-chunked"}}},
     {"jsonrpc": "2.0", "id": DOH_IDENTITY_ID, "method": "tools/call", "params": {"name": "doh_test", "arguments": {"url": f"http://127.0.0.1:{DOH_PORT_PLACEHOLDER}/identity"}}},
     # The fixture records hits to the 302's target.
     {"jsonrpc": "2.0", "id": DOH_REDIRECT_ID, "method": "tools/call", "params": {"name": "doh_test", "arguments": {"url": f"http://127.0.0.1:{DOH_PORT_PLACEHOLDER}/redirect"}}},
@@ -775,6 +786,29 @@ class DohFixtureHandler(BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(body)
             return
+        if self.path in ("/truncated", "/truncated-chunked"):
+            # End the body before it is complete: 10 bytes of the 100 a Content-Length
+            # promises, or one chunk of a chunked body with no last chunk. Only a server
+            # that notices the missing end reports a failed request, not a short success.
+            body = b'{"Status":'
+            chunked = self.path == "/truncated-chunked"
+            if chunked:
+                # Chunked framing is HTTP/1.1; the connection still closes after the bytes.
+                self.protocol_version = "HTTP/1.1"
+            self.send_response(200)
+            self.send_header("Content-Type", "application/dns-json")
+            if chunked:
+                self.send_header("Transfer-Encoding", "chunked")
+            else:
+                self.send_header("Content-Length", "100")
+            self.end_headers()
+            if chunked:
+                self.wfile.write(b"%x\r\n" % len(body) + body + b"\r\n")
+            else:
+                self.wfile.write(body)
+            self.wfile.flush()
+            self.close_connection = True
+            return
         try:
             size = int(self.path.rsplit("/", 1)[-1])
         except ValueError:
@@ -823,6 +857,30 @@ def check_doh_cap(label, normalized):
         fail(f"{label}: the {DOH_CAP + 1} byte DoH body returned {actual}, expected {EXPECTED_DOH_OVER_CAP}")
     elif not result.get("isError"):
         fail(f"{label}: the {DOH_CAP + 1} byte DoH body is not marked isError")
+
+
+def check_doh_truncated(label, normalized):
+    """A body that stops before it is complete must be the shared error result.
+
+    Comparing the servers is not enough here: they used to disagree, so the expected result
+    is written down as well. The fixture cuts a Content-Length body short, and ends a
+    chunked body after one chunk, and both must answer the same way.
+    """
+    cases = (
+        ("a body cut short of its Content-Length", DOH_TRUNCATED_ID),
+        ("a chunked body cut short", DOH_CHUNKED_TRUNCATED_ID),
+    )
+    for name, request_id in cases:
+        response = next((item for item in normalized if item.get("id") == request_id), None)
+        result = (response or {}).get("result")
+        if not isinstance(result, dict):
+            return fail(f"{label}: {name} returned a JSON-RPC error, not a tool result: {json.dumps(response)[:220]}")
+        structured = result.get("structuredContent") or {}
+        actual = {key: structured.get(key) for key in EXPECTED_DOH_TRUNCATED}
+        if actual != EXPECTED_DOH_TRUNCATED:
+            fail(f"{label}: {name} returned {actual}, expected {EXPECTED_DOH_TRUNCATED}")
+        elif not result.get("isError"):
+            fail(f"{label}: {name} is not marked isError")
 
 
 def check_hosts_name(label, normalized):
@@ -947,6 +1005,7 @@ def run_server(command, workdir, label, doh_fixture):
     check_health_scores(label, normalized)
     check_doh_cap(label, normalized)
     check_doh_redirect(label, normalized)
+    check_doh_truncated(label, normalized)
     if len(doh_fixture.redirect_requests) != redirect_count:
         fail(f"{label}: the redirect target received requests")
     results = {response.get("id"): response for response in normalized}

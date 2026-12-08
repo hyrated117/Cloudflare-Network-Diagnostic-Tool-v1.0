@@ -35,6 +35,17 @@ entries have been removed. The first version in this repository is `1.0.0`.
   as it was and warns, rather than failing a tip whose required checks are fine.
   `Tools/test_check_main_health.py` pins the walk, its bound, the deadline and the
   undated case.
+- `Tools/check-doc-width.py` holds the rest of the Markdown prose to the 93 columns the
+  changelog is held to — `README.md`, `CONTRIBUTING.md`, the other notes at the root, every
+  file under `docs/` and `.github/copilot-instructions.md` — and wraps the 28 paragraphs
+  that had drifted past it, every word unchanged. The rules live in `Tools/prose_width.py`,
+  which the changelog check now reads too: fenced code, table rows and headings cannot be
+  wrapped, and a line holding one run longer than the limit — a link whose URL alone is past
+  it — is left alone rather than broken. `docs/Workers-Builds.md` and the record beside it
+  stay out, since that text is the app's and `Tools/check-runbook-copies.py` compares the two
+  copies line by line. `Tools/test_check_doc_width.py` pins the exemptions, the scope and
+  every covered file, and `Tools/run-tests.py` discovers both checks with no step of their
+  own.
 - `Tools/check-changelog-width.py` fails a `CHANGELOG.md` line past 93 columns, and
   `Tools/test_check_changelog_width.py` pins the boundary, the fenced-block exemption and
   the shipped file itself. The limit was the changelog's own, kept by hand, and thirty
@@ -1874,6 +1885,12 @@ entries have been removed. The first version in this repository is `1.0.0`.
   the server does not speak
 
 ### Fixed
+- Part G's step 2 now says the trigger listing carries the same `repo_connection.repo_name`
+  as the build record, not a `repo_name` of its own: the listing route's result nests it
+  under `repo_connection` — Cloudflare's API reference and its own Workers Builds types both
+  show that shape — so an operator following the step was looking for a field the answer
+  does not carry. The stop check is unchanged. Both copies and the record's pin move
+  together, and `Tools/check-runbook-copies.py` is what catches them parting.
 - `Tools/check-audit-runs.py` dates a moved cron from the commit that actually carried it on
   the checked first-parent line. An ordinary merge that integrates a branch's cron move no
   longer takes the credit from the branch commit that set it; a merge that puts an older
@@ -2172,6 +2189,13 @@ entries have been removed. The first version in this repository is `1.0.0`.
   posted under that name could satisfy the merge gate. Each required context is now held
   to that app's id, and an unpinned context — or one pinned to another app — is reported
   with the id it needs
+- `doh_test` reports a response whose body stops before it is complete as a failed request
+  on both servers. Python's `read1` saw a short `Content-Length` body without raising and
+  answered `status: "ok"` with the partial body, while Node answered the bare stream error
+  `aborted`; both now return `DoH response ended before its body was complete`, for a body
+  framed by `Content-Length` and for a chunked body that ends before its last chunk.
+  `Tools/check-conformance.py` serves both cuts from its loopback fixture and asserts the
+  result on each server.
 
 ### Security
 - `export_results` defuses CSV formula injection (CWE-1236) in both servers: a string cell

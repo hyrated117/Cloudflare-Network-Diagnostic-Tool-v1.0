@@ -13,6 +13,17 @@ entries have been removed. The first version in this repository is `1.0.0`.
 ## [Unreleased]
 
 ### Added
+- The Workers Builds runbook's Part G names the Builds API route that deletes the two build
+  triggers no file in this repository can remove: `DELETE
+  /accounts/<account id>/builds/triggers/<trigger_uuid>` with a token holding Workers CI
+  Write, the two reads that find the trigger — the build's own record, keyed by the build
+  id the check run carries as its `external_id`, or the Worker's trigger list — and the
+  check that the trigger's `repo_connection.repo_name` is this repository before anything
+  is deleted. The details Cloudflare's pages do not state are tagged **[unconfirmed]**, as
+  the runbook's other unstated details are. A dated reading of `02d4c7c` records the two
+  Workers Builds runs it carried, both failing in the same second, beside the eighteen
+  other checks that ran on it. Both copies and the record's pin move together, and
+  `Tools/check-runbook-copies.py` is what catches them parting.
 - The ruleset and main-health audits' drill issues name every drill input the dispatch set,
   not only the branch that ran. With both `simulate_drift` and `simulate_failure` ticked,
   the issue used to say `(simulate_failure)` and nothing recorded that drift had been asked

@@ -20,6 +20,15 @@ name: Main health
 # are imported from `Tools/check-ruleset.py` rather than copied, so there is one place to
 # fix either.
 #
+# That notice has a deadline, so it does not become a line a reader learns to skip: past
+# those five commits the audit keeps walking back while each commit ran the check red, dates
+# the oldest one that carried the streak, and once that is older than seven days prints an
+# `escalate: ` line instead of the notice. The last step below turns those lines into one
+# issue, found by its title: a run every fifteen minutes would otherwise file ninety-six a
+# day, and a comment per run would bury the one sentence a reader needs. A run that prints
+# none closes it, so an issue left behind by a check that went green does not read as
+# current. It is still not a failure, for the same reason the notice never was one.
+#
 # The fault is a tip and a tip moves: both of those reds cleared within the hour, one by the
 # next merge and one by a re-run, which is why the run a merge starts matters more than any
 # interval. The cron below asks for every fifteen minutes and had produced two runs when
@@ -358,4 +367,41 @@ jobs:
             if [ -n "$number" ]; then
               gh issue close "$number" --comment "A drill's issue is closed by the next passing run: the main health audit passed on run $run_url, and the drill that filed this asked for a failure rather than finding one."
             fi
+          fi
+
+      # The streak notice above is filed nowhere, and it should not be: a check nothing
+      # requires cannot gate a merge, and no push to this repository can repair a build that
+      # fails before it reads the tree. It does have a deadline, counted by the audit, so a
+      # streak past it is printed as an `escalate: ` line instead. This step turns those
+      # lines into one issue, found by its title, so a run every fifteen minutes files one
+      # issue rather than ninety-six comments; a run that prints none closes it, so an issue
+      # left behind by a check that went green does not read as current. It runs on success
+      # because a run that failed already has its own issue from the step above, and one run
+      # with two issues is two places to read.
+      - name: File one issue for a non-required check past its deadline
+        if: success()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          DEADLINE_ISSUE: 'Main health: a non-required check has been red on every recent commit past its deadline'
+        run: |
+          set -o errexit
+          # The lookup pipes `gh` into `head`, and a pipeline reports the status of its last
+          # command: without pipefail a refused lookup reads as "no issue open" and the step
+          # exits 0 with the escalation filed nowhere.
+          set -o pipefail
+          escalated=$(grep '^escalate: ' main-health.log || true)
+          number=$(gh issue list --state open --limit 1000 --json number,title --jq ".[] | select(.title == \"$DEADLINE_ISSUE\") | .number" | head -1)
+          run_url="${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+          if [ -n "$escalated" ]; then
+            # One issue, not one per run, and no comment on an open one: it already says
+            # this, and a second one would be the repetition the deadline exists to stop.
+            # A closed issue is a streak that cleared, so the next one files a fresh issue.
+            if [ -z "$number" ]; then
+              list=$(printf '%s\n' "$escalated" | sed 's/^escalate: /- /')
+              body=$(printf 'The main health audit on run %s found a check no merge waits on that has stayed red on every recent commit past the deadline this audit gives one. No push to this repository repairs a build that fails before it reads the tree, which is why this is one issue rather than a failing run.\n\n%s\n\nThe lines came from %s, which is where the checks behind them are read.' "$run_url" "$list" "$run_url")
+              gh issue create --title "$DEADLINE_ISSUE" --body "$body"
+            fi
+          elif [ -n "$number" ]; then
+            gh issue close "$number" --comment "The main health audit on run $run_url no longer finds a non-required check red past its deadline, so this issue closes. Another one that reaches the deadline files a new issue."
           fi

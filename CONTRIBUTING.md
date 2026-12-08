@@ -764,7 +764,20 @@ that ran it, with the app that reported it and how many of the window's commits 
 covered: that is what the two `Workers Builds` runs from the Cloudflare app do on every
 commit, and neither can block a merge (neither is a required context) nor be repaired by
 any push. A check has to have reported on at least two of those commits to be called a
-streak, and one that passed on any of them is not. Those notices are printed and counted
+streak, and one that passed on any of them is not. That notice has a deadline of seven
+days (`--deadline-days`), because a sentence printed on every run is one a reader learns to
+skip: the audit walks back past the window while each commit ran the check red and dates
+the oldest commit that carried it — a commit that did not report it, ran it green or was
+still running it ends the walk, so the date reached is a lower bound the report calls "at
+least" — from the listing the window came from, which already carries each commit's date,
+so dating costs no read of its own. Past the deadline it prints one `escalate: ` line
+instead of the notice. The workflow's last step files one issue for those lines, found by
+its title and closed by a run that prints none, so a run every fifteen minutes files one
+issue rather than ninety-six; a listing that carries no date leaves the notice as it was
+and warns, since a deadline is not worth failing a tip over. `Tools/check-workflows.py`
+holds that step to filing once rather than per run, to closing the issue on a run that
+prints none, and to running only on a pass, so the escalation cannot quietly go back to
+being a log line. Those notices are printed and counted
 but do not fail
 the run, since a red audit would then never go green over a condition no merge could fix,
 and they are appended to the step summary, the one surface a green run shows on its own

@@ -14,6 +14,19 @@ entries have been removed. The first version in this repository is `1.0.0`.
 ## [Unreleased]
 
 ### Added
+- The main health audit gives a non-required check a deadline rather than noticing it on
+  every run forever: it walks back past the five-commit window while each commit ran the
+  check red, dates the oldest commit that carried the streak from the listing it already
+  read rather than asking for that commit again, and past seven days (`--deadline-days`)
+  prints one `escalate: ` line instead of the notice.
+  `.github/workflows/main-health-audit.yml` files one issue for those lines, found by its
+  title, and closes it when a run prints none, so a run every fifteen minutes files one
+  issue instead of ninety-six; it still does not fail the audit, since a check nothing
+  requires cannot gate a merge and no push repairs a build that fails before it reads the
+  tree. A listing that carries no date for the commit the walk reached leaves the notice
+  as it was and warns, rather than failing a tip whose required checks are fine.
+  `Tools/test_check_main_health.py` pins the walk, its bound, the deadline and the
+  undated case.
 - `Tools/check-changelog-width.py` fails a `CHANGELOG.md` line past 93 columns, and
   `Tools/test_check_changelog_width.py` pins the boundary, the fenced-block exemption and
   the shipped file itself. The limit was the changelog's own, kept by hand, and thirty

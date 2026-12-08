@@ -160,6 +160,19 @@ class Wrap(unittest.TestCase):
         self.assertTrue(rewritten.startswith("- short\n- word word"))
         self.assertTrue(rewritten.endswith("- also short\n"))
 
+    def test_a_list_item_whose_first_atom_is_a_long_link_keeps_its_marker(self):
+        link = "[the report](https://e.test/" + "a" * 80 + ")"
+        line = ("- " + link + " " + self.paragraph).rstrip()
+        self.assertTrue(prose_width.fixable(line))
+        pieces = prose_width.wrap(line)
+        self.assertGreater(len(pieces), 1)
+        self.assertEqual(pieces[0], "- " + link)
+        self.assertTrue(all(piece.startswith("  ") for piece in pieces[1:]))
+        self.assertTrue(prose_width.same_atoms(line, pieces))
+        self.assertEqual(
+            prose_width.check("\n".join(pieces) + "\n", "doc.md", unbreakable=True), []
+        )
+
     def test_a_list_item_continues_under_its_text(self):
         line = "- " + self.paragraph
         pieces = prose_width.wrap(line.rstrip())

@@ -13,6 +13,11 @@ entries have been removed. The first version in this repository is `1.0.0`.
 ## [Unreleased]
 
 ### Added
+- The five second deadline now covers the TLS handshake, and is tested rather than
+  assumed: `Tools/check-conformance.py` connects to a fixture that dribbles handshake
+  records it never finishes, and asserts both servers answer `DoH request exceeded 5
+  seconds` and still answer a ping afterwards. The same session's ephemeral port pins the
+  any-port policy, whose reasoning `docs/Modules.md` now records.
 - `docs/Security-Alerts.md` records the 2026-12-08 dismissal of all ten `AI Scan` alerts
   (`#4`–`#13`), each fixed on `main` by PR #215, PR #220 or the commit that carries it: the
   open count is zero, and every dismissed row names its reason and the check that pins its

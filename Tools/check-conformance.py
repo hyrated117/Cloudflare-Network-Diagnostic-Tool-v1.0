@@ -37,7 +37,13 @@ can pass unnoticed.
 The rebinding case answers a public address to the lookup made before the request and the
 fixture's loopback address to the transport's own, so a server that judged the checked
 answer instead of the connected one would write its request to the fixture; the fixture
-records that, and the case asserts it stays empty.
+records that, and the case asserts it stays empty. A second fixture completes the TCP
+connect and then dribbles TLS handshake records without finishing one, so a handshake that
+never completes — the one stage no dripped header or body reaches — is asserted to come
+back as the shared deadline message on both servers. The DoH fixture the main session
+fetches listens on an ephemeral port, which `check_doh_any_port` turns into the pin on the
+any-port policy `docs/Modules.md` records: a server that restricted ports to 80 and 443
+could not answer it.
 """
 
 import argparse
@@ -48,6 +54,7 @@ import os
 import re
 import shutil
 import socket
+import socketserver
 import subprocess
 import sys
 import tempfile
@@ -149,6 +156,13 @@ FALLBACK_HOST = "fallback.conformance.test"
 FALLBACK_MARKER = "conformance-fallback: connect"
 FALLBACK_ID = 41
 FALLBACK_PING_ID = 42
+# TCP connects and the TLS handshake starts, but the peer dribbles handshake records and
+# never finishes one: the socket is up, the status line is never reached, and only a
+# deadline covering the handshake ends the request. The ping after it proves the session
+# is not held by it, and the fixture records the accepted connection, so a server that
+# skipped the handshake fails here rather than passing on a connect error.
+TLS_DRIP_ID = 43
+TLS_DRIP_PING_ID = 44
 # Neither case may hold a session past the five second deadline; this leaves room for the
 # process to start and stop around it.
 DOH_BOUNDED_SECONDS = 8
@@ -1212,12 +1226,96 @@ def live_trace(destination):
             print(f"ok {label}: traced {destination} in {len(output.splitlines())} lines")
 
 
+class TlsDribbleHandler(socketserver.BaseRequestHandler):
+    """Read the ClientHello, then dribble a handshake record that never completes."""
+
+    def handle(self):
+        self.server.connections.append(True)
+        try:
+            self.request.recv(4096)
+            # A record header promising 64 more bytes, then one byte every 100 ms: every
+            # read returns inside the per-socket window, so only the request's own deadline
+            # can end the handshake.
+            self.request.sendall(b"\x16\x03\x03\x00\x40")
+            for _ in range(500):
+                time.sleep(0.1)
+                self.request.sendall(b"\x00")
+        except OSError:
+            return
+
+
+def start_tls_dribble():
+    server = socketserver.ThreadingTCPServer(("127.0.0.1", 0), TlsDribbleHandler)
+    server.daemon_threads = True
+    server.connections = []
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    return server
+
+
+def tls_drip_payload(port):
+    requests = [
+        {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}},
+        {"jsonrpc": "2.0", "id": TLS_DRIP_ID, "method": "tools/call", "params": {"name": "doh_test", "arguments": {"url": f"https://127.0.0.1:{port}/dns-query"}}},
+        {"jsonrpc": "2.0", "id": TLS_DRIP_PING_ID, "method": "ping", "params": {}},
+    ]
+    return "\n".join(json.dumps(request) for request in requests) + "\n"
+
+
+def tls_drip_env(workdir, port):
+    """The dribbler's own https origin is named, so the check accepts that one target."""
+    env = build_env(workdir, port)
+    env["CNDT_DOH_TEST_ORIGIN"] = f"https://127.0.0.1:{port}"
+    return env
+
+
+def check_doh_tls_stall(label, command, workdir, fixture):
+    """A TLS handshake that never completes must be cut at the deadline.
+
+    The fixture completes the TCP connect and then sends handshake bytes that never finish
+    a record, so a server that only bounded each socket read would wait for the next byte
+    inside its own window and never answer. The deadline has to cover the handshake — the
+    one stage of the request no dripped header or body exercises — for the shared message
+    to come back in five seconds.
+    """
+    port = fixture.server_address[1]
+    started = time.monotonic()
+    before = len(fixture.connections)
+    completed = run(command, tls_drip_env(workdir, port), tls_drip_payload(port))
+    elapsed = time.monotonic() - started
+    answers = {response.get("id"): response for response in responses(completed)}
+    structured = ((answers.get(TLS_DRIP_ID) or {}).get("result") or {}).get("structuredContent") or {}
+    if structured.get("status") != "error" or structured.get("error") != DOH_TIMEOUT_MESSAGE:
+        fail(f"{label}: a dribbled TLS handshake returned {json.dumps(structured)[:200]}, expected {DOH_TIMEOUT_MESSAGE!r}")
+    if elapsed > DOH_BOUNDED_SECONDS:
+        fail(f"{label}: a dribbled TLS handshake held the server {elapsed:.1f}s, expected the five second deadline")
+    if len(fixture.connections) == before:
+        fail(f"{label}: the TLS dribble fixture accepted no connection, so the handshake was never attempted")
+    if "result" not in (answers.get(TLS_DRIP_PING_ID) or {}):
+        fail(f"{label}: the session did not answer ping after a dribbled TLS handshake")
+
+
+def check_doh_any_port(label, normalized, doh_port):
+    """The fixture on an ephemeral port must complete on both servers.
+
+    That port is the pin on the any-port policy: a server that accepted only 80 and 443
+    would answer this request with an error. The policy's reasoning is in
+    `docs/Modules.md`, next to the rule.
+    """
+    if doh_port in (80, 443):
+        fail(f"{label}: the fixture was given port {doh_port}, so the any-port policy was not exercised")
+    answers = {response.get("id"): response for response in normalized}
+    structured = ((answers.get(DOH_AT_CAP_ID) or {}).get("result") or {}).get("structuredContent") or {}
+    if structured.get("status") != "ok":
+        fail(f"{label}: the fixture on port {doh_port} returned {json.dumps(structured)[:200]}, expected a completed request")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--live-trace", metavar="DESTINATION", help="also assert a real trace succeeds on both servers (CI uses 127.0.0.1)")
     args = parser.parse_args()
 
     doh_fixture = start_doh_fixture()
+    tls_fixture = start_tls_dribble()
     try:
         with tempfile.TemporaryDirectory() as temporary:
             workdir = Path(temporary)
@@ -1236,24 +1334,31 @@ def main():
             if NODE_SERVER is None:
                 fail("node was not found on PATH")
             else:
-                compare(expected, run_server(NODE_SERVER, workdir, "server/index.js", doh_fixture))
+                answered = run_server(NODE_SERVER, workdir, "server/index.js", doh_fixture)
+                compare(expected, answered)
+                check_doh_any_port("server/index.js", answered, doh_port)
+            check_doh_any_port("server/index.py", expected, doh_port)
 
             check_doh_blocks("server/index.py", PYTHON_SERVER, workdir, doh_port)
             check_hostile_doh_urls(workdir, doh_port, doh_fixture)
             check_doh_stall("server/index.py", PYTHON_SERVER, workdir, doh_port)
             check_doh_peer_check("server/index.py", PYTHON_SERVER, workdir, doh_port, doh_fixture)
             check_doh_fallback("server/index.py", PYTHON_SERVER, workdir, doh_port)
+            check_doh_tls_stall("server/index.py", PYTHON_SERVER, workdir, tls_fixture)
             if NODE_SERVER is not None:
                 check_doh_blocks("server/index.js", NODE_SERVER, workdir, doh_port)
                 check_doh_stall("server/index.js", NODE_SERVER, workdir, doh_port)
                 check_doh_peer_check("server/index.js", NODE_SERVER, workdir, doh_port, doh_fixture)
                 check_doh_fallback("server/index.js", NODE_SERVER, workdir, doh_port)
+                check_doh_tls_stall("server/index.js", NODE_SERVER, workdir, tls_fixture)
             check_doh_literal("server/index.py", PYTHON_SERVER, workdir, doh_port)
             if NODE_SERVER is not None:
                 check_doh_literal("server/index.js", NODE_SERVER, workdir, doh_port)
     finally:
         doh_fixture.shutdown()
         doh_fixture.server_close()
+        tls_fixture.shutdown()
+        tls_fixture.server_close()
 
     if args.live_trace:
         live_trace(args.live_trace)

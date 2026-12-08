@@ -110,8 +110,20 @@ commit's committer date, so dating the streak reads nothing new; a listing that 
 date for the commit the walk reached leaves the notice as it was, with a warning, because
 the deadline is not worth failing a tip over. A read that fails inside the walk is the
 same best effort: the notices keep the dates the walk had reached, with a warning naming
-the read, rather than failing a tip whose required checks were judged. This still does not
-fail the audit:
+the read, rather than failing a tip whose required checks were judged. Every page of that
+listing asks for the tip the audit already judged, so a push between two pages cannot
+shift the boundary and hand the walk a commit it has already read. The walk also has a
+wall-clock budget inside the job's ten minutes: when it runs out the walk stops where it
+is and warns, and the notices keep the dates it reached, rather than a slow API leaving
+the runner to cancel the job before the audit printed anything. That budget holds back the
+worst case of one read with every retry it is allowed, because the clock is read before a
+read rather than during one: the read the walk starts last can still time out and retry,
+and the room kept for it is what keeps that read inside the ten minutes too. A walk that
+stops on that budget has not dated a streak past the deadline it stopped short of, so it
+prints one `walk: ` line, and `.github/workflows/main-health-audit.yml` leaves its
+deadline issue open on that line rather than reading a run that escalated nothing as a
+clear. This still
+does not fail the audit:
 the check cannot gate a merge, and no push to this repository can repair a build that
 fails before it reads the tree, so the escalation asks an integration's owner to fix or
 retire it rather than turning a healthy `main` red.
@@ -209,6 +221,16 @@ COMMIT_PAGE = 100
 # commit that did not run a check red. This is the bound that keeps a check red since the
 # repository began from costing a read per commit it has ever had.
 WALK_LIMIT = 400
+# How long the audit may spend before the streak walk stops, in seconds, measured from the
+# moment the audit starts reading. The walk is the one read that grows with history, and
+# the job that runs it is given ten minutes; seven leaves the tip's judgment, the window
+# and the report inside what the runner allows. A slow API then ends the walk where it is,
+# dated from the commits it reached, instead of leaving GitHub to cancel the job before the
+# audit prints anything. The read the walk starts last still has its own retries to spend,
+# which the clock cannot see, so the walk stops starting reads `read_seconds()` before the
+# budget runs out: the last read then lands inside the seven minutes, and the three left
+# over are the report's.
+WALK_SECONDS = 420.0
 
 _LOADED = {}
 
@@ -282,6 +304,30 @@ def support(tool=RULESET_AUDIT):
             raise ReadError(f"could not load {Path(tool).name}: {error}") from error
         _LOADED[key] = module
     return _LOADED[key]
+
+
+def read_seconds(tool=RULESET_AUDIT):
+    """The longest one read can take, retries included, in seconds.
+
+    The walk reads its clock before a read rather than during one, so the retries inside a
+    read it has already started are past that clock: a read begun just inside the budget
+    can still time out, retry and sleep its way past the ten minutes the job is given.
+    This is that worst case, counted from the bounds `Tools/check-ruleset.py` retries
+    with — every attempt may take `TIMEOUT`, and the pause between two doubles from
+    `RETRY_DELAY` — so a change to either lands here rather than leaving a stale copy of
+    the number behind.
+    """
+    module = support(tool)
+    try:
+        attempts = int(module.ATTEMPTS)
+        delay = float(module.RETRY_DELAY)
+    except (AttributeError, TypeError, ValueError) as error:
+        raise ReadError(
+            f"{Path(tool).name} no longer says how many attempts a read gets or how long "
+            f"it waits between them, so the room a walk has to leave for one is unknown: "
+            f"{error}"
+        ) from error
+    return attempts * TIMEOUT + delay * (2 ** (attempts - 1) - 1)
 
 
 def required_contexts(tool=RULESET_AUDIT):
@@ -422,6 +468,9 @@ def dated(
     repo,
     token,
     more=None,
+    budget=WALK_SECONDS,
+    clock=None,
+    reserve=None,
 ):
     """Each streak with the oldest commit that carried it, walked back from the window.
 
@@ -455,7 +504,24 @@ def dated(
     the same reason: the notices keep the dates the walk had reached, with a warning naming
     the read, because a date short of the streak's age is worth more than failing a tip
     whose required checks were judged.
+
+    The walk has a wall-clock budget, `budget` seconds from when it starts, because the job
+    that runs it is given ten minutes and a slow API can spend that on reads that succeed.
+    The clock is read before every commit and every page rather than during a read, so the
+    retries inside a read already started are not inside it: `reserve` is what one read can
+    take with every attempt it is allowed (`read_seconds()` when none is given), and the
+    walk stops that far short of the budget so the read it starts last still finishes
+    inside it. A walk that runs out stops where it is with a warning, and the notices keep
+    the dates it reached, which is worth more than a job the runner cancels before it
+    reports the tip it had already judged.
+
+    That stop prints one `walk: ` line beside the warning, because a walk that stopped
+    short of the budget has not dated a streak past the deadline it stopped short of: the
+    workflow that files the escalations reads the line and leaves its issue open rather
+    than reading a run that escalated nothing as a clear.
     """
+    clock = clock or now
+    reserve = read_seconds() if reserve is None else reserve
     known = dict(dates)
     oldest = []
     depths = []
@@ -470,10 +536,32 @@ def dated(
     pending = [str(sha) for sha in older]
     page = 1
     walking = list(range(len(repeated)))
+    walked = 0
+    stop = clock() + timedelta(seconds=max(budget - reserve, 0.0))
     while walking:
         # A streak at `WALK_LIMIT` is done; the ones beside it still have commits to walk.
         walking = [index for index in walking if depths[index] < WALK_LIMIT]
         if not walking:
+            break
+        # Checked before every read rather than during one: a read begun here still has its
+        # retries and their pauses to spend afterwards, which is the room `reserve` keeps
+        # for it, so the read starts only while that much budget is still left.
+        if clock() >= stop:
+            # The line the workflow reads before it closes the deadline issue: nothing was
+            # dated past the deadline here, so a run that prints no `escalate: ` line is
+            # not a clear and that issue stays open.
+            print(
+                f"walk: incomplete ({walked} commit(s) walked in its "
+                f"{budget:.0f}-second budget, so a streak the deadline applies to may "
+                "not have been dated)"
+            )
+            print(
+                "warning: the streak walk stopped after "
+                f"{walked} commit(s) to stay inside its {budget:.0f}-second budget with "
+                "room left for one retried read, so their notices keep the dates the "
+                "walk reached",
+                file=sys.stderr,
+            )
             break
         if not pending:
             if more is None:
@@ -504,6 +592,7 @@ def dated(
                 file=sys.stderr,
             )
             break
+        walked += 1
         still = []
         for index in walking:
             run = latest.get(repeated[index].context)
@@ -810,7 +899,7 @@ def check_runs_on(repo, sha, token=None):
     return runs
 
 
-def recent_commits(repo, token=None, page=1):
+def recent_commits(repo, token=None, page=1, at=None):
     """One page of commits and when each landed, newest first.
 
     The first page holds `COMMIT_PAGE` commits, which is more than the window a streak is
@@ -827,10 +916,16 @@ def recent_commits(repo, token=None, page=1):
     date the API does not give is None, left to the walk's warning instead of failing a
     notice. A page past the end of the branch is an empty list rather than an error, which
     is how the walk learns it has reached the first commit.
+
+    Every page asks for the same commit: `at` is the tip the audit already judged, and a
+    walk that paged by branch name could read one commit twice when a push landed between
+    two pages, spending its bound on a history that moved under it. Without `at` the
+    branch's head is resolved for this read, so every page still comes from one history.
     """
+    pinned = at or tip_of(repo, token).sha
     answer = api(
         repo,
-        f"/commits?sha={DEFAULT_BRANCH}&per_page={COMMIT_PAGE}&page={page}",
+        f"/commits?sha={pinned}&per_page={COMMIT_PAGE}&page={page}",
         token,
     )
     if not isinstance(answer, list):
@@ -883,14 +978,20 @@ def audit(
     out, with one more listing page per `COMMIT_PAGE` commits walked. Their dates come with
     those listings, so dating the streak costs no read of its own; a read that fails during
     that walk warns and leaves the notice as it was rather than failing the tip's judgment.
+    The listing is pinned to the tip this call judged, so its pages are one history, and
+    the walk's budget is what `WALK_SECONDS` leaves of the job after the reads above it,
+    less the worst case of one read, so the read it starts last still lands inside the job.
     """
     read_tip = read_tip or tip_of
     read_runs = read_runs or check_runs_on
     read_history = read_history or recent_commits
+    started = now()
     try:
         contexts = required_contexts() if required is None else tuple(required)
         tip = read_tip(repo, token)
-        sampled = [(str(sha), when) for sha, when in read_history(repo, token)]
+        sampled = [
+            (str(sha), when) for sha, when in read_history(repo, token, at=tip.sha)
+        ]
         shas = [sha for sha, _when in sampled]
         dates = {sha: when for sha, when in sampled}
         # A tip that raced the listing is still judged: it is the commit this audit is
@@ -913,7 +1014,11 @@ def audit(
                 dates,
                 repo,
                 token,
-                more=lambda page: read_history(repo, token, page),
+                more=lambda page: read_history(repo, token, page, at=tip.sha),
+                budget=max(
+                    WALK_SECONDS - (now() - started).total_seconds(),
+                    0.0,
+                ),
             )
     except ReadError as error:
         return Tip("", now()), [], [], [str(error)]

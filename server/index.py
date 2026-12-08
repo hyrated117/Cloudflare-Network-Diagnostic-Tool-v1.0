@@ -452,10 +452,11 @@ def json_bracket_depth(text):
     """How deeply brackets nest in `text`, counting only outside string literals.
 
     `json.loads` recurses per level, so a document nested past the recursion limit raises
-    `RecursionError` — not a parse error, which is what the handler used to catch — and
-    took the session with it. The depth is measured before parsing so both servers refuse
-    to parse the same bodies and answer them as raw text; a quote and its escapes are
-    skipped, so a bracket inside a string is not counted.
+    `RecursionError` — not a parse error, which is what the handler used to catch — so
+    the same body got two answers: an error response here, a parsed value in Node. The
+    depth is measured before parsing so both servers refuse to parse the same bodies and
+    answer them as raw text; a quote and its escapes are skipped, so a bracket inside a
+    string is not counted.
     """
     depth = deepest = 0
     in_string = escaped = False

@@ -43,6 +43,19 @@ entries have been removed. The first version in this repository is `1.0.0`.
   the name existed and that the work on it landed. `Tools/test_pre_push.py` builds
   throwaway repositories and pins a merged branch, one ahead, one behind, a branch whose
   remote is gone, a detached HEAD, a shallow clone and a hook's arguments.
+- The main health audit gives a non-required check a deadline rather than noticing it on
+  every run forever: it walks back past the five-commit window while each commit ran the
+  check red, dates the oldest commit that carried the streak from the listing it already
+  read rather than asking for that commit again, and past seven days (`--deadline-days`)
+  prints one `escalate: ` line instead of the notice.
+  `.github/workflows/main-health-audit.yml` files one issue for those lines, found by its
+  title, and closes it when a run prints none, so a run every fifteen minutes files one
+  issue instead of ninety-six; it still does not fail the audit, since a check nothing
+  requires cannot gate a merge and no push repairs a build that fails before it reads the
+  tree. A listing that carries no date for the commit the walk reached leaves the notice
+  as it was and warns, rather than failing a tip whose required checks are fine.
+  `Tools/test_check_main_health.py` pins the walk, its bound, the deadline and the
+  undated case.
 - `Tools/check-changelog-width.py` fails a `CHANGELOG.md` line past 93 columns, and
   `Tools/test_check_changelog_width.py` pins the boundary, the fenced-block exemption and
   the shipped file itself. The limit was the changelog's own, kept by hand, and thirty
@@ -1882,6 +1895,12 @@ entries have been removed. The first version in this repository is `1.0.0`.
   the server does not speak
 
 ### Fixed
+- Part G's step 2 now says the trigger listing carries the same `repo_connection.repo_name`
+  as the build record, not a `repo_name` of its own: the listing route's result nests it
+  under `repo_connection` — Cloudflare's API reference and its own Workers Builds types both
+  show that shape — so an operator following the step was looking for a field the answer
+  does not carry. The stop check is unchanged. Both copies and the record's pin move
+  together, and `Tools/check-runbook-copies.py` is what catches them parting.
 - `Tools/check-audit-runs.py` dates a moved cron from the commit that actually carried it on
   the checked first-parent line. An ordinary merge that integrates a branch's cron move no
   longer takes the credit from the branch commit that set it; a merge that puts an older
@@ -2180,6 +2199,13 @@ entries have been removed. The first version in this repository is `1.0.0`.
   posted under that name could satisfy the merge gate. Each required context is now held
   to that app's id, and an unpinned context — or one pinned to another app — is reported
   with the id it needs
+- `doh_test` reports a response whose body stops before it is complete as a failed request
+  on both servers. Python's `read1` saw a short `Content-Length` body without raising and
+  answered `status: "ok"` with the partial body, while Node answered the bare stream error
+  `aborted`; both now return `DoH response ended before its body was complete`, for a body
+  framed by `Content-Length` and for a chunked body that ends before its last chunk.
+  `Tools/check-conformance.py` serves both cuts from its loopback fixture and asserts the
+  result on each server.
 
 ### Security
 - `export_results` defuses CSV formula injection (CWE-1236) in both servers: a string cell

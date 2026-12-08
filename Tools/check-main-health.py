@@ -76,6 +76,24 @@ and so is every finding that fails the audit, because a run's log is read by nob
 was not already looking for a failure and the summary sits on the run's own page; a
 summary that cannot be written is a warning, not a failure.
 
+That notice has a deadline, because a sentence printed on every run is one a reader learns
+to skip. The audit walks back from the window to the first commit that did not run the
+check red — one that did not report it, ran it green, or was still running it — and dates
+the oldest commit that carried the streak. Once that date is older than `DEADLINE_DAYS`
+(seven, `--deadline-days`), the check is escalated instead of noticed: the run prints an
+`escalate: ` line and `.github/workflows/main-health-audit.yml` files one issue for it,
+found by its title, so the ninety-six runs a day a cron would make still file one issue
+rather than ninety-six comments. A run that prints no such line closes it, so an issue
+left behind by a check that went green does not read as current. The walk is bounded by
+`LOOKBACK` commits, so a streak that reaches all of them is *at least* that old and the
+report says so. The listing the window came from already carries each commit's committer
+date, so dating the streak reads nothing new; a listing that carries no date for the
+commit the walk reached leaves the notice as it was, with a warning, because the deadline
+is not worth failing a tip over. This still does not fail the audit:
+the check cannot gate a merge, and no push to this repository can repair a build that
+fails before it reads the tree, so the escalation asks an integration's owner to fix or
+retire it rather than turning a healthy `main` red.
+
 A read that fails fails the audit. A run that cannot say whether `main` is green has not
 judged it, and exiting zero would claim something it never saw. The retry, the rate-limit
 test and the required checks are `Tools/check-ruleset.py`'s, imported rather than copied:
@@ -92,6 +110,7 @@ offline, with the shapes the API returns.
 
 Usage:
     python Tools/check-main-health.py [--repo owner/name] [--grace-minutes 30]
+        [--deadline-days 7]
 """
 
 import argparse
@@ -101,9 +120,9 @@ import os
 import sys
 import urllib.error
 import urllib.request
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import NamedTuple
+from typing import NamedTuple, Optional
 
 HERE = Path(__file__).resolve().parent
 RULESET_AUDIT = HERE / "check-ruleset.py"
@@ -144,6 +163,16 @@ HISTORY = 5
 # How many of those commits a check must have reported on before it is called a streak.
 # One commit is not one: a single merge can carry a broken check while the branch is fine.
 MIN_STREAK = 2
+# How long a non-required check may stay red on every recent commit before the audit
+# escalates it rather than noticing it again. A week is long enough that a check broken by
+# one merge is repaired first, and short enough that an integration nobody maintains is
+# answered within a release cycle.
+DEADLINE_DAYS = 7.0
+# How many commits a streak may be walked back over to date it. Each older commit costs one
+# read, and only for a check that is already a streak, so the walk stops at the first
+# commit that did not run it red. The bound is what keeps a check red since the repository
+# began from costing a read per commit it has ever had.
+LOOKBACK = 20
 
 _LOADED = {}
 
@@ -180,6 +209,11 @@ class Repeated(NamedTuple):
     # Every one of those runs reported a zero-second duration.
     instant: bool
     url: str
+    # The committer date of the oldest commit that carried the streak, or None when the
+    # listing carries no date for it, and how many commits that walk read. The date is a
+    # lower bound on the streak's age, since the walk stops at `LOOKBACK` commits.
+    since: Optional[datetime] = None
+    depth: int = 0
 
 
 class Tip(NamedTuple):
@@ -343,6 +377,55 @@ def repeated_failures(history, required):
     return sorted(found, key=lambda item: (item.app.casefold(), item.context))
 
 
+def dated(repeated, history, older, read_runs, dates, repo, token):
+    """Each streak with the oldest commit that carried it, walked back from the window.
+
+    `history` is the window the streak was found in, newest first, and `older` is the
+    commits past it, newest first. The walk starts at the oldest window commit that ran the
+    check, then reads commits further back while each one ran it red: a commit that did not
+    report it, ran it green, or was still running it ends the walk there, because the
+    streak may have begun at any of those. So the date reached is a lower bound on the
+    streak's age rather than the day it started, and the report says "at least" for it.
+
+    `dates` maps a commit to when it landed, taken from the listing the walk started with,
+    so dating a streak costs no read of its own: that listing already carries every
+    commit's committer date. A commit the listing has no date for is best effort in the
+    same way — the deadline is a reason to fix an integration, not a judgment of the tip —
+    so the streak's notice is left exactly as it was, with a warning naming the commit,
+    rather than failing an audit whose required checks are fine.
+    """
+    dated_items = []
+    for item in repeated:
+        oldest = None
+        for sha, runs in reversed(history):
+            if latest_runs(runs).get(item.context) is not None:
+                oldest = sha
+                break
+        depth = item.commits
+        # The bound is the walk's own rather than the caller's: a listing longer than the
+        # lookback must not turn one check red since the repository began into a read per
+        # commit it has ever had.
+        for sha in older[: max(LOOKBACK - len(history), 0)]:
+            run = latest_runs(read_runs(repo, sha, token)).get(item.context)
+            if (
+                run is None
+                or str(run.get("status") or "") != COMPLETED
+                or str(run.get("conclusion") or "") in PASSING_CONCLUSIONS
+            ):
+                break
+            oldest = sha
+            depth += 1
+        since = dates.get(oldest) if oldest is not None else None
+        if oldest is not None and since is None:
+            print(
+                f"warning: could not date the streak on {item.context}: the commit "
+                f"listing carries no date for {oldest}",
+                file=sys.stderr,
+            )
+        dated_items.append(item._replace(since=since, depth=depth))
+    return dated_items
+
+
 def cell(text):
     """One table cell, with the Markdown a cell would read as markup escaped.
 
@@ -377,7 +460,7 @@ def cell(text):
     )
 
 
-def step_summary(repeated, findings, counts=""):
+def step_summary(repeated, findings, counts="", escalated=(), deadline=DEADLINE_DAYS):
     """Append the run's verdict and notices to the step summary, when it has one.
 
     A run's log is read by nobody who was not already looking for a failure, so the
@@ -431,6 +514,14 @@ def step_summary(repeated, findings, counts=""):
                 f"| <code>{cell(item.context)}</code> | <code>{cell(item.app)}</code> "
                 f"| {cell(conclusion)} | {item.commits} of {item.total} | {run} |"
             )
+        if escalated:
+            rows += [
+                f"{len(escalated)} of them are past the {deadline:g}-day deadline this "
+                "audit gives a check nobody requires, so the workflow files one issue for "
+                "them and closes it when no run prints one: "
+                + ", ".join(f"`{item.context}`" for item in escalated),
+                "",
+            ]
         rows.append("")
     try:
         with open(path, "a", encoding="utf-8") as handle:
@@ -597,29 +688,54 @@ def check_runs_on(repo, sha, token=None):
 
 
 def recent_commits(repo, token=None):
-    """The newest `HISTORY` commits on the default branch, newest first.
+    """The newest `LOOKBACK` commits and when each landed, newest first.
 
     The tip is normally the first of them; the audit still judges the tip it read when a
-    listing raced it, so a commit made between the two reads is not judged on either.
+    listing raced it, so a commit made between the two reads is not judged on either. The
+    listing is longer than the window a streak is found in, because a streak that is older
+    than the window has to be dated from commits past it, and a listing that stopped at
+    the window could never say a check had been red for longer than those commits span.
+
+    Each commit in the answer carries its own committer date, so the walk dates the oldest
+    commit it reaches from this read rather than asking for that commit again: a date the
+    API does not give is None, left to the walk's warning instead of failing a notice.
     """
-    answer = api(repo, f"/commits?sha={DEFAULT_BRANCH}&per_page={HISTORY}", token)
+    answer = api(repo, f"/commits?sha={DEFAULT_BRANCH}&per_page={LOOKBACK}", token)
     if not isinstance(answer, list):
         raise ReadError(
             f"the API answered for `{DEFAULT_BRANCH}` in {repo} with no commit list, so "
             "the recent commits a streak would be measured over were not read"
         )
-    shas = [str(item.get("sha") or "") for item in answer if isinstance(item, dict)]
-    shas = [sha for sha in shas if sha]
-    if not shas:
+    commits = []
+    for item in answer:
+        if not isinstance(item, dict):
+            continue
+        sha = str(item.get("sha") or "")
+        if not sha:
+            continue
+        commit = item.get("commit")
+        committer = commit.get("committer") if isinstance(commit, dict) else None
+        stamp = str((committer or {}).get("date") or "")
+        try:
+            when = datetime.strptime(stamp, STAMP).replace(tzinfo=timezone.utc)
+        except (TypeError, ValueError):
+            when = None
+        commits.append((sha, when))
+    if not commits:
         raise ReadError(
             f"the API answered for `{DEFAULT_BRANCH}` in {repo} with no commits, so the "
             "recent commits a streak would be measured over were not read"
         )
-    return shas
+    return commits
 
 
 def audit(
-    repo, token=None, read_tip=None, read_runs=None, read_history=None, required=None
+    repo,
+    token=None,
+    read_tip=None,
+    read_runs=None,
+    read_history=None,
+    required=None,
 ):
     """(tip, outcomes, repeated, problems); a read that fails leaves the rest empty.
 
@@ -627,6 +743,12 @@ def audit(
     and so a caller can judge a ref of its own without this file growing a second path.
     The tip's runs are read once and reused when the tip is the first of the recent
     commits, which is what `recent_commits()` returns.
+
+    Only the window is read for every run. The commits past it are read one at a time, and
+    only for a check already found red across the window: a healthy repository pays one
+    listing for them and nothing else, and a repository with a streak pays a read per
+    commit until the streak ends or `LOOKBACK` runs out. Their dates come with that same
+    listing, so dating the streak costs no read of its own.
     """
     read_tip = read_tip or tip_of
     read_runs = read_runs or check_runs_on
@@ -634,19 +756,27 @@ def audit(
     try:
         contexts = required_contexts() if required is None else tuple(required)
         tip = read_tip(repo, token)
-        shas = [str(sha) for sha in read_history(repo, token)]
+        sampled = [(str(sha), when) for sha, when in read_history(repo, token)]
+        shas = [sha for sha, _when in sampled]
+        dates = {sha: when for sha, when in sampled}
         # A tip that raced the listing is still judged: it is the commit this audit is
         # about, and leaving it out would judge required contexts on an older commit.
         if tip.sha not in shas:
             shas.insert(0, tip.sha)
+        window = shas[:HISTORY]
         runs = read_runs(repo, tip.sha, token)
         history = [
             (sha, runs if sha == tip.sha else read_runs(repo, sha, token))
-            for sha in shas
+            for sha in window
         ]
+        repeated = repeated_failures(history, contexts)
+        if repeated:
+            repeated = dated(
+                repeated, history, shas[len(window) :], read_runs, dates, repo, token
+            )
     except ReadError as error:
         return Tip("", now()), [], [], [str(error)]
-    return tip, judge(runs, contexts), repeated_failures(history, contexts), []
+    return tip, judge(runs, contexts), repeated, []
 
 
 def minutes_on(tip, at=None):
@@ -655,7 +785,16 @@ def minutes_on(tip, at=None):
     return (at - tip.committed).total_seconds() / 60.0
 
 
-def report(repo, tip, outcomes, repeated, problems, at=None, grace=GRACE_MINUTES):
+def report(
+    repo,
+    tip,
+    outcomes,
+    repeated,
+    problems,
+    at=None,
+    grace=GRACE_MINUTES,
+    deadline=DEADLINE_DAYS,
+):
     """Print every verdict, write the summary, and return the exit status.
 
     A `FAIL: ` line goes to stderr for each finding, which is what the workflow's issue
@@ -669,13 +808,14 @@ def report(repo, tip, outcomes, repeated, problems, at=None, grace=GRACE_MINUTES
     with the streak notices, in one block after the verdict is known, so a run that
     fails says why on its own page and not only in a log the issue links to.
     """
+    at = at or now()
     findings = []
     for problem in problems:
         print(f"FAIL: {problem}", file=sys.stderr)
         findings.append(problem)
     if problems:
         # Nothing was judged, so there are no counts: the reason is the finding.
-        step_summary(repeated, findings)
+        step_summary(repeated, findings, deadline=deadline)
         return 1
 
     shown = tip.sha[:7]
@@ -753,6 +893,7 @@ def report(repo, tip, outcomes, repeated, problems, at=None, grace=GRACE_MINUTES
                     f"the tip of `{DEFAULT_BRANCH}` at all{noted}, {minutes} minute(s) "
                     "after it landed"
                 )
+    escalated = []
     for item in repeated:
         duration = (
             " (a zero-second duration on each, so the timestamps say the run did not "
@@ -760,17 +901,45 @@ def report(repo, tip, outcomes, repeated, problems, at=None, grace=GRACE_MINUTES
             if item.instant
             else ""
         )
+        days = None
+        if item.since is not None:
+            days = max((at - item.since).total_seconds() / 86400.0, 0.0)
+        if days is not None and days >= deadline:
+            # The deadline has passed, so the notice is replaced rather than repeated: the
+            # line the workflow reads names the check, the date the streak reaches and the
+            # deadline it is past, and one issue is filed for it instead of one comment a
+            # run. It is still not a `FAIL`: nothing that gates a merge is wrong here.
+            escalated.append(item)
+            print(
+                f"escalate: {item.context}: {item.app} concluded {item.conclusion} on "
+                f"every commit of `{DEFAULT_BRANCH}` that ran it for at least "
+                f"{max(int(days), 1)} day(s), back to {item.since:%Y-%m-%d}, past the "
+                f"{deadline:g}-day deadline this audit gives a check nobody requires, so "
+                f"the workflow files one issue for it; it still cannot block a merge: "
+                f"{item.url}"
+            )
+            continue
+        deadline_note = ""
+        if item.since is not None:
+            deadline_note = (
+                f" (red on every commit that ran it since at least "
+                f"{item.since:%Y-%m-%d}, and it reaches the {deadline:g}-day deadline on "
+                f"{item.since + timedelta(days=deadline):%Y-%m-%d})"
+            )
         print(
             f"notice {item.context}: {item.app} concluded {item.conclusion} on all "
             f"{item.commits} of the last {item.total} commits of `{DEFAULT_BRANCH}` "
             f"that ran it{duration}, so no recent commit carries a green verdict from "
             f"it; it is not required, so it cannot block a merge: {item.url}"
+            f"{deadline_note}"
         )
     counts = f"{passed} passed, {red} red, {pending} pending, {missing} missing"
     if repeated:
         counts = (
             f"{counts}, {len(repeated)} non-required check(s) red on every recent commit"
         )
+    if escalated:
+        counts = f"{counts}, {len(escalated)} past the escalation deadline"
     if red or late:
         print(
             f"{red + late} required check(s) on the tip of `{DEFAULT_BRANCH}` ({shown}) "
@@ -778,7 +947,7 @@ def report(repo, tip, outcomes, repeated, problems, at=None, grace=GRACE_MINUTES
             f"or conclude within {grace:g} minutes; {counts}",
             file=sys.stderr,
         )
-        step_summary(repeated, findings, counts)
+        step_summary(repeated, findings, counts, escalated, deadline)
         return 1
     if raw < -grace and (pending or missing):
         message = (
@@ -789,7 +958,7 @@ def report(repo, tip, outcomes, repeated, problems, at=None, grace=GRACE_MINUTES
         )
         print(f"FAIL: {message}", file=sys.stderr)
         findings.append(message)
-        step_summary(repeated, findings, counts)
+        step_summary(repeated, findings, counts, escalated, deadline)
         return 1
     print(
         f"ok {len(outcomes)} required check(s) on the tip of `{DEFAULT_BRANCH}` ({shown}): "
@@ -800,7 +969,7 @@ def report(repo, tip, outcomes, repeated, problems, at=None, grace=GRACE_MINUTES
     # say otherwise. Printed for every passing run, so the closer never has to guess from
     # the lines above.
     print(f"state: {'complete' if not (pending or missing) else 'partial'} ({counts})")
-    step_summary(repeated, findings, counts)
+    step_summary(repeated, findings, counts, escalated, deadline)
     return 0
 
 
@@ -820,6 +989,15 @@ def main(argv=None):
             f"not concluded before that is a finding (default {GRACE_MINUTES:g})"
         ),
     )
+    parser.add_argument(
+        "--deadline-days",
+        type=float,
+        default=DEADLINE_DAYS,
+        help=(
+            "days a non-required check may stay red on every recent commit before the "
+            f"audit escalates it instead of noticing it (default {DEADLINE_DAYS:g})"
+        ),
+    )
     args = parser.parse_args(argv)
 
     if not args.repo:
@@ -832,7 +1010,13 @@ def main(argv=None):
     token = os.environ.get("GITHUB_TOKEN") or None
     tip, outcomes, repeated, problems = audit(args.repo, token)
     return report(
-        args.repo, tip, outcomes, repeated, problems, grace=args.grace_minutes
+        args.repo,
+        tip,
+        outcomes,
+        repeated,
+        problems,
+        grace=args.grace_minutes,
+        deadline=args.deadline_days,
     )
 
 

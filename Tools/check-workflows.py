@@ -829,6 +829,20 @@ SCHEDULED_AUDITS = (
         # own last line says it judged them all. `state` is the branch that selects the
         # stronger sentence, `log` the file that state is read from, and `never` names what
         # goes wrong when the stronger sentence escapes that branch.
+        # The deadline a check nobody requires is given: past it the audit prints one
+        # `escalate: ` line instead of the notice, and this step turns those lines into one
+        # issue. `marker` is the prefix the audit prints, `log` the file the step reads,
+        # `title` the job variable naming the issue, and `never` what is lost when the step
+        # is dropped: the deadline becomes a log line nobody reads.
+        "escalation": {
+            "marker": "escalate: ",
+            "log": "main-health.log",
+            "title": "DEADLINE_ISSUE",
+            "never": (
+                "a check red past its deadline would be reported nowhere but a log line "
+                "nobody reads"
+            ),
+        },
         "closer": {
             "log": "main-health.log",
             "state": '"$state" = \'complete\'',
@@ -3152,6 +3166,14 @@ past 65,536 characters is refused with a 422 that files nothing.
     drill's issue does not outlive its drill; that is the one place a step may have two
     lookups, and both are the same pinned line.
 
+    An audit whose entry declares `escalation` carries the step that files the deadline the
+    notice has: past seven days a non-required check red on every recent commit is printed
+    as one `escalate: ` line, and the step turns those lines into one issue. It is held to
+    what makes that once rather than per run — a lookup with `--limit 1000` under the title
+    the step names, a create only when no issue is open, a close when a run prints none —
+    and to running on a pass alone, since a failed audit files its own issue and must not
+    close this one over a red tip.
+
     Every reporter also has to name the repository for `gh` in its own env, whatever
     composes its body: a failed checkout leaves no `origin` for `gh` to infer, and the step
     that reports that failure is the one such a run reaches, so without it that step writes
@@ -3991,6 +4013,102 @@ past 65,536 characters is refused with a 422 that files nothing.
                             f"closes the drill's issue — `{DRILL_PASS_CLAIM}` — so a reader "
                             "is left without what closes it"
                         )
+
+    # A check nobody requires is noticed on every run, and a notice repeated forever is a
+    # line readers learn to skip. The audit dates a streak and, past its deadline, prints
+    # one `escalate: ` line instead, so an entry that declares `escalation` must carry the
+    # step that turns those lines into one issue. Every way that step can be lost is
+    # silent: dropped, the escalation is a log line nobody reads; filed per run, it is the
+    # ninety-six issues a day the deadline exists to stop; run on a failed audit, it can
+    # close the issue while the tip is red; and without the close, an issue over a check
+    # that went green outlives the fault it names.
+    escalation = audit.get("escalation")
+    if escalation:
+        title = escalation["title"]
+        steps_now = [
+            step
+            for job in jobs.values()
+            if isinstance(job, dict)
+            for step in job.get("steps") or []
+            if isinstance(step, dict)
+        ]
+        escalators = [
+            step
+            for step in steps_now
+            if "issue create" in str(step.get("run") or "")
+            and "issue close" in str(step.get("run") or "")
+            and escalation["log"] in str(step.get("run") or "")
+        ]
+        if not escalators:
+            fail(
+                f"{label}: no step files the escalation a non-required check past its "
+                f"deadline earns, so {escalation['never']}"
+            )
+        else:
+            step = escalators[0]
+            escalating = str(step.get("run") or "")
+            escalating_env = (
+                step.get("env") if isinstance(step.get("env"), dict) else {}
+            )
+            guard = str(step.get("if") or "")
+            if "success" not in guard:
+                fail(
+                    f"{label}: the step that files the escalation is guarded by "
+                    f"{guard.strip()!r} instead of `if: success()`, so it also runs on a "
+                    "tip the audit found red and can close the escalation issue over it"
+                )
+            if str(escalating_env.get("GH_TOKEN", "")).strip() != AUDIT_TOKEN:
+                fail(
+                    f"{label}: the step that files the escalation does not set "
+                    f"`GH_TOKEN: {AUDIT_TOKEN}`, so `gh` refuses the write and the "
+                    "deadline is reported nowhere"
+                )
+            if str(escalating_env.get("GH_REPO", "")).strip() != REPO_CONTEXT:
+                fail(
+                    f"{label}: the step that files the escalation does not set `GH_REPO: "
+                    f"{REPO_CONTEXT}`, so `gh` has no repository to file it in"
+                )
+            if not PIPEFAIL_SET.search(escalating):
+                fail(
+                    f"{label}: the step that files the escalation does not run under "
+                    "`set -o pipefail`, so a failed `gh issue list` piped into `head` "
+                    "reads as \"no issue open\" and a second issue is filed"
+                )
+            if f"grep '^{escalation['marker']}'" not in escalating:
+                fail(
+                    f"{label}: the step that files the escalation does not read the "
+                    f"`{escalation['marker']}` lines the audit prints, so it either files "
+                    "nothing or files on a run that escalated nothing"
+                )
+            if not str(escalating_env.get(title, "")).strip():
+                fail(
+                    f"{label}: the step that files the escalation sets no {title}, so "
+                    "its lookup and its create name different issues and every run files "
+                    "a new one"
+                )
+            elif "$" + title not in escalating:
+                fail(
+                    f"{label}: the step that files the escalation never reads ${title}, "
+                    "so the issue it looks up is not the one it files"
+                )
+            elif "--limit 1000" not in escalating:
+                fail(
+                    f"{label}: the escalation lookup does not pass `--limit 1000`, so a "
+                    "full issue list reads as \"no issue open\" and the escalation is "
+                    "filed again on every run"
+                )
+            if 'if [ -z "$number" ]; then' not in escalating:
+                fail(
+                    f"{label}: the escalation step files without first checking that no "
+                    "issue is open, so a run every fifteen minutes files ninety-six "
+                    "issues a day — the repetition the deadline exists to end"
+                )
+            if 'elif [ -n "$number" ]; then' not in escalating:
+                fail(
+                    f"{label}: the escalation step never closes its issue when a run "
+                    "prints no escalation, so an issue over a check that went green "
+                    "outlives the fault it names"
+                )
 
     # `gh` with no token refuses the write, so a step that omits it announces nothing and
     # the failure it exists to report never reaches the issue list.

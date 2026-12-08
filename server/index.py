@@ -35,6 +35,10 @@ DNS_INVALID = "domain is not a valid hostname"
 # "no addresses" keeps the two servers' answers identical.
 DNS_NO_ANSWER = "domain does not resolve"
 DOH_BLOCKED_MESSAGE = "url must not target a loopback, private or link-local address"
+# A body that stops before it is complete: a Content-Length it does not fill, or a chunked
+# stream that ends before its last chunk. Node's stream reports both as `aborted`; one
+# message keeps the two servers' answers identical and says what happened.
+DOH_INCOMPLETE_MESSAGE = "DoH response ended before its body was complete"
 # The connect, status line, headers and body, after the name is resolved; see
 # read_with_deadline() and docs/Modules.md.
 DOH_TIMEOUT_SECONDS = 5
@@ -395,6 +399,7 @@ def read_with_deadline(response, deadline):
         return bounded_read(response.read, MAX_DOH_BYTES + 1, deadline)
     chunks = []
     remaining_bytes = MAX_DOH_BYTES + 1
+    ended = False
     while remaining_bytes > 0:
         remaining = deadline - time.monotonic()
         if remaining <= 0:
@@ -412,9 +417,14 @@ def read_with_deadline(response, deadline):
             # No socket to set a timeout on: the read is bounded by the clock instead.
             chunk = bounded_read(read, size, deadline)
         if not chunk:
+            ended = True
             break
         chunks.append(chunk)
         remaining_bytes -= len(chunk)
+    # `read1` stops at a clean end of stream without raising, unlike `read()`: a body that
+    # ended with bytes still promised by Content-Length is the cut `read()` would raise for.
+    if ended and getattr(response, "length", None):
+        raise http.client.IncompleteRead(b"")
     return b"".join(chunks)
 
 
@@ -762,6 +772,14 @@ class DiagnosticServer:
             # The address that answered is one the tool must not reach. Like a refused
             # literal, that is a protocol error rather than a request that failed.
             raise
+        except http.client.IncompleteRead:
+            # The body stopped before it was complete: a Content-Length it did not fill, or a
+            # chunked stream that ended before its last chunk. Both servers report that as a
+            # failed request rather than a short success (docs/Modules.md). But when the
+            # deadline closed the socket mid-body, the cut is the clock's rather than the
+            # endpoint's, and the shared timeout message wins.
+            error = doh_timeout_message() if guard.expired else DOH_INCOMPLETE_MESSAGE
+            return {"tool": "doh_test", "url": url, "status": "error", "error": error, "timestamp": now()}
         except socket.gaierror:
             # The transport's own lookup failed — a name that stopped resolving, or one the
             # pre-flight read differently. The shared message, not the resolver's wording,

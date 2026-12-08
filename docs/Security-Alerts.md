@@ -8,15 +8,16 @@ Readings here are dated. The alert data below was read on **2026-12-07**, with `
 `cd8c2a3` ("Say the recorded start ends a schedule's absence, not only its wait (#229)").
 The fix states were re-read on **2026-12-08**, with `main` at `d15e635`: #215 and #220 are
 both merged, so every fix below is on `main`. The alert list was read again on
-**2026-12-08**, with `main` at `7a33d3b`, and four of the ten were dismissed: the six rows
-below that are still open have no second `AI Scan` analysis to close them.
+**2026-12-08**, with `main` at `7a33d3b`, and four of the ten were dismissed there; `#5` and
+`#12` followed the same day, once this register was on `main` at `8f29f4e`. The four rows
+still open have no second `AI Scan` analysis to close them.
 
 ## The reading
 
 | Property | Value |
 | --- | --- |
-| Open alerts | 6 (`#5`, `#6`, `#9`, `#10`, `#12`, `#13`) |
-| Dismissed | 4 (`#4`, `#7`, `#8`, `#11`), 2026-12-08 |
+| Open alerts | 4 (`#6`, `#9`, `#10`, `#13`) |
+| Dismissed | 6 (`#4`, `#5`, `#7`, `#8`, `#11`, `#12`), 2026-12-08 |
 | Tool | `AI Scan`, category `security-generic` |
 | Analysed commit | `47b5f93` — "Harden release workflow and update actions", 2026-11-20 |
 | Ref | `refs/heads/main` |
@@ -42,14 +43,14 @@ gives the commit that changes it.
 | Alert | Rule | Severity | Where scanned | Last scan | Fix | State |
 | --- | --- | --- | --- | --- | --- | --- |
 | `#4` | CWE-918 SSRF | high | `server/index.js:79` | 2026-11-22 | PR #220 — `d15e635` (blocked ranges, redirects refused) | **Dismissed** 2026-12-08, fix on `main` |
-| `#5` | CWE-1236 CSV formula | medium | `server/index.js:125` | 2026-11-22 | PR #215 — `57594c0` (formula guard on keys and string cells) | **Fixed on `main`**, alert stale |
+| `#5` | CWE-1236 CSV formula | medium | `server/index.js:125` | 2026-11-22 | PR #215 — `57594c0` (formula guard on keys and string cells) | **Dismissed** 2026-12-08, fix on `main` |
 | `#6` | CWE-400 resource use | medium | `server/index.js:83` | 2026-11-22 | `a07c88c` (64 KiB cap while reading, both servers) | **Fixed on `main`**, alert stale |
 | `#7` | CWE-400 resource use | medium | `server/index.py:77` | 2026-11-22 | PR #220 — `d15e635` (`read_with_deadline`) | **Dismissed** 2026-12-08, fix on `main` |
 | `#8` | CWE-248 uncaught exception | medium | `server/index.py:83` | 2026-11-22 | PR #220 — `d15e635` (parse depth capped at 100) | **Dismissed** 2026-12-08, fix on `main` |
 | `#9` | CWE-88 argument injection | low | `server/index.js:98` | 2026-11-22 | `75a17c1` (destination starting with `-` refused) | **Fixed on `main`**, alert stale |
 | `#10` | CWE-88 argument injection | low | `server/index.py:96` | 2026-11-22 | `75a17c1` (destination starting with `-` refused) | **Fixed on `main`**, alert stale |
 | `#11` | CWE-918 SSRF | medium | `server/index.py:77` | 2026-11-22 | PR #220 — `d15e635` (blocked ranges, redirects refused) | **Dismissed** 2026-12-08, fix on `main` |
-| `#12` | CWE-1236 CSV formula | medium | `server/index.py:127` | 2026-11-22 | PR #215 — `57594c0` (formula guard on keys and string cells) | **Fixed on `main`**, alert stale |
+| `#12` | CWE-1236 CSV formula | medium | `server/index.py:127` | 2026-11-22 | PR #215 — `57594c0` (formula guard on keys and string cells) | **Dismissed** 2026-12-08, fix on `main` |
 | `#13` | CWE-248 uncaught exception | medium | `server/index.py:77` | 2026-11-22 | `261a4f3` (`HTTPException` caught around the DoH request) | **Fixed on `main`**, alert stale |
 
 ## Already fixed on `main`
@@ -74,8 +75,8 @@ register names the commit rather than a number.
 **Why they are still open:** a code-scanning alert closes when an analysis of `main` by
 the same tool no longer finds it (or when it is dismissed). Nothing about a merge moves
 the alert. The tool's only analysis is the 2026-11-20 tree, so these four remain listed
-with a `47b5f93` instance until a new `AI Scan` upload lands on `main` — which is also
-true of the six below.
+with a `47b5f93` instance until a new `AI Scan` upload lands on `main` — which was also
+true of the six below until they were dismissed on 2026-12-08.
 
 ## Fixed by #215 and #220, merged on 2026-12-07 and 2026-12-08
 
@@ -99,13 +100,14 @@ The branch commits those pull requests were reviewed at (`0024ab1`, `f08817b`, `
 `51ee76b`) are not on `main`: both were squash-merged, so the squash commit is the fix the
 rows name.
 
-Of these six, `#4`, `#7`, `#8` and `#11` were dismissed on 2026-12-08 with reason `won't
-fix` and a comment naming PR #220, the commit that carries the fix and the check pinning it
-on `main`: the conformance run's blocked-target and redirect cases for the two SSRF rows,
-`Tools/test_doh_deadline.py` for the deadline row, and the conformance deep-body-then-ping
-case for the `RecursionError` row. Those checks ran green at `7a33d3b`, where
-`Tools/run-tests.py` also passed 31 of 31. `#5` and `#12` stayed open: their fix is #215, which this reading did
-not dismiss, and their guard is pinned by `check_csv_formula` in the same conformance run.
+All six were dismissed on 2026-12-08 with reason `won't fix` and a comment naming the pull
+request, the commit that carries the fix and the check pinning it on `main`. `#4`, `#7`,
+`#8` and `#11` name PR #220 — the conformance run's blocked-target and redirect cases for
+the two SSRF rows, `Tools/test_doh_deadline.py` for the deadline row, and the conformance
+deep-body-then-ping case for the `RecursionError` row. `#5` and `#12` name PR #215 and
+`check_csv_formula`, which asserts each guarded cell against a written-down answer rather
+than only comparing the two servers. Those checks ran green at `7a33d3b` and again at
+`8f29f4e`, where `Tools/run-tests.py` passed 31 of 31.
 
 ## Why no other scan can close these
 
@@ -120,9 +122,9 @@ different tool's clean upload says nothing about an `ai-scan/*` alert.
   `fixed` on 2026-11-17 and 2026-12-02, which is the mechanism working when a tool does
   re-analyse; it does not reach `ai-scan/cwe-918`, `-1236`, `-400`, `-248` or `-88`.
 - **A new `AI Scan` analysis is the only thing that re-judges a row.** All ten fixes are on
-  `main` now, so one analysis of the current tree would close the six open rows. Merging
+  `main` now, so one analysis of the current tree would close the four open rows. Merging
   #215 and #220 changed nothing on the Security tab, because that upload is what closes an
-  alert; dismissal is the other exit, and the four rows above took it on 2026-12-08.
+  alert; dismissal is the other exit, and the six rows above took it on 2026-12-08.
 - **The uploader may be dormant or may have been a single upload.** The API shows one
   analysis and no successor either way; which it is lives in the repository's Security
   settings, not in the alert data.

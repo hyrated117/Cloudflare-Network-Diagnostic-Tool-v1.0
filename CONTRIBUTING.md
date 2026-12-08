@@ -118,6 +118,10 @@ brings that line under the limit and the fix would be to move the link, not to b
 `docs/Workers-Builds.md` and the record beside it are left alone: that text is the app's,
 and `Tools/check-runbook-copies.py` compares the two copies line by line. Both checks read
 their rules from `Tools/prose_width.py`, so the number and the exemptions are written once.
+Both take `--fix`, which writes the wrap instead of asking for it: each reported line is
+split between two of its atoms, so every word, code span and link comes out as it went in,
+and a line already inside the limit is never touched — a wrap only adds breaks, never a
+join.
 
 One check has modes CI cannot run. `Tools/check-runbook-copies.py --live <file>
 --revision <n>` holds the pinned revision and the recorded text to a read of the Freebuff

@@ -14,6 +14,15 @@ entries have been removed. The first version in this repository is `1.0.0`.
 ## [Unreleased]
 
 ### Added
+- Both width checks take `--fix`, which writes the wrap instead of asking for it: each
+  reported line is split between two atoms in `Tools/prose_width.py`, so the words, the
+  code spans and the links come out as they went in, and `same_atoms()` is the comparison
+  that says so. A line already inside the limit is never touched, so a wrap only adds
+  breaks and never joins two, and a line holding one run past the limit is left whole and
+  still reported, since splitting it would add breaks and leave that run over anyway.
+  `Tools/test_check_doc_width.py` pins the atoms, the marker a list item and a quote keep,
+  and that every covered file is already at the point where a second wrap changes nothing;
+  `Tools/test_check_changelog_width.py` pins the same for the changelog itself.
 - `Tools/run-tests.py` installs the one package the suite needs when the interpreter it
   starts under has none: it builds `.venv` beside the checkout from the wheels committed
   under `Tools/wheels` — `--no-index`, the pin `ci.yml` installs — and runs the suite

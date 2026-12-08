@@ -16,10 +16,17 @@ compares patches rather than commits, so a branch it marks entirely `-` is work 
 landed too; a branch carrying one change that never landed still reads as work to push.
 
 Read-only. Every command here reads a ref — `rev-parse`, `merge-base --is-ancestor`,
-`rev-list --count`, and with `--live` one `ls-remote` — and nothing writes one, so the
-check can run before any push without changing what would be pushed. The remote column is
-read from the last fetch unless `--live` is passed, so the check works with no network and
-no credentials, and a stale answer is one `git fetch` away.
+`rev-list --count`, `rev-parse --is-shallow-repository`, and with `--live` one
+`ls-remote` — and nothing writes one, so the check can run before any push without
+changing what would be pushed. The remote column is read from the last fetch unless
+`--live` is passed, so the check works with no network and no credentials, and a stale
+answer is one `git fetch` away.
+
+A shallow checkout is refused rather than answered. `rev-list` stops at the shallow
+boundary, so a count and an ancestry test against a base on the other side of it would be
+guesses dressed as findings — the one thing a read that cannot look must not do. The
+refusal names `git fetch --unshallow`, which is the reader's command to run: this check
+reads and does not fetch, so a hook cannot silently pull a hundred thousand commits.
 
     python3 Tools/pre-push.py                  # the branch checked out here
     python3 Tools/pre-push.py my-branch        # another branch
@@ -73,6 +80,12 @@ def commit_named(ref, cwd=ROOT):
 def is_ancestor(older, newer, cwd=ROOT):
     """Whether `older` is reachable from `newer`, which is what "already merged" means."""
     return git("merge-base", "--is-ancestor", older, newer, cwd=cwd)[0] == 0
+
+
+def is_shallow(cwd=ROOT):
+    """Whether history stops before the root commit, so ancestry would be a guess."""
+    status, said = git("rev-parse", "--is-shallow-repository", cwd=cwd)
+    return status == 0 and said == "true"
 
 
 def ahead_behind(base, tip, cwd=ROOT):
@@ -133,8 +146,8 @@ def verdicts(cwd=ROOT, branch=None, base="origin/main", remote="origin", live=Fa
 
     A level is `ok` when the push would do what the author expects, `warn` when it would
     duplicate or recreate work the merge already retired, and `error` when nothing could
-    be judged — a detached HEAD, a branch this checkout does not have, a base it has never
-    fetched, a remote it cannot ask. Being behind the base is a fact about the tree rather
+    be judged —     a detached HEAD, a branch this checkout does not have, a history cut short by a
+    shallow clone, a base it has never fetched, a remote it cannot ask. Being behind the base is a fact about the tree rather
     than a refusal, so it is reported as an `ok` line that does not change the exit status.
     Those are told apart because a check that cannot look must not report a pass.
     """
@@ -150,6 +163,15 @@ def verdicts(cwd=ROOT, branch=None, base="origin/main", remote="origin", live=Fa
     tip = commit_named(f"refs/heads/{branch}", cwd)
     if tip is None:
         return [(ERROR, f"{branch} is not a branch in this checkout")]
+    if is_shallow(cwd):
+        return [
+            (
+                ERROR,
+                f"this checkout's history is shallow, so {branch} cannot be compared "
+                f"with {base}: counts and ancestry stop at the shallow boundary. Run "
+                "`git fetch --unshallow` and read again; this check does not fetch.",
+            )
+        ]
     base_tip = commit_named(base, cwd)
     if base_tip is None:
         return [(ERROR, f"{base} is not in this checkout; run `git fetch {remote} main` first")]

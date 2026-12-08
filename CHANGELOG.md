@@ -34,9 +34,12 @@ entries have been removed. The first version in this repository is `1.0.0`.
   `ok` line, since a hook that refused being behind would block ordinary pushes. "Already
   in `main`" is read by ancestry and by `git cherry`, because a squash merge leaves the
   branch's commits where they were and writes one new commit carrying their changes —
-  without that second read the case the tool exists for would report as work to push.
-  `Tools/test_pre_push.py` builds throwaway repositories and pins a merged branch, one
-  ahead, one behind, a branch whose remote is gone, a detached HEAD and a hook's arguments.
+  without that second read the case the tool exists for would report as work to push. A
+  shallow checkout is refused rather than answered: a count or an ancestry test that stops
+  at the shallow boundary is a guess, so the refusal names `git fetch --unshallow` and
+  fetches nothing itself. `Tools/test_pre_push.py` builds throwaway repositories and pins a
+  merged branch, one ahead, one behind, a branch whose remote is gone, a detached HEAD, a
+  shallow clone and a hook's arguments.
 - The five second deadline now covers the TLS handshake, and is tested rather than
   assumed: `Tools/check-conformance.py` connects to a fixture that dribbles handshake
   records it never finishes, and asserts both servers answer `DoH request exceeded 5

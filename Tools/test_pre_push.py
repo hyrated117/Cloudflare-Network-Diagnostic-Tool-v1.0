@@ -197,6 +197,35 @@ class Unjudgeable(Repository):
         self.assertTrue(any(line.startswith("warn: ") for line in printed))
 
 
+class Shallow(Repository):
+    """A depth-1 clone cannot answer an ancestry question, so it is refused."""
+
+    def clone(self, depth="1"):
+        target = pathlib.Path(tempfile.mkdtemp(prefix="pre-push-shallow."))
+        self.addCleanup(shutil.rmtree, target, True)
+        options = [f"--depth={depth}"] if depth else []
+        self.git("clone", "-q", *options, f"file://{self.root}", str(target))
+        return target
+
+    def test_a_shallow_checkout_is_an_error_naming_the_complete_fetch(self):
+        self.at(BASE, self.commit())
+        self.commit("two.txt", "two\n")
+        lines = pre_push.verdicts(cwd=self.clone())
+        self.assertEqual(len(lines), 1, lines)
+        self.assertEqual(lines[0][0], "error")
+        self.assertIn("history is shallow", lines[0][1])
+        self.assertIn("git fetch --unshallow", lines[0][1])
+        self.assertIn("does not fetch", lines[0][1])
+
+    def test_a_complete_checkout_is_judged_as_usual(self):
+        # The same repository, copied without a depth, is not refused: the refusal is
+        # about this checkout's history and nothing else.
+        self.at(BASE, self.commit())
+        self.commit("two.txt", "two\n")
+        self.assertFalse(pre_push.is_shallow(self.clone(depth=None)))
+        self.assertTrue(pre_push.is_shallow(self.clone()))
+
+
 class LiveRead(Repository):
     """`--live` lets the remote's own answer decide, including that it cannot be asked."""
 

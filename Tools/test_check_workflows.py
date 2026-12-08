@@ -4437,6 +4437,114 @@ class AuditTriggerRule(unittest.TestCase):
         self.assertIn("as --trigger", problems[0])
 
 
+class DeadlineEscalationRule(unittest.TestCase):
+    """The step that files one issue for a check past its deadline.
+
+    Past the deadline the audit prints one `escalate: ` line instead of the notice, and the
+    workflow turns those lines into a single issue. These cases drop the step, unguard it,
+    and break each of the things that make it once rather than ninety-six times a day.
+    """
+
+    AUDIT = check_workflows.SCHEDULED_AUDITS[2]
+    LABEL = ".github/workflows/main-health-audit.yml"
+    SPEC = AUDIT["escalation"]
+
+    def setUp(self):
+        check_workflows.problems.clear()
+
+    def shipped(self):
+        import yaml
+
+        path = pathlib.Path(__file__).resolve().parent.parent / self.LABEL
+        data = yaml.safe_load(path.read_text(encoding="utf-8"))
+        if True in data:
+            data["on"] = data.pop(True)
+        return data
+
+    def steps(self, data):
+        return next(iter(data["jobs"].values()))["steps"]
+
+    def escalator(self, data):
+        return next(
+            step
+            for step in self.steps(data)
+            if "issue create" in str(step.get("run") or "")
+            and "issue close" in str(step.get("run") or "")
+        )
+
+    def failures(self, data):
+        quiet(check_workflows.check_scheduled_audit, self.LABEL, data, self.AUDIT)
+        return check_workflows.problems
+
+    @unittest.skipUnless(HAVE_YAML, "check-workflows.py imports PyYAML inside main()")
+    def test_the_shipped_step_passes(self):
+        self.assertEqual(self.failures(self.shipped()), [])
+
+    @unittest.skipUnless(HAVE_YAML, "check-workflows.py imports PyYAML inside main()")
+    def test_a_dropped_step_files_nothing(self):
+        data = self.shipped()
+        self.steps(data).remove(self.escalator(data))
+        problems = self.failures(data)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("no step files the escalation", problems[0])
+
+    @unittest.skipUnless(HAVE_YAML, "check-workflows.py imports PyYAML inside main()")
+    def test_a_step_that_runs_on_a_failed_audit_fails(self):
+        data = self.shipped()
+        self.escalator(data)["if"] = "always()"
+        problems = self.failures(data)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("instead of `if: success()`", problems[0])
+
+    @unittest.skipUnless(HAVE_YAML, "check-workflows.py imports PyYAML inside main()")
+    def test_a_step_that_files_per_run_fails(self):
+        data = self.shipped()
+        step = self.escalator(data)
+        step["run"] = step["run"].replace(
+            'if [ -z "$number" ]; then', "if true; then", 1
+        )
+        problems = self.failures(data)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("ninety-six", problems[0])
+
+    @unittest.skipUnless(HAVE_YAML, "check-workflows.py imports PyYAML inside main()")
+    def test_a_step_that_never_closes_its_issue_fails(self):
+        data = self.shipped()
+        step = self.escalator(data)
+        step["run"] = step["run"].replace(
+            'elif [ -n "$number" ]; then', "elif false; then", 1
+        )
+        problems = self.failures(data)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("never closes its issue", problems[0])
+
+    @unittest.skipUnless(HAVE_YAML, "check-workflows.py imports PyYAML inside main()")
+    def test_a_step_that_reads_another_line_fails(self):
+        data = self.shipped()
+        step = self.escalator(data)
+        step["run"] = step["run"].replace("grep '^escalate: '", "grep '^NOTICE'")
+        problems = self.failures(data)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("`escalate: ` lines the audit prints", problems[0])
+
+    @unittest.skipUnless(HAVE_YAML, "check-workflows.py imports PyYAML inside main()")
+    def test_a_lookup_that_reads_gh_s_short_page_fails(self):
+        data = self.shipped()
+        step = self.escalator(data)
+        step["run"] = step["run"].replace("--limit 1000", "--limit 30")
+        problems = self.failures(data)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("--limit 1000", problems[0])
+
+    @unittest.skipUnless(HAVE_YAML, "check-workflows.py imports PyYAML inside main()")
+    def test_a_step_without_a_token_fails(self):
+        data = self.shipped()
+        del self.escalator(data)["env"]["GH_TOKEN"]
+        problems = self.failures(data)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("does not set `GH_TOKEN", problems[0])
+
+
 class CloserClaimRule(unittest.TestCase):
     """The main-health closer says every check passed only when it judged every check.
 

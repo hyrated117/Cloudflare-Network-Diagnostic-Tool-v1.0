@@ -13,6 +13,18 @@ entries have been removed. The first version in this repository is `1.0.0`.
 ## [Unreleased]
 
 ### Added
+- The main health audit gives a non-required check a deadline rather than noticing it on
+  every run forever: it walks back past the five-commit window while each commit ran the
+  check red, dates the oldest commit that carried the streak from the listing it already
+  read rather than asking for that commit again, and past seven days (`--deadline-days`)
+  prints one `escalate: ` line instead of the notice.
+  `.github/workflows/main-health-audit.yml` files one issue for those lines, found by its
+  title, and closes it when a run prints none, so a run every fifteen minutes files one
+  issue instead of ninety-six; it still does not fail the audit, since a check nothing
+  requires cannot gate a merge and no push repairs a build that fails before it reads the
+  tree. A listing that carries no date for the commit the walk reached leaves the notice
+  as it was and warns, rather than failing a tip whose required checks are fine. `Tools/test_check_main_health.py` pins the
+  walk, its bound, the deadline and the undated case.
 - The five second deadline now covers the TLS handshake, and is tested rather than
   assumed: `Tools/check-conformance.py` connects to a fixture that dribbles handshake
   records it never finishes, and asserts both servers answer `DoH request exceeded 5

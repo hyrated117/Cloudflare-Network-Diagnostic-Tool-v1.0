@@ -284,3 +284,25 @@ Read again on the newest commit on `main`, `02d4c7c` — the squash merge of PR 
 Both start and finish in the same second, both carry `output.text: null` with `annotations_count: 0`, and each answers to the check suite of the app `85455`, so neither check says why it failed. The commit carries twenty check runs in all: these two and eighteen that are not Workers Builds, which is Step 0's floor of eighteen for this commit, and the check suite behind each of the two is the Cloudflare app's. The stranded `in_progress` pair the second read saw is not on this commit, which is why the count is twenty here and twenty-four there. **[unconfirmed: whether the app stop posting the second, never-completing pair or those runs were cleaned up — nothing in the check rows says which]**
 
 The deployments were not re-read for this entry; the last read of them is the 11:56Z one under **Second read, 2026-12-07**.
+
+## Reading, 2026-12-08: neither check has ever succeeded
+
+Read on 2026-12-08 against the tip of `main`, `1066517` — the squash merge of PR #272, pushed at 15:42Z — to answer two questions the earlier readings left open: when each connection began, and whether either check has ever passed. Both are six days old, and neither has passed once.
+
+| Check run | First commit carrying it | Committed | That commit's build, started to completed | Conclusion |
+| --- | --- | --- | --- | --- |
+| `Workers Builds: cloudflarediagnostictool-v1` | `196d9cd` | 2026-12-03 11:51:09Z | `7fa1d3e7-851e-42ee-8c13-ee91c670dd99`, 11:53:07Z to 11:53:07Z | `failure` |
+| `Workers Builds: cloudflare-network-diagnostic-tool-v1-0` | `e1fe8a0` | 2026-12-03 12:59:33Z | `2182b96a-6ef3-4e52-bf50-f01a6af3c988`, 13:00:21Z to 13:00:21Z | `failure` |
+
+The two connections were made about an hour apart on 2026-12-03: the first check sits on a commit pushed at 11:51Z, with its build at 11:53Z, and the second on a commit pushed at 12:59Z, with its build at 13:00Z. Nothing earlier carries either check — the first commit, ten more sampled across the five months before, and `99ea9d0`, the last commit that carries neither, are all clean of it — so both connections were created that day rather than inherited.
+
+**Neither check has ever succeeded.** Every run on every commit examined is `failure`: the 27 consecutive commits from `196d9cd` to `716b1b1`, seven more spread across the five days after them, and today's tip, whose two builds are in the table below. The checks are six days old and every commit they exist on is red, so this is not a regression in the code: it predates #267, #270, #271 and #272, and the commits it fails on include documentation-only ones.
+
+| Check run | Today's build on `1066517` | Started to completed | Conclusion |
+| --- | --- | --- | --- |
+| `Workers Builds: cloudflarediagnostictool-v1` | `793abd85-06a9-4411-bcab-d0951d6719dc` | 15:44:43Z to 15:44:43Z | `failure` |
+| `Workers Builds: cloudflare-network-diagnostic-tool-v1-0` | `2b9c699b-d507-4871-b9bc-f66b18d98ea6` | 15:44:25Z to 15:44:25Z | `failure` |
+
+**No commit on any ref holds a Wrangler configuration.** `git grep -Il wrangler` over all 909 commits reachable from every ref at this reading returns nothing, and `git log --all --diff-filter=A` finds no `.toml`, `.jsonc` or `wrangler.json` file ever added, so no branch has ever carried one. Nor is there an entry point a configuration could name: `server/index.js` is a JSON-RPC server on stdio that exports a `DiagnosticServer` class, `installers/cli.js` writes installer files, and both `package.json` files are private, with no deploy script and no Wrangler dependency. The default deploy command, `npx wrangler deploy`, has nothing to resolve in this tree, so no build of it can succeed whatever the commit changes.
+
+Which step refuses it — a missing configuration, a stale build token or a repository fetch — is still only in each account's build log. An unauthenticated `GET https://api.cloudflare.com/client/v4/accounts/<account id>/builds/builds/<build id>` on today's two builds answers `400` with error `9106`, the same refusal the earlier readings recorded, so nothing new reaches this repository. **[unconfirmed: the actual build error — unchanged, because GitHub carries no log text for either check]** Worker A still answers `200` with `application/json` and the same endpoint index at `https://cloudflarediagnostictool-v1.hyrated117.workers.dev/`, and Worker B still answers `404` with `error code: 1042`, so neither Worker's deployment came from these builds.

@@ -773,7 +773,15 @@ at the first commit that did not run the check red, or at `WALK_LIMIT` commits, 
 red since the repository began still costs a read per commit walked rather than per commit
 that has ever landed, and it walks to that boundary rather than stopping once the date is
 old enough to escalate: a commit's date is when it was written, not when it landed, and
-this branch carries a commit dated 2026-11-28 that merged in December. Past the deadline
+this branch carries a commit dated 2026-11-28 that merged in December. Every page of that
+listing asks for the tip the audit already judged rather than the branch name, so a push
+between two pages cannot shift the boundary and hand the walk a commit it has already read,
+and the walk stops at a wall-clock budget measured from the audit's start — seven of the
+job's ten minutes — keeping the dates it reached rather than leaving the runner to cancel
+the job before it prints the tip it judged. That budget keeps the worst case of one read
+back, retries included, because the walk reads its clock before a read rather than during
+one: the read it starts last can still time out and retry, and the room left for it is
+what keeps that read inside the ten minutes too. Past the deadline
 it prints one `escalate: ` line instead of the notice. The workflow's last step files one
 issue for those lines, found by its title and closed by a run that prints none, so a run
 every fifteen minutes files one issue rather than ninety-six; a listing that carries no

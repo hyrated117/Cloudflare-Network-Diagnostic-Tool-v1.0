@@ -27,8 +27,15 @@ name: Main health
 # instead of the notice. One walk dates every red check, reading each commit's runs once,
 # and it stops there, at the first commit that did not run the check red, or at `WALK_LIMIT`
 # commits, so dating a streak past that deadline costs one read per commit it walks rather
-# than one per commit the repository has ever had. A read that fails in that walk keeps the
-# notice, and warns, rather than failing a run whose required checks were judged. Both the
+# than one per commit the repository has ever had. The pages it reads are pinned to the tip
+# this run judged rather than the branch name, so a push between two of them cannot shift
+# the history under the walk, and the walk stops at a budget measured from the start of the
+# run — `WALK_SECONDS`, seven of the ten minutes `timeout-minutes` allows — so a slow API
+# cannot leave the runner to cancel the job before the audit prints its verdict. That budget
+# keeps one read's worst case, retries included, back from the end: the clock is read before
+# a read rather than during one, and the read the walk starts last can still time out and
+# retry. A read that fails in that walk keeps the notice, and warns, rather than failing a
+# run whose required checks were judged. Both the
 # notice and that line are also printed as a `::notice` or `::warning` command, which the
 # runner turns into an annotation on this job's check run: the dated notice and the
 # escalation are then read on the run's page and through the check run's annotations

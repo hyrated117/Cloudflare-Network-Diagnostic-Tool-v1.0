@@ -54,9 +54,19 @@ entries have been removed. The first version in this repository is `1.0.0`.
   requires cannot gate a merge and no push repairs a build that fails before it reads the
   tree. A listing that carries no date for the commit the walk reached leaves the notice
   as it was and warns, rather than failing a tip whose required checks are fine, and so
-  does a read that fails in the walk: the notice keeps the dates the walk reached.
-  `Tools/test_check_main_health.py` pins the walk, its bound, the shared read for two
-  reds, the failed-read fallback, the deadline and the undated case.
+  does a read that fails in the walk: the notice keeps the dates the walk reached. Every
+  page of that listing asks for the tip the audit judged rather than the branch name, so a
+  push between two pages cannot shift the history under the walk and spend its bound on a
+  commit it already read, and the walk stops at a wall-clock budget measured from the
+  audit's start — `WALK_SECONDS`, seven of the job's ten minutes — keeping the dates it
+  reached rather than leaving a slow API to have the runner cancel the job before the
+  audit prints the tip it already judged. That budget holds one read's worst case back,
+  since the walk reads its clock before a read rather than during one: the read it starts
+  last can still time out and retry, and the room kept for it is counted from the attempts
+  and the delay `Tools/check-ruleset.py` retries with, so a read begun at the end still
+  lands inside the job. `Tools/test_check_main_health.py` pins the walk, its bound, the
+  shared read for two reds, the pinned pages, the budget, the room one read needs inside
+  it, the failed-read fallback, the deadline and the undated case.
 - `Tools/check-doc-width.py` holds the rest of the Markdown prose to the 93 columns the
   changelog is held to — `README.md`, `CONTRIBUTING.md`, the other notes at the root, every
   file under `docs/`, `.github/` with its issue and pull-request templates, each release's

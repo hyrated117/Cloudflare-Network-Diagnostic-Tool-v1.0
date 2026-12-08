@@ -163,8 +163,17 @@ well below either figure.
    sufficient alone, which is why alert state is worth a dated reading rather than a
    merge-time assumption.
 
-This register is hand-maintained; nothing checks its dates. The repository's scheduled
-CodeQL workflow covers the `actions`, `javascript-typescript` and `python` query packs on
-its own cadence, and those alerts are not the ones listed here: CodeQL reports none open,
-and all ten come from the `AI Scan` tool, whose one analysis of 2026-11-22 is the only
-one this repository has.
+This register's counts are checked; its dates are not. `Tools/check-security-alerts.py` reads
+the `Open alerts` and `Dismissed` rows and every alert row, asks the code-scanning API what
+it holds for that tool in each state, and fails naming the alert or the row when the two
+disagree — an open alert with no row here, a row for an alert the API does not hold, a
+dismissal that has not landed, or a reading table it can no longer parse. A dismissal that
+arrives after a reading therefore fails the next run instead of sitting here unnoticed, and
+`.github/workflows/security-scan.yml` runs that check on every push to `main`, weekly by
+cron and on demand, with `security-events: read`. Pull requests skip it: this file records
+what GitHub stores, not what the commit under test changes. What the check cannot judge is
+a date or a fix — a row that names the wrong day, or a pull request that never landed, is
+still read by nobody. The repository's scheduled CodeQL workflow covers the `actions`,
+`javascript-typescript` and `python` query packs on its own cadence, and those alerts are
+not the ones listed here: CodeQL reports none open, and all ten come from the `AI Scan`
+tool, whose one analysis of 2026-11-22 is the only one this repository has.

@@ -57,6 +57,10 @@ NOT_HERE = {
         "asks the GitHub API for a stored ruleset; ruleset-audit.yml runs it daily and "
         "on demand"
     ),
+    "check-security-alerts.py": (
+        "asks the code-scanning API what it holds; security-scan.yml runs it on every "
+        "push to main, weekly by cron and on demand"
+    ),
     "check-verify-release.py": (
         "asks the Actions API for every published release's verifier run; "
         "verify-release-audit.yml reads them on every push to main and on demand"

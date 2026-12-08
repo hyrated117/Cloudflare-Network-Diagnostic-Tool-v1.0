@@ -766,21 +766,32 @@ days (`--deadline-days`), because a sentence printed on every run is one a reade
 skip: the audit walks back past the window while each commit ran the check red and dates
 the oldest commit that carried it — a commit that did not report it, ran it green or was
 still running it ends the walk, so the date reached is a lower bound the report calls "at
-least" — from the listing the window came from, which already carries each commit's date,
-so dating costs no read of its own. Past the deadline it prints one `escalate: ` line
-instead of the notice. The workflow's last step files one issue for those lines, found by
-its title and closed by a run that prints none, so a run every fifteen minutes files one
-issue rather than ninety-six; a listing that carries no date leaves the notice as it was
-and warns, since a deadline is not worth failing a tip over. `Tools/check-workflows.py`
-holds that step to filing once rather than per run, to closing the issue on a run that
-prints none, and to running only on a pass, so the escalation cannot quietly go back to
-being a log line. Those notices are printed and counted
-but do not fail
-the run, since a red audit would then never go green over a condition no merge could fix,
-and they are appended to the step summary, the one surface a green run shows on its own
-page. A run that fails writes that summary too: every finding — a red required check, a
-context that did not report within the grace, a read that never answered, a tip stamped
-in the future — is listed there with the run's counts, since the page the issue links to
+least". The walk follows the listing onto its next page when the commits it was handed run
+out, and pays one check-run read per commit walked, shared by every check that is red
+there, and one listing read per `COMMIT_PAGE` commits; the listings carry each commit's
+date, so dating a streak reads nothing new. A repository that lands a page of commits
+inside the deadline would otherwise never date a streak past it: this one lands a hundred
+commits in a day and a half, and a walk bounded by the first page dated a four-day streak
+as a few hours old, so neither `Workers Builds` check could ever have escalated. It stops
+at the first commit that did not run the check red, or at `WALK_LIMIT` commits, so a check
+red since the repository began still costs a read per commit walked rather than per commit
+that has ever landed, and it walks to that boundary rather than stopping once the date is
+old enough to escalate: a commit's date is when it was written, not when it landed, and
+this branch carries a commit dated 2026-11-28 that merged in December. Past the deadline
+it prints one `escalate: ` line instead of the notice. The workflow's last step files one
+issue for those lines, found by its title and closed by a run that prints none, so a run
+every fifteen minutes files one issue rather than ninety-six; a listing that carries no
+date leaves the notice as it was and warns, since a deadline is not worth failing a tip
+over; so does a read that fails in the walk, which keeps the dates the walk reached rather
+than failing the run. `Tools/check-workflows.py` holds that step to filing once rather
+than per run, to closing the issue on a run that prints none, and to running only on a
+pass, so the escalation cannot quietly go back to being a log line. Those notices are
+printed and counted but do not fail the run, since a red audit would then never go green
+over a condition no merge could fix, and they are appended to the step summary, the one
+surface a green run shows on its own page. A run that fails writes that summary too: every
+finding — a red required check, a context that did not report within the grace, a read
+that never answered, a tip stamped in the future — is listed there with the run's counts,
+since the page the issue links to
 is where a reader arrives first. A run with nothing to notice writes nothing, and a
 summary that cannot be written warns without failing the audit. The tip moves, and
 both of those reds cleared within the hour, one by the next merge and one by a re-run, so

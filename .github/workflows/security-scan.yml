@@ -48,3 +48,41 @@ jobs:
       - name: Audit dependencies
         working-directory: ${{ matrix.directory }}
         run: npm audit --audit-level=moderate
+
+  # `docs/Security-Alerts.md` records a reading of the Security → Code scanning tab, and
+  # those numbers are typed by hand: an alert dismissed after the reading, or a dismissal
+  # that never landed, left the register claiming a state GitHub no longer held while every
+  # check in this repository stayed green. `Tools/check-security-alerts.py` asks the API for
+  # the open and dismissed alerts and compares the register's counts and rows with them.
+  #
+  # The run is skipped on pull requests, the way the ruleset and main-health audits are kept
+  # off required checks: the register records what GitHub stores, not what the commit under
+  # test changes, so a branch must not turn red because another merge moved the tab. Every
+  # push to `main` still judges the register within seconds of the merge that changed it,
+  # and the weekly cron and a dispatch judge one no merge touches.
+  alert-register:
+    name: Alert register matches the code-scanning API
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      # Reading code-scanning alerts is its own permission: `contents: read` alone is
+      # refused, and the script says so rather than reading the refusal as drift.
+      security-events: read
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Stdlib only, so there is nothing to install. The script prints one `FAIL` line per
+      # disagreement and names the alert, the count row or the missing table row to fix. It
+      # also writes each finding as an `::error` annotation on the register — where a commit
+      # and a pull request show it — and to the run's step summary, because a red row in a
+      # list nobody watches is the silence this replaces.
+      - name: Compare the register with the alerts GitHub holds
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: python3 Tools/check-security-alerts.py

@@ -23,6 +23,21 @@ entries have been removed. The first version in this repository is `1.0.0`.
   `Tools/test_check_doc_width.py` pins the atoms, the marker a list item and a quote keep,
   and that every covered file is already at the point where a second wrap changes nothing;
   `Tools/test_check_changelog_width.py` pins the same for the changelog itself.
+- `Tools/check-security-alerts.py` holds `docs/Security-Alerts.md` to the code-scanning API,
+  so the register cannot drift again: it reads the `Open alerts` and `Dismissed` rows and
+  every alert row, asks the API for that tool's alerts in each state, and fails naming the
+  alert or the count row when the two disagree — an open alert with no row, a row for an
+  alert the API does not hold, a dismissal that has not landed, or a reading table it can no
+  longer parse. `.github/workflows/security-scan.yml` runs it on every push to `main`, on the
+  weekly cron and on demand, with `security-events: read`; pull requests skip it because the
+  register records GitHub's stored state rather than the commit under test. Each finding is
+  also written as an `::error` annotation on the register and to the run's step summary, and
+  a disagreement is read a second time so an alert dismissed between the two API reads is
+  reported as a move rather than as drift; the state column is found by its header, so a
+  column added after `State` cannot flip every row. The read's retry and rate-limit wording
+  come from `Tools/check-ruleset.py` rather than a second copy, and
+  `Tools/test_check_security_alerts.py` pins each disagreement offline beside the shipped
+  register's own rows.
 - The main health audit's dated notice and its `escalate: ` line are annotations on its
   check run as well as log lines: `Tools/check-main-health.py` prints each as a `::notice`
   or `::warning` workflow command, which GitHub shows on the run's page and answers from
@@ -33,17 +48,24 @@ entries have been removed. The first version in this repository is `1.0.0`.
   escalation, the escapes and a run with nothing to report writing neither.
 - The main health audit gives a non-required check a deadline rather than noticing it on
   every run forever: it walks back past the five-commit window while each commit ran the
-  check red, dates the oldest commit that carried the streak from the listing it already
-  read rather than asking for that commit again, and past seven days (`--deadline-days`)
-  prints one `escalate: ` line instead of the notice.
+  check red, dates the oldest commit that carried the streak, and past seven days
+  (`--deadline-days`) prints one `escalate: ` line instead of the notice. The walk follows
+  the listing onto its next page when the commits it was handed run out, because a bound of
+  one page dated this repository's four-day `Workers Builds` streak as a few hours old and
+  no run could ever have escalated it; it pays one check-run read per commit walked, shared
+  by every check red there, stops at the first commit that did not run the check red and at
+  `WALK_LIMIT` commits, and walks to that boundary rather than stopping at the first date
+  old enough to escalate, since a commit's date is when it was written rather than when it
+  landed.
   `.github/workflows/main-health-audit.yml` files one issue for those lines, found by its
   title, and closes it when a run prints none, so a run every fifteen minutes files one
   issue instead of ninety-six; it still does not fail the audit, since a check nothing
   requires cannot gate a merge and no push repairs a build that fails before it reads the
   tree. A listing that carries no date for the commit the walk reached leaves the notice
-  as it was and warns, rather than failing a tip whose required checks are fine.
-  `Tools/test_check_main_health.py` pins the walk, its bound, the deadline and the
-  undated case.
+  as it was and warns, rather than failing a tip whose required checks are fine, and so
+  does a read that fails in the walk: the notice keeps the dates the walk reached.
+  `Tools/test_check_main_health.py` pins the walk, its bound, the shared read for two
+  reds, the failed-read fallback, the deadline and the undated case.
 - `Tools/check-doc-width.py` holds the rest of the Markdown prose to the 93 columns the
   changelog is held to — `README.md`, `CONTRIBUTING.md`, the other notes at the root, every
   file under `docs/`, `.github/` with its issue and pull-request templates, each release's

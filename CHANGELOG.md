@@ -26,6 +26,18 @@ entries have been removed. The first version in this repository is `1.0.0`.
 - `Tools/test_check_conformance.py` pins that comparison: the shipped lists are the
   expected set, and a range removed from or added to one server or both produces a finding
   naming the server and the range, so a coordinated edit cannot pass either.
+- Both servers refuse a URL containing a backslash or an IPv6 zone id with
+  `url must be a valid HTTP(S) URL`, and Python canonicalises legacy numeric IPv4
+  spellings — decimal, octal, hex (a bare `0x` part counts as zero), one to four parts, an
+  optional trailing dot — the way Node's URL parser does, instead of leaving them to the
+  platform resolver.
+  `Tools/check-conformance.py` runs a corpus of those spellings plus percent-encoded hosts
+  and canonical IPv6 forms: both servers must fail each with the same message, and none
+  may reach the loopback fixture. The trailing-dot name `localhost.` may fail either way,
+  since whether a platform resolves it differs — macOS answers it, Linux usually does
+  not — but both servers must still return a failure and agree on it, and the check also
+  reads each server's own numeric parser to require that a public spelling (`134744072`
+  for `8.8.8.8`) is still canonicalised and stays eligible, so the parser cannot over-block.
 - The Workers Builds runbook's Part G names the Builds API route that deletes the two build
   triggers no file in this repository can remove: `DELETE
   /accounts/<account id>/builds/triggers/<trigger_uuid>` with a token holding Workers CI

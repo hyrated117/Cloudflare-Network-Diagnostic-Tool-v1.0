@@ -111,7 +111,11 @@ Sends a GET request to a caller-supplied DNS-over-HTTPS endpoint.
   at most the first 4096 characters of it. A body nesting objects or arrays more than 100
   levels deep is not parsed either: it comes back as that same `raw` text, so a hostile
   endpoint cannot exhaust the parser's stack, and both servers answer such a body
-  identically.
+  identically. A body that stops before it is complete — a `Content-Length` it does not
+  fill, or a chunked stream that ends before its last chunk — is a failed request rather
+  than a short success: both servers return
+  `DoH response ended before its body was complete`, and `Tools/check-conformance.py`
+  serves both cuts from its loopback fixture and asserts the result on each server.
 - A URL whose host is a loopback, private or link-local address is rejected with
   `url must not target a loopback, private or link-local address`. That covers
   `127.0.0.0/8`, `::1`, `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`,

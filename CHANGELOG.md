@@ -2145,6 +2145,15 @@ entries have been removed. The first version in this repository is `1.0.0`.
   answer returned as the shared result, a TLS handshake failure reported rather than
   retried, and a header phase and an error-status body cut at the same deadline.
 
+### Fixed
+- `doh_test` reports a response whose body stops before it is complete as a failed request
+  on both servers. Python's `read1` saw a short `Content-Length` body without raising and
+  answered `status: "ok"` with the partial body, while Node answered the bare stream error
+  `aborted`; both now return `DoH response ended before its body was complete`, for a body
+  framed by `Content-Length` and for a chunked body that ends before its last chunk.
+  `Tools/check-conformance.py` serves both cuts from its loopback fixture and asserts the
+  result on each server.
+
 ## [1.0.1] - 2026-11-25
 
 Patch release: the two servers now answer identically for the two remaining

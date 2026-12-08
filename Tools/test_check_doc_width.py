@@ -4,15 +4,20 @@ measures.
 
 The rule is pinned both ways: a wrapped text stays quiet, and a line past the limit is
 reported with its own line number and width. Each exemption has a case of its own — a fence,
-a table row, a heading, a line no wrap could fix — and a case that says the exemption is not
-wider than that: a line holding a link everything else fits inside is still reported. The
-scope is pinned too, so a place the rule covers cannot drop out of it and the two files it
+a table row, a heading, a run no wrap could break — and a case that says the exemption is
+not wider than that: a line holding a link everything else fits inside is still reported,
+and a long link whose prose is itself past the limit is reported and wrapped until only the
+link is over. The four lines in this tree whose only long run is a link are pinned too. The
+scope is pinned, so a place the rule covers cannot drop out of it and the two files it
 deliberately leaves alone cannot be pulled in by a tidy-up, and every covered file in this
 checkout is judged by this test rather than only on the run after an edit.
 
 The wrap the check's `--fix` writes is pinned on its own: a split line keeps its atoms, a
 list item and a quote keep their markers, a short line is never joined to its neighbour,
 and every covered file is already at the point where another wrap would change nothing.
+
+The table census is pinned alongside: only a row past the limit is counted, a fenced one is
+not, and the count is printed without failing the check.
 
     python3 Tools/test_check_doc_width.py
 
@@ -97,6 +102,16 @@ class Exemptions(unittest.TestCase):
         self.assertTrue(prose_width.fixable(text))
         self.assertEqual(len(findings(text, unbreakable=True)), 1)
 
+    def test_prose_beside_a_long_link_is_still_measured(self):
+        link = "[the report](https://e.test/" + "a" * 80 + ")"
+        text = LONG + link
+        self.assertTrue(prose_width.fixable(text))
+        self.assertEqual(len(findings(text, unbreakable=True)), 1)
+        rewritten, wrapped = prose_width.wrap_text(text + "\n", unbreakable=True)
+        self.assertEqual(wrapped, 1)
+        self.assertEqual(prose_width.check(rewritten, "doc.md", unbreakable=True), [])
+        self.assertEqual(prose_width.atoms(rewritten.splitlines()[-1]), [link])
+
     def test_a_long_word_is_not_a_reason_to_wrap(self):
         self.assertFalse(prose_width.fixable("x" * 120))
 
@@ -144,6 +159,19 @@ class Wrap(unittest.TestCase):
         self.assertEqual(wrapped, 1)
         self.assertTrue(rewritten.startswith("- short\n- word word"))
         self.assertTrue(rewritten.endswith("- also short\n"))
+
+    def test_a_list_item_whose_first_atom_is_a_long_link_keeps_its_marker(self):
+        link = "[the report](https://e.test/" + "a" * 80 + ")"
+        line = ("- " + link + " " + self.paragraph).rstrip()
+        self.assertTrue(prose_width.fixable(line))
+        pieces = prose_width.wrap(line)
+        self.assertGreater(len(pieces), 1)
+        self.assertEqual(pieces[0], "- " + link)
+        self.assertTrue(all(piece.startswith("  ") for piece in pieces[1:]))
+        self.assertTrue(prose_width.same_atoms(line, pieces))
+        self.assertEqual(
+            prose_width.check("\n".join(pieces) + "\n", "doc.md", unbreakable=True), []
+        )
 
     def test_a_list_item_continues_under_its_text(self):
         line = "- " + self.paragraph
@@ -196,6 +224,56 @@ class Wrap(unittest.TestCase):
             self.assertEqual(check_doc_width.fix(pathlib.Path(root)), 1)
             self.assertEqual(check_doc_width.check(pathlib.Path(root)), [])
             self.assertTrue(path.read_text(encoding="utf-8").endswith("word\n"))
+
+
+class LongLinks(unittest.TestCase):
+    """The four lines in this tree whose only run past the limit is a link."""
+
+    FILES = (
+        "SECURITY.md",
+        "docs/Privacy.md",
+        "docs/TROUBLESHOOTING.md",
+        "release/v1.0.0/release-notes.md",
+    )
+
+    def exempt_lines(self, name):
+        inside, found = False, []
+        for line in (ROOT / name).read_text(encoding="utf-8").splitlines():
+            if prose_width.FENCE.match(line):
+                inside = not inside
+                continue
+            if inside or len(line) <= prose_width.LIMIT:
+                continue
+            if prose_width.TABLE.match(line) or prose_width.HEADING.match(line):
+                continue
+            if prose_width.prose_columns(line) <= prose_width.LIMIT:
+                found.append(line)
+        return found
+
+    def test_exactly_one_line_in_each_file_is_exempt_on_its_link(self):
+        for name in self.FILES:
+            lines = self.exempt_lines(name)
+            self.assertEqual(len(lines), 1, name)
+            self.assertTrue(prose_width.oversize(lines[0]), name)
+
+
+class TableCensus(unittest.TestCase):
+    row = "| " + "a" * 120 + " |\n"
+
+    def test_only_a_long_table_row_is_counted(self):
+        text = self.row + "z" * 120 + "\n| fits |\n"
+        self.assertEqual(list(prose_width.long_table_rows(text)), [(1, 124)])
+
+    def test_a_row_inside_a_fence_is_not_counted(self):
+        self.assertEqual(
+            list(prose_width.long_table_rows("```\n" + self.row + "```\n")), []
+        )
+
+    def test_the_count_is_reported_without_failing_the_check(self):
+        rows = check_doc_width.table_rows(ROOT)
+        self.assertTrue(rows)
+        self.assertTrue(all(columns > prose_width.LIMIT for _, _, columns in rows))
+        self.assertEqual(check_doc_width.check(ROOT), [])
 
 
 class Scope(unittest.TestCase):

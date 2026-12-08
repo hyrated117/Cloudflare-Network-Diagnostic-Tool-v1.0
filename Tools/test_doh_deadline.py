@@ -17,7 +17,11 @@ chain cannot quietly bring the per-socket window back:
   timeout on, each read is made in a worker thread the reader waits for only as long as
   the deadline allows, so a single read that stalls is cut too;
 - a body that arrives inside the deadline is returned whole, and one over the cap stops at
-  the cap — the same byte count the over-cap result is keyed on.
+  the cap — the same byte count the over-cap result is keyed on;
+- a connection the peer resets mid-body is reported as the cut it is —
+  `http.client.IncompleteRead`, which `doh_test` answers with the shared incomplete-body
+  message — rather than as the platform's `ConnectionResetError`, with or without the
+  socket chain to reach, so both runtimes answer the same body the same way.
 
 Nothing here opens a socket or reaches the network: each response is a stand-in carrying
 the attributes a real `http.client.HTTPResponse` does.
@@ -93,6 +97,27 @@ class StalledResponse:
     def read1(self, size):
         time.sleep(self.delay)
         return b"x" * size
+
+
+class ResettingResponse:
+    """One chunk, then the peer resets the connection under the next read."""
+
+    def __init__(self, socket=None):
+        self.chunks = [b'{"Status":']
+        self.fp = FakeFp(socket) if socket is not None else None
+
+    def read1(self, size):
+        if self.chunks:
+            chunk, self.chunks = self.chunks[0], []
+            return chunk[:size]
+        raise ConnectionResetError("[Errno 104] Connection reset by peer")
+
+
+class ResettingReadOnlyResponse:
+    """No `read1` at all, and the peer resets the connection under the `read`."""
+
+    def read(self, size):
+        raise ConnectionResetError("[Errno 104] Connection reset by peer")
 
 
 class ReadOnlyResponse:
@@ -182,6 +207,30 @@ def check_read_only(module):
     expect(elapsed < 1.5, "the read-only fallback does not wait for the body", f"{elapsed:.2f}s")
 
 
+def check_reset(module):
+    """A reset mid-body must reach the caller as the cut `doh_test` answers.
+
+    The platform's own error for a reset is not a tool answer: Node reports the same cut
+    as an incomplete message, so the reader raises `IncompleteRead` for both the socket
+    chain it can reach and the one it cannot.
+    """
+    for label, response in (
+        ("a reset with the socket reachable", ResettingResponse(socket=FakeSocket())),
+        ("a reset with no socket to reach", ResettingResponse()),
+        ("a reset on the read-only fallback", ResettingReadOnlyResponse()),
+    ):
+        raised = None
+        try:
+            module.read_with_deadline(response, time.monotonic() + 5)
+        except BaseException as error:  # noqa: BLE001 - the type is the assertion
+            raised = error
+        expect(
+            isinstance(raised, module.http.client.IncompleteRead),
+            f"{label} raises IncompleteRead",
+            f"{type(raised).__name__}: {raised}" if raised else "returned without an error",
+        )
+
+
 def check_whole_body(module):
     """A body inside the deadline is returned whole, byte for byte."""
     body = b'{"Status":0,"Answer":[]}'
@@ -208,6 +257,7 @@ def main():
     check_without_socket(module)
     check_stalled_read(module)
     check_read_only(module)
+    check_reset(module)
     check_whole_body(module)
     check_cap(module)
     if failures:

@@ -2248,6 +2248,15 @@ entries have been removed. The first version in this repository is `1.0.0`.
   framed by `Content-Length` and for a chunked body that ends before its last chunk.
   `Tools/check-conformance.py` serves both cuts from its loopback fixture and asserts the
   result on each server.
+- `doh_test` reports a body the peer cuts with a TCP reset as the same failed request as a
+  body that stops short on both servers. Python's body read let the platform's
+  `ConnectionResetError` through, so the result carried `[Errno 104] Connection reset by
+  peer` while Node answered `DoH response ended before its body was complete`; a reset is
+  now raised as the cut the `IncompleteRead` arm already answers, with the deadline still
+  winning when the clock closed the socket. `Tools/check-conformance.py` resets a
+  `Content-Length` body and a chunked one from a raw loopback fixture and asserts the
+  shared message on each server, and `Tools/test_doh_deadline.py` pins the mapping where
+  the socket chain is reachable and where it is not.
 
 ### Security
 - `export_results` defuses CSV formula injection (CWE-1236) in both servers: a string cell

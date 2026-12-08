@@ -83,39 +83,44 @@ Sends a GET request to a caller-supplied DNS-over-HTTPS endpoint.
   and so is a port that is not a number or is above 65535.
 - Sends `Accept: application/dns-json`, `Accept-Encoding: identity` and
   `User-Agent: Cloudflare-Diagnostic-Tool/1.0`.
-- 5 second overall deadline that starts before the name is looked up and covers the
-  lookup, the connection, the status line, the headers and the body. Python gives each
-  stage the time left, runs the resolver in a thread it stops waiting for at the deadline
-  (a lookup cannot be cancelled), and closes the socket when the deadline passes; Node
-  races the lookup against the request's abort signal and aborts the request. An endpoint
-  that drips a byte at a time — header or body — therefore cannot hold the synchronous
-  server open, and a resolver that never answers, a connect that outlives the deadline and
-  a stalled body all come back as the shared `DoH request exceeded 5 seconds`. The body
-  is parsed as JSON; a non-JSON body is returned as a `raw` string, and both servers keep
+- 5 second deadline over the connection, the status line, the headers and the body. It
+  starts once the name is resolved, because resolution is the system resolver's to bound,
+  as it is for `dns_check`: `getaddrinfo` and `dns.lookup` have no timeout of their own, so
+  a resolver that never answers can hold the call for the resolver's own timeout. That is
+  the price of the peer check below, which no longer needs a resolver thread to stop
+  waiting for. Everything after the lookup is inside the five seconds: Python gives each
+  stage the time left and closes the socket when the deadline passes, and Node aborts the
+  request on its signal. An endpoint that drips a byte at a time — header or body —
+  therefore cannot hold the synchronous server open, and a connect that outlives the
+  deadline and a stalled body both come back as the shared `DoH request exceeded 5
+  seconds`. The body is parsed as JSON; a non-JSON body is returned as a `raw` string, and both servers keep
   at most the first 4096 characters of it. A body nesting objects or arrays more than 100
   levels deep is not parsed either: it comes back as that same `raw` text, so a hostile
   endpoint cannot exhaust the parser's stack, and both servers answer such a body
   identically.
-- A URL whose host is, or resolves to, a loopback, private or link-local address is
-  rejected with `url must not target a loopback, private or link-local address`. That
-  covers `127.0.0.0/8`, `::1`, `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`,
+- A URL whose host is a loopback, private or link-local address is rejected with
+  `url must not target a loopback, private or link-local address`. That covers
+  `127.0.0.0/8`, `::1`, `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`,
   `100.64.0.0/10`, `169.254.0.0/16`, `fc00::/7`, `fe80::/10`, `0.0.0.0/8`, `::`,
-  IPv4-mapped addresses, NAT64 (`64:ff9b::/96`, `64:ff9b:1::/48`), and a name that
-  resolves to any of them. The name is resolved once, before the request: no answer may
-  match a blocked range. Addresses outside
-  those ranges, including documentation addresses such as `192.0.2.9`, are eligible.
-  The request dials only the checked answers, in resolver order, until one connects.
-  A dual-stack name whose first answer cannot be routed still reaches the next one,
-  while a TLS handshake failure is
-  that address's result rather than a reason to try the next (Node retries only a connect
-  that never completed, and Python does the same). Neither server resolves the name
-  again, so a name that answers with a different address a moment later (DNS rebinding)
-  cannot reach the private target. An IP literal is dialed as written and never sent to the
-  resolver. Every attempt shares the one deadline. A name with no
-  answer is a `domain does not resolve` tool result: neither server falls back to
-  resolving it again at connect time. The Host header, and over TLS the certificate check,
-  stay the URL's name. The request does not go through an environment proxy: a proxy dials
-  the target itself, where this check cannot hold. Node opens a fresh connection for each
+  IPv4-mapped addresses and NAT64 (`64:ff9b::/96`, `64:ff9b:1::/48`). Addresses outside
+  those ranges, including documentation
+  addresses such as `192.0.2.9`, are eligible.
+  An IP literal is judged before anything is dialed, and dialed as written rather than
+  being sent to the resolver. A name is looked up before the request: one with no
+  answer is a `domain does not resolve` tool result, and one whose every answer is blocked
+  is refused before it connects. A name that also has a public answer is dialed, and the
+  address it actually connects to is judged on the live socket before the request — or a
+  TLS handshake — is written. That is the check the request is guaranteed by, so a name
+  that answers with a private address only when the transport looks it up again (DNS
+  rebinding) is refused there. Two consequences follow, and they are deliberate: such a
+  mixed name may reach its public address, and the second lookup is bounded by the system
+  resolver rather than the five second deadline. Dual-stack fallback is the transport's
+  own — `socket.create_connection` walks every answer and Node's `autoSelectFamily` tries
+  them — so a first answer with no route still reaches the next, and a failure after the
+  TCP connect (a certificate error, say) is that request's result rather than a reason to
+  dial another address. The Host header, and over TLS the certificate check, stay the
+  URL's name. The request does not go through an environment proxy: a proxy dials the
+  target itself, where this check cannot hold. Node opens a fresh connection for each
   request, so a socket pooled for the origin cannot carry it to an address that call did
   not choose. The check screens the address, not the port: a port the URL names is dialed
   on that address.
@@ -139,8 +144,8 @@ Sends a GET request to a caller-supplied DNS-over-HTTPS endpoint.
 
 The result includes `statusCode` and the decoded `response`. The echoed `url` is the
 string the client sent, unchanged — `https://host` keeps no trailing slash — on both
-servers. The tool accepts HTTP(S) endpoints beyond Cloudflare. No resolved address may
-match a blocked range, and redirects are not followed.
+servers. The tool accepts HTTP(S) endpoints beyond Cloudflare. No address the request
+connects to may match a blocked range, and redirects are not followed.
 
 ## trace_route
 

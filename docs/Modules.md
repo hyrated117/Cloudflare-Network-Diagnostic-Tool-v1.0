@@ -88,7 +88,12 @@ Sends a GET request to a caller-supplied DNS-over-HTTPS endpoint.
   as it is for `dns_check`: `getaddrinfo` and `dns.lookup` have no timeout of their own, so
   a resolver that never answers can hold the call for the resolver's own timeout. That is
   the price of the peer check below, which no longer needs a resolver thread to stop
-  waiting for. Everything after the lookup is inside the five seconds: Python gives each
+  waiting for. A deployment that wants the bound tighter sets it on the resolver rather
+  than in the server: glibc honours `RES_OPTIONS`, so `RES_OPTIONS=timeout:2 attempts:1`
+  shortens the wait for both servers alike — and for `dns_check`, which reaches the
+  resolver the same way; Windows and macOS have no equivalent lever, so there the
+  resolver's default is the bound. Everything after the lookup is inside the five
+  seconds: Python gives each
   stage the time left and closes the socket when the deadline passes, and Node aborts the
   request on its signal. An endpoint that drips a byte at a time — header or body —
   therefore cannot hold the synchronous server open, and a connect that outlives the

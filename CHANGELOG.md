@@ -156,14 +156,16 @@ entries have been removed. The first version in this repository is `1.0.0`.
   since the walk reads its clock before a read rather than during one: the read it starts
   last can still time out and retry, and the room kept for it is counted from the attempts
   and the delay `Tools/check-ruleset.py` retries with, so a read begun at the end still
-  lands inside the job. A walk that stops on that budget says so in one `walk: incomplete`
-  line, and the workflow leaves the deadline issue open on it instead of reading a run that
-  escalated nothing as a clear: a walk that stopped short of the deadline never dated the
-  streak past it, so the issue stays for a run that can. `Tools/test_check_main_health.py`
-  pins the walk, its bound, the
-  shared read for two reds, the pinned pages, the budget, the room one read needs inside
-  it, the line a stopped walk prints, the failed-read fallback, the deadline and the
-  undated case.
+  lands inside the job. A commit's check runs can take several pages, so each page asks
+  that clock before it is requested: a slow page stops the walk where it is instead of
+  spending the job on the pages behind it, and the notices keep the dates it reached. A
+  walk that stops on that budget says so in one `walk: incomplete` line, and the workflow
+  leaves the deadline issue open on it instead of reading a run that escalated nothing as
+  a clear: a walk that stopped short of the deadline never dated the streak past it, so the
+  issue stays for a run that can. `Tools/test_check_main_health.py` pins the walk, its
+  bound, the shared read for two reds, the pinned pages, the budget, the room one read
+  needs inside it, the paged read it cuts there, the line a stopped walk prints, the
+  failed-read fallback, the deadline and the undated case.
 - `Tools/check-doc-width.py` holds the rest of the Markdown prose to the 93 columns the
   changelog is held to — `README.md`, `CONTRIBUTING.md`, the other notes at the root, every
   file under `docs/`, `.github/` with its issue and pull-request templates, each release's

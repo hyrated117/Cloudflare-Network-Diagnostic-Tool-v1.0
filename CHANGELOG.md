@@ -20,6 +20,60 @@ entries have been removed. The first version in this repository is `1.0.0`.
   watches the streak sees that every `Main health` run names both checks with that
   zero-second duration, dates the streak against a seven-day deadline and files one issue
   once it passes it, without failing, since neither check is required.
+- The main health audit keeps a non-required check's streak while the newest commit's run
+  is still queued: `Tools/check-main-health.py` now leaves a run that has not concluded out
+  of the streak instead of dropping the whole check, because a run still queued is neither
+  red nor green and every push's first minutes carry one. Before this, a merge to `main`
+  silenced both `Workers Builds` notices and their deadlines until their builds had
+  concluded, and a run still queued on an older commit did the same.
+  `Tools/test_check_main_health.py` pins the queued newest commit keeping its streak, the
+  count of commits the notice says it covered, and a check whose only other run is still
+  running not being a streak.
+- The width checks exempt a run past the limit — a link whose URL alone is over — rather
+  than the whole line, so the prose beside such a link is measured and wrapped and a
+  sentence that is itself too long around one is fixed until only the link is over. The
+  four lines in this tree whose only long run is a link still pass.
+  `Tools/check-doc-width.py` also prints how many table rows are past the limit, counted
+  out of the failure because a row is its table's format, and
+  `Tools/test_check_doc_width.py` pins both.
+- Both width checks take `--fix`, which writes the wrap instead of asking for it: each
+  reported line is split between two atoms in `Tools/prose_width.py`, so the words, the
+  code spans and the links come out as they went in, and `same_atoms()` is the comparison
+  that says so. A line already inside the limit is never touched, so a wrap only adds
+  breaks and never joins two, and a run past the limit is left whole on a line of its own,
+  with the prose beside it wrapped until nothing else in the line is over.
+  `Tools/test_check_doc_width.py` pins the atoms, the marker a list item and a quote keep,
+  and that every covered file is already at the point where a second wrap changes nothing;
+  `Tools/test_check_changelog_width.py` pins the same for the changelog itself.
+- `Tools/run-tests.py` installs the one package the suite needs when the interpreter it
+  starts under has none: it builds `.venv` beside the checkout from the wheels committed
+  under `Tools/wheels` — `--no-index`, the pin `ci.yml` installs — and runs the suite
+  inside it, so the command `CONTRIBUTING.md` gives is one command on a host with no
+  package index. Where PyYAML is already installed the suite runs as it was started; a
+  build or install that fails is named in one line and the suite still runs, because only
+  the files that read YAML need the parser and their own messages say so. The wheels carry
+  CI's two legs — `cp38` and `cp312`, both manylinux x86_64 — so a host neither covers is
+  told which tags are there and what to install, instead of getting an environment that
+  cannot work and two checks failing for a reason the runner never stated.
+- `Tools/pre-push.py` reads a branch before it is pushed: whether every commit on it is
+  already in `origin/main`, how many commits it has that `main` does not and how far
+  behind it is, and whether `origin/<branch>` still exists. A branch GitHub deleted on
+  merge is recreated by an ordinary push whose only sign is a `* [new branch]` line, so a
+  change already on `main` could be pushed over the name the merge retired; the read
+  touches no ref, and the remote column comes from the last fetch unless `--live` asks.
+  Exit 1 is for work already in `main` or a remote branch the push would recreate and 2
+  says nothing could be judged; a branch that is merely behind `main` is reported on an
+  `ok` line, since a hook that refused being behind would block ordinary pushes. "Already
+  in `main`" is read by ancestry and by `git cherry`, because a squash merge leaves the
+  branch's commits where they were and writes one new commit carrying their changes —
+  without that second read the case the tool exists for would report as work to push. A
+  shallow checkout is refused rather than answered: a count or an ancestry test that stops
+  at the shallow boundary is a guess, so the refusal names `git fetch --unshallow` and
+  fetches nothing itself. A branch the merge retired is still read as retired when a commit
+  has been added locally afterwards, because the last fetch's tracking ref is evidence that
+  the name existed and that the work on it landed. `Tools/test_pre_push.py` builds
+  throwaway repositories and pins a merged branch, one ahead, one behind, a branch whose
+  remote is gone, a detached HEAD, a shallow clone and a hook's arguments.
 - `Tools/check-security-alerts.py` holds `docs/Security-Alerts.md` to the code-scanning API,
   so the register cannot drift again: it reads the `Open alerts` and `Dismissed` rows and
   every alert row, asks the API for that tool's alerts in each state, and fails naming the
@@ -45,16 +99,38 @@ entries have been removed. The first version in this repository is `1.0.0`.
   escalation, the escapes and a run with nothing to report writing neither.
 - The main health audit gives a non-required check a deadline rather than noticing it on
   every run forever: it walks back past the five-commit window while each commit ran the
-  check red, dates the oldest commit that carried the streak from the listing it already
-  read rather than asking for that commit again, and past seven days (`--deadline-days`)
-  prints one `escalate: ` line instead of the notice.
+  check red, dates the oldest commit that carried the streak, and past seven days
+  (`--deadline-days`) prints one `escalate: ` line instead of the notice. The walk follows
+  the listing onto its next page when the commits it was handed run out, because a bound of
+  one page dated this repository's four-day `Workers Builds` streak as a few hours old and
+  no run could ever have escalated it; it pays one check-run read per commit walked, shared
+  by every check red there, stops at the first commit that did not run the check red and at
+  `WALK_LIMIT` commits, and walks to that boundary rather than stopping at the first date
+  old enough to escalate, since a commit's date is when it was written rather than when it
+  landed.
   `.github/workflows/main-health-audit.yml` files one issue for those lines, found by its
   title, and closes it when a run prints none, so a run every fifteen minutes files one
   issue instead of ninety-six; it still does not fail the audit, since a check nothing
   requires cannot gate a merge and no push repairs a build that fails before it reads the
   tree. A listing that carries no date for the commit the walk reached leaves the notice
-  as it was and warns, rather than failing a tip whose required checks are fine.
-  `Tools/test_check_main_health.py` pins the walk, its bound, the deadline and the
+  as it was and warns, rather than failing a tip whose required checks are fine, and so
+  does a read that fails in the walk: the notice keeps the dates the walk reached. Every
+  page of that listing asks for the tip the audit judged rather than the branch name, so a
+  push between two pages cannot shift the history under the walk and spend its bound on a
+  commit it already read, and the walk stops at a wall-clock budget measured from the
+  audit's start — `WALK_SECONDS`, seven of the job's ten minutes — keeping the dates it
+  reached rather than leaving a slow API to have the runner cancel the job before the
+  audit prints the tip it already judged. That budget holds one read's worst case back,
+  since the walk reads its clock before a read rather than during one: the read it starts
+  last can still time out and retry, and the room kept for it is counted from the attempts
+  and the delay `Tools/check-ruleset.py` retries with, so a read begun at the end still
+  lands inside the job. A walk that stops on that budget says so in one `walk: incomplete`
+  line, and the workflow leaves the deadline issue open on it instead of reading a run that
+  escalated nothing as a clear: a walk that stopped short of the deadline never dated the
+  streak past it, so the issue stays for a run that can. `Tools/test_check_main_health.py`
+  pins the walk, its bound, the
+  shared read for two reds, the pinned pages, the budget, the room one read needs inside
+  it, the line a stopped walk prints, the failed-read fallback, the deadline and the
   undated case.
 - `Tools/check-doc-width.py` holds the rest of the Markdown prose to the 93 columns the
   changelog is held to — `README.md`, `CONTRIBUTING.md`, the other notes at the root, every
@@ -2218,6 +2294,15 @@ entries have been removed. The first version in this repository is `1.0.0`.
   framed by `Content-Length` and for a chunked body that ends before its last chunk.
   `Tools/check-conformance.py` serves both cuts from its loopback fixture and asserts the
   result on each server.
+- `doh_test` reports a body the peer cuts with a TCP reset as the same failed request as a
+  body that stops short on both servers. Python's body read let the platform's
+  `ConnectionResetError` through, so the result carried `[Errno 104] Connection reset by
+  peer` while Node answered `DoH response ended before its body was complete`; a reset is
+  now raised as the cut the `IncompleteRead` arm already answers, with the deadline still
+  winning when the clock closed the socket. `Tools/check-conformance.py` resets a
+  `Content-Length` body and a chunked one from a raw loopback fixture and asserts the
+  shared message on each server, and `Tools/test_doh_deadline.py` pins the mapping where
+  the socket chain is reachable and where it is not.
 
 ### Security
 - `export_results` defuses CSV formula injection (CWE-1236) in both servers: a string cell

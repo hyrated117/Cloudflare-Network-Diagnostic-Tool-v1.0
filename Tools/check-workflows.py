@@ -836,6 +836,7 @@ SCHEDULED_AUDITS = (
         # is dropped: the deadline becomes a log line nobody reads.
         "escalation": {
             "marker": "escalate: ",
+            "walk": "walk: ",
             "log": "main-health.log",
             "title": "DEADLINE_ISSUE",
             "never": (
@@ -4109,6 +4110,23 @@ past 65,536 characters is refused with a 422 that files nothing.
                     "prints no escalation, so an issue over a check that went green "
                     "outlives the fault it names"
                 )
+            # A walk that stopped on its budget dated nothing past the deadline it stopped
+            # short of, and the audit says so in one line. Closing on that run's silence
+            # ends a deadline over a streak nobody dated, and the next run slow enough to
+            # stop again reads the closed issue as current.
+            walk = escalation["walk"]
+            if f"s/^{walk}" not in escalating:
+                fail(
+                    f"{label}: the escalation step does not read the `{walk}` line the "
+                    "audit prints when its walk stops on the budget, so a run too slow "
+                    "to date a streak would close the deadline issue it could not judge"
+                )
+            elif '"$walk" = \'incomplete\'' not in escalating:
+                fail(
+                    f"{label}: the escalation step closes its issue on a run whose walk "
+                    "stopped on the budget, so a deadline no push fixed is ended by a "
+                    "run that could not date the streak"
+                )
 
     # `gh` with no token refuses the write, so a step that omits it announces nothing and
     # the failure it exists to report never reaches the issue list.
@@ -4812,6 +4830,10 @@ WORKFLOW_MENTION = re.compile(r"([A-Za-z0-9_.-]+\.ya?ml)\b")
 # Python in `Tools/` that is not a check. Each is named once with what it is instead,
 # because a script outside both families is run by nothing and nothing else says so.
 NOT_CHECKS = {
+    "pre-push.py": (
+        "reads the branch checked out here and says what pushing it would do; a "
+        "workflow has no branch of its own to judge, and the read writes nothing"
+    ),
     "stamp-version.py": (
         "writes a version bump into the tree; the release procedure runs it by hand, "
         "and a workflow that ran it would rewrite files instead of checking them"

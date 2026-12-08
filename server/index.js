@@ -24,9 +24,10 @@ const MAX_DOH_JSON_DEPTH = 100;
 const DOH_TIMEOUT_MS = 5000;
 // One message, and the same string in server/index.py, for a request over its deadline.
 const dohTimeoutMessage = () => `DoH request exceeded ${DOH_TIMEOUT_MS / 1000} seconds`;
-// A body that stops before it is complete: a Content-Length it does not fill, or a chunked
-// stream that ends before its last chunk. The stream reports both as `aborted`; the shared
-// message says what happened and matches server/index.py.
+// A body that stops before it is complete: a Content-Length it does not fill, a chunked
+// stream that ends before its last chunk, or a connection the peer resets with the body
+// unfinished. The stream leaves `complete` false for each; the shared message says what
+// happened and matches server/index.py.
 const DOH_INCOMPLETE_MESSAGE = 'DoH response ended before its body was complete';
 
 // A timer that fired, a socket the guard closed, a lookup raced against the deadline and
@@ -405,8 +406,9 @@ class DiagnosticServer {
       if (dohTimedOut(error, signal)) {
         return { tool: 'doh_test', url: input, status: 'error', error: dohTimeoutMessage(), timestamp: timestamp() };
       }
-      // A response whose body stopped early: the stream sees an incomplete message, so the
-      // result is a failed request rather than `aborted` alone.
+      // A response whose body stopped early, or whose connection was reset while the body
+      // was still arriving: the stream sees an incomplete message, so the result is a
+      // failed request rather than the stream's own error.
       if (response && response.complete === false) {
         return { tool: 'doh_test', url: input, status: 'error', error: DOH_INCOMPLETE_MESSAGE, timestamp: timestamp() };
       }

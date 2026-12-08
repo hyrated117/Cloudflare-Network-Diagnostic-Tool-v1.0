@@ -19,6 +19,13 @@ entries have been removed. The first version in this repository is `1.0.0`.
   unexpected range, then probes one literal from every expected range — including the NAT64
   prefixes `64:ff9b::/96` and `64:ff9b:1::/48` — and requires both servers to refuse it.
   The expected set is written down, so a range removed from both servers fails too.
+- Both servers refuse a URL containing a backslash or an IPv6 zone id with
+  `url must be a valid HTTP(S) URL`, and Python canonicalises legacy numeric IPv4
+  spellings — decimal, octal, hex, one to four parts, an optional trailing dot — the way
+  Node's URL parser does, instead of leaving them to the platform resolver.
+  `Tools/check-conformance.py` runs a corpus of those spellings plus percent-encoded hosts
+  and canonical IPv6 forms: both servers must fail each with the same message, and none
+  may reach the loopback fixture.
 - The ruleset and main-health audits' drill issues name every drill input the dispatch set,
   not only the branch that ran. With both `simulate_drift` and `simulate_failure` ticked,
   the issue used to say `(simulate_failure)` and nothing recorded that drift had been asked

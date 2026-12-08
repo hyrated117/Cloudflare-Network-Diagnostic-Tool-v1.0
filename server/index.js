@@ -322,6 +322,13 @@ class DiagnosticServer {
   }
 
   async dohTest(input) {
+    // A raw control character or a backslash is refused before parsing. `new URL` drops
+    // tab and newline, percent-encodes the rest, and treats a backslash as a path
+    // separator, so `http://127.0.0.1\\x` became a loopback URL here while Python's
+    // parser refused it. Neither server accepts either character.
+    if (typeof input === 'string' && (/[\x00-\x1F\x7F]/.test(input) || input.includes('\\'))) {
+      throw new TypeError('url must be a valid HTTP(S) URL');
+    }
     // `url` is the parsed form used for the request only. Results echo `input` verbatim,
     // as the Python server does: `url.toString()` adds a path slash and normalises the
     // host, so the same request produced two different `url` values.
@@ -334,13 +341,8 @@ class DiagnosticServer {
     if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) {
       throw new TypeError('url must use HTTP or HTTPS and must not contain credentials');
     }
-    // A raw control character is refused rather than stripped or encoded: the URL parser
-    // drops tab and newline and percent-encodes the rest, so the same string reached an
-    // endpoint here while Python's http.client rejected it. `new URL` already refuses a
-    // non-numeric or out-of-range port, which Python now does too.
-    if (typeof input === 'string' && /[\x00-\x1F\x7F]/.test(input)) {
-      throw new TypeError('url must be a valid HTTP(S) URL');
-    }
+    // `new URL` already refuses a non-numeric or out-of-range port, which Python now does
+    // too.
     const host = url.hostname.replace(/^\[|\]$/g, '');
     const port = url.port ? Number(url.port) : url.protocol === 'https:' ? 443 : 80;
     const fixture = url.origin === dohTestOrigin();

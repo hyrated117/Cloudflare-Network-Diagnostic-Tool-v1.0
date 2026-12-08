@@ -102,6 +102,8 @@ DOH_REDIRECT_TARGET = "/redirect-target"
 # that would replace the expected empty raw body if read.
 EXPECTED_DOH_REDIRECT = {"status": "error", "statusCode": 302, "response": {"raw": ""}}
 DOH_BLOCKED_MESSAGE = "url must not target a loopback, private or link-local address"
+DOH_VALID_URL_MESSAGE = "url must be a valid HTTP(S) URL"
+DOH_NO_ANSWER = "domain does not resolve"
 # A body nested this deep is past both servers' parse depth, so it is answered as raw
 # text: Python's parse used to raise RecursionError, which the handler surfaced as a
 # JSON-RPC error, while Node parsed it into a nested value. The ping
@@ -156,6 +158,33 @@ BLOCKED_DOH_TARGETS = (
     "http://169.254.169.254/latest/meta-data/",
     "http://[64:ff9b::a00:1]/dns-query",
     "http://localhost/dns-query",
+)
+# Spellings of private addresses the two URL parsers read differently unless both are held
+# to one answer. Each is (url, the message both servers must fail with). The numeric forms
+# name 127.0.0.1: WHATWG parses them as IPv4 and Python does the same arithmetic, so both
+# must judge the address rather than send the spelling to the resolver. A name's trailing
+# dot is not stripped by either resolver, so `localhost.` stays a name and resolves
+# nothing. Backslashes and IPv6 zone ids are not read the same way by both parsers, so both
+# refuse them as invalid rather than guessing at an address.
+HOSTILE_DOH_URLS = (
+    (f"http://2130706433:{DOH_PORT_PLACEHOLDER}/dns-query", DOH_BLOCKED_MESSAGE),
+    (f"http://017700000001:{DOH_PORT_PLACEHOLDER}/dns-query", DOH_BLOCKED_MESSAGE),
+    (f"http://0177.0.0.1:{DOH_PORT_PLACEHOLDER}/dns-query", DOH_BLOCKED_MESSAGE),
+    (f"http://0x7f000001:{DOH_PORT_PLACEHOLDER}/dns-query", DOH_BLOCKED_MESSAGE),
+    (f"http://0x7f.0.0.1:{DOH_PORT_PLACEHOLDER}/dns-query", DOH_BLOCKED_MESSAGE),
+    (f"http://127.1:{DOH_PORT_PLACEHOLDER}/dns-query", DOH_BLOCKED_MESSAGE),
+    (f"http://127.0.0.01:{DOH_PORT_PLACEHOLDER}/dns-query", DOH_BLOCKED_MESSAGE),
+    (f"http://127.0.0.1.:{DOH_PORT_PLACEHOLDER}/dns-query", DOH_BLOCKED_MESSAGE),
+    (f"http://%31%32%37.0.0.1:{DOH_PORT_PLACEHOLDER}/dns-query", DOH_BLOCKED_MESSAGE),
+    (f"http://127.0.0.1%2e:{DOH_PORT_PLACEHOLDER}/dns-query", DOH_BLOCKED_MESSAGE),
+    (f"http://[::ffff:127.0.0.1]:{DOH_PORT_PLACEHOLDER}/dns-query", DOH_BLOCKED_MESSAGE),
+    (f"http://[0:0:0:0:0:0:0:1]:{DOH_PORT_PLACEHOLDER}/dns-query", DOH_BLOCKED_MESSAGE),
+    (f"http://LOCALHOST:{DOH_PORT_PLACEHOLDER}/dns-query", DOH_BLOCKED_MESSAGE),
+    (f"http://localhost.:{DOH_PORT_PLACEHOLDER}/dns-query", DOH_NO_ANSWER),
+    (f"http://127.0.0.1\\:{DOH_PORT_PLACEHOLDER}/dns-query", DOH_VALID_URL_MESSAGE),
+    (f"http://127.0.0.1\\foo:{DOH_PORT_PLACEHOLDER}/dns-query", DOH_VALID_URL_MESSAGE),
+    (f"http://[::1%25lo]:{DOH_PORT_PLACEHOLDER}/dns-query", DOH_VALID_URL_MESSAGE),
+    (f"http://[fe80::1%25lo]:{DOH_PORT_PLACEHOLDER}/dns-query", DOH_VALID_URL_MESSAGE),
 )
 # The ranges both servers must refuse, written down here so a range cannot disappear from
 # both lists unnoticed: the probes come from this set, and each server's list is compared
@@ -600,6 +629,9 @@ class DohFixtureHandler(BaseHTTPRequestHandler):
     """Answer `/doh/<bytes>` with a JSON body of exactly that many bytes."""
 
     def do_GET(self):
+        # Every request that reaches the fixture is recorded, so a hostile spelling that
+        # escaped the address check is visible even when it also fails to answer.
+        self.server.requests.append(self.path)
         if self.path == "/stall":
             # Accept the connection and write nothing: only a deadline covering the status
             # line and the headers can end this request.
@@ -688,6 +720,7 @@ def start_doh_fixture():
     server.daemon_threads = True
     server.redirect_requests = []
     server.rebind_requests = []
+    server.requests = []
     threading.Thread(target=server.serve_forever, daemon=True).start()
     return server
 
@@ -878,6 +911,54 @@ def check_doh_blocks(label, command, workdir, doh_port):
         message = (response.get("error") or {}).get("message")
         if message != DOH_BLOCKED_MESSAGE:
             fail(f"{label}: {url} was not refused with {DOH_BLOCKED_MESSAGE!r}: {json.dumps(response)[:220]}")
+
+
+def hostile_doh_payload(doh_port):
+    """The stdin for the session that runs the hostile-URL corpus."""
+    requests = [{"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}}]
+    for index, (url, _) in enumerate(HOSTILE_DOH_URLS, start=2):
+        requests.append({"jsonrpc": "2.0", "id": index, "method": "tools/call", "params": {"name": "doh_test", "arguments": {"url": url.replace(DOH_PORT_PLACEHOLDER, str(doh_port))}}})
+    return "\n".join(json.dumps(request) for request in requests) + "\n"
+
+
+def doh_failure_message(response):
+    """What a doh_test call failed with, whether a JSON-RPC error or a tool result."""
+    if response.get("error"):
+        return response["error"].get("message")
+    structured = (response.get("result") or {}).get("structuredContent") or {}
+    return structured.get("error")
+
+
+def check_hostile_doh_urls(workdir, doh_port, fixture):
+    """Every spelling fails as expected, both servers agree, and none reaches the network.
+
+    The expected message is written down rather than only compared with the other server,
+    so both servers agreeing on the wrong answer still fails. The session runs with the
+    fixture switch off and every URL naming the fixture's own port, so a spelling that
+    escaped the address check would connect and be counted; none may.
+    """
+    reached = len(fixture.requests)
+    outcomes = {}
+    for label, command in (("server/index.py", PYTHON_SERVER), ("server/index.js", NODE_SERVER)):
+        if command is None:
+            fail("server/index.js: node was not found on PATH")
+            continue
+        env = build_env(workdir, doh_port)
+        env.pop("CNDT_DOH_TEST_ORIGIN", None)
+        answers = {response.get("id"): response for response in responses(run(command, env, hostile_doh_payload(doh_port)))}
+        outcomes[label] = {}
+        for index, (url, expected) in enumerate(HOSTILE_DOH_URLS, start=2):
+            message = doh_failure_message(answers.get(index) or {})
+            outcomes[label][url] = message
+            if message != expected:
+                fail(f"{label}: {url} returned {message!r}, expected {expected!r}")
+    python, node = outcomes.get("server/index.py", {}), outcomes.get("server/index.js", {})
+    for url, _ in HOSTILE_DOH_URLS:
+        if python.get(url) != node.get(url):
+            fail(f"the servers disagree on {url}: Python {python.get(url)!r}, Node {node.get(url)!r}")
+    hit = len(fixture.requests) - reached
+    if hit:
+        fail(f"{hit} hostile URL spelling(s) reached the fixture: {fixture.requests[reached:]}")
 
 
 def stall_payload(doh_port):
@@ -1089,6 +1170,7 @@ def main():
                 compare(expected, run_server(NODE_SERVER, workdir, "server/index.js", doh_fixture))
 
             check_doh_blocks("server/index.py", PYTHON_SERVER, workdir, doh_port)
+            check_hostile_doh_urls(workdir, doh_port, doh_fixture)
             check_doh_stall("server/index.py", PYTHON_SERVER, workdir, doh_port)
             check_doh_peer_check("server/index.py", PYTHON_SERVER, workdir, doh_port, doh_fixture)
             check_doh_fallback("server/index.py", PYTHON_SERVER, workdir, doh_port)

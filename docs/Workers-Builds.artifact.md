@@ -2,7 +2,7 @@
 
 Two check runs appear on most commits to `hyrated117/Cloudflare-Network-Diagnostic-Tool-v1.0` — of the last twenty on `main` at the time of writing, eighteen carried both and two carried only one — and every run sampled failed within the same second it started. Nothing in this repository deploys a Worker, so the failures come from Cloudflare's Git integration, not from repo code. This runbook turns those two connections off and then proves two things: the checks stop firing, and the live Worker deployments are untouched.
 
-It was written on 2026-12-04 from GitHub API data on this repository. No Cloudflare dashboard access was available, so every dashboard detail the documentation does not state is marked **[unconfirmed]**. It was read a second time on 2026-12-07, on four commits including the register merge, and later that day on the twelve newest `main` commits; both reads are recorded under **Reading, 2026-12-07** and **Second read, 2026-12-07** below.
+It was written on 2026-12-04 from GitHub API data on this repository. No Cloudflare dashboard access was available, so every dashboard detail the documentation does not state is marked **[unconfirmed]**. It was read twice on 2026-12-07, on four commits including the register merge and then on the twelve newest `main` commits, and once more that day on the squash merge `02d4c7c`; the three reads are recorded under **Reading, 2026-12-07**, **Second read, 2026-12-07** and **Reading, 2026-12-07 (after the cron merge)** below.
 
 **Markers.** A detail followed by **[unconfirmed]** is dashboard chrome that Cloudflare's documentation does not state: where a button, the account switcher or a section sits, whether a dialog appears, whether there is a save step, and what a card looks like after a click. The documented parts are the menu names, the **Workers & Pages** page, **Settings**, **Builds**, the **Git Repository** card, **Manage**, **Disconnect**, and **Connect**. If an **[unconfirmed]** detail differs on your screen, follow the documented label and ignore the described position, dialog or save step.
 
@@ -259,12 +259,39 @@ Every tag in this runbook, grouped by the page that answers it, so one signed-in
 - [ ] The actual build error behind the sub-second failure: it is only in the build log, reached through **View build history** or the check's details link. *What you are turning off*
 - [ ] Whether reconnecting later reproduces the same failure. *Part F*
 
+## Part G: delete the two triggers with the Builds API
+
+The dashboard is one route to the two triggers; the Builds API is the other, and it is the one a session without a browser can take. Each build trigger *is* the repository connection: it is the thing **Disconnect** removes, and it belongs to the account that owns the Worker, so this is two calls with two different credentials at most — one token with **Workers CI Write** on both accounts is enough, and a token made for one account does nothing in the other.
+
+Nothing in this repository holds such a token, and the `GET` this runbook already quotes proves the absence: `/builds/builds/<build id>` answers `400` with error `9106`, `Missing X-Auth-Key, X-Auth-Email or Authorization headers`. Every call below is `https://api.cloudflare.com/client/v4` with `Authorization: Bearer <API_TOKEN>`, and every one of them changes an account — read each answer before the next call.
+
+1. **Find the trigger UUID.** The dependable way is a build this repository already ran: `GET /accounts/<account id>/builds/builds/<build id>` returns the build with its `trigger`, and that trigger's `trigger_uuid` is the one to delete. The build id is the `external_id` on a `Workers Builds:` check run, which `GET /repos/hyrated117/Cloudflare-Network-Diagnostic-Tool-v1.0/commits/<sha>/check-runs` lists beside the name that says which account to ask. The listing route is `GET /accounts/<account id>/builds/workers/<external_script_id>/triggers`; the path takes the `external_script_id`, not the Worker's display name — taking it from the build's `trigger` is what keeps those two from being confused. **[unconfirmed: that a trigger can be listed by the Worker's display name, and whether a Worker with no trigger answers `404` or an empty list]**
+2. **Read it before deleting it.** The build's `trigger.repo_connection` carries `provider_account_name` and `repo_name`; the listing route returns the trigger's own `repo_name` with its `trigger_name` and `external_script_id`. If the repository named is not `hyrated117/Cloudflare-Network-Diagnostic-Tool-v1.0`, stop: that trigger builds something else, and deleting it takes that project's build away.
+3. **Delete it.** `DELETE /accounts/<account id>/builds/triggers/<trigger_uuid>` — "Delete a trigger and cancel its unfinished builds". Cloudflare documents this as the API's own route to the state Disconnect leaves: the repository link is gone, so the app has nothing to build from this repository and posts no `Workers Builds:` check on the next push. It does not delete the Worker, its versions or its deployments, and Part E is what confirms that they are where they were. **[unconfirmed: that deleting a trigger leaves the builds and their 90-day logs in place — the endpoint's page describes the trigger, not the builds it produced]**
+4. **Repeat in the second account**, with its own account id and a token for that account, then run Part C against the next commit. The pass condition is unchanged: no row at all that starts with `Workers Builds:`.
+
+The two routes are not quite the same state. A dashboard **Disconnect** leaves the Worker's other build settings on the page, so Part F's reconnect can reuse them; a deleted trigger is gone, and reconnecting creates a different trigger with a new UUID. **[unconfirmed: that Disconnect keeps the build settings — the docs say a reconnect picks a repository again, and never say what the deleted trigger leaves behind]** Neither route retracts a check already posted, so judge a commit pushed after it, thirty minutes after its push.
+
+## Reading, 2026-12-07 (after the cron merge): `02d4c7c`
+
+Read again on the newest commit on `main`, `02d4c7c` — the squash merge of PR #249, pushed at 14:02Z — after the cron change landed. Neither connection has moved, and this commit's Workers Builds list is the two runs and nothing else:
+
+| Check run | Build, started to completed | Conclusion |
+| --- | --- | --- |
+| `Workers Builds: cloudflarediagnostictool-v1` | `c1397485-2d01-4a5d-bc16-c46f869ebc11`, 14:03:18Z to 14:03:18Z | `failure` |
+| `Workers Builds: cloudflare-network-diagnostic-tool-v1-0` | `af0ac5e7-7f64-452e-8559-78b32902fb0d`, 14:04:06Z to 14:04:06Z | `failure` |
+
+Both start and finish in the same second, both carry `output.text: null` with `annotations_count: 0`, and each answers to the check suite of the app `85455`, so neither check says why it failed. The commit carries twenty check runs in all: these two and eighteen that are not Workers Builds, which is Step 0's floor of eighteen for this commit, and the check suite behind each of the two is the Cloudflare app's. The stranded `in_progress` pair the second read saw is not on this commit, which is why the count is twenty here and twenty-four there. **[unconfirmed: whether the app stop posting the second, never-completing pair or those runs were cleaned up — nothing in the check rows says which]**
+
+The deployments were not re-read for this entry; the last read of them is the 11:56Z one under **Second read, 2026-12-07**.
+
 [//]: # "fb-suggestion: eyJpZCI6ImItMW50cDN3NCIsImtpbmQiOiJpZCIsImhhc2giOiIwaGEzY2MyIn0"
-[//]: # "fb-suggestion: eyJpZCI6ImItMG9jeTRkYSIsImtpbmQiOiJpZCIsImhhc2giOiIwZGc1bTBmIn0"
+[//]: # "fb-suggestion: eyJpZCI6ImItMG9jeTRkYSIsImtpbmQiOiJpZCIsImhhc2giOiIwMnQ4eW9jIn0"
 [//]: # "fb-suggestion: eyJpZCI6ImItMGdrOGo3diIsImtpbmQiOiJpZCIsImhhc2giOiIxZ3FvODlmIn0"
 [//]: # "fb-suggestion: eyJpZCI6ImItMWp4YXR6ciIsImtpbmQiOiJpZCIsImhhc2giOiIxMGVsZG9lIn0"
 [//]: # "fb-suggestion: eyJpZCI6ImItMTlwYTF1dCIsImtpbmQiOiJpZCIsImhhc2giOiIwZnJ1MzV0In0"
 [//]: # "fb-suggestion: eyJpZCI6ImItMWw0dGQ2MyIsImtpbmQiOiJpZCIsImhhc2giOiIxbG9uaHZuIn0"
+[//]: # "fb-suggestion: eyJpZCI6ImItMWRqOGR1biIsImtpbmQiOiJpZCIsImhhc2giOiIwNmEydnpyIn0"
 [//]: # "fb-suggestion: eyJpZCI6ImItMG1iaGFydSIsImtpbmQiOiJpZCIsImhhc2giOiIxdGw3cnJqIn0"
 [//]: # "fb-suggestion: eyJpZCI6ImItMXZ0Y3FiYiIsImtpbmQiOiJpZCIsImhhc2giOiIwYWR6YXJ4In0"
 [//]: # "fb-suggestion: eyJpZCI6ImItMTJoNnF4bSIsImtpbmQiOiJpZCIsImhhc2giOiIwb2Rnd3pvIn0"

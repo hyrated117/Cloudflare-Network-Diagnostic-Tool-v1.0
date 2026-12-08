@@ -10,8 +10,11 @@ read. `CHANGELOG.md` has its own check in `Tools/check-changelog-width.py`, writ
 this one, so it is left to that rather than measured twice.
 
 What is not prose is counted out, and `Tools/prose_width.py` says why for each: fenced code,
-table rows and headings. A line holding one unbreakable run longer than the limit — a URL, a
-`[text](url)` link — is not failed either, since no wrap can bring it under the limit.
+table rows and headings. A run longer than the limit — a URL, a `[text](url)` link — is not
+failed either, since no wrap can bring it under the limit; the exemption is the run's and
+not the line's, so the prose beside it is still measured and wrapped. A table row is counted
+out of the failure and reported instead: `main` prints how many rows are past the limit,
+because a row is its table's format and a break inside one ends it.
 
 Two files are out of scope rather than out of compliance. `docs/Workers-Builds.md` and
 `docs/Workers-Builds.artifact.md` are one text in two places: the artifact's own words and
@@ -80,6 +83,22 @@ def check(root=ROOT):
     return findings
 
 
+def table_rows(root=ROOT):
+    """Every table row past the limit, as `(name, line, columns)`, in file order.
+
+    A row cannot be wrapped — a break inside one ends the table — so this is counted and
+    printed rather than failed, and `main` keeps it out of its exit status.
+    """
+    rows = []
+    for name in documents(root):
+        text = (root / name).read_text(encoding="utf-8")
+        rows.extend(
+            (name, number, columns)
+            for number, columns in prose_width.long_table_rows(text)
+        )
+    return rows
+
+
 def fix(root=ROOT):
     """Split every reported line in place; the count of lines that were wrapped."""
     wrapped = 0
@@ -106,12 +125,17 @@ def main(root=ROOT, rewrite=False):
             f"{len(findings)} line(s) past {prose_width.LIMIT} columns: wrap the prose, "
             "keeping every word, rather than shortening it"
         )
-        return 1
+    else:
+        print(
+            f"ok {len(documents(root))} Markdown files: no prose line past "
+            f"{prose_width.LIMIT} columns"
+        )
+    rows = table_rows(root)
     print(
-        f"ok {len(documents(root))} Markdown files: no prose line past "
-        f"{prose_width.LIMIT} columns"
+        f"note: {len(rows)} table row(s) past {prose_width.LIMIT} columns, counted out of "
+        "the failure: a row is its table's format, so a break inside one ends it"
     )
-    return 0
+    return 1 if findings else 0
 
 
 if __name__ == "__main__":

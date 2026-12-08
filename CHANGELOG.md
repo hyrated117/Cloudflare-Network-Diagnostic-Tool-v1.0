@@ -14,12 +14,19 @@ entries have been removed. The first version in this repository is `1.0.0`.
 ## [Unreleased]
 
 ### Added
+- The width checks exempt a run past the limit — a link whose URL alone is over — rather
+  than the whole line, so the prose beside such a link is measured and wrapped and a
+  sentence that is itself too long around one is fixed until only the link is over. The
+  four lines in this tree whose only long run is a link still pass.
+  `Tools/check-doc-width.py` also prints how many table rows are past the limit, counted
+  out of the failure because a row is its table's format, and
+  `Tools/test_check_doc_width.py` pins both.
 - Both width checks take `--fix`, which writes the wrap instead of asking for it: each
   reported line is split between two atoms in `Tools/prose_width.py`, so the words, the
   code spans and the links come out as they went in, and `same_atoms()` is the comparison
   that says so. A line already inside the limit is never touched, so a wrap only adds
-  breaks and never joins two, and a line holding one run past the limit is left whole and
-  still reported, since splitting it would add breaks and leave that run over anyway.
+  breaks and never joins two, and a run past the limit is left whole on a line of its own,
+  with the prose beside it wrapped until nothing else in the line is over.
   `Tools/test_check_doc_width.py` pins the atoms, the marker a list item and a quote keep,
   and that every covered file is already at the point where a second wrap changes nothing;
   `Tools/test_check_changelog_width.py` pins the same for the changelog itself.

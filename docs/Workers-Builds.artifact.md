@@ -440,6 +440,38 @@ needs a signed-in session, and the Builds API route still answers `400` with err
 this reading's first build, so this reading adds no log text either and the checklist still
 lists it as unanswered.
 
+## Reading, 2026-12-09 (after #309): `18b1189`, read at 15:53Z
+
+Read at 15:53Z on 2026-12-09, on `18b1189` — the squash merge of PR #309, the commit that
+landed the 14:33Z reading above — to see what the two connections do when that merge lands.
+Both fired again, and both failed in the second they started.
+
+| Check run | Build, started to completed | Conclusion |
+| --- | --- | --- |
+| `Workers Builds: cloudflarediagnostictool-v1` | `1efd062e-8eb3-43e5-9c79-e1d3cb1f247f`, 15:48:15Z to 15:48:15Z | `failure` |
+| `Workers Builds: cloudflare-network-diagnostic-tool-v1-0` | `99470945-9d59-487c-95c2-6d65653e3c13`, 15:48:17Z to 15:48:17Z | `failure` |
+
+Both rows come from app `85455` and share one check suite, `130679802936`, and both carry
+`output.text: null`, so neither check says why it failed. Their `output.summary` names the
+build and its `/production/builds/…` page, and that summary is where the two build IDs above
+come from. The pair starts two seconds apart, so the rule stays each row's own start equal to
+its own finish.
+
+The stranded pair is here too: one `in_progress` row per Worker, `completed_at: null`, both
+started at 15:47:49Z — before either finished row began — and both still `in_progress` when
+the list was read at 15:53Z, five minutes later. Each stranded row names the same build ID as
+its finished row.
+
+**Everything else is green.** All eight checks ruleset `27486599` requires completed with
+conclusion `success` between 15:47:27Z and 15:49:34Z, and the commit's whole list holds
+twenty-one rows, of which only these two are not `success`. The two red rows therefore blocked
+nothing.
+
+The error behind the sub-second failures stays unconfirmed: a dashboard build page still
+needs a signed-in session, and the Builds API route still answers `400` with error `9106` for
+a build, so this reading adds no log text either and the checklist still lists it as
+unanswered.
+
 [//]: # "fb-suggestion: eyJpZCI6ImItMW50cDN3NCIsImtpbmQiOiJpZCIsImhhc2giOiIwaGEzY2MyIn0"
 [//]: # "fb-suggestion: eyJpZCI6ImItMG9jeTRkYSIsImtpbmQiOiJpZCIsImhhc2giOiIxY21pdGZiIn0"
 [//]: # "fb-suggestion: eyJpZCI6ImItMGdrOGo3diIsImtpbmQiOiJpZCIsImhhc2giOiIxZ3FvODlmIn0"

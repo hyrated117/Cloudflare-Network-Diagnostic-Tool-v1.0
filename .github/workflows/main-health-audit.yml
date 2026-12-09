@@ -22,16 +22,18 @@ name: Main health
 #
 # That notice has a deadline, so it does not become a line a reader learns to skip: past
 # those five commits the audit keeps walking back while each commit ran the check red, onto
-# the next page of commits when the listing it read runs out, dates the oldest one that
-# carried the streak, and once that is older than seven days prints an `escalate: ` line
-# instead of the notice. One walk dates every red check, reading each commit's runs once,
-# and it stops there, at the first commit that did not run the check red, or at `WALK_LIMIT`
-# commits, so dating a streak past that deadline costs one read per commit it walks rather
-# than one per commit the repository has ever had. The pages it reads are pinned to the tip
-# this run judged rather than the branch name, so a push between two of them cannot shift
-# the history under the walk, and the walk stops at a budget measured from the start of the
-# run — `WALK_SECONDS`, seven of the ten minutes `timeout-minutes` allows — so a slow API
-# cannot leave the runner to cancel the job before the audit prints its verdict. That budget
+# the next page of commits when the listing it read runs out, and dates the oldest commit
+# that concluded it red; a commit that concluded it green or did not report it ends that
+# walk, and a commit whose run is still queued dates nothing and ends nothing. Once the
+# date reached is older than seven days the run prints an `escalate: ` line instead of the
+# notice. One walk dates every red check, reading each commit's runs once, and it stops
+# there or at `WALK_LIMIT` commits, so dating a streak past that deadline costs one read
+# per commit it walks rather than one per commit the repository has ever had. The pages it
+# reads are pinned to the tip this run judged rather than the branch name, so a push between
+# two of them cannot shift the history under the walk, and the walk stops at a budget
+# measured from the start of the run — `WALK_SECONDS`, seven of the ten minutes
+# `timeout-minutes` allows — so a slow API cannot leave the runner to cancel the job before
+# the audit prints its verdict. That budget
 # keeps one read's worst case, retries included, back from the end: the clock is read before
 # a read rather than during one, and the read the walk starts last can still time out and
 # retry. A check-run read that pages asks that clock before each page too, so one slow page

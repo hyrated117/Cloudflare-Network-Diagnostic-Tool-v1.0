@@ -796,17 +796,19 @@ a streak, and one that passed on any of them is not; a run still queued or in pr
 not counted either way, so one still queued on the newest commit keeps the streak the
 commits behind it carry. That notice has a deadline of seven
 days (`--deadline-days`), because a sentence printed on every run is one a reader learns to
-skip: the audit walks back past the window while each commit ran the check red and dates
-the oldest commit that carried it — a commit that did not report it, ran it green or was
-still running it ends the walk, so the date reached is a lower bound the report calls "at
-least". The walk follows the listing onto its next page when the commits it was handed run
-out, and pays one check-run read per commit walked, shared by every check that is red
-there, and one listing read per `COMMIT_PAGE` commits; the listings carry each commit's
+skip: the audit dates the oldest commit that concluded the check red, walking back past the
+window while each commit ran it red; a commit that concluded it green or did not report it
+ends the walk, a commit whose run is still queued dates nothing and ends nothing, and the
+date reached is a lower bound the report calls "at least". The walk follows the listing
+onto its next page when the commits it was handed run out, and pays one check-run read per
+commit walked, shared by every check that is red there, and one listing read per
+`COMMIT_PAGE` commits; the listings carry each commit's
 date, so dating a streak reads nothing new. A repository that lands a page of commits
 inside the deadline would otherwise never date a streak past it: this one lands a hundred
 commits in a day and a half, and a walk bounded by the first page dated a four-day streak
 as a few hours old, so neither `Workers Builds` check could ever have escalated. It stops
-at the first commit that did not run the check red, or at `WALK_LIMIT` commits, so a check
+at the first commit that concluded the check green or did not report it, or at
+`WALK_LIMIT` commits, so a check
 red since the repository began still costs a read per commit walked rather than per commit
 that has ever landed, and it walks to that boundary rather than stopping once the date is
 old enough to escalate: a commit's date is when it was written, not when it landed, and

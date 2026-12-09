@@ -85,11 +85,13 @@ in for. GitHub keeps ten annotations of each level on a step, so a repository wi
 streaks than that has the rest in the log and the summary.
 
 That notice has a deadline, because a sentence printed on every run is one a reader learns
-to skip. The audit walks back from the window to the first commit that did not run the
-check red — one that did not report it, ran it green, or was still running it — and dates
-the oldest commit that carried the streak. Once that date is older than `DEADLINE_DAYS`
-(seven, `--deadline-days`), the check is escalated instead of noticed: the run prints an
-`escalate: ` line and `.github/workflows/main-health-audit.yml` files one issue for it,
+to skip. The audit dates the oldest commit that concluded the check red: it walks back
+from the window while each commit ran it red, a commit that concluded it green or did not
+report it ends that walk, and a commit whose run is still queued gives no date and ends
+nothing, since a run that concluded nothing cannot say the check was red there. Once that
+date is older than `DEADLINE_DAYS` (seven, `--deadline-days`), the check is escalated
+instead of noticed: the run prints an `escalate: ` line and
+`.github/workflows/main-health-audit.yml` files one issue for it,
 found by its title, so the ninety-six runs a day a cron would make still file one issue
 rather than ninety-six comments. A run that prints no such line closes it, so an issue
 left behind by a check that went green does not read as current.
@@ -101,9 +103,10 @@ its first page dated a four-day streak as a few hours old, so the escalation cou
 fire on the repository the deadline exists for. So the walk reads the next page of commits
 when the one it has runs out, one read per commit walked, shared by every check red on
 that commit, and one listing read per `COMMIT_PAGE` commits, and it stops for a check at
-the first commit that did not run it red, or at `WALK_LIMIT` commits, so a check red
-since the repository began cannot cost a read per commit that has ever landed. It walks
-to that boundary rather than stopping once the date reached is old enough to escalate,
+the first commit that concluded it green or did not report it, or at `WALK_LIMIT`
+commits, so a check red since the repository began cannot cost a read per commit that has
+ever landed. It walks to that boundary rather than stopping once the date reached is old
+enough to escalate,
 because a commit's date is when it was written, not when it landed: this branch carries a
 commit dated 2026-11-28 that merged in December, so stopping at the first old date would
 date a four-day streak as ten. A walk that reaches `WALK_LIMIT` is *at least* that old
@@ -283,8 +286,8 @@ class Repeated(NamedTuple):
     instant: bool
     url: str
     # The committer date of the oldest commit that carried the streak, or None when the
-    # listing carries no date for it, and how many commits that walk read. The date is a
-    # lower bound on the streak's age, since the walk stops at `WALK_LIMIT` commits.
+    # listing carries no date for it, and how many commits concluded the check red. The date
+    # is a lower bound on the streak's age, since the walk stops at `WALK_LIMIT` commits.
     since: Optional[datetime] = None
     depth: int = 0
 
@@ -416,6 +419,24 @@ def app_of(run):
     return str(app.get("name") or app.get("slug") or "an unnamed app")
 
 
+def concluded(run):
+    """True when a run has a verdict at all: a queued or running run has none."""
+    return run is not None and str(run.get("status") or "") == COMPLETED
+
+
+def red(run):
+    """True when a run concluded in a failure state: the only verdict a streak counts.
+
+    A run still queued or in progress concluded neither red nor green, so it is not
+    evidence that a check was red on the commit it ran on. `repeated_failures()` leaves it
+    out of a streak's count, and `dated()` gives it no date and no end, which is the same
+    rule on both sides of the window.
+    """
+    return concluded(run) and (
+        str(run.get("conclusion") or "") not in PASSING_CONCLUSIONS
+    )
+
+
 def repeated_failures(history, required):
     """Non-required checks that concluded red on every recent commit that ran them.
 
@@ -451,26 +472,22 @@ def repeated_failures(history, required):
         # A run still queued or in progress has concluded neither red nor green, so it is
         # left out rather than read as a pass or as the streak's end: every push's newest
         # commit carries a queued run for its first minutes, and dropping the streak there
-        # would hide it on exactly the commit a merge just made.
-        concluded = [run for run in runs if str(run.get("status") or "") == COMPLETED]
-        if len(concluded) < MIN_STREAK:
+        # would hide it on exactly the commit a merge just made. Of the runs that did
+        # conclude, every one has to be red: a green one is where the streak ended.
+        verdicts = [run for run in runs if concluded(run)]
+        if len(verdicts) < MIN_STREAK or any(not red(run) for run in verdicts):
             continue
-        if any(
-            str(run.get("conclusion") or "") in PASSING_CONCLUSIONS
-            for run in concluded
-        ):
-            continue
-        newest = max(concluded, key=identity)
+        newest = max(verdicts, key=identity)
         durations = [
             seconds_between(run.get("started_at"), run.get("completed_at"))
-            for run in concluded
+            for run in verdicts
         ]
         found.append(
             Repeated(
                 name,
                 app_of(newest),
                 str(newest.get("conclusion") or "") or "no conclusion",
-                len(concluded),
+                len(verdicts),
                 total,
                 all(seconds == 0 for seconds in durations),
                 str(newest.get("html_url") or ""),
@@ -495,18 +512,22 @@ def dated(
     """Each streak with the oldest commit that carried it, walked back from the window.
 
     `history` is the window the streaks were found in, newest first, and `older` is the
-    commits past it, newest first. The walk starts at the oldest window commit that ran a
-    check, then reads commits further back while each one ran it red: a commit that did not
-    report it, ran it green, or was still running it ends that streak's walk there, because
-    it may have begun at any of those. So the date reached is a lower bound on the streak's
-    age rather than the day it started, and the report says "at least" for it.
+    commits past it, newest first. The walk starts at the oldest window commit that
+    concluded the check red, and reads commits further back while each one ran it red: a
+    commit that concluded it green, or did not report it at all, ends that streak's walk
+    there, because the streak may have begun at any of those. A commit whose run is still
+    queued or in progress concluded nothing, so it dates nothing and ends nothing, and the
+    walk passes it as the window does. That start is what keeps a queued run from dating a
+    streak by an age no concluded run supports, and it is one rule on both sides of the
+    window. So the date reached is a lower bound on the streak's age rather than the day it
+    started, and the report says "at least" for it.
 
     One walk dates every streak, because the commits are the same for all of them: each
     commit's runs are read once and every streak is judged from that read, so a second red
     check costs a date rather than a second pass over the same history. The walk goes on
     while any streak still has commits to walk, and each one stops at the first commit that
-    did not run it red or at `WALK_LIMIT` commits, which is the bound that keeps a check red
-    since the repository began affordable.
+    concluded it green or did not report it, or at `WALK_LIMIT` commits, which is the bound
+    that keeps a check red since the repository began affordable.
 
     The walk does not stop where `older` runs out. `more(page)` reads the next page of
     commits, because a repository that lands more than a page inside `deadline` would
@@ -549,12 +570,15 @@ def dated(
     clock = clock or now
     reserve = read_seconds() if reserve is None else reserve
     known = dict(dates)
+    # Each window commit's newest run of every name, oldest commit first: the read the
+    # streaks were found in already holds them, so the start costs no read of its own.
+    window = [(sha, latest_runs(runs)) for sha, runs in reversed(history)]
     oldest = []
     depths = []
     for item in repeated:
         carried = None
-        for sha, runs in reversed(history):
-            if latest_runs(runs).get(item.context) is not None:
+        for sha, latest in window:
+            if red(latest.get(item.context)):
                 carried = sha
                 break
         oldest.append(carried)
@@ -633,19 +657,18 @@ def dated(
         still = []
         for index in walking:
             run = latest.get(repeated[index].context)
-            if (
-                run is None
-                or str(run.get("status") or "") != COMPLETED
-                or str(run.get("conclusion") or "") in PASSING_CONCLUSIONS
-            ):
-                continue
-            oldest[index] = sha
-            depths[index] += 1
-            still.append(index)
+            if red(run):
+                oldest[index] = sha
+                depths[index] += 1
+                still.append(index)
+            elif run is not None and not concluded(run):
+                # Queued or running: it concluded nothing, so it is no date and no end, as
+                # in the window where the same run neither counts nor breaks the streak.
+                still.append(index)
         walking = still
     dated_items = []
     for index, item in enumerate(repeated):
-        since = known.get(oldest[index]) if oldest[index] is not None else None
+        since = known.get(oldest[index])
         if oldest[index] is not None and since is None:
             print(
                 f"warning: could not date the streak on {item.context}: the commit "

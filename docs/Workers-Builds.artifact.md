@@ -2,7 +2,7 @@
 
 Two check runs appear on most commits to `hyrated117/Cloudflare-Network-Diagnostic-Tool-v1.0` — of the last twenty on `main` at the time of writing, eighteen carried both and two carried only one — and every run sampled failed within the same second it started. Nothing in this repository deploys a Worker, so the failures come from Cloudflare's Git integration, not from repo code. This runbook turns those two connections off and then proves two things: the checks stop firing, and the live Worker deployments are untouched.
 
-It was written on 2026-12-04 from GitHub API data on this repository. No Cloudflare dashboard access was available, so every dashboard detail the documentation does not state is marked **[unconfirmed]**. It was read twice on 2026-12-07, on four commits including the register merge and then on the twelve newest `main` commits, and once more that day on the squash merge `02d4c7c`; the three reads are recorded under **Reading, 2026-12-07**, **Second read, 2026-12-07** and **Reading, 2026-12-07 (after the cron merge)** below. It was read again on 2026-12-08 on `1066517`, the tip of `main` at the time, to date each connection and to ask whether either check had ever passed; that reading is recorded under **Reading, 2026-12-08** below. It was read once more at the end of that day on `b4409bc`, the last push of 2026-12-08, recorded under **Reading, 2026-12-08 (late): `b4409bc`** below. It was read once more on the merge of that reading, `4795345`, recorded under **Reading, 2026-12-09: `4795345`** below, and then again at 12:44Z on 2026-12-09, recorded under **Reading, 2026-12-09 (later)** below, and once more on the push that merged #299, `5dfd260`, recorded under **Reading, 2026-12-09 (after #299)** below. It was read once more on the push that merged #308, `83cf9a8`, recorded under **Reading, 2026-12-09 (after #308)** below.
+It was written on 2026-12-04 from GitHub API data on this repository. No Cloudflare dashboard access was available, so every dashboard detail the documentation does not state is marked **[unconfirmed]**. It was read twice on 2026-12-07, on four commits including the register merge and then on the twelve newest `main` commits, and once more that day on the squash merge `02d4c7c`; the three reads are recorded under **Reading, 2026-12-07**, **Second read, 2026-12-07** and **Reading, 2026-12-07 (after the cron merge)** below. It was read again on 2026-12-08 on `1066517`, the tip of `main` at the time, to date each connection and to ask whether either check had ever passed; that reading is recorded under **Reading, 2026-12-08** below. It was read once more at the end of that day on `b4409bc`, the last push of 2026-12-08, recorded under **Reading, 2026-12-08 (late): `b4409bc`** below. It was read once more on the merge of that reading, `4795345`, recorded under **Reading, 2026-12-09: `4795345`** below, and then again at 12:44Z on 2026-12-09, recorded under **Reading, 2026-12-09 (later)** below, and once more on the push that merged #299, `5dfd260`, recorded under **Reading, 2026-12-09 (after #299)** below. It was read once more on the push that merged #308, `83cf9a8`, recorded under **Reading, 2026-12-09 (after #308)** below. It was read once more on the push that merged #309, `18b1189`, recorded under **Reading, 2026-12-09 (after #309)** below. It was read once more at 16:10Z on 2026-12-09, on the build that merged #278, `642f91b`, when the Builds API returned a build log for the first time in these readings, recorded under **Reading, 2026-12-09 (cause confirmed): `642f91b`** below.
 
 **Markers.** A detail followed by **[unconfirmed]** is dashboard chrome that Cloudflare's documentation does not state: where a button, the account switcher or a section sits, whether a dialog appears, whether there is a save step, and what a card looks like after a click. The documented parts are the menu names, the **Workers & Pages** page, **Settings**, **Builds**, the **Git Repository** card, **Manage**, **Disconnect**, and **Connect**. If an **[unconfirmed]** detail differs on your screen, follow the documented label and ignore the described position, dialog or save step.
 
@@ -15,7 +15,7 @@ Worker A is serving a live API. Worker B does not answer under that account's `w
 - Neither Worker name appears anywhere in this repository, so nothing in this tree calls them. Whoever uses them is outside the repository.
 - A live endpoint is not proof of use. Nothing here can read Cloudflare request analytics, routes or DNS. Before deleting either Worker, read its request analytics and its route and custom-domain list in the dashboard. The disconnect below does not depend on that answer.
 
-The readings below re-check both deployments; the newest, at 15:26Z on 2026-12-09 on the #308 merge `83cf9a8`, is **Reading, 2026-12-09 (after #308)**.
+The readings below re-check both deployments; the newest, at 15:53Z on 2026-12-09 on the #309 merge `18b1189`, is **Reading, 2026-12-09 (after #309)**.
 
 ## What you are turning off
 
@@ -26,7 +26,7 @@ Both check runs are posted by the GitHub App **Cloudflare Workers and Pages** (a
 | `Workers Builds: cloudflarediagnostictool-v1` | `28812e930e353da2e817e82da88582f1` | `cloudflarediagnostictool-v1` |
 | `Workers Builds: cloudflare-network-diagnostic-tool-v1-0` | `3ba49383db688b0be60074c7c47f473b` | `cloudflare-network-diagnostic-tool-v1-0` |
 
-Every sampled run has `started_at` equal to `completed_at` to the second, and its check output is empty. That points to the failure happening before the build checks anything out: the app cannot reach a usable build configuration for that repository. **[unconfirmed: the actual build error — the check output is empty and only the dashboard build log holds it]** The repository's own audit reads that streak too: [`Tools/check-main-health.py`](https://github.com/hyrated117/Cloudflare-Network-Diagnostic-Tool-v1.0/blob/main/Tools/check-main-health.py), which [`.github/workflows/main-health-audit.yml`](https://github.com/hyrated117/Cloudflare-Network-Diagnostic-Tool-v1.0/blob/main/.github/workflows/main-health-audit.yml) runs on every push to `main` and every fifteen minutes, names both checks with the zero-second duration each run reported, dates the streak against a seven-day deadline and, once it passes, prints an `escalate: ` line and files one issue instead of the notice; none of that fails the audit, since a check nothing requires cannot gate a merge. Whether removing the Git connection stops the app posting these checks is what Part C tests. **Enable Preview Builds** is a separate switch and is not part of this runbook: the checks on pull request heads link to `/production/builds/…`, so preview builds are not what posts them.
+Every sampled run has `started_at` equal to `completed_at` to the second, and its check output is empty. That points to the failure happening before the build checks anything out: the app cannot reach a usable build configuration for that repository. **The build error is read now for one Worker:** `npx wrangler deploy` refuses this tree with no static files to deploy, and the log of build `8581a469…` is quoted under **Reading, 2026-12-09 (cause confirmed): `642f91b`** below. The other Worker's log is still unread. The repository's own audit reads that streak too: [`Tools/check-main-health.py`](https://github.com/hyrated117/Cloudflare-Network-Diagnostic-Tool-v1.0/blob/main/Tools/check-main-health.py), which [`.github/workflows/main-health-audit.yml`](https://github.com/hyrated117/Cloudflare-Network-Diagnostic-Tool-v1.0/blob/main/.github/workflows/main-health-audit.yml) runs on every push to `main` and every fifteen minutes, names both checks with the zero-second duration each run reported, dates the streak against a seven-day deadline and, once it passes, prints an `escalate: ` line and files one issue instead of the notice; none of that fails the audit, since a check nothing requires cannot gate a merge. Whether removing the Git connection stops the app posting these checks is what Part C tests. **Enable Preview Builds** is a separate switch and is not part of this runbook: the checks on pull request heads link to `/production/builds/…`, so preview builds are not what posts them.
 
 Two things worth knowing before you start:
 
@@ -275,7 +275,9 @@ Every tag in this runbook, grouped by the page that answers it, so one signed-in
 
 **Not answerable from the dashboard pages above**
 
-- [ ] The actual build error behind the sub-second failure: it is only in the build log, reached through **View build history** or the check's details link. *What you are turning off*
+- [x] The actual build error behind the sub-second failure, for `cloudflarediagnostictool-v1`: `npx wrangler deploy` stops with `Could not detect a directory containing static files (e.g. html, css and js) for the project`, from the Builds API log of build `8581a469…`. *What you are turning off, Reading, 2026-12-09 (cause confirmed)*
+- [ ] The actual build error behind the sub-second failure, for `cloudflare-network-diagnostic-tool-v1-0`: only its account's build log holds it, and the token here answers `403` there. *What you are turning off*
+- [ ] Whether reconnecting later reproduces the same failure. *Part F*
 - [ ] Whether reconnecting later reproduces the same failure. *Part F*
 
 ## Part G: delete the two triggers with the Builds API
@@ -494,11 +496,112 @@ needs a signed-in session, and the Builds API route still answers `400` with err
 this reading's first build, so this reading adds no log text either and the checklist still
 lists it as unanswered.
 
+## Reading, 2026-12-09 (after #309): `18b1189`, read at 15:53Z
+
+Read at 15:53Z on 2026-12-09, on `18b1189` — the squash merge of PR #309, the commit that
+landed the 14:33Z reading above — to see what the two connections do when that merge lands.
+Both fired again, and both failed in the second they started.
+
+| Check run | Build, started to completed | Conclusion |
+| --- | --- | --- |
+| `Workers Builds: cloudflarediagnostictool-v1` | `1efd062e-8eb3-43e5-9c79-e1d3cb1f247f`, 15:48:15Z to 15:48:15Z | `failure` |
+| `Workers Builds: cloudflare-network-diagnostic-tool-v1-0` | `99470945-9d59-487c-95c2-6d65653e3c13`, 15:48:17Z to 15:48:17Z | `failure` |
+
+Both rows come from app `85455` and share one check suite, `130679802936`, and both carry
+`output.text: null`, so neither check says why it failed. Their `output.summary` names the
+build and its `/production/builds/…` page, and that summary is where the two build IDs above
+come from. The pair starts two seconds apart, so the rule stays each row's own start equal to
+its own finish.
+
+The stranded pair is here too: one `in_progress` row per Worker, `completed_at: null`, both
+started at 15:47:49Z — before either finished row began — and both still `in_progress` when
+the list was read at 15:53Z, five minutes later. Each stranded row names the same build ID as
+its finished row.
+
+**Everything else is green.** All eight checks ruleset `27486599` requires completed with
+conclusion `success` between 15:47:27Z and 15:49:34Z, and the commit's whole list holds
+twenty-one rows, of which only these two are not `success`. The two red rows therefore blocked
+nothing.
+
+The error behind the sub-second failures stays unconfirmed: a dashboard build page still
+needs a signed-in session, and the Builds API route still answers `400` with error `9106` for
+a build, so this reading adds no log text either and the checklist still lists it as
+unanswered.
+
+## Reading, 2026-12-09 (cause confirmed): `642f91b`
+
+Read at 16:10Z on 2026-12-09, on `642f91b` — the squash merge of PR #278, pushed at
+14:35Z — when the Builds API returned a build log for the first time in these readings.
+Every earlier entry ends by calling the build error unconfirmed. It is confirmed now for
+`cloudflarediagnostictool-v1`, and the log shows as well that the zero-second check row is
+not a build that never ran.
+
+| Check run | Build, started to completed | Conclusion |
+| --- | --- | --- |
+| `Workers Builds: cloudflarediagnostictool-v1` | `8581a469-366b-4ec8-9630-b3a730435a56`, 14:35:52Z to 14:35:52Z | `failure` |
+| `Workers Builds: cloudflare-network-diagnostic-tool-v1-0` | `872c7088-b197-4b3a-9e88-83c34ce7c3d1`, 14:35:53Z to 14:35:53Z | `failure` |
+
+Both rows come from app `85455`, share one check suite, `130637977066`, and each carries
+`output.text: null` with `annotations_count: 0`. Their `output.summary` names the build and
+its `/production/builds/…` page, and that summary is where the two build IDs above come from.
+
+**The build ran for forty-five seconds.** The log of `8581a469…` records four phases, and
+each one ends where the next begins:
+
+| Phase | Started | Ended |
+| --- | --- | --- |
+| `initializing` | 14:35:07.292Z | 14:35:26.550Z |
+| `cloning` | 14:35:26.550Z | 14:35:28.031Z |
+| `installing_tools_and_deps` | 14:35:28.031Z | 14:35:28.265Z |
+| `deploying` | 14:35:28.265Z | 14:35:51.806Z |
+
+**The check's start equals its finish because the check is posted when the build ends.** The
+build begins at 14:35:07Z. Its deploy phase ends at 14:35:51Z, and the row's `started_at` and
+`completed_at` both read 14:35:52Z — the next second, and forty-five seconds after the build
+began. GitHub therefore stores one moment at both ends and reports no duration, while the
+account's log holds the whole run. A reader who judges the row alone sees a failure inside a
+second and no reason for it, which is the shape every earlier entry describes. **[unconfirmed:
+whether the app holds the row unposted until the build ends or posts it then with both stamps
+set alike — the row and the log together show what is stored, not which of the two it does]**
+
+**The deploy command stops on a tree with no static files.** The log reads, in order:
+
+```
+Executing user deploy command: npx wrangler deploy
+npm warn exec The following package was not found and will be installed: wrangler@4.172.1
+ ⛅️ wrangler 4.172.1
+✘ [ERROR] Could not detect a directory containing static files (e.g. html, css and js) for the project
+Failed: error occurred while running deploy command
+```
+
+`npx wrangler deploy` is the trigger's own deploy command — the log calls it the user deploy
+command, and this tree sets none — and it runs for about twenty-two seconds inside the
+deploy phase before it refuses the tree. Wrangler 4.172.1 looks for a directory of static
+files to upload, finds none, and the build fails. That is the whole cause. The 2026-12-08
+reading reached the same place from the tree alone — no Wrangler configuration on any ref,
+both `package.json` files private, no deploy script — and could not name the step; the log
+names it now. No Worker deployment came from either build, because the deploy stops before
+an upload.
+
+**The second account's log is still unread.** Build `872c7088…` belongs to
+`3ba49383db688b0be60074c7c47f473b`, and the only token available here answers `403`
+`Authentication error` (code `10000`) for that account, so its log was not read. That Worker
+builds the same repository with the same default deploy command, so the same error is
+likely, but it stays unverified. **[unconfirmed: the `cloudflare-network-diagnostic-tool-v1-0`
+build's own error text]**
+
+**This does not change the fix.** Disconnecting the repository in both accounts, Part A and
+Part B, or deleting the two triggers, Part G, is still what stops the checks. No build
+configuration belongs in this tree: one added to satisfy the deploy would let the next push
+publish whatever it found over the Worker that answers today. The error also answers one
+item in the Appendix's open list, which now records it for this Worker and leaves the other
+account's open.
+
 [//]: # "fb-suggestion: eyJpZCI6ImItMW50cDN3NCIsImtpbmQiOiJpZCIsImhhc2giOiIwaGEzY2MyIn0"
-[//]: # "fb-suggestion: eyJpZCI6ImItMG9jeTRkYSIsImtpbmQiOiJpZCIsImhhc2giOiIxY21pdGZiIn0"
+[//]: # "fb-suggestion: eyJpZCI6ImItMG9jeTRkYSIsImtpbmQiOiJpZCIsImhhc2giOiIxMm40bjd1In0"
 [//]: # "fb-suggestion: eyJpZCI6ImItMGdrOGo3diIsImtpbmQiOiJpZCIsImhhc2giOiIxZ3FvODlmIn0"
 [//]: # "fb-suggestion: eyJpZCI6ImItMDYzbmRyNiIsImtpbmQiOiJpZCIsImhhc2giOiIxN3NrNGdqIn0"
-[//]: # "fb-suggestion: eyJpZCI6ImItMWp4YXR6ciIsImtpbmQiOiJpZCIsImhhc2giOiIwcDkxdXh4In0"
+[//]: # "fb-suggestion: eyJpZCI6ImItMWp4YXR6ciIsImtpbmQiOiJpZCIsImhhc2giOiIxOGNkOWFoIn0"
 [//]: # "fb-suggestion: eyJpZCI6ImItMTlwYTF1dCIsImtpbmQiOiJpZCIsImhhc2giOiIwZnJ1MzV0In0"
 [//]: # "fb-suggestion: eyJpZCI6ImItMWw0dGQ2MyIsImtpbmQiOiJpZCIsImhhc2giOiIxbG9uaHZuIn0"
 [//]: # "fb-suggestion: eyJpZCI6ImItMWRqOGR1biIsImtpbmQiOiJpZCIsImhhc2giOiIwNmEydnpyIn0"
@@ -528,5 +631,6 @@ lists it as unanswered.
 [//]: # "fb-suggestion: eyJpZCI6ImItMGJsZDQxZSIsImtpbmQiOiJpZCIsImhhc2giOiIxN2hybG9tIn0"
 [//]: # "fb-suggestion: eyJpZCI6ImItMG4weGlhaiIsImtpbmQiOiJpZCIsImhhc2giOiIxMnFnYW5zIn0"
 [//]: # "fb-suggestion: eyJpZCI6ImItMDQxMWF0MiIsImtpbmQiOiJpZCIsImhhc2giOiIxYjc5b20yIn0"
+[//]: # "fb-suggestion: eyJpZCI6ImItMWloenV2ZyIsImtpbmQiOiJpZCIsImhhc2giOiIxZDhqaWc1In0"
 [//]: # "fb-suggestion: eyJpZCI6ImItMWR0cHd0YyIsImtpbmQiOiJpZCIsImhhc2giOiIxcHRub3NhIn0"
 [//]: # "fb-suggestion: eyJpZCI6ImItMDVkdHgzdSIsImtpbmQiOiJpZCIsImhhc2giOiIxMncwYjdrIn0"

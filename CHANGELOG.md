@@ -14,6 +14,15 @@ entries have been removed. The first version in this repository is `1.0.0`.
 ## [Unreleased]
 
 ### Added
+- `Tools/check-workers-builds.py` judges one commit by the check runs it carries: it names
+  every `Workers Builds:` row and compares the other checks with the count on a commit
+  from before the disconnect, so the two red rows, a list below that count and a read that
+  stopped at the page limit each end in their own message instead of a count that reads
+  clean. The read asks the GitHub API and takes the commit to judge and the before commit
+  on the command line, so `Tools/run-tests.py` leaves it to Part C of
+  `docs/Workers-Builds.md` and `Tools/check-workflows.py` names it as run by no workflow.
+  `Tools/test_check_workers_builds.py` pins the pass, still-firing and short-list endings
+  from replayed answers, with no network.
 - `Tools/check-python-width.py` counts the prose lines of `Tools/*.py` and `server/*.py`
   that run past 93 columns: a line inside a docstring, or one that holds only a comment, is
   prose and is measured, while a code line is not however long it is, and neither is a
@@ -1387,6 +1396,11 @@ entries have been removed. The first version in this repository is `1.0.0`.
   cron no later commit restored, a commit the checkout does not have, a comment quoting the
   cron, a cron whose text another cron contains, a move that quotes the cron it moved off,
   a restored cron, and the same pin spelled out and shortened.
+- The Windows CI job runs `node installers/cli.js install` and then
+  `node installers/cli.js status`, so the folder the CLI picks from `APPDATA` is proved on
+  a real Windows runner rather than under a faked platform. The step then checks that the
+  server, both config files and the log landed in `%APPDATA%\Cloudflare-MCP`, so a change
+  that writes the old `%USERPROFILE%\.local` path again fails there.
 
 ### Removed
 - `.github/workflows/schedule-probe.yml`, the temporary probe whose own note said to remove

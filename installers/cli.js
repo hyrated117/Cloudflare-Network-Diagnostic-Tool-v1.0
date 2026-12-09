@@ -11,12 +11,21 @@ const __dirname = path.dirname(__filename);
 const VERSION = '1.0.1';
 const PROJECT_NAME = 'Cloudflare Network Diagnostic Tool';
 
+// The PowerShell installers write under %APPDATA%\Cloudflare-MCP on Windows, and
+// `status` reads this path, so a CLI run there must look in the same folder.
+function defaultInstallDir() {
+  if (process.platform === 'win32') {
+    if (!process.env.APPDATA) throw new Error('APPDATA is not set, so the install folder is unknown');
+    return path.join(process.env.APPDATA, 'Cloudflare-MCP');
+  }
+  const homeDir = process.env.HOME || os.homedir();
+  if (!homeDir) throw new Error('Unable to determine the user home directory');
+  return path.join(homeDir, '.local', 'cloudflare-mcp');
+}
+
 class MCPServerCLI {
   constructor() {
-    const homeDir = process.env.HOME || process.env.USERPROFILE || os.homedir();
-    if (!homeDir) throw new Error('Unable to determine the user home directory');
-    this.homeDir = homeDir;
-    this.installDir = path.join(homeDir, '.local', 'cloudflare-mcp');
+    this.installDir = defaultInstallDir();
     this.serverDir = path.join(this.installDir, 'server');
     this.configDir = path.join(this.installDir, 'config');
     this.logFile = path.join(this.installDir, 'install.log');

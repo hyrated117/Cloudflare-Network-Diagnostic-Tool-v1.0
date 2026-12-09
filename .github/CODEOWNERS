@@ -1,0 +1,11 @@
+# Default owner: review requests route here automatically for every path.
+# Replace @hyrated117 if the repository lives under an organisation or a team.
+*       @hyrated117
+
+# Narrower rules override the default for the paths they match.
+# Useful once the repo has areas with different maintainers.
+
+# /docs/            @hyrated117
+# /.github/         @hyrated117
+# /src/api/         @hyrated117
+# *.md              @hyrated117

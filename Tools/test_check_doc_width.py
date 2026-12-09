@@ -8,9 +8,10 @@ a table row, a heading, a run no wrap could break — and a case that says the e
 not wider than that: a line holding a link everything else fits inside is still reported,
 and a long link whose prose is itself past the limit is reported and wrapped until only the
 link is over. The four lines in this tree whose only long run is a link are pinned too. The
-scope is pinned, so a place the rule covers cannot drop out of it and the two files it
-deliberately leaves alone cannot be pulled in by a tidy-up, and every covered file in this
-checkout is judged by this test rather than only on the run after an edit.
+scope is pinned, so a place the rule covers cannot drop out of it, the two files it
+deliberately leaves alone cannot be pulled in by a tidy-up, the issue templates stay `.yml`
+forms rather than a second `.md` report the chooser would hide, and every covered file in
+this checkout is judged by this test rather than only on the run after an edit.
 
 The wrap the check's `--fix` writes is pinned on its own: a split line keeps its atoms, a
 list item and a quote keep their markers, a short line is never joined to its neighbour,
@@ -291,11 +292,19 @@ class Scope(unittest.TestCase):
     def test_every_authored_place_is_in(self):
         documents = check_doc_width.documents(ROOT)
         for name in (
-            ".github/ISSUE_TEMPLATE/bug_report.md",
+            ".github/pull_request_template.md",
             "Tools/wheels/README.md",
             "release/v1.0.0/release-notes.md",
         ):
             self.assertIn(name, documents)
+
+    def test_issue_forms_are_the_only_issue_templates(self):
+        names = sorted(
+            path.name
+            for path in (ROOT / ".github" / "ISSUE_TEMPLATE").iterdir()
+            if path.name != ".DS_Store"
+        )
+        self.assertEqual(names, ["bug_report.yml", "config.yml", "feature_request.yml"])
 
     def test_every_covered_file_is_wrapped(self):
         self.assertEqual(check_doc_width.check(ROOT), [])

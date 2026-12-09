@@ -299,10 +299,12 @@ class Scope(unittest.TestCase):
             self.assertIn(name, documents)
 
     def test_issue_forms_are_the_only_issue_templates(self):
-        self.assertEqual(
-            sorted(path.name for path in (ROOT / ".github" / "ISSUE_TEMPLATE").iterdir()),
-            ["bug_report.yml", "config.yml", "feature_request.yml"],
+        names = sorted(
+            path.name
+            for path in (ROOT / ".github" / "ISSUE_TEMPLATE").iterdir()
+            if path.name != ".DS_Store"
         )
+        self.assertEqual(names, ["bug_report.yml", "config.yml", "feature_request.yml"])
 
     def test_every_covered_file_is_wrapped(self):
         self.assertEqual(check_doc_width.check(ROOT), [])

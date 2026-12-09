@@ -27,6 +27,22 @@ entries have been removed. The first version in this repository is `1.0.0`.
   watches the streak sees that every `Main health` run names both checks with that
   zero-second duration, dates the streak against a seven-day deadline and files one issue
   once it passes it, without failing, since neither check is required.
+- The main health audit's deadline step has a drill of its own, in two halves:
+  `simulate_escalation` stages one `escalate: ` line so the step files its issue, and
+  `simulate_cut_walk` stages one `walk: incomplete` line and no escalation, so the step
+  must leave that issue open rather than read its silence as a clear. Both are dispatch-only
+  booleans that default to false, stage the log after the audit and succeed; both file
+  under a `DEADLINE_DRILL_ISSUE` title of their own, and the next successful run that is
+  not a drill closes it. The closer closes nothing on either, because a staged log judged
+  nothing. `Tools/check-workflows.py` holds both inputs, both staged lines, the title
+  choice and that cleanup in place, and `Tools/test_check_workflows.py` drops each to
+  prove it fails.
+- A read that fails inside the main health audit's streak walk now prints one
+  `walk: incomplete` line, as a stop on the walk's budget already did, so the workflow
+  leaves the deadline issue open instead of reading the run's silence as a clear. The
+  notices still keep the dates the walk reached and the audit still does not fail.
+  `Tools/test_check_main_health.py` pins the line for a failed check-run read and for a
+  failed page of the commit listing.
 - `Tools/check-workflows.py` holds the alert-register guard to the three files it diffs and
   to `--report-only` on the line that runs the base branch's checker, so an edit that drops
   one path or the flag fails the pull request instead of leaving every run green with the

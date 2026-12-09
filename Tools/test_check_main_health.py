@@ -47,17 +47,18 @@ a `Validate` run saying so:
   for no commit twice, and a listing that carries no date for the commit it reached leaves the notice as
   it was with a warning, rather than failing an audit whose required checks are fine; one
   walk dates every streak, reading each commit's runs once for all of them, and a read that
-  fails inside it keeps the notice with a warning instead of failing the audit; the pages
+  fails inside it keeps the notice with a warning and prints the `walk:` line below,
+  instead of failing the audit; the pages
   are pinned to the tip the audit judged, so a push between two of them cannot shift the
   history under the walk, and the walk stops at a wall-clock budget measured from the
   audit's start, keeping the dates it reached rather than leaving the job to be cancelled
   mid-read; it also keeps one read's worst case back from that budget, retries included,
   so the read it starts last still finishes inside the job, and each page of a check-run
   read asks that clock before it is requested, so a slow page stops the walk there rather
-  than spending the job on the pages behind it; a walk that stops on that
-  budget prints one `walk: incomplete` line, which the workflow reads before it closes the
-  deadline issue, because a run that escalated nothing after a stopped walk is not a
-  clear;
+  than spending the job on the pages behind it; a walk that stops on that budget, like one
+  stopped by a failed read, prints one `walk: incomplete` line, which the workflow reads
+  before it closes the deadline issue, because a run that escalated nothing after a stopped
+  walk is not a clear;
 - the run's step summary is written to `$GITHUB_STEP_SUMMARY` when the variable is set:
   a green run shows its streak notices on its own page rather than only in a log nobody
   reads, and a run that fails writes every finding it printed — a red required context, a
@@ -593,7 +594,8 @@ class Deadline(unittest.TestCase):
             return green() + [workers()]
 
         err = io.StringIO()
-        with contextlib.redirect_stderr(err):
+        out = io.StringIO()
+        with contextlib.redirect_stderr(err), contextlib.redirect_stdout(out):
             dated = main_health.dated(
                 self.streak(), history, older, read_runs, dates, "o/r", None
             )
@@ -604,6 +606,12 @@ class Deadline(unittest.TestCase):
         self.assertIn("could not read", err.getvalue())
         self.assertIn("HTTP 502", err.getvalue())
         self.assertNotIn("Traceback", err.getvalue())
+        # A failed read has not dated a streak past the deadline either, so the line the
+        # workflow reads is printed here too: without it the run's silence would close the
+        # deadline issue over a streak nobody dated.
+        self.assertIn("walk: incomplete", out.getvalue())
+        self.assertIn("before a read failed", out.getvalue())
+        self.assertNotIn("budget", out.getvalue())
 
     def test_a_failed_page_read_in_the_walk_keeps_the_notice(self):
         history = recent(green() + [workers()], green() + [workers()])
@@ -612,7 +620,8 @@ class Deadline(unittest.TestCase):
         def more(_page):
             raise main_health.ReadError("HTTP 503 reading the commits")
 
-        with contextlib.redirect_stderr(err):
+        out = io.StringIO()
+        with contextlib.redirect_stderr(err), contextlib.redirect_stdout(out):
             dated = main_health.dated(
                 self.streak(),
                 history,
@@ -626,6 +635,10 @@ class Deadline(unittest.TestCase):
         self.assertEqual(2, dated[0].depth)
         self.assertEqual(FIXED - timedelta(days=2), dated[0].since)
         self.assertIn("could not read the next page", err.getvalue())
+        # The next page was never read, so the walk cannot say the streak is younger than
+        # the deadline: the workflow reads this line and leaves the issue open.
+        self.assertIn("walk: incomplete", out.getvalue())
+        self.assertIn("before a read failed", out.getvalue())
 
     def test_the_walk_stops_at_a_commit_that_ran_it_green(self):
         history = recent(green() + [workers()], green() + [workers()])
@@ -1859,7 +1872,8 @@ class Reads(unittest.TestCase):
             return green() + [workers()]
 
         err = io.StringIO()
-        with contextlib.redirect_stderr(err):
+        out = io.StringIO()
+        with contextlib.redirect_stderr(err), contextlib.redirect_stdout(out):
             _tip, _outcomes, repeated, problems = main_health.audit(
                 "o/r",
                 required=REQUIRED,
@@ -1874,6 +1888,9 @@ class Reads(unittest.TestCase):
         self.assertEqual(5, repeated[0].depth)
         self.assertEqual(FIXED, repeated[0].since)
         self.assertIn("could not read", err.getvalue())
+        # The run still prints the line the workflow reads: a failed read means the walk
+        # may have stopped short of the deadline, which is not a clear.
+        self.assertIn("walk: incomplete", out.getvalue())
 
     def test_a_history_that_cannot_be_read_is_not_judged(self):
         def read_history(_repo, _token=None, page=1, at=None):

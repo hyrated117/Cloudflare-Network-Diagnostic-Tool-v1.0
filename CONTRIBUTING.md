@@ -487,6 +487,18 @@ without the input: the staged pass carries an input of its own and closes it too
 `Tools/check-workflows.py` pins both sentences. The workflow header records what the cron
 has produced, and `Tools/check-audit-runs.py` prints the current count.
 
+The deadline step has two outcomes a settled `main` does not produce, so it carries a
+drill of its own with an input for each: `simulate_escalation` stages one `escalate: ` line
+so the step files its issue, and `simulate_cut_walk` stages one `walk: incomplete` line and
+no escalation, whose silence must leave that issue open. Both run after the audit and
+succeed, since the step runs only on a pass, and both file under `DEADLINE_DRILL_ISSUE`:
+under the real title a drill's escalation would read as a check past its deadline that no
+push can repair, and the cut walk beside it would leave that false finding open. The
+closer exits with a notice on either input, so a staged log closes no issue, and the next
+successful run that is not a drill closes the drill's issue. The two dispatches are run
+back-to-back, and `Tools/check-workflows.py` holds both inputs, both staged lines, the
+title choice and the cleanup in place.
+
 The pin, ruleset and verify-release audits hold the same second title, for the same reason
 in their own form: they comment a body onto the open issue rather than replacing it, and a
 drill reaches that reporter. With one title, a `simulate_failure` dispatch — or, on the
@@ -831,9 +843,10 @@ issue for those lines, found by its title and closed by a run that prints none, 
 every fifteen minutes files one issue rather than ninety-six; a listing that carries no
 date leaves the notice as it was and warns, since a deadline is not worth failing a tip
 over; so does a read that fails in the walk, which keeps the dates the walk reached rather
-than failing the run. `Tools/check-workflows.py` holds that step to filing once rather
+than failing the run and prints the same `walk: incomplete` line, so the deadline issue
+stays open on it too. `Tools/check-workflows.py` holds that step to filing once rather
 than per run, to closing the issue on a run that prints none, to leaving it open when the
-walk stopped on its budget, and to running only on a pass, so the escalation cannot quietly
+walk stopped short, and to running only on a pass, so the escalation cannot quietly
 go back to being a log line. Those notices are
 printed and counted but do not fail the run, since a red audit would then never go green
 over a condition no merge could fix, and they are appended to the step summary, the one

@@ -48,10 +48,11 @@ name: Main health
 # issue, found by its title: a run every fifteen minutes would otherwise file ninety-six a
 # day, and a comment per run would bury the one sentence a reader needs. A run that prints
 # none closes it, so an issue left behind by a check that went green does not read as
-# current — unless the walk stopped on its budget, which the audit says in one `walk: `
-# line: a walk that stopped short of the deadline dated nothing past it, so the run's
-# silence is not a clear and the issue stays open for a run that can date the streak.
-# It is still not a failure, for the same reason the notice never was one.
+# current — unless the walk stopped short, which the audit says in one `walk: ` line: a
+# walk that stopped on its budget or on a read that failed dated nothing past the
+# deadline, so the run's silence is not a clear and the issue stays open for a run that
+# can date the streak. It is still not a failure, for the same reason the notice never
+# was one.
 #
 # The fault is a tip and a tip moves: both of those reds cleared within the hour, one by the
 # next merge and one by a re-run, which is why the run a merge starts matters more than any
@@ -152,6 +153,19 @@ name: Main health
 # choices and that second lookup in place, and `Tools/test_check_workflows.py` drops and
 # merges them to prove each way fails.
 #
+# The deadline step has two outcomes a settled `main` does not produce, so it carries a
+# drill of its own, with an input for each. `simulate_escalation` stages one `escalate: `
+# line in the log the step reads, which must file the deadline issue, and
+# `simulate_cut_walk` stages one `walk: incomplete` line and no escalation, whose silence
+# must leave that issue open rather than read as a clear. Both stage their log after the
+# audit and succeed, so the step runs, and both file under a drill title of their own: an
+# escalation filed under the real title would read as a check past its deadline that no
+# push can repair, and the cut walk beside it would leave that false finding open. The two
+# dispatches are run back-to-back, because the next successful run that is not a drill
+# closes the drill's issue, and a staged pass judged nothing, so the closer closes no issue
+# on either of them. `Tools/check-workflows.py` holds both inputs, both staged lines, the
+# title choice and that cleanup in place.
+#
 # The body those steps file is composed in `Tools/main-health-issue.sh` rather than in the
 # step, so `Tools/test_main_health_issue.py` can run its four branches against fake logs on
 # every `Tools/run-tests.py` — a dispatch is the only way to reach three of them on real
@@ -181,6 +195,14 @@ on:
         default: false
       simulate_partial:
         description: 'Drill the closer: stage a partial state instead of judging main'
+        type: boolean
+        default: false
+      simulate_escalation:
+        description: 'Drill the deadline issue: file a canned escalation instead of reading main'
+        type: boolean
+        default: false
+      simulate_cut_walk:
+        description: 'Drill the deadline guard: stage a cut walk, which must leave the issue open'
         type: boolean
         default: false
 
@@ -255,6 +277,22 @@ jobs:
         run: |
           # canned main-health partial: this state is staged, not read from the tip
           printf 'state: partial (6 passed, 0 red, 2 pending, 0 missing)\n' > main-health.log
+
+      # The deadline step has two outcomes a settled `main` does not produce: an escalation
+      # that files one issue, and a walk cut short, whose silence must leave that issue
+      # open. Each drill stages the log the step reads, after the audit and with no failure,
+      # so the last step runs as it does on a real success. Nothing is read from the tip.
+      - name: Stage an escalation for the deadline issue
+        if: ${{ inputs.simulate_escalation }}
+        run: |
+          # canned main-health escalation: this line is staged, not read from the tip
+          printf 'escalate: Workers Builds: cloudflarediagnostictool-v1: GitHub Actions concluded failure on every commit of main that ran it for at least 9 day(s), back to 2026-12-01, past the 7-day deadline this audit gives a check nobody requires; this line was asked for with workflow_dispatch, so no check was judged and nothing was read from the tip\n' > main-health.log
+
+      - name: Stage a cut walk for the deadline issue
+        if: ${{ inputs.simulate_cut_walk }}
+        run: |
+          # canned main-health cut walk: this line is staged, not read from the tip
+          printf 'walk: incomplete (0 commit(s) walked before a read failed, so a streak the deadline applies to may not have been dated)\n' > main-health.log
 
       - name: Open or refresh the audit issue
         if: failure()
@@ -349,6 +387,14 @@ jobs:
           # the step would exit 0, and the issue would stay open over a fault already
           # fixed. pipefail makes that failure the step's own.
           set -o pipefail
+          # A staged deadline log judged nothing either, so this step closes nothing at all:
+          # the real audit issue and the deadline issue both stay as they are, and the next
+          # run that judged the tip decides them. Only the two deadline drills reach here
+          # with a staged log; a scheduled or pushed run carries no inputs.
+          if [ "${{ inputs.simulate_escalation }}" = 'true' ] || [ "${{ inputs.simulate_cut_walk }}" = 'true' ]; then
+            echo "::notice::the main health audit was drilled with a deadline drill: no check was judged, and this step closes no issue"
+            exit 0
+          fi
           # A staged pass judged nothing, so it closes the drill's issue and never the real
           # one: the same dispatch while `main` was red would otherwise end a fault nobody
           # had fixed. The sentence saying so is printed here, before the lookup, because
@@ -403,9 +449,10 @@ jobs:
       # lines into one issue, found by its title, so a run every fifteen minutes files one
       # issue rather than ninety-six comments; a run that prints none closes it, so an issue
       # left behind by a check that went green does not read as current. A walk that stopped
-      # on its budget is the exception: it dated nothing past the deadline, and the audit
-      # says so in one `walk: ` line, so this step leaves the issue open rather than ending
-      # a deadline over a streak it could not date. It runs on success because a run that
+      # short is the exception, on its budget or on a read that failed: it dated nothing past
+      # the deadline, and the audit says so in one `walk: ` line, so this step leaves the
+      # issue open rather than ending a deadline over a streak it could not date. It runs on
+      # success because a run that
       # failed already has its own issue from the step above, and one run with two issues is
       # two places to read.
       - name: File one issue for a non-required check past its deadline
@@ -414,6 +461,9 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
           DEADLINE_ISSUE: 'Main health: a non-required check has been red on every recent commit past its deadline'
+          # A deadline drill stages the log this step reads, so it files and keeps an issue
+          # of its own rather than the one a real deadline is reported in.
+          DEADLINE_DRILL_ISSUE: 'Main health: a drill of the deadline issue step (nothing was judged)'
         run: |
           set -o errexit
           # The lookup pipes `gh` into `head`, and a pipeline reports the status of its last
@@ -421,10 +471,20 @@ jobs:
           # exits 0 with the escalation filed nowhere.
           set -o pipefail
           escalated=$(grep '^escalate: ' main-health.log || true)
-          # A walk that stopped on its budget has not dated a streak past the deadline it
-          # stopped short of, so its run printing no escalation is not a clear: the audit
-          # says so in a `walk: ` line, and only a walk that finished may close the issue.
+          # A walk that stopped short has not dated a streak past the deadline it stopped
+          # short of, so its run printing no escalation is not a clear: the audit says so in
+          # a `walk: ` line, and only a walk that finished may close the issue.
           walk=$(sed -n 's/^walk: \([a-z]*\).*/\1/p' main-health.log | head -1)
+          # A deadline drill stages the log this step reads, so it files and keeps an issue
+          # of its own: under the real title its escalation would read as a check past its
+          # deadline that no push can repair, and the cut walk beside it would leave that
+          # false finding open. A failed audit never reaches here, and a scheduled or
+          # pushed run carries no inputs.
+          drilled=''
+          if [ "${{ inputs.simulate_escalation }}" = 'true' ] || [ "${{ inputs.simulate_cut_walk }}" = 'true' ]; then
+            DEADLINE_ISSUE="$DEADLINE_DRILL_ISSUE"
+            drilled='true'
+          fi
           number=$(gh issue list --state open --limit 1000 --json number,title --jq ".[] | select(.title == \"$DEADLINE_ISSUE\") | .number" | head -1)
           run_url="${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
           if [ -n "$escalated" ]; then
@@ -438,8 +498,18 @@ jobs:
             fi
           elif [ -n "$number" ]; then
             if [ "$walk" = 'incomplete' ]; then
-              echo "::notice::the streak walk stopped on its budget on this run, so no escalation line here is not a clear: the deadline issue stays open for a run that can date the streak"
+              echo "::notice::the streak walk stopped short on this run, so no escalation line here is not a clear: the deadline issue stays open for a run that can date the streak"
             else
               gh issue close "$number" --comment "The main health audit on run $run_url no longer finds a non-required check red past its deadline, so this issue closes. Another one that reaches the deadline files a new issue."
+            fi
+          fi
+          # A drill's issue is closed by the next successful run that is not a drill, so one
+          # left behind does not read as a deadline nobody met. The lookup is the same one,
+          # by the drill title, and this is the step's second use of it.
+          if [ -z "$drilled" ]; then
+            DEADLINE_ISSUE="$DEADLINE_DRILL_ISSUE"
+            number=$(gh issue list --state open --limit 1000 --json number,title --jq ".[] | select(.title == \"$DEADLINE_ISSUE\") | .number" | head -1)
+            if [ -n "$number" ]; then
+              gh issue close "$number" --comment "A drill's issue is closed by the next successful run that is not a drill: the main health audit on run $run_url read the deadline step for real, and the drill that filed this asked for an escalation rather than finding one. No check was judged by that drill."
             fi
           fi

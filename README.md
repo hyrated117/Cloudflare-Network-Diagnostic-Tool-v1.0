@@ -60,7 +60,7 @@ The Python installer and the Node CLI use that folder on Windows too, so
 
 ```bash
 python3 installers/install-mcp-server.py install   # copies server/index.py, writes the configs
-python3 installers/install-mcp-server.py status    # names the folder, checks the install
+python3 installers/install-mcp-server.py status    # names the folder and checks both configs
 ```
 
 ### Node CLI

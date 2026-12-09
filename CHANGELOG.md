@@ -1403,7 +1403,10 @@ entries have been removed. The first version in this repository is `1.0.0`.
   server, both config files and the log landed in
   `%APPDATA%\Cloudflare-MCP`, so a change that writes the old `%USERPROFILE%\.local` path
   again fails there. `install-mcp-server.py` gains the `status` command the CLI already
-  has: it names the folder and checks that both config files name one server.
+  has: it names the folder, checks that both config files name one server, and that
+  they start the installed `server/index.py` with this Python, so a Node install left
+  on top of it fails the check. The step reads `$LASTEXITCODE` after each of its four
+  native commands, so a later success cannot hide an earlier failure.
 
 ### Removed
 - `.github/workflows/schedule-probe.yml`, the temporary probe whose own note said to remove

@@ -989,7 +989,9 @@ exercised instead of only handshaked. The same job runs
 `node installers/cli.js install` and then `node installers/cli.js status`, and then
 `python installers/install-mcp-server.py install` and its `status`, which is the only
 place either `%APPDATA%` folder is read from a real `APPDATA` rather than a faked
-platform, and checks after each pass that the files landed there. It then downloads
+platform, and checks after each pass that the files landed there. It reads
+`$LASTEXITCODE` after each of those four commands, because a later success replaces
+it, and then downloads
 the archive the Linux packaging job uploaded — the same bytes, not a second build —
 checks its SHA-256,
 extracts it and runs the packaged PowerShell installers against it:

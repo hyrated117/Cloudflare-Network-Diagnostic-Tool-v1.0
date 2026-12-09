@@ -309,9 +309,19 @@ jobs:
       - name: Install and check the Node.js CLI and the Python installer
         shell: pwsh
         run: |
+          # Read $LASTEXITCODE right after each native command: a later success
+          # replaces it, so the four commands below cannot mask an earlier failure.
+          function Assert-ExitCode([string] $what) {
+            if ($LASTEXITCODE -ne 0) {
+              Write-Host "::error::$what failed with exit code $LASTEXITCODE"
+              exit 1
+            }
+          }
           $folder = Join-Path $env:APPDATA 'Cloudflare-MCP'
           node installers/cli.js install
+          Assert-ExitCode 'node installers/cli.js install'
           node installers/cli.js status
+          Assert-ExitCode 'node installers/cli.js status'
           foreach ($file in @('server/index.js', 'config/mcp-server.json', 'config/mcp-client.json', 'install.log')) {
             $path = Join-Path $folder $file
             if (-not (Test-Path -LiteralPath $path -PathType Leaf)) {
@@ -320,7 +330,9 @@ jobs:
             }
           }
           python installers/install-mcp-server.py install
+          Assert-ExitCode 'python installers/install-mcp-server.py install'
           python installers/install-mcp-server.py status
+          Assert-ExitCode 'python installers/install-mcp-server.py status'
           foreach ($file in @('server/index.py', 'config/mcp-server.json', 'config/mcp-client.json', 'install.log')) {
             $path = Join-Path $folder $file
             if (-not (Test-Path -LiteralPath $path -PathType Leaf)) {

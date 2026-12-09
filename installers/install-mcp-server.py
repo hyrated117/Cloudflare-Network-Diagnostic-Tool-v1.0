@@ -138,32 +138,54 @@ class MCPInstaller:
             self.log("The two config files name different servers; run install again", "WARN")
             return 1
 
+        expected_command = os.path.normcase(sys.executable)
+        expected_args = [os.path.normcase(str(server_file))]
+        for path, (command, args) in (
+            (server_config, server),
+            (client_config, client),
+        ):
+            if os.path.normcase(command) != expected_command or [
+                os.path.normcase(arg) for arg in args
+            ] != expected_args:
+                self.log(
+                    f"{path.name} does not select the installed Python server; run install again",
+                    "WARN",
+                )
+                return 1
+
         self.log(f"Install folder: {self.install_dir}")
         self.log("Installation is complete")
         return 0
 
 
 def main(argv):
+    args = argv[1:]
+    if any(arg in ("--help", "-h") for arg in args):
+        print(USAGE)
+        return 0
+    if len(args) > 1:
+        print(f"Unexpected arguments: {' '.join(args[1:])}", file=sys.stderr)
+        print(USAGE)
+        return 1
+
+    command = args[0] if args else "install"
+    if command in ("--version", "-v"):
+        print(f"{PROJECT_NAME} v{VERSION}")
+        return 0
+    if command not in ("install", "status"):
+        print(f"Unknown command: {command}", file=sys.stderr)
+        print(USAGE)
+        return 1
+
     try:
         installer = MCPInstaller()
     except RuntimeError as error:
         print(error, file=sys.stderr)
         return 1
 
-    command = argv[1] if len(argv) > 1 else "install"
-    if command == "install":
-        return installer.install()
     if command == "status":
         return installer.check_installation()
-    if command in ("--version", "-v"):
-        print(f"{PROJECT_NAME} v{VERSION}")
-        return 0
-    if command in ("--help", "-h"):
-        print(USAGE)
-        return 0
-    print(f"Unknown command: {command}", file=sys.stderr)
-    print(USAGE)
-    return 1
+    return installer.install()
 
 
 if __name__ == "__main__":

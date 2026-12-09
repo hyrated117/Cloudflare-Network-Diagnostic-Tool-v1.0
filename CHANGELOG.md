@@ -60,7 +60,12 @@ entries have been removed. The first version in this repository is `1.0.0`.
   concluded, and a run still queued on an older commit did the same.
   `Tools/test_check_main_health.py` pins the queued newest commit keeping its streak, the
   count of commits the notice says it covered, and a check whose only other run is still
-  running not being a streak.
+  running not being a streak. The walk that dates a streak for its deadline now applies one
+  rule on both sides of the window: it starts at the oldest commit that concluded the check
+  red rather than the oldest one that only reported it, a commit that concluded it green or
+  did not report it ends the walk, and a commit whose run is still queued dates nothing and
+  ends nothing, as in the window. `Tools/test_check_main_health.py` pins the start and the
+  queued commit that walk passes.
 - The width checks exempt a run past the limit — a link whose URL alone is over — rather
   than the whole line, so the prose beside such a link is measured and wrapped and a
   sentence that is itself too long around one is fixed until only the link is over. The
@@ -131,15 +136,15 @@ entries have been removed. The first version in this repository is `1.0.0`.
   escalation, the escapes and a run with nothing to report writing neither.
 - The main health audit gives a non-required check a deadline rather than noticing it on
   every run forever: it walks back past the five-commit window while each commit ran the
-  check red, dates the oldest commit that carried the streak, and past seven days
+  check red, dates the oldest commit that concluded it red, and past seven days
   (`--deadline-days`) prints one `escalate: ` line instead of the notice. The walk follows
   the listing onto its next page when the commits it was handed run out, because a bound of
   one page dated this repository's four-day `Workers Builds` streak as a few hours old and
   no run could ever have escalated it; it pays one check-run read per commit walked, shared
-  by every check red there, stops at the first commit that did not run the check red and at
-  `WALK_LIMIT` commits, and walks to that boundary rather than stopping at the first date
-  old enough to escalate, since a commit's date is when it was written rather than when it
-  landed.
+  by every check red there, stops at the first commit that concluded it green or did not
+  report it and at `WALK_LIMIT` commits, and walks to that boundary rather than stopping at
+  the first date old enough to escalate, since a commit's date is when it was written rather
+  than when it landed.
   `.github/workflows/main-health-audit.yml` files one issue for those lines, found by its
   title, and closes it when a run prints none, so a run every fifteen minutes files one
   issue instead of ninety-six; it still does not fail the audit, since a check nothing

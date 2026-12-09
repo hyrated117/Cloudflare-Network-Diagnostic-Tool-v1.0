@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Say what a push would do before it does it: is the work already in main, is the branch
-gone.
+"""Say what a push would do before it does it: is the work already in main, is the
+branch gone.
 
 A pull request's branch is deleted when it merges, and nothing refuses a push to a name
 that no longer exists: git reports `* [new branch]` and recreates it at whatever commit is
@@ -96,8 +96,8 @@ def is_shallow(cwd=ROOT):
 
 
 def ahead_behind(base, tip, cwd=ROOT):
-    """How many commits `tip` has that `base` does not, and how many `base` has that it
-    does."""
+    """How many commits `tip` has that `base` does not, and how many `base` has
+    that it does."""
     status, said = git("rev-list", "--left-right", "--count", f"{tip}...{base}", cwd=cwd)
     if status != 0:
         return None
@@ -154,10 +154,10 @@ def verdicts(cwd=ROOT, branch=None, base="origin/main", remote="origin", live=Fa
 
     A level is `ok` when the push would do what the author expects, `warn` when it would
     duplicate or recreate work the merge already retired, and `error` when nothing could
-    be judged —     a detached HEAD, a branch this checkout does not have, a history cut
-    short by a
-    shallow clone, a base it has never fetched, a remote it cannot ask. Being behind the
-    base is a fact about the tree rather
+    be judged — a detached HEAD, a branch this checkout does not have,
+    a history cut short by a
+    shallow clone, a base it has never fetched, a remote it cannot ask. Being behind the base
+    is a fact about the tree rather
     than a refusal, so it is reported as an `ok` line that does not change the exit status.
     Those are told apart because a check that cannot look must not report a pass.
     """

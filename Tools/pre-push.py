@@ -15,15 +15,19 @@ recreated, so a remote branch that is gone while the last fetch's tracking ref i
 commit already in `main` is the retired case whatever the tip says. Only a branch with no
 such evidence is reported as one the push would create.
 
-"Already in `main`" is read two ways, because this repository squash-merges: a branch's
-commits may be ancestors of `main`, or — the usual case — the merge wrote one new commit
-carrying their changes and left the branch's own commits where they were. `git cherry`
-compares patches rather than commits, so a branch it marks entirely `-` is work that has
-landed too; a branch carrying one change that never landed still reads as work to push.
+"Already in `main`" is read three ways, because this repository squash-merges. A branch's
+commits may be ancestors of `main`. Or their patches may each be in `main` already, which
+`git cherry` answers by comparing patches rather than commits, so a branch it marks
+entirely `-` is work that has landed. Or — the case a pull request of several commits
+merged with one squash commit leaves — no branch commit's patch is in `main` at all,
+because the merge wrote one commit carrying all of them, and it is the branch's whole
+change read as one patch that matches. A branch carrying one change that never landed
+still reads as work to push, since neither read finds its change in `main`.
 
 Read-only. Every command here reads a ref — `rev-parse`, `merge-base --is-ancestor`,
-`rev-list --count`, `rev-parse --is-shallow-repository`, and with `--live` one
-`ls-remote` — and nothing writes one, so the check can run before any push without
+`rev-list`, `diff`, `cherry`, `patch-id`, `rev-parse --is-shallow-repository`, and with
+`--live` one `ls-remote` — and nothing writes one, so the check can run before any push
+without
 changing what would be pushed. The remote column is read from the last fetch unless
 `--live` is passed, so the check works with no network and no credentials, and a stale
 answer is one `git fetch` away.
@@ -116,6 +120,50 @@ def git_lines(*args, cwd=ROOT):
     return done.stdout.splitlines() if done.returncode == 0 else []
 
 
+def patch_id(*args, cwd=ROOT):
+    """The stable patch id of the change one read-only command printed, None when no diff."""
+    read = subprocess.run(
+        ["git", *args], cwd=str(cwd), capture_output=True, text=True, encoding="utf-8"
+    )
+    if read.returncode != 0 or not read.stdout.strip():
+        return None
+    done = subprocess.run(
+        ["git", "patch-id", "--stable"],
+        cwd=str(cwd),
+        input=read.stdout,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+    )
+    said = done.stdout.split()
+    return said[0] if done.returncode == 0 and said else None
+
+
+def carried_as_one_patch(base_tip, tip, cwd=ROOT):
+    """Whether one commit on the base carries the whole change `tip` adds to their base.
+
+    This is the read `git cherry` cannot make: a pull request of several commits merged
+    with one squash commit leaves no branch commit whose own patch is on the base, only
+    one commit carrying all of them. The branch's change against the point it and the
+    base diverged is that commit's patch, so the ids are compared. Only base commits that
+    touched the files the branch changed are read, and the first match ends the search.
+    """
+    status, shared = git("merge-base", base_tip, tip, cwd=cwd)
+    if status != 0:
+        return False
+    paths = git_lines("diff", "--name-only", shared, tip, cwd=cwd)
+    whole = patch_id("diff", shared, tip, cwd=cwd) if paths else None
+    if whole is None:
+        return False
+    candidates = git_lines(
+        "rev-list", "--no-merges", f"{shared}..{base_tip}", "--", *paths, cwd=cwd
+    )
+    for sha in candidates:
+        if patch_id("show", "--format=", sha, cwd=cwd) == whole:
+            return True
+    return False
+
+
 def already_in(base_tip, tip, cwd=ROOT):
     """Whether the work `tip` carries is in `base_tip`: by ancestry, or by its changes.
 
@@ -123,13 +171,17 @@ def already_in(base_tip, tip, cwd=ROOT):
     branch's own commits where they were, so ancestry alone says "not merged" for exactly
     the case this check exists for: a pull request merged the way this repository merges
     them. `git cherry` marks a commit `-` when an upstream commit already carries its
-    change, so every commit being marked is the same finding. One change that never landed
-    keeps the branch reading as work to push, which is what a warning must not hide.
+    change, so every commit being marked is the same finding. A pull request of several
+    commits merged as one squash commit marks every commit `+`, since no one patch is on
+    the base, so the combined patch is compared too. One change that never landed keeps
+    the branch reading as work to push, which is what a warning must not hide.
     """
     if tip == base_tip or is_ancestor(tip, base_tip, cwd):
         return True
     lines = git_lines("cherry", base_tip, tip, cwd=cwd)
-    return bool(lines) and all(line.startswith("-") for line in lines)
+    if lines and all(line.startswith("-") for line in lines):
+        return True
+    return carried_as_one_patch(base_tip, tip, cwd)
 
 
 def remote_sha_of(name, live, remote, branch, cwd):

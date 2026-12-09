@@ -7,7 +7,9 @@ push adds nothing, one with a commit of its own passes with its count, one behin
 so without failing the push, and a missing remote branch is a
 pass when the work is new and a warning when the merge already retired it. A squash merge
 is the case this repository produces, so it has a repository of its own: the branch's
-commit stays where it was while `main` gets a commit carrying the same change. The two
+commit stays where it was while `main` gets a commit carrying the same change, and the
+same case with several branch commits is pinned too, since one squash commit then carries
+all of them and a per-commit read finds none. The two
 unjudgeable states are pinned too — a detached HEAD and a branch this checkout does not
 have — because a read that cannot look must not report a pass. A `--live` read is pinned
 with the `ls-remote` call replaced, so the remote's answer is what decides and no network
@@ -133,6 +135,44 @@ class Judging(Repository):
         self.assertEqual(lines[-1][0], "warn")
         self.assertIn("the merge retired it", lines[-1][1])
         self.assertEqual(self.status()[0], 1)
+
+    def test_a_multi_commit_squash_merge_still_reads_as_merged(self):
+        # What a pull request of several commits leaves: the squash commit carries all of
+        # them, so `git cherry` marks every branch commit `+` and finds none in main. The
+        # branch's whole change is the squash commit's patch, which is the read that
+        # catches it; without that read this branch reports as work to push.
+        self.at(BASE, self.commit())
+        self.commit("two.txt", "two\n")
+        self.commit("three.txt", "three\n")
+        first, tip = self.git("rev-parse", "HEAD~1"), self.git("rev-parse", "HEAD")
+        self.git("checkout", "-q", "-b", "squashed", BASE)
+        self.git("cherry-pick", "--no-commit", first, tip)
+        self.git("commit", "-qm", "Add two.txt and three.txt (#2)")
+        merged = self.git("rev-parse", "HEAD")
+        self.git("checkout", "-q", "feature")
+        self.at(BASE, merged)
+        self.assertTrue(
+            all(line.startswith("+") for line in self.git("cherry", BASE, "feature").splitlines())
+        )
+        lines = self.verdicts()
+        self.assertEqual(lines[0][0], "warn", lines)
+        self.assertIn("every commit on feature is already in origin/main", lines[0][1])
+
+    def test_a_commit_added_after_a_squash_merge_reads_as_work_to_push(self):
+        # The combined patch is the branch's, not the squash commit's alone: one change
+        # that never landed keeps the branch reading as work to push.
+        self.at(BASE, self.commit())
+        first = self.commit("two.txt", "two\n")
+        self.git("checkout", "-q", "-b", "squashed", BASE)
+        self.git("cherry-pick", "--no-commit", first)
+        self.git("commit", "-qm", "Add two.txt (#3)")
+        merged = self.git("rev-parse", "HEAD")
+        self.git("checkout", "-q", "feature")
+        self.at(BASE, merged)
+        self.commit("three.txt", "three\n")
+        lines = self.verdicts()
+        self.assertEqual(lines[0][0], "ok", lines)
+        self.assertIn("has 2 commits origin/main does not", lines[0][1])
 
     def test_a_remote_branch_the_merge_retired_warns_about_recreating_it(self):
         sha = self.commit()

@@ -33,16 +33,20 @@ entries have been removed. The first version in this repository is `1.0.0`.
   Exit 1 is for work already in `main` or a remote branch the push would recreate and 2
   says nothing could be judged; a branch that is merely behind `main` is reported on an
   `ok` line, since a hook that refused being behind would block ordinary pushes. "Already
-  in `main`" is read by ancestry and by `git cherry`, because a squash merge leaves the
-  branch's commits where they were and writes one new commit carrying their changes —
-  without that second read the case the tool exists for would report as work to push. A
+  in `main`" is read three ways, because a squash merge leaves the branch's commits where
+  they were and writes one commit carrying their changes: by ancestry, by `git cherry`,
+  and — where a pull request of several commits was merged as one squash commit, so that
+  no branch commit's own patch is on `main` — by the branch's whole change read as one
+  patch and matched against each commit on `main` that touched those files. Without those
+  reads the case the tool exists for would report as work to push. A
   shallow checkout is refused rather than answered: a count or an ancestry test that stops
   at the shallow boundary is a guess, so the refusal names `git fetch --unshallow` and
   fetches nothing itself. A branch the merge retired is still read as retired when a commit
   has been added locally afterwards, because the last fetch's tracking ref is evidence that
   the name existed and that the work on it landed. `Tools/test_pre_push.py` builds
-  throwaway repositories and pins a merged branch, one ahead, one behind, a branch whose
-  remote is gone, a detached HEAD, a shallow clone and a hook's arguments.
+  throwaway repositories and pins a merged branch, a branch of several commits merged as
+  one, one ahead, one behind, a branch whose remote is gone, a detached HEAD, a shallow
+  clone and a hook's arguments.
 - The main health audit gives a non-required check a deadline rather than noticing it on
   every run forever: it walks back past the five-commit window while each commit ran the
   check red, dates the oldest commit that carried the streak from the listing it already

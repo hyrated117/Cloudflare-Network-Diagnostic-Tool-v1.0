@@ -2343,6 +2343,14 @@ entries have been removed. The first version in this repository is `1.0.0`.
   TLS with a certificate the session is told to trust, and asserts the shared message on
   each server; `Tools/test_doh_deadline.py` pins the mapping where
   the socket chain is reachable and where it is not.
+- Every installer writes both `config/mcp-server.json` and `config/mcp-client.json` from
+  one entry, so a second install into the same folder cannot leave the two naming different
+  servers. `installers/cli.js` wrote only the server config, which left the client config
+  of whichever installer ran before it, aimed at the server the new install had replaced;
+  it writes both now, and `cloudflare-mcp status` reads both and fails when they disagree
+  rather than only checking that the server config exists. `Tools/check-installers.py`
+  installs every installer a second time into one folder and compares the two entries
+  after each.
 
 ### Security
 - `export_results` defuses CSV formula injection (CWE-1236) in both servers: a string cell

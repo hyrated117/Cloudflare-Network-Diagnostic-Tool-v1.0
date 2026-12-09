@@ -56,7 +56,7 @@ The single-runtime installers place the server at `server/index.py` or
 ### Node CLI
 
 ```bash
-node installers/cli.js install   # copies server/index.js and writes config/mcp-server.json
+node installers/cli.js install   # copies server/index.js and writes both config files
 node installers/cli.js status    # checks the installation
 node installers/cli.js start     # runs the installed server on stdio
 ```

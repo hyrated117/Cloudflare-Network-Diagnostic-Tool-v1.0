@@ -6,6 +6,12 @@ point at a real, absolute script that answers a JSON-RPC session. The installers
 once wrote a relative "index.py", which MCP clients resolved against their own
 working directory and could not launch.
 
+Each installer must also write both config files, naming one server. They share a
+folder, so an installer that wrote only one of them left the second install's
+"mcp-server.json" beside the earlier "mcp-client.json", and a client that read the
+client file launched the server the other file had replaced. The pass below runs
+the installers a second time into one folder to hold that.
+
 By default the installers in this repository are checked. Pass --installers-root
 to check the copy inside an extracted release archive instead:
 
@@ -109,9 +115,28 @@ def check_config(label, path, keys=()):
     handshake(label, launcher, script)
 
 
-def run_installer(label, command, workdir, client_config=True):
-    home = workdir / label
-    home.mkdir()
+def check_agreement(label, config_dir):
+    """Both config files must name the same launcher and the same server script."""
+    try:
+        server = json.loads((config_dir / "mcp-server.json").read_text(encoding="utf-8"))
+        client = json.loads((config_dir / "mcp-client.json").read_text(encoding="utf-8"))
+        for key in CLIENT_ENTRY:
+            client = client[key]
+        server_entry = (server.get("command"), list(server.get("args") or []))
+        client_entry = (client.get("command"), list(client.get("args") or []))
+    except (OSError, KeyError, TypeError, json.JSONDecodeError) as error:
+        return fail(f"{label}: cannot compare the two config files: {error}")
+
+    if server_entry != client_entry:
+        return fail(
+            f"{label}: mcp-server.json names {server_entry[0]} {server_entry[1]}, "
+            f"mcp-client.json names {client_entry[0]} {client_entry[1]}"
+        )
+    print(f"ok {label}: both config files name one server")
+
+
+def run_installer(label, command, home):
+    home.mkdir(parents=True, exist_ok=True)
     completed = subprocess.run(
         command,
         cwd=tree_root,
@@ -125,8 +150,8 @@ def run_installer(label, command, workdir, client_config=True):
 
     config_dir = home / ".local" / "cloudflare-mcp" / "config"
     check_config(f"{label} server config", config_dir / "mcp-server.json")
-    if client_config:
-        check_config(f"{label} client config", config_dir / "mcp-client.json", CLIENT_ENTRY)
+    check_config(f"{label} client config", config_dir / "mcp-client.json", CLIENT_ENTRY)
+    check_agreement(label, config_dir)
 
 
 def main():
@@ -147,16 +172,27 @@ def main():
         return 1
     print(f"checking installers in {tree_root}")
 
+    installers = [
+        ("install-mcp-server.sh", ["bash", "installers/install-mcp-server.sh"]),
+        ("install-mcp-unified.sh", ["bash", "installers/install-mcp-unified.sh"]),
+        ("install-mcp-server.py", [sys.executable, "installers/install-mcp-server.py"]),
+    ]
+    node = shutil.which("node")
+    if node:
+        installers.append(("cli.js", [node, "installers/cli.js", "install"]))
+
     with tempfile.TemporaryDirectory() as tmp:
         workdir = Path(tmp)
-        run_installer("install-mcp-server.sh", ["bash", "installers/install-mcp-server.sh"], workdir)
-        run_installer("install-mcp-unified.sh", ["bash", "installers/install-mcp-unified.sh"], workdir)
-        run_installer(
-            "install-mcp-server.py", [sys.executable, "installers/install-mcp-server.py"], workdir
-        )
-        node = shutil.which("node")
-        if node:
-            run_installer("cli.js", [node, "installers/cli.js", "install"], workdir, client_config=False)
+        for label, command in installers:
+            run_installer(label, command, workdir / "alone" / label)
+
+        # One folder, one installer after another. The checks run after each install,
+        # so an installer that overwrote only one of the two files fails here even
+        # though the install alone passed above.
+        print("installing every installer again into one folder")
+        shared = workdir / "shared"
+        for label, command in installers:
+            run_installer(f"{label} into a used folder", command, shared)
 
     if failures:
         print(f"{len(failures)} installer check(s) failed", file=sys.stderr)

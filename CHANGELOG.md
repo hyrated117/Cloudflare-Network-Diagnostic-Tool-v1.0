@@ -1396,6 +1396,11 @@ entries have been removed. The first version in this repository is `1.0.0`.
   cron no later commit restored, a commit the checkout does not have, a comment quoting the
   cron, a cron whose text another cron contains, a move that quotes the cron it moved off,
   a restored cron, and the same pin spelled out and shortened.
+- The Windows CI job runs `node installers/cli.js install` and then
+  `node installers/cli.js status`, so the folder the CLI picks from `APPDATA` is proved on
+  a real Windows runner rather than under a faked platform. The step then checks that the
+  server, both config files and the log landed in `%APPDATA%\Cloudflare-MCP`, so a change
+  that writes the old `%USERPROFILE%\.local` path again fails there.
 
 ### Removed
 - `.github/workflows/schedule-probe.yml`, the temporary probe whose own note said to remove

@@ -985,8 +985,11 @@ than at tag time.
 A second job on Windows parses `installers/*.ps1` and runs
 `Tools/check-installers.ps1`. It also runs a real `trace_route` through `tracert`
 (`Tools/check-conformance.py --live-trace 127.0.0.1`), so the Windows tracer path is
-exercised instead of only handshaked. It then downloads the archive the Linux
-packaging job uploaded — the same bytes, not a second build — checks its SHA-256,
+exercised instead of only handshaked. The same job runs
+`node installers/cli.js install` and then `node installers/cli.js status`, which is the
+only place the CLI's `%APPDATA%` folder is read from a real `APPDATA` rather than a
+faked platform, and checks that the files landed there. It then downloads the archive the
+Linux packaging job uploaded — the same bytes, not a second build — checks its SHA-256,
 extracts it and runs the packaged PowerShell installers against it:
 
 ```powershell

@@ -579,8 +579,7 @@ deploy phase before it refuses the tree. Wrangler 4.172.1 looks for a directory 
 files to upload, finds none, and the build fails. That is the whole cause. The 2026-12-08
 reading reached the same place from the tree alone — no Wrangler configuration on any ref,
 both `package.json` files private, no deploy script — and could not name the step; the log
-names it now. Build `8581a469…` deployed nothing, because the deploy stops before an
-upload.
+names it now. Build `8581a469…` deployed nothing, because the deploy stops before an upload.
 
 **The second account's log is still unread.** Build `872c7088…` belongs to
 `3ba49383db688b0be60074c7c47f473b`, and the only token available here answers `403`

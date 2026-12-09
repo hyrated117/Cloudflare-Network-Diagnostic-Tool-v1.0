@@ -116,8 +116,10 @@ workflow it names — every `.yml` it mentions must exist and must run that file
 `run:` block, and a reason that names no workflow fails, because a file some other
 workflow happens to mention backs no claim at all — unless it is in `NOT_IN_CI` with why
 nothing in CI can run it at all, which keeps an exception a visible line instead of a
-reason nobody can check. That table is empty: every skip's reason names a workflow that
-runs the file, so nothing in CI is excused from running it.
+reason nobody can check. That table holds one entry: `check-workers-builds.py` needs the
+commit to judge and one from before the disconnect, which only the person running Part C
+of the runbook has, so nothing in CI is excused from running anything a workflow could
+run.
 
 Unrun tools: the runner discovers the suite by two filename families, so a script in
 `Tools/` under any other name is run by nothing and reported by nothing — the same gap,
@@ -4945,11 +4947,18 @@ RECHECKS = {
     "release.yml": {"check-version.py": "re-checks the version on the tag it publishes"}
 }
 # A file no workflow can run: the skip is a decision rather than a claim about a step
-# somewhere else, so it is written here once, with what that decision costs. It is empty:
-# every file in Tools/ is run by a workflow, the ones that need the network included. The
-# table stays as the one place such an exception can be written, and
-# `check_skipped_are_run` fails when an entry outlives it.
-NOT_IN_CI = {}
+# somewhere else, so it is written here once, with what that decision costs. The network
+# alone is not enough to land here: the audits that ask GitHub have workflows of their own.
+# This one takes two arguments a workflow has no source for — the commit a reader is
+# judging and the floor Part C of `docs/Workers-Builds.md` records — so the suite leaves
+# it to that reader. `check_skipped_are_run` fails when an entry outlives it.
+NOT_IN_CI = {
+    "check-workers-builds.py": (
+        "reads one commit's check list from the GitHub API and takes the commit to judge "
+        "and one from before the disconnect from the person running Part C of "
+        "docs/Workers-Builds.md; a workflow has neither ref"
+    ),
+}
 # A file named in a `run:` block, after masking, so a comment beside a step does not count.
 SUITE_FILE_MENTION = re.compile(r"Tools/([A-Za-z0-9_.-]+\.py)")
 # A workflow a skip's reason names: `core-checks.yml`, `pin-audit.yml`, and a path form.

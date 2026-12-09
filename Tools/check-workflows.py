@@ -129,7 +129,8 @@ what discovers the rest.
 
 One list: the runner discovers the suite from the directory listing, so nothing may keep
 a second one. A workflow step that names a suite file with nothing after it re-runs what
-the runner already runs, and `README.md`, `CONTRIBUTING.md` or `.github/copilot-instructions.md` doing
+the runner already runs, and `README.md`, `CONTRIBUTING.md` or
+`.github/copilot-instructions.md` doing
 the same is that second list where a reader — a person, or Copilot coding agent — will follow
 it: a check that lands tomorrow is run by CI and absent from the list, with nothing to
 show it. Those documents must name the runner, and may name a suite file only when the
@@ -180,7 +181,8 @@ whether the stored ruleset still requires the checks `main` pins and still carri
 `.github/workflows/main-health-audit.yml` whether the tip of `main` currently passes those
 checks, and `.github/workflows/verify-release-audit.yml` whether every published release
 has a green `verify-release.yml` run created after it was published — the half
-`release.yml`'s dispatch cannot report, since `gh workflow run` only asks for a run. None is gated by any other run, and each asks GitHub rather than reading the tree,
+`release.yml`'s dispatch cannot report, since `gh workflow run` only asks for a run.
+None is gated by any other run, and each asks GitHub rather than reading the tree,
 so any of them can stop working
 quietly in six ways: a dropped `schedule` or `workflow_dispatch` takes away the cron or the
 hand start, which the push to `main` hides by still producing green runs, a dropped
@@ -195,7 +197,8 @@ run which keeps `Tools/check-audit-runs.py` green instead of a hand dispatch, an
 `branches:` filter that leaves `main` out or excludes it after matching it, a
 `branches-ignore:` naming it, a
 filter on tags alone, a `paths:` or `paths-ignore:` filter that runs nothing for some
-merges, or a `push:` that is neither a mapping nor null refreshes nothing. A job must keep its
+merges, or a `push:` that is neither a mapping nor null refreshes nothing. A job must
+keep its
 timeout, the step must hand the audit script (`Tools/check-pins.py`,
 `Tools/check-ruleset.py`, `Tools/check-main-health.py` and
 `Tools/check-verify-release.py`, one each) to an interpreter
@@ -1034,7 +1037,8 @@ ISSUE_LOOKUP = (
 # width, and says what it left out, because a body past 65,536 characters is refused with a
 # 422 and `gh issue create` then files nothing at all. The guard is part of the pin: a
 # failed checkout leaves no script, and the step that reports that failure must still file a
-# body. The ruleset and main-health audits' bodies are composed in `Tools/ruleset-audit-issue.sh`
+# body. The ruleset and main-health audits' bodies are composed in
+# `Tools/ruleset-audit-issue.sh`
 # and `Tools/main-health-issue.sh`, which apply the same cap, and their self-tests hold them
 # there.
 ISSUE_CAP = "Tools/cap-issue-body.sh"
@@ -1767,7 +1771,8 @@ def runs_without_errexit(keyword):
 
 
 def segment_words(segment):
-    """The words a pipeline segment runs, without its `VAR=` and `$(`, `(` or `!` prefixes."""
+    """The words a pipeline segment runs, without its `VAR=` and `$(`, `(` or `!`
+    prefixes."""
     text = segment
     while True:
         text = text.lstrip()
@@ -2098,7 +2103,8 @@ def check_verify_report(label, data):
     and the digest the served archive actually hashes to against the one `SHA256SUMS`
     records: where the bytes diverged. Every way of losing that is silent — no reporter at
     all; one a job with `needs` never reaches, since it runs only when the verifications
-    pass;     one that starts before they finish; one whose guards read `failure()` and `success()`,
+    pass;     one that starts before they finish; one whose guards read `failure()` and
+    `success()`,
     which report the report job's own status and so stay green under `if: always()` — the
     filing step is skipped on the run it exists for and the closer runs instead, which the
     first drill against a published tag showed, so each step is held to reading the
@@ -3122,7 +3128,8 @@ def check_scheduled_audit(label, data, audit, sources=None):
     effort — and the fault each
     exists to catch — a release tag re-pointed under a commit that already passed, a
     stored ruleset edited so a check no longer blocks, or a required check that concluded
-    red on the tip of `main` — changes nothing in the tree, so no other check can see it. Without `GITHUB_TOKEN` the requests fall back to the
+    red on the tip of `main` — changes nothing in the tree, so no other check can see
+    it. Without `GITHUB_TOKEN` the requests fall back to the
     unauthenticated quota, where a refusal reads like a stale pin or a missing ruleset
     rather than a missing token. Without a step that runs on failure and writes to an
     issue, a failed run is a red row in a tab nobody opens, so the one check that can
@@ -3149,7 +3156,8 @@ past 65,536 characters is refused with a 422 that files nothing.
     An audit whose entry declares `nopush` must also keep the push trigger a merge to
     `main` fires: that merge is the run which keeps the required
     `Tools/check-audit-runs.py` step green instead of a hand dispatch. The trigger has to
-    reach `main`, read through GitHub's own    filter syntax: a `branches:` list keeps the last pattern that matches, so
+    reach `main`, read through GitHub's own    filter syntax: a `branches:` list keeps
+    the last pattern that matches, so
     `["*", "!main"]` refreshes nothing while `["*", "!main", "main"]` does; a
     `branches-ignore:` naming `main` does not; and a mapping that filters only tags runs no
     branch push at all. A bare `push:` and one with no branch filter reach every branch and
@@ -5037,7 +5045,8 @@ def check_suite_runner(loaded, root=None):
     step to call the runner, and fails when a workflow names a file the runner already runs
     with no argument of its own: that step is a second list of the suite, and a second list
     is the one that drifts. `README.md`, `CONTRIBUTING.md` and the Copilot instructions are
-    held to the same shape: each must point at the runner, because a list of checks kept for a
+    held to the same shape: each must point at the runner, because a list of checks kept
+    for a
     reader is exactly where a check added tomorrow goes missing, and a suite file a command
     names with nothing after it is that second list again, unless the runner leaves the file
     elsewhere or the command passes an argument of its own.

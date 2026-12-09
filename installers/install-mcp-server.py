@@ -2,6 +2,7 @@
 """Install the Python MCP server and configuration files."""
 
 import json
+import os
 import shutil
 import sys
 from datetime import datetime
@@ -9,6 +10,17 @@ from pathlib import Path
 
 VERSION = "1.0.1"
 PROJECT_NAME = "Cloudflare Network Diagnostic Tool"
+WINDOWS = sys.platform == "win32"
+
+
+def default_install_dir():
+    """The folder the PowerShell installers write on Windows; ~/.local elsewhere."""
+    if WINDOWS:
+        appdata = os.environ.get("APPDATA")
+        if not appdata:
+            raise RuntimeError("APPDATA is not set, so the install folder is unknown")
+        return Path(appdata) / "Cloudflare-MCP"
+    return Path.home() / ".local" / "cloudflare-mcp"
 
 
 class MCPInstaller:
@@ -17,7 +29,7 @@ class MCPInstaller:
         self.install_dir = (
             Path(install_dir).expanduser().resolve()
             if install_dir
-            else Path.home() / ".local" / "cloudflare-mcp"
+            else default_install_dir()
         )
         self.server_dir = self.install_dir / "server"
         self.config_dir = self.install_dir / "config"
@@ -85,4 +97,9 @@ class MCPInstaller:
 
 
 if __name__ == "__main__":
-    sys.exit(MCPInstaller().install())
+    try:
+        installer = MCPInstaller()
+    except RuntimeError as error:
+        print(error, file=sys.stderr)
+        sys.exit(1)
+    sys.exit(installer.install())

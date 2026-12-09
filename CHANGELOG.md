@@ -2367,6 +2367,13 @@ entries have been removed. The first version in this repository is `1.0.0`.
   rather than only checking that the server config exists. `Tools/check-installers.py`
   installs every installer a second time into one folder and compares the two entries
   after each.
+- `installers/cli.js` and `installers/install-mcp-server.py` keep the install under
+  `%APPDATA%\Cloudflare-MCP` on Windows, the folder both `.ps1` installers write, so
+  `cloudflare-mcp status` reads a PowerShell install instead of an empty folder under
+  `%USERPROFILE%\.local`. Both read the folder from `APPDATA` and stop with a message
+  when that variable is unset. `Tools/check-installers.py` points `APPDATA` and its
+  expected config directory at the temporary folder on Windows, so the check writes
+  nothing to the profile it runs in.
 
 ### Security
 - `export_results` defuses CSV formula injection (CWE-1236) in both servers: a string cell

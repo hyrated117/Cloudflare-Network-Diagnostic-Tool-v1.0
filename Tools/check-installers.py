@@ -31,6 +31,9 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 CLIENT_ENTRY = ("servers", "cloudflare-diagnostics")
+# Where the install lands under the home folder the check gives it. Windows keeps it
+# under %APPDATA%, which the CLI and the Python installer read from that variable.
+INSTALL_DIR = Path("Cloudflare-MCP") if os.name == "nt" else Path(".local") / "cloudflare-mcp"
 PROTOCOL = "2024-11-05"
 EXPECTED_TOOLS = ["dns_check", "doh_test", "trace_route", "health_score", "export_results"]
 SESSION = "".join(
@@ -137,10 +140,15 @@ def check_agreement(label, config_dir):
 
 def run_installer(label, command, home):
     home.mkdir(parents=True, exist_ok=True)
+    environment = {**os.environ, "HOME": str(home)}
+    if os.name == "nt":
+        # Every installer reads %APPDATA% on Windows, so point that at the same folder
+        # and the run writes nothing to the real profile.
+        environment["APPDATA"] = str(home)
     completed = subprocess.run(
         command,
         cwd=tree_root,
-        env={**os.environ, "HOME": str(home)},
+        env=environment,
         capture_output=True,
         encoding="utf-8",
         text=True,
@@ -148,7 +156,7 @@ def run_installer(label, command, home):
     if completed.returncode != 0:
         return fail(f"{label}: installer exited {completed.returncode}: {completed.stderr.strip()}")
 
-    config_dir = home / ".local" / "cloudflare-mcp" / "config"
+    config_dir = home / INSTALL_DIR / "config"
     check_config(f"{label} server config", config_dir / "mcp-server.json")
     check_config(f"{label} client config", config_dir / "mcp-client.json", CLIENT_ENTRY)
     check_agreement(label, config_dir)

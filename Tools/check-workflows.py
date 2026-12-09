@@ -539,6 +539,19 @@ ALERT_GUARD_LIMIT = re.compile(
 # A disjunction adds a way in: `github.event_name == 'pull_request' || true` still names
 # the pull request and no longer limits the step to one.
 ALERT_WIDENING = "||"
+# And a conjunction can add one just as quietly: `github.event_name == 'pull_request' &&
+# github.event_name == 'push'` names the pull request and runs on a push as well. Every
+# comparison the `if:` makes against the event is read, on either side of the operator, so
+# the event named beside `github.event_name` has to be the pull request each time. The
+# operator is read too, because a negation admits what it does not exclude: `!=
+# 'pull_request'` leaves every other event in, and `!= 'push'` leaves the cron in.
+ALERT_EVENT_COMPARISON = re.compile(
+    r"\bgithub\.event_name\s*(?P<op_after>==|!=)\s*"
+    r"(?P<after>'[^']*'|\"[^\"]*\"|\S+)"
+    r"|(?P<before>'[^']*'|\"[^\"]*\"|\S+)\s*(?P<op_before>==|!=)\s*"
+    r"github\.event_name\b"
+)
+ALERT_EVENT_ALLOWED = ("'pull_request'", '"pull_request"')
 
 
 def audit_invocation(script):
@@ -4866,7 +4879,9 @@ def check_alert_register(label, data):
     compared is the base branch's, so the line held is the one that runs it with the flag,
     not any mention of the flag. The guard also runs on a pull request alone: a push, the
     cron and a dispatch have no base branch, so the diff would name an empty base and fail
-    the merge that changed the register instead of comparing it.
+    the merge that changed the register instead of comparing it. Every comparison in that
+    `if:` names the pull request and is an equality, so neither a conjunction beside it nor
+    a negation can carry another event in.
     """
     if data is None:
         return fail(
@@ -4906,6 +4921,26 @@ def check_alert_register(label, data):
                 "outside a pull request, where a push carries no base branch and the "
                 "diff would name an empty one"
             )
+        else:
+            # The limit above already fails an `if:` that never names a pull request, so
+            # only a second event and an inequality have to be caught here.
+            for match in ALERT_EVENT_COMPARISON.finditer(limit):
+                named = (match.group("after") or match.group("before") or "").strip()
+                operator = match.group("op_after") or match.group("op_before")
+                if operator != "==":
+                    fail(
+                        f"{label}: the step that decides whether to compare the "
+                        f"register compares github.event_name with {operator}, which "
+                        "admits every event the value leaves out; a push among them "
+                        "carries no base branch, and the diff would name an empty one"
+                    )
+                elif named not in ALERT_EVENT_ALLOWED:
+                    fail(
+                        f"{label}: the step that decides whether to compare the "
+                        f"register compares github.event_name with {named}, so its "
+                        "`if:` names an event that is not a pull request, where a push "
+                        "carries no base branch and the diff would name an empty one"
+                    )
         loop = ALERT_PATH_LOOP.search(script)
         listed = loop.group(1).split() if loop else []
         if not listed:

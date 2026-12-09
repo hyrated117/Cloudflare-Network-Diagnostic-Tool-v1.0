@@ -5707,7 +5707,7 @@ class PinReviewRule(unittest.TestCase):
 
 class AlertRegisterRule(unittest.TestCase):
     """The register's comparison must name its three files, report only, and stay on a pull
-    request.
+    request, with no other event named beside it and no comparison negated.
     """
 
     def setUp(self):
@@ -5842,6 +5842,53 @@ class AlertRegisterRule(unittest.TestCase):
     def test_the_limit_may_name_the_event_second(self):
         data = self.workflow()
         self.steps(data)[0]["if"] = "'pull_request' == github.event_name"
+        self.assertEqual(self.failures(data), [])
+
+    def test_a_conjunction_that_also_names_a_push_fails(self):
+        data = self.workflow()
+        self.steps(data)[0]["if"] = (
+            "github.event_name == 'pull_request' && github.event_name == 'push'"
+        )
+        self.assert_fails(data, "names an event that is not a pull request")
+
+    def test_a_conjunction_that_also_names_the_cron_fails(self):
+        data = self.workflow()
+        self.steps(data)[0]["if"] = (
+            "github.event_name == 'pull_request' && github.event_name == 'schedule'"
+        )
+        self.assert_fails(data, "names an event that is not a pull request")
+
+    def test_a_conjunction_naming_the_event_second_twice_passes(self):
+        data = self.workflow()
+        self.steps(data)[0]["if"] = (
+            "github.event_name == 'pull_request' && 'pull_request' == github.event_name"
+        )
+        self.assertEqual(self.failures(data), [])
+
+    def test_a_negation_of_a_push_fails(self):
+        data = self.workflow()
+        self.steps(data)[0]["if"] = (
+            "github.event_name == 'pull_request' && github.event_name != 'push'"
+        )
+        self.assert_fails(data, "admits every event the value leaves out")
+
+    def test_a_negation_of_the_pull_request_fails(self):
+        data = self.workflow()
+        self.steps(data)[0]["if"] = (
+            "github.event_name == 'pull_request' && github.event_name != 'pull_request'"
+        )
+        self.assert_fails(data, "admits every event the value leaves out")
+
+    def test_a_negation_of_the_event_second_fails(self):
+        data = self.workflow()
+        self.steps(data)[0]["if"] = (
+            "'pull_request' != github.event_name && github.event_name == 'pull_request'"
+        )
+        self.assert_fails(data, "admits every event the value leaves out")
+
+    def test_the_event_may_be_compared_in_double_quotes(self):
+        data = self.workflow()
+        self.steps(data)[0]["if"] = 'github.event_name == "pull_request"'
         self.assertEqual(self.failures(data), [])
 
     def test_a_comparison_without_the_mode_fails(self):

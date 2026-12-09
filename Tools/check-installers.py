@@ -9,7 +9,8 @@ working directory and could not launch.
 By default the installers in this repository are checked. Pass --installers-root
 to check the copy inside an extracted release archive instead:
 
-    python3 Tools/check-archive.py dist/v1.0.0/mcp-installer-pack.tar.gz --extract-to dist/pack
+    python3 Tools/check-archive.py dist/v1.0.0/mcp-installer-pack.tar.gz
+                                   --extract-to dist/pack
     python3 Tools/check-installers.py --installers-root dist/pack
 """
 

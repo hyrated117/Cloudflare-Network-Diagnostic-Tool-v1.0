@@ -27,8 +27,9 @@ Both now answer a tool result, so the calls that reach a handler are required to
 one and the transcript runs with a `traceroute` shim first on `PATH`, which reaches the
 spawn path without a live trace.
 
-Nothing here needs an external network: the DoH encoding case uses a loopback listener. The `core-checks` job in `ci.yml` and the daily macOS workflow run this as `Test
-session survival after a failed tool call`.
+Nothing here needs an external network: the DoH encoding case uses a loopback
+listener. The `core-checks` job in `ci.yml` and the daily macOS workflow run this
+as `Test session survival after a failed tool call`.
 
 Usage: python3 Tools/test_session_survival.py
 """

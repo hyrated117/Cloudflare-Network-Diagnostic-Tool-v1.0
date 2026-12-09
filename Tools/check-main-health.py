@@ -85,15 +85,13 @@ in for. GitHub keeps ten annotations of each level on a step, so a repository wi
 streaks than that has the rest in the log and the summary.
 
 That notice has a deadline, because a sentence printed on every run is one a reader learns
-to skip. The audit dates the oldest commit that concluded the check red: it walks back
-from the window while each commit ran it red, a commit that concluded it green or did not
-report it ends that walk, and a commit whose run is still queued gives no date and ends
-nothing, since a run that concluded nothing cannot say the check was red there. Once that
-date is older than `DEADLINE_DAYS` (seven, `--deadline-days`), the check is escalated
-instead of noticed: the run prints an `escalate: ` line and
-`.github/workflows/main-health-audit.yml` files one issue for it,
-found by its title, so the ninety-six runs a day a cron would make still file one issue
-rather than ninety-six comments. A run that prints no such line closes it, so an issue
+to skip. The audit walks back from the window to the first commit that did not run the
+check red — one that did not report it, ran it green, or was still running it — and dates
+the oldest commit that carried the streak. Once that date is older than `DEADLINE_DAYS`
+(seven, `--deadline-days`), the check is escalated instead of noticed: the run prints an
+`escalate: ` line and `.github/workflows/main-health-audit.yml` files one issue for it,
+found by its title, so the runs either cron asks for still file one issue
+rather than a comment per run. A run that prints no such line closes it, so an issue
 left behind by a check that went green does not read as current.
 
 The walk is not bounded by the listing the window came from. A repository that lands more

@@ -840,7 +840,7 @@ budget has not dated a streak past the deadline it stopped short of, so it print
 rather than reading a run that escalated nothing as a clear. Past the deadline it prints
 one `escalate: ` line instead of the notice. The workflow's last step files one
 issue for those lines, found by its title and closed by a run that prints none, so a run
-every fifteen minutes files one issue rather than ninety-six; a listing that carries no
+of either cron files one issue rather than one per run; a listing that carries no
 date leaves the notice as it was and warns, since a deadline is not worth failing a tip
 over; so does a read that fails in the walk, which keeps the dates the walk reached rather
 than failing the run and prints the same `walk: incomplete` line, so the deadline issue

@@ -1415,6 +1415,17 @@ entries have been removed. The first version in this repository is `1.0.0`.
   `Validate` and the entries that described them are gone
 
 ### Changed
+- The `Main health` audit asks for one daily run beside its quarter-hourly one:
+  `.github/workflows/main-health-audit.yml` adds `- cron: '13 5 * * *'` after
+  `- cron: '7,22,37,52 * * * *'`, so a day the dispatcher fills with no quarter-hour run
+  still gets one scheduled run. The reading behind it, taken on 2026-12-09, found 15
+  scheduled runs in 5.4 days against the 96 a day the cron asks for, with gaps of 5.0 to
+  13.0 hours. Both entries stay: the daily one is the floor, and the quarter-hourly one
+  judges a red tip within the hour when GitHub places it. `Tools/check-audit-runs.py`
+  reads both and keeps its 36-hour bound, since the longest slot either declares is a day,
+  and `Tools/check-workflows.py` still finds a daily cron. The workflow header,
+  `docs/Workers-Builds.md`, its artifact copy and `CONTRIBUTING.md` now name both entries
+  rather than the quarter-hourly one alone.
 - `Tools/check-audit-runs.py` accepts a recorded start that names only its cron, and dates it
   from the commit that carried it: the newest commit whose parsed `schedule:` gained that
   cron, read from the checkout's history, with that commit's own committer date as the

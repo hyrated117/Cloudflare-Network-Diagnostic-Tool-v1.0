@@ -45,8 +45,8 @@ name: Main health
 # escalation are then read on the run's page and through the check run's annotations
 # endpoint, neither of which needs a token, where the log they also land in is the half a
 # reader has to be signed in for. The last step below turns those lines into one
-# issue, found by its title: a run every fifteen minutes would otherwise file ninety-six a
-# day, and a comment per run would bury the one sentence a reader needs. A run that prints
+# issue, found by its title: a comment per run would file one for every slot the cron asks
+# for, and bury the one sentence a reader needs. A run that prints
 # none closes it, so an issue left behind by a check that went green does not read as
 # current — unless the walk stopped short, which the audit says in one `walk: ` line: a
 # walk that stopped on its budget or on a read that failed dated nothing past the
@@ -59,7 +59,16 @@ name: Main health
 # interval. The cron below asks for every fifteen minutes and had produced two runs when
 # this was last read, on 2026-12-04: the Actions API showed one `schedule` run at
 # 2026-12-04T13:28Z, about thirteen hours after this workflow landed, and a second at
-# 21:36Z, with all thirty-two slots between them empty. So a tip that a merge makes red is
+# 21:36Z, with all thirty-two slots between them empty. Read again on 2026-12-09, it had
+# produced fifteen runs in 5.4 days against the ninety-six a day it asks for, with gaps
+# of five to thirteen hours between them, so most slots still produce nothing. A second
+# entry therefore asks for one run a day, `- cron: '13 5 * * *'`, beside the quarter-hour
+# one: it is the smallest change that gets one scheduled run on a day the dispatcher skips
+# every quarter-hour slot, and its hour is clear of the other daily crons here. Those
+# crons arrive eight to thirteen hours after their minute, so this one will too, and it
+# still lands once a day. Both entries stay, because a daily entry alone would leave a
+# tip that goes red without a merge unjudged for up to a day, where the quarter-hourly one
+# judges it within the hour whenever GitHub places it. So a tip that a merge makes red is
 # judged within seconds of that merge, while a tip that goes red without one — a re-run that
 # fails, a run cancelled after its merge — waits for the next push to `main` or the next
 # scheduled run, with no interval to bound it. The cron stays declared because a scheduled
@@ -180,9 +189,11 @@ on:
   # succeeded.
   push:
     branches: [ main ]
-  # Every fifteen minutes, off the hour: GitHub starts scheduled runs late under load.
+  # Every fifteen minutes, off the hour, and once a day as well: GitHub's dispatcher skips
+  # most of the quarter-hour slots, so the daily entry is the run that still arrives.
   schedule:
     - cron: '7,22,37,52 * * * *'
+    - cron: '13 5 * * *'
   workflow_dispatch:
     inputs:
       simulate_failure:
@@ -446,8 +457,8 @@ jobs:
       # requires cannot gate a merge, and no push to this repository can repair a build that
       # fails before it reads the tree. It does have a deadline, counted by the audit, so a
       # streak past it is printed as an `escalate: ` line instead. This step turns those
-      # lines into one issue, found by its title, so a run every fifteen minutes files one
-      # issue rather than ninety-six comments; a run that prints none closes it, so an issue
+      # lines into one issue, found by its title, so a run of either cron files one
+      # issue rather than one comment per run; a run that prints none closes it, so an issue
       # left behind by a check that went green does not read as current. A walk that stopped
       # short is the exception, on its budget or on a read that failed: it dated nothing past
       # the deadline, and the audit says so in one `walk: ` line, so this step leaves the

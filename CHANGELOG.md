@@ -1397,10 +1397,16 @@ entries have been removed. The first version in this repository is `1.0.0`.
   cron, a cron whose text another cron contains, a move that quotes the cron it moved off,
   a restored cron, and the same pin spelled out and shortened.
 - The Windows CI job runs `node installers/cli.js install` and then
-  `node installers/cli.js status`, so the folder the CLI picks from `APPDATA` is proved on
-  a real Windows runner rather than under a faked platform. The step then checks that the
-  server, both config files and the log landed in `%APPDATA%\Cloudflare-MCP`, so a change
-  that writes the old `%USERPROFILE%\.local` path again fails there.
+  `node installers/cli.js status`, and then `installers/install-mcp-server.py` with
+  `install` and `status`, so the folder both pick from `APPDATA` is proved on a real
+  Windows runner rather than under a faked platform. Each pass then checks that its
+  server, both config files and the log landed in
+  `%APPDATA%\Cloudflare-MCP`, so a change that writes the old `%USERPROFILE%\.local` path
+  again fails there. `install-mcp-server.py` gains the `status` command the CLI already
+  has: it names the folder, checks that both config files name one server, and that
+  they start the installed `server/index.py` with this Python, so a Node install left
+  on top of it fails the check. The step reads `$LASTEXITCODE` after each of its four
+  native commands, so a later success cannot hide an earlier failure.
 
 ### Removed
 - `.github/workflows/schedule-probe.yml`, the temporary probe whose own note said to remove
@@ -1423,9 +1429,10 @@ entries have been removed. The first version in this repository is `1.0.0`.
   13.0 hours. Both entries stay: the daily one is the floor, and the quarter-hourly one
   judges a red tip within the hour when GitHub places it. `Tools/check-audit-runs.py`
   reads both and keeps its 36-hour bound, since the longest slot either declares is a day,
-  and `Tools/check-workflows.py` still finds a daily cron. The workflow header,
-  `docs/Workers-Builds.md`, its artifact copy and `CONTRIBUTING.md` now name both entries
-  rather than the quarter-hourly one alone.
+  and `Tools/check-workflows.py` still finds a daily cron. The workflow header and
+  `CONTRIBUTING.md` now name both entries rather than the quarter-hourly one alone; the
+  Workers-Builds runbook is a recorded artifact, so its copy is left for the next
+  re-record.
 - `Tools/check-audit-runs.py` accepts a recorded start that names only its cron, and dates it
   from the commit that carried it: the newest commit whose parsed `schedule:` gained that
   cron, read from the checkout's history, with that commit's own committer date as the

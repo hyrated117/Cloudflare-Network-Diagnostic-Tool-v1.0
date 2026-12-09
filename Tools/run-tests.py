@@ -81,6 +81,12 @@ NOT_HERE = {
         "asks the Actions API for every published release's verifier run; "
         "verify-release-audit.yml reads them on every push to main and on demand"
     ),
+    "check-workers-builds.py": (
+        "judges one commit's check list from the GitHub API and takes the commit to "
+        "judge and one from before the disconnect on its command line, which no "
+        "workflow has; Part C of docs/Workers-Builds.md is where it runs, and "
+        "NOT_IN_CI says why"
+    ),
     "test_injection.py": (
         "drives the MCP servers; core-checks.yml runs it on both runtimes and, called "
         "with a macOS runner, on macOS, and ci.yml runs it with the C locale"

@@ -395,9 +395,8 @@ The live hostnames were read at 12:43Z:
 - `https://cloudflare-network-diagnostic-tool-v1-0.hyrated117.workers.dev/` still returns `404` in `text/plain` with `error code: 1042`.
 
 The error behind the sub-second failures stays unconfirmed: a dashboard build page still needs a signed-in session, and the Builds API route still answers `400` with error `9106` for a build, so this reading adds no log text either and the checklist still lists it as unanswered.
-
 [//]: # "fb-suggestion: eyJpZCI6ImItMW50cDN3NCIsImtpbmQiOiJpZCIsImhhc2giOiIwaGEzY2MyIn0"
-[//]: # "fb-suggestion: eyJpZCI6ImItMG9jeTRkYSIsImtpbmQiOiJpZCIsImhhc2giOiIxeDAxNXdzIn0"
+[//]: # "fb-suggestion: eyJpZCI6ImItMG9jeTRkYSIsImtpbmQiOiJpZCIsImhhc2giOiIxeXNqNXk0In0="
 [//]: # "fb-suggestion: eyJpZCI6ImItMGdrOGo3diIsImtpbmQiOiJpZCIsImhhc2giOiIxZ3FvODlmIn0"
 [//]: # "fb-suggestion: eyJpZCI6ImItMWp4YXR6ciIsImtpbmQiOiJpZCIsImhhc2giOiIwcDkxdXh4In0"
 [//]: # "fb-suggestion: eyJpZCI6ImItMTlwYTF1dCIsImtpbmQiOiJpZCIsImhhc2giOiIwZnJ1MzV0In0"

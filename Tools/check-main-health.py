@@ -112,7 +112,8 @@ commit's committer date, so dating the streak reads nothing new; a listing that 
 date for the commit the walk reached leaves the notice as it was, with a warning, because
 the deadline is not worth failing a tip over. A read that fails inside the walk is the
 same best effort: the notices keep the dates the walk had reached, with a warning naming
-the read, rather than failing a tip whose required checks were judged. Every page of that
+the read, rather than failing a tip whose required checks were judged, and the run prints
+one `walk: ` line so the workflow leaves the deadline issue open on it. Every page of that
 listing asks for the tip the audit already judged, so a push between two pages cannot
 shift the boundary and hand the walk a commit it has already read. The walk also has a
 wall-clock budget inside the job's ten minutes: when it runs out the walk stops where it
@@ -127,7 +128,8 @@ stops where it is with the dates it reached. A walk that
 stops on that budget has not dated a streak past the deadline it stopped short of, so it
 prints one `walk: ` line, and `.github/workflows/main-health-audit.yml` leaves its
 deadline issue open on that line rather than reading a run that escalated nothing as a
-clear. This still
+clear. A walk stopped by a failed read prints the same line, because it has not dated a
+streak past the deadline either. This still
 does not fail the audit:
 the check cannot gate a merge, and no push to this repository can repair a build that
 fails before it reads the tree, so the escalation asks an integration's owner to fix or
@@ -523,7 +525,8 @@ def dated(
     audit whose required checks are fine. A read that fails in the walk is best effort for
     the same reason: the notices keep the dates the walk had reached, with a warning naming
     the read, because a date short of the streak's age is worth more than failing a tip
-    whose required checks were judged.
+    whose required checks were judged. That stop still prints the `walk: ` line below: the
+    dates it reached may stop short of the deadline, so its silence is no clear either.
 
     The walk has a wall-clock budget, `budget` seconds from when it starts, because the job
     that runs it is given ten minutes and a slow API can spend that on reads that succeed.
@@ -541,9 +544,9 @@ def dated(
     that failed, and the run says its walk was incomplete for the same reason the clock's
     own stop does.
 
-    That stop prints one `walk: ` line beside the warning, because a walk that stopped
-    short of the budget has not dated a streak past the deadline it stopped short of: the
-    workflow that files the escalations reads the line and leaves its issue open rather
+    A stop on that budget, and a stop on a read that failed, print one `walk: ` line beside
+    the warning, because neither has dated a streak past the deadline it stopped short of:
+    the workflow that files the escalations reads the line and leaves its issue open rather
     than reading a run that escalated nothing as a clear.
     """
     clock = clock or now
@@ -565,15 +568,21 @@ def dated(
     walked = 0
     stop = clock() + timedelta(seconds=max(budget - reserve, 0.0))
 
+    def walk_stopped(detail):
+        """Say the walk stopped short of dating a streak, so its silence is no clear.
+
+        The workflow reads this line before it closes the deadline issue: a walk that
+        stopped, on its budget or on a read that failed, has not dated a streak past the
+        deadline, so a run that prints no `escalate: ` line is not a clear and that issue
+        stays open.
+        """
+        print(f"walk: incomplete ({detail})")
+
     def walked_out(reason=""):
         """Say the walk stopped short of its budget, and that its silence is no clear."""
-        # The line the workflow reads before it closes the deadline issue: nothing was
-        # dated past the deadline here, so a run that prints no `escalate: ` line is not a
-        # clear and that issue stays open.
-        print(
-            f"walk: incomplete ({walked} commit(s) walked in its "
-            f"{budget:.0f}-second budget, so a streak the deadline applies to may "
-            "not have been dated)"
+        walk_stopped(
+            f"{walked} commit(s) walked in its {budget:.0f}-second budget, so a streak "
+            "the deadline applies to may not have been dated"
         )
         message = (
             "warning: the streak walk stopped after "
@@ -607,6 +616,13 @@ def dated(
                     f"{error}",
                     file=sys.stderr,
                 )
+                # The pages behind this one were never read, so the walk has not dated a
+                # streak past the deadline: the workflow must not read its silence as a
+                # clear.
+                walk_stopped(
+                    f"{walked} commit(s) walked before a read failed, so a streak the "
+                    "deadline applies to may not have been dated"
+                )
                 break
             pending = [sha for sha, _when in listed]
             if not pending:
@@ -627,6 +643,12 @@ def dated(
                 f"warning: could not read {sha} while dating the streaks, so their "
                 f"notices keep the dates the walk reached: {error}",
                 file=sys.stderr,
+            )
+            # The commits behind this one were never read, so the walk has not dated a
+            # streak past the deadline: the workflow must not read its silence as a clear.
+            walk_stopped(
+                f"{walked} commit(s) walked before a read failed, so a streak the "
+                "deadline applies to may not have been dated"
             )
             break
         walked += 1

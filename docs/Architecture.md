@@ -223,7 +223,13 @@ say here still runs, and a check added tomorrow needs no entry here to run.
   grace window, and a settled `main` has no such context: its step runs after the audit,
   replaces the closer's log with a canned `state: partial` and succeeds, since the closer
   runs only on a pass, and the closer prefixes the sentence saying nothing was judged
-  before it quotes the weaker one. Its
+  before it quotes the weaker one. It also carries a deadline drill in two halves,
+  `simulate_escalation` and `simulate_cut_walk`: the first stages one `escalate: ` line so
+  the last step files the deadline issue, the second stages one `walk: incomplete` line and
+  no escalation so the step must leave that issue open. Both succeed after the audit, file
+  under a `DEADLINE_DRILL_ISSUE` title of their own, and are closed by the next successful
+  run that is not a drill, and the closer closes nothing on either because a staged log
+  judged nothing. Its
   last two drills, `simulate_silence` and `simulate_traceback`, reach the branches a
   `FAIL: ` line cannot: the first leaves the log unwritten and the second writes a traceback
   naming no check, and the rule holds each drill to the shape that reaches its own branch

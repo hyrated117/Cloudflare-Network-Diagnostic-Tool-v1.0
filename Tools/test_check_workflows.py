@@ -5886,9 +5886,53 @@ class AlertRegisterRule(unittest.TestCase):
         )
         self.assert_fails(data, "admits every event the value leaves out")
 
-    def test_the_event_may_be_compared_in_double_quotes(self):
+    def test_a_negation_around_the_limit_fails(self):
+        data = self.workflow()
+        self.steps(data)[0]["if"] = "!(github.event_name == 'pull_request')"
+        self.assert_fails(data, "outside a pull request")
+
+    def test_a_negation_around_a_second_comparison_fails(self):
+        data = self.workflow()
+        self.steps(data)[0]["if"] = (
+            "github.event_name == 'pull_request' && !(github.event_name == 'push')"
+        )
+        self.assert_fails(data, "outside a pull request")
+
+    def test_an_ordering_of_the_events_fails(self):
+        data = self.workflow()
+        self.steps(data)[0]["if"] = (
+            "github.event_name == 'pull_request' && github.event_name >= 'schedule'"
+        )
+        self.assert_fails(data, "admits every event the value leaves out")
+
+    def test_an_ordering_of_the_event_second_fails(self):
+        data = self.workflow()
+        self.steps(data)[0]["if"] = (
+            "'push' < github.event_name && github.event_name == 'pull_request'"
+        )
+        self.assert_fails(data, "admits every event the value leaves out")
+
+    def test_a_bracketed_reversal_passes(self):
+        data = self.workflow()
+        self.steps(data)[0]["if"] = "('pull_request' == github.event_name)"
+        self.assertEqual(self.failures(data), [])
+
+    def test_a_double_quote_around_the_value_fails(self):
         data = self.workflow()
         self.steps(data)[0]["if"] = 'github.event_name == "pull_request"'
+        self.assert_fails(data, "outside a pull request")
+
+    @unittest.skipUnless(HAVE_YAML, "the scalar is parsed from YAML")
+    def test_a_double_quoted_yaml_scalar_passes(self):
+        import yaml
+
+        data = self.workflow()
+        self.steps(data)[0]["if"] = yaml.safe_load(
+            "\"github.event_name == 'pull_request'\""
+        )
+        self.assertEqual(
+            self.steps(data)[0]["if"], "github.event_name == 'pull_request'"
+        )
         self.assertEqual(self.failures(data), [])
 
     def test_a_comparison_without_the_mode_fails(self):

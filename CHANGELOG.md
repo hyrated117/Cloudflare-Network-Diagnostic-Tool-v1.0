@@ -33,14 +33,20 @@ entries have been removed. The first version in this repository is `1.0.0`.
   request instead of leaving every run green with the comparison gone. A push carries no
   base branch, so a guard that ran on one would name an empty base and fail the merge
   that changed the register. Every comparison that `if:` makes against
-  `github.event_name` has to name the pull request and be an equality: a conjunction can
-  bring a push or the cron in beside it, and a `!=` admits every event it does not
-  exclude. The flag is held on the interpreter line rather than as a word anywhere in the
-  step, because the step also asks whether the base copy knows it.
-  `Tools/test_check_workflows.py` pins each dropped path, a guard whose diff is gone, a
-  guard with no limit, limited to a push, widened past a pull request, naming a second
-  event beside one or negating one, a comparison without the flag, a flag named only in
-  the probe and the shipped workflow.
+  `github.event_name` has to name the pull request and be a bare equality: a conjunction
+  can bring a push or the cron in beside it, a `!=` admits every event it does not
+  exclude, an ordering compares two strings without asking which event this is, and a
+  negation around the comparison names the pull request inside its brackets and runs on
+  everything outside them. Only single quotes are read, since an expression holds no
+  double-quoted string, and the value is a quoted string or a bare word, so a bracket
+  around the comparison is not taken for part of it. The flag is held on the interpreter
+  line rather than as a word anywhere in the step, because the step also asks whether the
+  base copy knows it. `Tools/test_check_workflows.py` pins each dropped path, a guard
+  whose diff is gone, a guard with no limit, limited to a push, widened past a pull
+  request, naming a second event beside one, negating one, negating the limit itself or
+  ordering the events, a bracketed reversal, a comparison in double quotes, the same as a
+  double-quoted YAML scalar, a comparison without the flag, a flag named only in the
+  probe and the shipped workflow.
 - The alert-register check runs on a pull request too, report-only:
   `Tools/check-security-alerts.py --report-only` compares the register with the
   code-scanning API exactly as the merge run does, prints each finding as a `::warning` on

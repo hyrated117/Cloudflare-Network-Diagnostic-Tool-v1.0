@@ -533,25 +533,33 @@ ALERT_MODE_CALL = re.compile(
 # names an empty base: the job would fail on the merge that changed the register instead
 # of comparing it, and nobody would read that as the guard having moved.
 ALERT_GUARD_LIMIT = re.compile(
-    r"\bgithub\.event_name\s*==\s*['\"]pull_request['\"]"
-    r"|['\"]pull_request['\"]\s*==\s*github\.event_name\b"
+    r"\bgithub\.event_name\s*==\s*'pull_request'"
+    r"|'pull_request'\s*==\s*github\.event_name\b"
 )
 # A disjunction adds a way in: `github.event_name == 'pull_request' || true` still names
 # the pull request and no longer limits the step to one.
 ALERT_WIDENING = "||"
+# So does a negation around the comparison: `!(github.event_name == 'pull_request')` names
+# the pull request inside the brackets and runs on every event outside them. An inequality
+# holds a `!` of its own, so the lookahead passes one by.
+ALERT_GUARD_NEGATION = re.compile(
+    r"!(?!=)\s*\(*\s*(?:github\.event_name\b|'pull_request')"
+)
 # And a conjunction can add one just as quietly: `github.event_name == 'pull_request' &&
 # github.event_name == 'push'` names the pull request and runs on a push as well. Every
 # comparison the `if:` makes against the event is read, on either side of the operator, so
 # the event named beside `github.event_name` has to be the pull request each time. The
-# operator is read too, because a negation admits what it does not exclude: `!=
-# 'pull_request'` leaves every other event in, and `!= 'push'` leaves the cron in.
+# operator is read too: a `!=` admits every event it does not exclude, and `>`, `<`, `>=`
+# and `<=` order two strings without asking which event this is. The value is a quoted
+# string or a bare word, so a bracket holding the comparison is not read as part of it.
 ALERT_EVENT_COMPARISON = re.compile(
-    r"\bgithub\.event_name\s*(?P<op_after>==|!=)\s*"
-    r"(?P<after>'[^']*'|\"[^\"]*\"|\S+)"
-    r"|(?P<before>'[^']*'|\"[^\"]*\"|\S+)\s*(?P<op_before>==|!=)\s*"
+    r"\bgithub\.event_name\s*(?P<op_after>==|!=|>=|<=|>|<)\s*"
+    r"(?P<after>'[^']*'|[A-Za-z0-9_.\-]+)"
+    r"|(?P<before>'[^']*'|[A-Za-z0-9_.\-]+)\s*(?P<op_before>==|!=|>=|<=|>|<)\s*"
     r"github\.event_name\b"
 )
-ALERT_EVENT_ALLOWED = ("'pull_request'", '"pull_request"')
+# An expression holds no double-quoted string, so only the single-quoted event is read.
+ALERT_EVENT_ALLOWED = ("'pull_request'",)
 
 
 def audit_invocation(script):
@@ -4880,8 +4888,8 @@ def check_alert_register(label, data):
     not any mention of the flag. The guard also runs on a pull request alone: a push, the
     cron and a dispatch have no base branch, so the diff would name an empty base and fail
     the merge that changed the register instead of comparing it. Every comparison in that
-    `if:` names the pull request and is an equality, so neither a conjunction beside it nor
-    a negation can carry another event in.
+    `if:` names the pull request and is a bare equality, so neither a conjunction beside
+    it, a negation around it nor an ordering can carry another event in.
     """
     if data is None:
         return fail(
@@ -4915,7 +4923,11 @@ def check_alert_register(label, data):
     else:
         script = str(guard.get("run") or "")
         limit = str(guard.get("if") or "")
-        if ALERT_WIDENING in limit or not ALERT_GUARD_LIMIT.search(limit):
+        if (
+            ALERT_WIDENING in limit
+            or ALERT_GUARD_NEGATION.search(limit)
+            or not ALERT_GUARD_LIMIT.search(limit)
+        ):
             fail(
                 f"{label}: the step that decides whether to compare the register runs "
                 "outside a pull request, where a push carries no base branch and the "

@@ -284,7 +284,7 @@ jobs:
         if: ${{ inputs.simulate_escalation }}
         run: |
           # canned main-health escalation: this line is staged, not read from the tip
-          printf 'escalate: Workers Builds: cloudflarediagnostictool-v1: GitHub Actions concluded failure on every commit of `main` that ran it for at least 9 day(s), back to 2026-12-01, past the 7-day deadline this audit gives a check nobody requires; this line was asked for with workflow_dispatch, so no check was judged and nothing was read from the tip\n' > main-health.log
+          printf 'escalate: Workers Builds: cloudflarediagnostictool-v1: GitHub Actions concluded failure on every commit of main that ran it for at least 9 day(s), back to 2026-12-01, past the 7-day deadline this audit gives a check nobody requires; this line was asked for with workflow_dispatch, so no check was judged and nothing was read from the tip\n' > main-health.log
 
       - name: Stage a cut walk for the deadline issue
         if: ${{ inputs.simulate_cut_walk }}

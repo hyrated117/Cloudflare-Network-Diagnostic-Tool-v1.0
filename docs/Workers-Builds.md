@@ -2,7 +2,7 @@
 
 Two check runs appear on most commits to `hyrated117/Cloudflare-Network-Diagnostic-Tool-v1.0` — of the last twenty on `main` at the time of writing, eighteen carried both and two carried only one — and every run sampled failed within the same second it started. Nothing in this repository deploys a Worker, so the failures come from Cloudflare's Git integration, not from repo code. This runbook turns those two connections off and then proves two things: the checks stop firing, and the live Worker deployments are untouched.
 
-It was written on 2026-12-04 from GitHub API data on this repository. No Cloudflare dashboard access was available, so every dashboard detail the documentation does not state is marked **[unconfirmed]**. It was read twice on 2026-12-07, on four commits including the register merge and then on the twelve newest `main` commits, and once more that day on the squash merge `02d4c7c`; the three reads are recorded under **Reading, 2026-12-07**, **Second read, 2026-12-07** and **Reading, 2026-12-07 (after the cron merge)** below. It was read again on 2026-12-08 on `1066517`, the tip of `main` at the time, to date each connection and to ask whether either check had ever passed; that reading is recorded under **Reading, 2026-12-08** below.
+It was written on 2026-12-04 from GitHub API data on this repository. No Cloudflare dashboard access was available, so every dashboard detail the documentation does not state is marked **[unconfirmed]**. It was read twice on 2026-12-07, on four commits including the register merge and then on the twelve newest `main` commits, and once more that day on the squash merge `02d4c7c`; the three reads are recorded under **Reading, 2026-12-07**, **Second read, 2026-12-07** and **Reading, 2026-12-07 (after the cron merge)** below. It was read again on 2026-12-08 on `1066517`, the tip of `main` at the time, to date each connection and to ask whether either check had ever passed; that reading is recorded under **Reading, 2026-12-08** below. It was read once more at the end of that day on `b4409bc`, the last push of 2026-12-08, recorded under **Reading, 2026-12-08 (late): `b4409bc`** below.
 
 **Markers.** A detail followed by **[unconfirmed]** is dashboard chrome that Cloudflare's documentation does not state: where a button, the account switcher or a section sits, whether a dialog appears, whether there is a save step, and what a card looks like after a click. The documented parts are the menu names, the **Workers & Pages** page, **Settings**, **Builds**, the **Git Repository** card, **Manage**, **Disconnect**, and **Connect**. If an **[unconfirmed]** detail differs on your screen, follow the documented label and ignore the described position, dialog or save step.
 
@@ -24,7 +24,7 @@ Both check runs are posted by the GitHub App **Cloudflare Workers and Pages** (a
 | `Workers Builds: cloudflarediagnostictool-v1` | `28812e930e353da2e817e82da88582f1` | `cloudflarediagnostictool-v1` |
 | `Workers Builds: cloudflare-network-diagnostic-tool-v1-0` | `3ba49383db688b0be60074c7c47f473b` | `cloudflare-network-diagnostic-tool-v1-0` |
 
-Every sampled run has `started_at` equal to `completed_at` to the second, and its check output is empty. That points to the failure happening before the build checks anything out: the app cannot reach a usable build configuration for that repository. **[unconfirmed: the actual build error — the check output is empty and only the dashboard build log holds it]** Whether removing the Git connection stops the app posting these checks is what Part C tests. **Enable Preview Builds** is a separate switch and is not part of this runbook: the checks on pull request heads link to `/production/builds/…`, so preview builds are not what posts them.
+Every sampled run has `started_at` equal to `completed_at` to the second, and its check output is empty. That points to the failure happening before the build checks anything out: the app cannot reach a usable build configuration for that repository. **[unconfirmed: the actual build error — the check output is empty and only the dashboard build log holds it]** The repository's own audit reads that streak too: [`Tools/check-main-health.py`](https://github.com/hyrated117/Cloudflare-Network-Diagnostic-Tool-v1.0/blob/main/Tools/check-main-health.py), which [`.github/workflows/main-health-audit.yml`](https://github.com/hyrated117/Cloudflare-Network-Diagnostic-Tool-v1.0/blob/main/.github/workflows/main-health-audit.yml) runs on every push to `main` and every fifteen minutes, names both checks with the zero-second duration each run reported, dates the streak against a seven-day deadline and, once it passes, prints an `escalate: ` line and files one issue instead of the notice; none of that fails the audit, since a check nothing requires cannot gate a merge. Whether removing the Git connection stops the app posting these checks is what Part C tests. **Enable Preview Builds** is a separate switch and is not part of this runbook: the checks on pull request heads link to `/production/builds/…`, so preview builds are not what posts them.
 
 Two things worth knowing before you start:
 
@@ -55,7 +55,7 @@ Read again later the same day, against the twelve newest commits on `main` (newe
 - Two are `completed` with conclusion `failure`, and in all twenty-four of them `started_at` equals `completed_at` to the second. On `57594c0`, `cloudflarediagnostictool-v1` reads 11:53:25Z to 11:53:25Z and `cloudflare-network-diagnostic-tool-v1-0` reads 11:53:18Z to 11:53:18Z; on `9aac580` they read 04:48:57Z and 04:48:59Z, each start equal to its own completion.
 - Two are `in_progress` with `completed_at: null`, one per Worker per commit, and they do not finish. The pair on `9aac580` started at 04:48:32Z and was still `in_progress` seven hours later; the same pair is `in_progress` on `57594c0` too. **[unconfirmed: why each push opens a second, never-completing pair, and whether those runs ever end — the check rows show no completion time and no reason, and nothing in this repository can cancel or explain them]** These stranded runs are not among the eight checks ruleset `27486599` requires, so they do not block a merge.
 
-A commit's status list therefore reads twenty-four check runs on most of these commits rather than the twenty a 2026-12-04 commit carried, and twenty of them are not Workers Builds, so the Part C floor of eighteen still holds. The pass condition is unchanged: no row at all that starts with `Workers Builds:`, finished or stranded.
+A commit's status list therefore reads twenty-four check runs on most of these commits rather than the twenty a 2026-12-04 commit carried, and twenty of them are not Workers Builds, so Part C's before count taken on one of these commits reads twenty. The pass condition is unchanged: no row at all that starts with `Workers Builds:`, finished or stranded.
 
 The deployments are also where they were. Checked at 11:56Z on 2026-12-07:
 
@@ -70,7 +70,7 @@ The error text behind the failures is still unconfirmed: this read adds no build
 
 Do this before changing anything, in each account, so the "untouched" check at the end is a comparison rather than a memory.
 
-One number, once, for the repository rather than per account: open the newest commit on `main` and count the rows that are **not** `Workers Builds:`. On 2026-12-04 that commit had twenty check runs, two of them Workers Builds, so eighteen. Part C takes the eighteen as a floor, because an empty or short check list means GitHub has not finished posting the checks — not that they stopped.
+No check count is needed here: Part C reads the commit from before the disconnect itself, so the comparison comes from GitHub rather than from a number a reader wrote down. For the record, the newest commit on `main` on 2026-12-04 carried twenty check runs, two of them Workers Builds, so eighteen were not; today's tips carry more, which is why a fixed count goes stale.
 
 1. Open the Worker in that account (steps 1 to 4 of Part A below get you there).
 2. Select the **Deployments** tab.
@@ -117,54 +117,71 @@ These checks come from the GitHub App, not from a workflow file, so the next com
 
 1. Push a normal commit to `main`, or push to any branch with an open pull request.
 2. Open that commit's page in the repository and select the status summary above the file list (it reads something like "17 checks passed" or "2 failing checks").
-3. Confirm that no row starts with `Workers Builds:`, and that the list still holds the checks you counted in Step 0. Zero such rows is the pass condition; two was the problem. Every remaining row should come from GitHub Actions or Supabase. An empty list is not a pass: it means GitHub has not posted the checks yet, so look again later.
+3. Confirm that no row starts with `Workers Builds:`, and that the list holds at least as many rows as a commit from before the disconnect. Zero such rows is the pass condition; two was the problem. Every remaining row should come from GitHub Actions or Supabase. An empty list is not a pass: it means GitHub has not posted the checks yet, so look again later.
 4. Repeat on the pull request's checks panel, where the pass condition is the same: no `Workers Builds:` rows. The pre-disconnect baseline was different, so compare against it rather than expecting a repeat: all twelve recent PR heads carried at least one, ten carried both, and #70 and #69 carried only `cloudflarediagnostictool-v1`. The last twenty `main` commits split eighteen with both and two with one — `5fd35a8` without the network Worker, `8f6924c` without the diagnostics Worker — and in every single-check case GitHub holds exactly one Cloudflare check suite, so the second build was never posted at all. Every details link points at `/production/builds/…`, on `main` as well as on the branches, so the production build settings are what run, not preview builds. **[unconfirmed: why one Worker occasionally posts nothing — nothing in the GitHub data says, and the missing Worker varies]**
 
-**With one command** (verified against this repository; needs `curl` and `python3`). Pass the commit to judge — a SHA, or a branch whose newest commit was pushed after the disconnect — and that floor, the number of checks that are not Workers Builds:
+**With one command** (verified against this repository; needs `curl` and `python3`). Pass the commit to judge — a SHA, or a branch whose newest commit was pushed after the disconnect — and a commit pushed before it, whose count of checks that are not Workers Builds is what the judged commit must still reach:
 
 ```bash
 REPO=hyrated117/Cloudflare-Network-Diagnostic-Tool-v1.0
-REF=${1:?pass a commit SHA or branch pushed after you disconnected}
-MIN=${2:?pass the number of checks that are not Workers Builds, from Step 0}
-curl -fsS -H 'Accept: application/vnd.github+json' \
-  "https://api.github.com/repos/$REPO/commits/$REF/check-runs?per_page=100" \
-  | MIN="$MIN" python3 -c '
-import os, sys, json
-raw = sys.stdin.read()
-try:
-    d = json.loads(raw)
-except json.JSONDecodeError:
-    sys.exit("no check runs for that ref: GitHub returned an error, so the SHA or branch is wrong or deleted")
-if "check_runs" not in d:
-    sys.exit("no check runs for that ref: GitHub answered with %r instead of a check list" % d.get("message", "no check_runs key"))
-try:
-    minimum = int(os.environ["MIN"])
-except ValueError:
-    sys.exit("the Step 0 floor must be a whole number, not %r" % os.environ["MIN"])
-if minimum < 1:
-    sys.exit("the Step 0 floor must be at least 1: a floor of 0 cannot tell an empty check list from a clean one")
-runs = d["check_runs"]
-total = d.get("total_count", len(runs))
-hits = [c for c in runs if c["name"].startswith("Workers Builds")]
-others = total - len(hits)
-print("commit:", runs[0]["head_sha"] if runs else "none")
-print("total checks:", total, "| not Workers Builds:", others, "| floor from Step 0:", minimum)
-print("workers build checks:", len(hits))
-for c in hits:
-    print(" -", c["name"], c.get("conclusion"))
-if hits:
-    sys.exit("still firing: %d Workers Builds check run(s) are listed above; this is not done until they are gone" % len(hits))
-if total > len(runs):
-    sys.exit("inconclusive, not a pass: GitHub reports %d check runs and this read only the first %d, so a Workers Builds row could be on a later page." % (total, len(runs)))
-if others < minimum:
-    sys.exit("inconclusive, not a pass: only %d checks are listed that are not Workers Builds, below the %d recorded in Step 0, so the list is not complete. Read this commit again later." % (others, minimum))
-print("pass: no Workers Builds check runs, and %d other checks are listed" % others)
+AFTER=${1:?pass a commit SHA or branch pushed after you disconnected}
+BEFORE=${2:?pass a commit SHA or branch pushed before you disconnected}
+dir=$(mktemp -d) || exit 1
+trap 'rm -rf "$dir"' EXIT
+for side in after before; do
+  if [ "$side" = after ]; then ref=$AFTER; else ref=$BEFORE; fi
+  curl -sS -H 'Accept: application/vnd.github+json' \
+    "https://api.github.com/repos/$REPO/commits/$ref/check-runs?per_page=100" \
+    > "$dir/$side.json"
+done
+AFTER="$dir/after.json" BEFORE="$dir/before.json" python3 -c '
+import json, os, sys
+
+def read(side):
+    path = os.environ[side.upper()]
+    try:
+        with open(path) as handle:
+            raw = handle.read()
+    except OSError:
+        sys.exit("could not read the %s ref: the curl call wrote no answer" % side)
+    try:
+        answer = json.loads(raw)
+    except json.JSONDecodeError:
+        sys.exit("no check runs for the %s ref: GitHub returned an error, so the SHA or branch is wrong or deleted" % side)
+    if not isinstance(answer, dict) or "check_runs" not in answer:
+        message = answer.get("message") if isinstance(answer, dict) else None
+        sys.exit("no check runs for the %s ref: GitHub answered with %r instead of a check list" % (side, message or "no check_runs key"))
+    runs = answer["check_runs"]
+    total = answer.get("total_count", len(runs))
+    hits = [c for c in runs if str(c.get("name", "")).startswith("Workers Builds")]
+    return runs, total, hits
+
+after_runs, after_total, after_hits = read("after")
+before_runs, before_total, before_hits = read("before")
+after = after_total - len(after_hits)
+before = before_total - len(before_hits)
+print("after: ", (after_runs[0]["head_sha"] if after_runs else "none"), "| not Workers Builds:", after)
+print("before:", (before_runs[0]["head_sha"] if before_runs else "none"), "| not Workers Builds:", before)
+print("workers build checks after:", len(after_hits))
+for run in after_hits:
+    print(" -", run["name"], run.get("conclusion"))
+if after_hits:
+    sys.exit("still firing: %d Workers Builds check run(s) are listed above; this is not done until they are gone" % len(after_hits))
+if after_total > len(after_runs):
+    sys.exit("inconclusive, not a pass: GitHub reports %d check runs and this read only the first %d, so a Workers Builds row could be on a later page." % (after_total, len(after_runs)))
+if before_total > len(before_runs):
+    sys.exit("inconclusive, not a pass: the before ref reports %d check runs and this read only the first %d, so the count it sets is not complete; pass a commit whose list is shorter, or read it again." % (before_total, len(before_runs)))
+if before < 1:
+    sys.exit("inconclusive, not a pass: the before ref lists %d check(s) that are not Workers Builds, so it sets no bar; pass a commit from before the disconnect whose checks had finished posting." % before)
+if after < before:
+    sys.exit("inconclusive, not a pass: only %d checks are listed that are not Workers Builds, below the %d on the before ref, so this list is not complete or a check was removed. Read this commit again later, or pass an older before ref." % (after, before))
+print("pass: no Workers Builds check runs, and %d other checks are listed" % after)
 '
 ```
 
-GitHub resolves `REF` itself: the check-runs endpoint accepts a SHA, branch or tag, and a branch resolves to its current commit. Save the block above as `part-c.sh`, and `bash part-c.sh 8824140 18` and `bash part-c.sh freebuff/workers-builds-docs 18` both work while that branch has not moved. On 2026-12-04 this printed `workers build checks: 2` for the newest `main` commits, `165dbff` and `5e856cc`, before anything was disconnected.
+GitHub resolves both refs itself: the check-runs endpoint accepts a SHA, branch or tag, and a branch resolves to its current commit. Save the block above as `part-c.sh`, and `bash part-c.sh 8824140 02d4c7c` works, as does any pair whose second ref is older than the first. On 2026-12-04 a read of the newest `main` commits, `165dbff` and `5e856cc`, printed `workers build checks: 2` before anything was disconnected.
 
-Only the last line decides: `pass: no Workers Builds check runs, and N other checks are listed` is the one pass, and every other ending exits 1 and says why. The floor is what stops an empty list reading as a pass, because a commit with no check runs at all also has zero `Workers Builds:` rows, so the count alone cannot tell a check that stopped from a list GitHub has not posted yet. `inconclusive, not a pass: only … checks are listed that are not Workers Builds, below the … recorded in Step 0` means the list is short or empty: read the same commit again later instead of treating it as clean. That message also appears when you pass a floor larger than the ref ever carries, so pass the floor for the ref you are judging. `inconclusive, not a pass: GitHub reports … and this read only the first …` means more than 100 check runs, so a Workers Builds row could be on a later page. `still firing: …` means at least one Workers Builds check is listed above, and the floor is not consulted. If `workers build checks` reads `1`, wait for a later commit before concluding anything: two of the last twenty `main` commits carried only one check before any change, and it was a different Worker each time. A `1` that repeats for the same Worker is the signal that its account still has a connection. The check name in the row tells you which account to revisit: `cloudflarediagnostictool-v1` is Part A, `cloudflare-network-diagnostic-tool-v1-0` is Part B. A ref that is wrong or deleted, or a floor that is not a whole number of at least 1, prints a one-line message and exits 1.
+Only the last line decides: `pass: no Workers Builds check runs, and N other checks are listed` is the one pass, and every other ending exits 1 and says why. The `before:` line above it is the count the judged commit had to reach: the before ref is what stops an empty list reading as a pass, because a commit with no check runs at all also has zero `Workers Builds:` rows, so the count alone cannot tell a check that stopped from a list GitHub has not posted yet. `inconclusive, not a pass: only … checks are listed that are not Workers Builds, below the … on the before ref` means the list is short or empty: read the same commit again later instead of treating it as clean. That message also appears when the before ref carried a check the judged commit no longer reports, so pass a before ref whose check set you expect to still be there. `inconclusive, not a pass: GitHub reports … and this read only the first …` means more than 100 check runs, so a Workers Builds row could be on a later page. `still firing: …` means at least one Workers Builds check is listed above, and the before count is not consulted. If `workers build checks` reads `1`, wait for a later commit before concluding anything: two of the last twenty `main` commits carried only one check before any change, and it was a different Worker each time. A `1` that repeats for the same Worker is the signal that its account still has a connection. The check name in the row tells you which account to revisit: `cloudflarediagnostictool-v1` is Part A, `cloudflare-network-diagnostic-tool-v1-0` is Part B. A ref that is wrong or deleted, or a before ref whose own list is incomplete, prints a one-line message and exits 1.
 
 **The removal is not done until a new commit is clean.** After the app was removed on 2026-12-04, both checks still posted: `2d2eab0`, the push to `freebuff/actionlint-retry-window`, received both at 04:37:51Z, and `main`'s newest commit `04f0d7d` received both at 04:27:25Z and 04:27:27Z. Both still linked to `/production/builds/…` in the two accounts, so the app was still building from this repository at that point. Continue with Part D, and do not count the removal as complete until a commit pushed after it, read at least thirty minutes after its push, prints `pass: no Workers Builds check runs, and N other checks are listed`.
 
@@ -221,7 +238,7 @@ If a Worker ever needs Git builds again: **Settings** then **Builds** then **Con
 
 ## Short version
 
-In account `28812e93…582f1`, open `cloudflarediagnostictool-v1`, then **Settings**, then **Builds**, then **Disconnect**. In account `3ba49383…f473b`, do the same on `cloudflare-network-diagnostic-tool-v1-0`. Then run the Part C command against the next commit with the Step 0 floor: `pass: no Workers Builds check runs, and N other checks are listed`. Finally confirm each Worker's Deployments tab still shows the version ID and timestamp you recorded before you started.
+In account `28812e93…582f1`, open `cloudflarediagnostictool-v1`, then **Settings**, then **Builds**, then **Disconnect**. In account `3ba49383…f473b`, do the same on `cloudflare-network-diagnostic-tool-v1-0`. Then run the Part C command against the next commit and a commit from before the disconnect: `pass: no Workers Builds check runs, and N other checks are listed`. Finally confirm each Worker's Deployments tab still shows the version ID and timestamp you recorded before you started.
 
 ## Appendix: clear the [unconfirmed] tags in one pass
 
@@ -281,7 +298,7 @@ Read again on the newest commit on `main`, `02d4c7c` — the squash merge of PR 
 | `Workers Builds: cloudflarediagnostictool-v1` | `c1397485-2d01-4a5d-bc16-c46f869ebc11`, 14:03:18Z to 14:03:18Z | `failure` |
 | `Workers Builds: cloudflare-network-diagnostic-tool-v1-0` | `af0ac5e7-7f64-452e-8559-78b32902fb0d`, 14:04:06Z to 14:04:06Z | `failure` |
 
-Both start and finish in the same second, both carry `output.text: null` with `annotations_count: 0`, and each answers to the check suite of the app `85455`, so neither check says why it failed. The commit carries twenty check runs in all: these two and eighteen that are not Workers Builds, which is Step 0's floor of eighteen for this commit, and the check suite behind each of the two is the Cloudflare app's. The stranded `in_progress` pair the second read saw is not on this commit, which is why the count is twenty here and twenty-four there. **[unconfirmed: whether the app stop posting the second, never-completing pair or those runs were cleaned up — nothing in the check rows says which]**
+Both start and finish in the same second, both carry `output.text: null` with `annotations_count: 0`, and each answers to the check suite of the app `85455`, so neither check says why it failed. The commit carries twenty check runs in all: these two and eighteen that are not Workers Builds — the before count Part C reads from this commit — and the check suite behind each of the two is the Cloudflare app's. The stranded `in_progress` pair the second read saw is not on this commit, which is why the count is twenty here and twenty-four there. **[unconfirmed: whether the app stop posting the second, never-completing pair or those runs were cleaned up — nothing in the check rows says which]**
 
 The deployments were not re-read for this entry; the last read of them is the 11:56Z one under **Second read, 2026-12-07**.
 
@@ -306,3 +323,26 @@ The two connections were made about an hour apart on 2026-12-03: the first check
 **No commit on any ref holds a Wrangler configuration.** `git grep -Il wrangler` over all 909 commits reachable from every ref at this reading returns nothing, and `git log --all --diff-filter=A` finds no `.toml`, `.jsonc` or `wrangler.json` file ever added, so no branch has ever carried one. Nor is there an entry point a configuration could name: `server/index.js` is a JSON-RPC server on stdio that exports a `DiagnosticServer` class, `installers/cli.js` writes installer files, and both `package.json` files are private, with no deploy script and no Wrangler dependency. The default deploy command, `npx wrangler deploy`, has nothing to resolve in this tree, so no build of it can succeed whatever the commit changes.
 
 Which step refuses it — a missing configuration, a stale build token or a repository fetch — is still only in each account's build log. An unauthenticated `GET https://api.cloudflare.com/client/v4/accounts/<account id>/builds/builds/<build id>` on today's two builds answers `400` with error `9106`, the same refusal the earlier readings recorded, so nothing new reaches this repository. **[unconfirmed: the actual build error — unchanged, because GitHub carries no log text for either check]** Worker A still answers `200` with `application/json` and the same endpoint index at `https://cloudflarediagnostictool-v1.hyrated117.workers.dev/`, and Worker B still answers `404` with `error code: 1042`, so neither Worker's deployment came from these builds.
+
+## Reading, 2026-12-08 (late): `b4409bc`
+
+Read on the last push of 2026-12-08 — `b4409bc`, the squash merge of PR #288, committed at 23:51:11Z — to date the two builds the state section above still describes from 2026-12-04, and to check the live hostnames again. Nothing moved: both connections still fire, both builds still finish in the second they start, and the two deployments answer as they did on 2026-12-07.
+
+| Check run | Build, started to completed | Conclusion |
+| --- | --- | --- |
+| `Workers Builds: cloudflarediagnostictool-v1` | `0de3255e-6362-43ca-8373-865b58ff62ba`, 23:51:48Z to 23:51:48Z | `failure` |
+| `Workers Builds: cloudflare-network-diagnostic-tool-v1-0` | `26eca465-39e6-497d-9262-12bdffdf062a`, 23:51:50Z to 23:51:50Z | `failure` |
+
+Both rows come from app `85455` and share one check suite, `130276588922`, and each details link still points at that account's `/production/builds/…` page. Both carry `output.text: null` with `annotations_count: 0`, and the annotations route for each build ID answers `404`, so GitHub holds no annotation to read either. The stranded pair is here as well: one `in_progress` run per Worker, `completed_at: null`, started at 23:51:23Z for `cloudflarediagnostictool-v1` and 23:51:26Z for the network Worker, both still `in_progress` when the check list was read at 02:37Z, two hours and forty-five minutes later.
+
+**The stranded pairs are not only Cloudflare's.** The same commit carries three `Supabase Preview` rows — one `success`, 23:51:43Z to 23:51:51Z, and two `in_progress` with `completed_at: null`, started at 23:51:15Z and 23:51:43Z. The commit's list is therefore twenty-six check runs: four Workers Builds and twenty-two that are not, of which nineteen are green and three are Supabase's. Twenty-two is not the twenty-four of the 2026-12-07 commits, which is why Part C reads a commit from before the disconnect instead of a floor someone counted: the judged commit must reach the before commit's count of checks that are not Workers Builds, whatever that count is on the day.
+
+The live hostnames were read at 02:37Z, about two hours and forty-five minutes after this push, in the same session as this reading:
+
+- `GET https://cloudflarediagnostictool-v1.hyrated117.workers.dev/` returns `200` with `content-type: application/json` and the same endpoint index under the name `Cloudflare Diagnostic Tool v1`: `GET /api/health`, `POST /api/dns`, `POST /api/ssl`, `POST /api/http`, `POST /api/ai`, `GET /api/r2`, `GET /api/history`, `GET /api/kv/:key`, `POST /api/kv`, `POST /api/full`.
+- `GET /api/health` on the same Worker returns `200` with `{"status":"ok","timestamp":"2026-12-09T02:37:22.648Z"}`.
+- `POST /api/dns` with `{"domain":"example.com"}` returns `200` with the same two A records (`104.20.23.154`, `172.66.147.243`) and `time_ms: 2`.
+- `POST /api/ssl` with the same body returns `200` with `status_code: 200`, `cloudflare_proxied: true`, `tls_version: "unknown"` and `time_ms: 10`.
+- `https://cloudflare-network-diagnostic-tool-v1-0.hyrated117.workers.dev/` still returns `404` in `text/plain` with `error code: 1042`.
+
+The build times above are 2026-12-08 UTC; the check list and the endpoint reads were taken after midnight, at 02:37Z on 2026-12-09 UTC. The error behind the sub-second failures is still unconfirmed, because this reading adds no log text: the same two access limits hold, and the checklist still lists it as unanswered.

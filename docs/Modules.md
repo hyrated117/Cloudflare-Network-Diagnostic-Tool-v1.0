@@ -126,7 +126,8 @@ Sends a GET request to a caller-supplied DNS-over-HTTPS endpoint.
   return `DoH response ended before its body was complete`, so a reset cannot surface as
   the platform's own error on one of them. `Tools/check-conformance.py` serves a
   `Content-Length` body and a chunked one cut short from its loopback fixture, resets both
-  from another, and asserts the result on each server.
+  from another, resets a third over TLS after a handshake the servers verify, and asserts
+  the result on each server.
 - A URL whose host is a loopback, private or link-local address is rejected with
   `url must not target a loopback, private or link-local address`. That covers
   `127.0.0.0/8`, `::1`, `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`,

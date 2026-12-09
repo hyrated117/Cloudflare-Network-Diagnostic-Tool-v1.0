@@ -125,6 +125,15 @@ split between two of its atoms, so every word, code span and link comes out as i
 and a line already inside the limit is never touched — a wrap only adds breaks, never a
 join.
 
+`Tools/check-python-width.py` counts the same limit in the tools' own prose: a line inside
+a docstring, or a line that holds only a comment, in every `Tools/*.py` and `server/*.py`.
+`Tools/test_check_python_width.py` pins that reading and the scope. A code line is not
+counted however long it is, and neither is a trailing comment after code, since the count
+is of sentences rather than of the shape of a line — so it moves by wrapping a sentence
+and not by shortening a name. It is a census and not a gate: it prints every line past
+the limit, how many each file holds and the total, and exits 0, because the tools are not
+wrapped yet and a check that failed would block the work that wraps them.
+
 One check has modes CI cannot run. `Tools/check-runbook-copies.py --live <file>
 --revision <n>` holds the pinned revision and the recorded text to a read of the Freebuff
 doc itself, which is the one comparison the tree cannot make: the record and the pin agree
@@ -809,11 +818,13 @@ job's ten minutes — keeping the dates it reached rather than leaving the runne
 the job before it prints the tip it judged. That budget keeps the worst case of one read
 back, retries included, because the walk reads its clock before a read rather than during
 one: the read it starts last can still time out and retry, and the room left for it is
-what keeps that read inside the ten minutes too. A walk that stops on that budget has not
-dated a streak past the deadline it stopped short of, so it prints one `walk: incomplete`
-line, and the workflow's last step leaves the deadline issue open on it rather than reading
-a run that escalated nothing as a clear. Past the deadline
-it prints one `escalate: ` line instead of the notice. The workflow's last step files one
+what keeps that read inside the ten minutes too. A commit's check runs can take several
+pages, and each page asks that clock before it is requested, so a slow page stops the walk
+where it is rather than spending the job on the pages behind it. A walk that stops on that
+budget has not dated a streak past the deadline it stopped short of, so it prints one
+`walk: incomplete` line, and the workflow's last step leaves the deadline issue open on it
+rather than reading a run that escalated nothing as a clear. Past the deadline it prints
+one `escalate: ` line instead of the notice. The workflow's last step files one
 issue for those lines, found by its title and closed by a run that prints none, so a run
 every fifteen minutes files one issue rather than ninety-six; a listing that carries no
 date leaves the notice as it was and warns, since a deadline is not worth failing a tip

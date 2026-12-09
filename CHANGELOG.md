@@ -14,6 +14,19 @@ entries have been removed. The first version in this repository is `1.0.0`.
 ## [Unreleased]
 
 ### Added
+- `Tools/check-python-width.py` counts the prose lines of `Tools/*.py` and `server/*.py`
+  that run past 93 columns: a line inside a docstring, or one that holds only a comment, is
+  prose and is measured, while a code line is not however long it is, and neither is a
+  trailing comment after code. It is a census rather than a
+  gate — it prints every line past the limit, how many each file holds and the total, and
+  exits 0 — because the tools are not wrapped yet and a check that failed would block the
+  wrapping. `Tools/test_check_python_width.py` pins the reading, the scope and the status.
+- `docs/Workers-Builds.md` names the audit that already reports its failures: the
+  paragraph reading the sub-second build timestamps links `Tools/check-main-health.py`
+  and `.github/workflows/main-health-audit.yml`, so a reader asking whether anything
+  watches the streak sees that every `Main health` run names both checks with that
+  zero-second duration, dates the streak against a seven-day deadline and files one issue
+  once it passes it, without failing, since neither check is required.
 - `Tools/check-workflows.py` holds the alert-register guard to the three files it diffs,
   to `--report-only` on the line that runs the base branch's checker, and to a pull
   request, so an edit that drops one path, the flag or the step's `if:` fails the pull
@@ -150,14 +163,16 @@ entries have been removed. The first version in this repository is `1.0.0`.
   since the walk reads its clock before a read rather than during one: the read it starts
   last can still time out and retry, and the room kept for it is counted from the attempts
   and the delay `Tools/check-ruleset.py` retries with, so a read begun at the end still
-  lands inside the job. A walk that stops on that budget says so in one `walk: incomplete`
-  line, and the workflow leaves the deadline issue open on it instead of reading a run that
-  escalated nothing as a clear: a walk that stopped short of the deadline never dated the
-  streak past it, so the issue stays for a run that can. `Tools/test_check_main_health.py`
-  pins the walk, its bound, the
-  shared read for two reds, the pinned pages, the budget, the room one read needs inside
-  it, the line a stopped walk prints, the failed-read fallback, the deadline and the
-  undated case.
+  lands inside the job. A commit's check runs can take several pages, so each page asks
+  that clock before it is requested: a slow page stops the walk where it is instead of
+  spending the job on the pages behind it, and the notices keep the dates it reached. A
+  walk that stops on that budget says so in one `walk: incomplete` line, and the workflow
+  leaves the deadline issue open on it instead of reading a run that escalated nothing as
+  a clear: a walk that stopped short of the deadline never dated the streak past it, so the
+  issue stays for a run that can. `Tools/test_check_main_health.py` pins the walk, its
+  bound, the shared read for two reds, the pinned pages, the budget, the room one read
+  needs inside it, the paged read it cuts there, the line a stopped walk prints, the
+  failed-read fallback, the deadline and the undated case.
 - `Tools/check-doc-width.py` holds the rest of the Markdown prose to the 93 columns the
   changelog is held to — `README.md`, `CONTRIBUTING.md`, the other notes at the root, every
   file under `docs/`, `.github/` with its issue and pull-request templates, each release's
@@ -2326,8 +2341,9 @@ entries have been removed. The first version in this repository is `1.0.0`.
   peer` while Node answered `DoH response ended before its body was complete`; a reset is
   now raised as the cut the `IncompleteRead` arm already answers, with the deadline still
   winning when the clock closed the socket. `Tools/check-conformance.py` resets a
-  `Content-Length` body and a chunked one from a raw loopback fixture and asserts the
-  shared message on each server, and `Tools/test_doh_deadline.py` pins the mapping where
+  `Content-Length` body and a chunked one from a raw loopback fixture, resets a third over
+  TLS with a certificate the session is told to trust, and asserts the shared message on
+  each server; `Tools/test_doh_deadline.py` pins the mapping where
   the socket chain is reachable and where it is not.
 
 ### Security

@@ -56,6 +56,13 @@ The single-runtime installers place the server at `server/index.py` or
 The Python installer and the Node CLI use that folder on Windows too, so
 `node installers\cli.js status` reads the install a `.ps1` file wrote.
 
+### Python installer
+
+```bash
+python3 installers/install-mcp-server.py install   # copies server/index.py, writes the configs
+python3 installers/install-mcp-server.py status    # names the folder, checks the install
+```
+
 ### Node CLI
 
 ```bash

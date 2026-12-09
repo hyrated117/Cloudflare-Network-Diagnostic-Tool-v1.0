@@ -71,7 +71,7 @@ the client's working directory):
 | `installers/install-mcp-unified.sh` | macOS/Linux | Python and/or Node | same |
 | `installers/install-mcp-server.ps1` | Windows | Python server | `%APPDATA%\Cloudflare-MCP\config` |
 | `installers/install-mcp-unified.ps1` | Windows | Python and/or Node | same |
-| `installers/install-mcp-server.py` | macOS/Linux, Windows | Python server | `~/.local/cloudflare-mcp/config`, or `%APPDATA%\Cloudflare-MCP\config` on Windows |
+| `installers/install-mcp-server.py` | macOS/Linux, Windows | Python server, `install`/`status` | `~/.local/cloudflare-mcp/config`, or `%APPDATA%\Cloudflare-MCP\config` on Windows |
 | `installers/cli.js` | macOS/Linux, Windows | Node server, `install`/`start`/`status` | same as the Python installer |
 
 The Node server needs no dependencies; the unified installers write a

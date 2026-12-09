@@ -1397,10 +1397,13 @@ entries have been removed. The first version in this repository is `1.0.0`.
   cron, a cron whose text another cron contains, a move that quotes the cron it moved off,
   a restored cron, and the same pin spelled out and shortened.
 - The Windows CI job runs `node installers/cli.js install` and then
-  `node installers/cli.js status`, so the folder the CLI picks from `APPDATA` is proved on
-  a real Windows runner rather than under a faked platform. The step then checks that the
-  server, both config files and the log landed in `%APPDATA%\Cloudflare-MCP`, so a change
-  that writes the old `%USERPROFILE%\.local` path again fails there.
+  `node installers/cli.js status`, and then `installers/install-mcp-server.py` with
+  `install` and `status`, so the folder both pick from `APPDATA` is proved on a real
+  Windows runner rather than under a faked platform. Each pass then checks that its
+  server, both config files and the log landed in
+  `%APPDATA%\Cloudflare-MCP`, so a change that writes the old `%USERPROFILE%\.local` path
+  again fails there. `install-mcp-server.py` gains the `status` command the CLI already
+  has: it names the folder and checks that both config files name one server.
 
 ### Removed
 - `.github/workflows/schedule-probe.yml`, the temporary probe whose own note said to remove

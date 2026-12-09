@@ -31,12 +31,21 @@ named in its `NOT_HERE` table with what it needs instead, and
 document like this one runs a file the runner already runs with no argument of its own.
 
 A push is the one step the suite never sees. `Tools/pre-push.py` reads the branch checked
-out here before it leaves: whether every commit on it is already in `origin/main`, how
-many commits it has that `main` does not and how far behind it is, and whether
-`origin/<branch>` still exists. That last line is the one that matters, because a branch
-GitHub deleted on merge is recreated by an ordinary push with nothing but a
-`* [new branch]` line to show it, and the change it duplicates is then on `main` with its
-pull request closed. It reads refs and writes none, and it takes the remote column from
+out here before it leaves: whether the work on it is already in `origin/main`, how many
+commits it has that `main` does not and how far behind it is, and whether `origin/<branch>`
+still exists. That last question is the one that matters, because a branch GitHub deleted
+on merge is recreated by an ordinary push with nothing but a `* [new branch]` line to show
+it, and the change it duplicates is then on `main` with its pull request closed.
+
+Whether the work is already in `main` is read three ways, because this repository
+squash-merges. The branch's commits may be ancestors of `main`. Or `git cherry` may mark
+every one of them `-`, which says a commit on `main` already carries that patch. Or — a
+pull request of several commits merged with one squash commit — no commit's own patch is
+in `main` at all, and the branch's whole change, read as one patch id from the point it
+and `main` diverged, is the squash commit's patch. A branch carrying one change that never
+landed still reads as work to push, because no read finds its change in `main`.
+
+It reads refs and writes none, and it takes the remote column from
 the last fetch unless `--live` asks `origin` itself, so it runs with no network. Exit 1
 means the push would duplicate work already on `main` or recreate a remote branch the merge
 retired; 2 means nothing could be judged; a branch that is merely behind `main` is reported

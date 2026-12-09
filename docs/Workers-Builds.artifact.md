@@ -2,7 +2,7 @@
 
 Two check runs appear on most commits to `hyrated117/Cloudflare-Network-Diagnostic-Tool-v1.0` — of the last twenty on `main` at the time of writing, eighteen carried both and two carried only one — and every run sampled failed within the same second it started. Nothing in this repository deploys a Worker, so the failures come from Cloudflare's Git integration, not from repo code. This runbook turns those two connections off and then proves two things: the checks stop firing, and the live Worker deployments are untouched.
 
-It was written on 2026-12-04 from GitHub API data on this repository. No Cloudflare dashboard access was available, so every dashboard detail the documentation does not state is marked **[unconfirmed]**. It was read twice on 2026-12-07, on four commits including the register merge and then on the twelve newest `main` commits, and once more that day on the squash merge `02d4c7c`; the three reads are recorded under **Reading, 2026-12-07**, **Second read, 2026-12-07** and **Reading, 2026-12-07 (after the cron merge)** below. It was read again on 2026-12-08 on `1066517`, the tip of `main` at the time, to date each connection and to ask whether either check had ever passed; that reading is recorded under **Reading, 2026-12-08** below. It was read once more at the end of that day on `b4409bc`, the last push of 2026-12-08, recorded under **Reading, 2026-12-08 (late): `b4409bc`** below. It was read once more on the merge of that reading, `4795345`, recorded under **Reading, 2026-12-09: `4795345`** below.
+It was written on 2026-12-04 from GitHub API data on this repository. No Cloudflare dashboard access was available, so every dashboard detail the documentation does not state is marked **[unconfirmed]**. It was read twice on 2026-12-07, on four commits including the register merge and then on the twelve newest `main` commits, and once more that day on the squash merge `02d4c7c`; the three reads are recorded under **Reading, 2026-12-07**, **Second read, 2026-12-07** and **Reading, 2026-12-07 (after the cron merge)** below. It was read again on 2026-12-08 on `1066517`, the tip of `main` at the time, to date each connection and to ask whether either check had ever passed; that reading is recorded under **Reading, 2026-12-08** below. It was read once more at the end of that day on `b4409bc`, the last push of 2026-12-08, recorded under **Reading, 2026-12-08 (late): `b4409bc`** below. It was read once more on the merge of that reading, `4795345`, recorded under **Reading, 2026-12-09: `4795345`** below, and then again at 12:44Z on 2026-12-09, recorded under **Reading, 2026-12-09 (later)** below.
 
 **Markers.** A detail followed by **[unconfirmed]** is dashboard chrome that Cloudflare's documentation does not state: where a button, the account switcher or a section sits, whether a dialog appears, whether there is a save step, and what a card looks like after a click. The documented parts are the menu names, the **Workers & Pages** page, **Settings**, **Builds**, the **Git Repository** card, **Manage**, **Disconnect**, and **Connect**. If an **[unconfirmed]** detail differs on your screen, follow the documented label and ignore the described position, dialog or save step.
 
@@ -14,6 +14,8 @@ Worker A is serving a live API. Worker B does not answer under that account's `w
 - `https://cloudflare-network-diagnostic-tool-v1-0.hyrated117.workers.dev/` returns `404` with `error code: 1042`, the same response a name that does not exist gets, so that Worker is not published on this account's `workers.dev` subdomain. It still exists in its own account, because the build links name it, but its public hostname is unknown from here.
 - Neither Worker name appears anywhere in this repository, so nothing in this tree calls them. Whoever uses them is outside the repository.
 - A live endpoint is not proof of use. Nothing here can read Cloudflare request analytics, routes or DNS. Before deleting either Worker, read its request analytics and its route and custom-domain list in the dashboard. The disconnect below does not depend on that answer.
+
+The readings below re-check both deployments; the newest, at 12:43Z on 2026-12-09, is **Reading, 2026-12-09 (later)**.
 
 ## What you are turning off
 
@@ -365,6 +367,34 @@ The stranded pair is here too: one `in_progress` run per Worker, `completed_at: 
 **Everything else on the commit is green.** All eight workflow runs on `4795345` completed with conclusion `success` — CI, CodeQL Advanced, Security Scan, Pin audit, Pin review, Ruleset audit, Verify release audit and Main health — and CI was the last to finish, still `in_progress` at 03:04:54Z and done before 03:07Z. The eight checks ruleset `27486599` requires are among the green rows, as is **Required checks on the tip of main are not red**, so the two red Workers Builds rows block nothing and did not block this merge.
 
 The live hostnames were not re-read for this entry; the last read of them is the 02:37Z one under **Reading, 2026-12-08 (late): `b4409bc`** above. The error behind the sub-second failures is still unconfirmed, since this reading adds no log text either, and the checklist still lists it as unanswered.
+
+## Reading, 2026-12-09 (later): `4795345`, read at 12:44Z
+
+Read again at 12:43Z and 12:44Z on 2026-12-09, about nine hours and forty minutes after the push above, to see whether the stranded rows had ended and whether either deployment had moved. Neither had: the two builds on the tip are the same two, and the rows left `in_progress` at 03:07Z are still `in_progress`.
+
+| Check run | Build, started to completed | Conclusion |
+| --- | --- | --- |
+| `Workers Builds: cloudflarediagnostictool-v1` | `5931ea6b-51d0-4a45-a9e1-5f2a3b94b27f`, 03:05:14Z to 03:05:14Z | `failure` |
+| `Workers Builds: cloudflare-network-diagnostic-tool-v1-0` | `f0f22384-bf19-404f-8f76-877357ae5759`, 03:05:09Z to 03:05:09Z | `failure` |
+
+**The stranded rows do not end.** The two `in_progress` rows on `4795345` — both started at 03:04:47Z, one per Worker — still read `completed_at: null` at 12:44Z, nine hours and thirty-nine minutes later, so the second row of each push is not a build that finishes late: nothing has finished it yet. The `Supabase Preview` row that started at 03:05:03Z reads the same way at that hour.
+
+**The next push fired both connections as well.** `1a01cf7`, the commit that carries the reading above, was pushed to its branch at 03:33Z, and both checks appear on it with a build of their own:
+
+| Check run | Build, started to completed | Conclusion |
+| --- | --- | --- |
+| `Workers Builds: cloudflarediagnostictool-v1` | `7ef58b3e-7938-423b-a888-bc9c50a6f16e`, 03:34:19Z to 03:34:19Z | `failure` |
+| `Workers Builds: cloudflare-network-diagnostic-tool-v1-0` | `24db0f58-d6bc-4001-a912-8e9b31dd9899`, 03:34:05Z to 03:34:05Z | `failure` |
+
+Both come from app `85455`, share check suite `130357673599`, and carry `output.text: null` with `annotations_count: 0`. Each also has a second row that started before its finished row — 03:33:45Z for `cloudflarediagnostictool-v1` and 03:33:41Z for the network Worker — and both of those read `in_progress` with `completed_at: null` at 12:44Z, about nine hours after they began. The commit therefore carries the four-row shape the earlier readings found: the finished pair, then the stranded pair.
+
+The live hostnames were read at 12:43Z:
+
+- `https://cloudflarediagnostictool-v1.hyrated117.workers.dev/` returns `200` with `content-type: application/json` and the same endpoint index under the name `Cloudflare Diagnostic Tool v1`.
+- `GET /api/health` on the same Worker returns `200` with `{"status":"ok","timestamp":"2026-12-09T12:43:22.971Z"}`.
+- `https://cloudflare-network-diagnostic-tool-v1-0.hyrated117.workers.dev/` still returns `404` in `text/plain` with `error code: 1042`.
+
+The error behind the sub-second failures stays unconfirmed: a dashboard build page still needs a signed-in session, and the Builds API route still answers `400` with error `9106` for a build, so this reading adds no log text either and the checklist still lists it as unanswered.
 
 [//]: # "fb-suggestion: eyJpZCI6ImItMW50cDN3NCIsImtpbmQiOiJpZCIsImhhc2giOiIwaGEzY2MyIn0"
 [//]: # "fb-suggestion: eyJpZCI6ImItMG9jeTRkYSIsImtpbmQiOiJpZCIsImhhc2giOiIxeDAxNXdzIn0"

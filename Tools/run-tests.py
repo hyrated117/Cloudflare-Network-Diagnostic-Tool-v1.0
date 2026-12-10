@@ -68,6 +68,11 @@ NOT_HERE = {
         "every push to main and on demand, and dates its cron in its header"
     ),
     "check-pins.py": "asks GitHub and Docker Hub; pin-audit.yml runs it daily",
+    "check-pr-runs.py": (
+        "asks the GitHub API for each open pull request's head and the check runs on "
+        "it; main-health-audit.yml asks on every run and files one issue for a head "
+        "no GitHub Actions run was created for"
+    ),
     "check-ruleset.py": (
         "asks the GitHub API for a stored ruleset; ruleset-audit.yml runs it daily and "
         "on demand"

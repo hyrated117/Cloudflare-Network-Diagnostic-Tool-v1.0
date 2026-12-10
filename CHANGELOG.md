@@ -14,6 +14,19 @@ entries have been removed. The first version in this repository is `1.0.0`.
 ## [Unreleased]
 
 ### Added
+- `Tools/check-pr-runs.py` reports an open pull request whose head never got a GitHub
+  Actions run: it lists the open pull requests, reads the check runs on each head, and
+  prints one `stalled: ` line for a head past a thirty-minute grace with no run from
+  `github-actions`, since `main`'s required checks on it will wait for a status nothing
+  sends. It names the two repairs — a dispatch of `ci.yml` on the branch, or an empty
+  commit — and never fails a run: its last line says whether every head was read, and
+  `main-health-audit.yml` files one issue from the stalled lines, closing it on a read
+  that finds none. A draft is left out, and a read that cannot answer ends
+  `state: incomplete` so the issue stays open. `Tools/test_check_pr_runs.py` pins every
+  ending from replayed answers, with no network. The issue step itself carries two
+  dispatch-only drills, `simulate_pr_stall` and `simulate_pr_clear`, which stage the log it
+  reads after the real read and succeed: run back-to-back they file the drill's issue and
+  then close it, and each says in its body that no head was read.
 - `Tools/check-workers-builds.py` judges one commit by the check runs it carries: it names
   every `Workers Builds:` row and compares the other checks with the count on a commit
   from before the disconnect, so the two red rows, a list below that count and a read that

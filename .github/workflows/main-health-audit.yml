@@ -56,19 +56,25 @@ name: Main health
 #
 # The fault is a tip and a tip moves: both of those reds cleared within the hour, one by the
 # next merge and one by a re-run, which is why the run a merge starts matters more than any
-# interval. The cron below asks for every fifteen minutes and had produced two runs when
-# this was last read, on 2026-12-04: the Actions API showed one `schedule` run at
-# 2026-12-04T13:28Z, about thirteen hours after this workflow landed, and a second at
-# 21:36Z, with all thirty-two slots between them empty. So a tip that a merge makes red is
-# judged within seconds of that merge, while a tip that goes red without one — a re-run that
-# fails, a run cancelled after its merge — waits for the next push to `main` or the next
-# scheduled run, with no interval to bound it. The cron stays declared because a scheduled
-# run judges the same tip for the same API calls and closes that gap. This is the one
-# place that records what it has produced: the tool docstrings say what a merge does and
-# leave the cron's own reading here, `CONTRIBUTING.md`'s dispatcher trial is a measurement
-# of the same dated kind — this workflow's first run recorded as a time, not as a count it
-# keeps current — and `Tools/check-audit-runs.py` prints the current count on every judged
-# run, so this paragraph is a dated reading rather than a promise.
+# interval. The cron below asks for every fifteen minutes, and GitHub had produced fifteen
+# `schedule` runs from it when this was last read, on 2026-12-10: the Actions API showed the
+# first at 2026-12-04T13:28Z, about thirteen hours after this workflow landed, and the
+# newest at 2026-12-09T15:24Z, the gaps between them ran from 5.1 to 13 hours, and not one
+# started on a minute the cron names — 3.1% of the 488 slots in those five days. GitHub
+# documents `schedule` as best effort: it delays runs under load and drops some, with no
+# upper bound and no replay, and every other cron in this repository lagged the same way.
+# So the timer that starts this run on time is outside GitHub: `infra/main-health-dispatch/`
+# is a Cloudflare Worker whose fifteen-minute cron calls the `workflow_dispatch` endpoint
+# for this workflow on `main`, and a dispatch starts in seconds. The cron below stays
+# declared as the fallback, because a run from either trigger judges the same tip for the
+# same API calls. So a tip that a merge makes red is judged within seconds of that merge,
+# while a tip that goes red without one — a re-run that fails, a run cancelled after its
+# merge — waits for the dispatcher's next run or the next push to `main`. This is the one
+# place that records what the cron has produced: the tool docstrings say what a merge does
+# and leave the cron's own reading here, `CONTRIBUTING.md`'s dispatcher trial is a
+# measurement of the same dated kind — this workflow's first run recorded as a time, not as
+# a count it keeps current — and `Tools/check-audit-runs.py` prints the current count on
+# every judged run, so this paragraph is a dated reading rather than a promise.
 # While `main` stays red, each run
 # replaces the body of the same issue rather than adding a comment: a comment per run would
 # stack over a body that already says the same thing, and what a reader needs is the current
@@ -81,12 +87,13 @@ name: Main health
 # once the tip is older than `GRACE_MINUTES` in the script (thirty), which the commit date
 # measures because a context with no run has no timestamp of its own. It is what keeps
 # `Validate`'s `Tools/check-audit-runs.py` step green: that step fails a watched audit which
-# has not succeeded for a day and a half, and a push to `main`, a hand dispatch or the cron
-# creates a run of this workflow; the merge is still the run that refreshes it on time, as it
-# is for the pin and ruleset audits, because the cron's first run here came thirteen hours
-# after the file landed and its second twenty-one. `Tools/check-workflows.py` holds the
-# trigger to that now, including that it reaches `main`. It also keeps the tip judged from
-# the moment it lands, which is the job the cron repeats only when GitHub places it.
+# has not succeeded for a day and a half, and a push to `main`, a hand dispatch, the
+# dispatcher or the cron creates a run of this workflow; the dispatcher's four runs an hour
+# are what refresh it on time, where the cron's first run here came thirteen hours after the
+# file landed and its second twenty-one, and the merge is the run that judges a new tip
+# first. `Tools/check-workflows.py` holds the trigger to that now, including that it reaches
+# `main`. It also keeps the tip judged from the moment it lands, which the dispatcher
+# repeats every fifteen minutes and the cron only when GitHub places it.
 #
 # The job needs `checks: read` to see the check runs and `contents: read` for its
 # checkout; `issues: write` is for the report below, because a scheduled failure is a red
@@ -180,7 +187,9 @@ on:
   # succeeded.
   push:
     branches: [ main ]
-  # Every fifteen minutes, off the hour: GitHub starts scheduled runs late under load.
+  # Every fifteen minutes, off the hour, as a fallback: GitHub starts scheduled runs late
+  # under load and skips some, so `infra/main-health-dispatch/` dispatches this workflow on
+  # its own fifteen-minute cron, and this cron covers the case where a dispatch fails.
   schedule:
     - cron: '7,22,37,52 * * * *'
   workflow_dispatch:

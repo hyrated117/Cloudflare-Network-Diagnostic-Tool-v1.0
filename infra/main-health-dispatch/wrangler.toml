@@ -1,0 +1,13 @@
+# The timer the main health audit runs on. The workflow header in
+# `.github/workflows/main-health-audit.yml` records why the cron inside GitHub is not it.
+name = "main-health-dispatch"
+main = "src/index.js"
+compatibility_date = "2026-12-10"
+# The cron is the only entry point: this Worker starts runs, it does not answer requests
+# on a public hostname. `wrangler dev` still serves the handler for the test below.
+workers_dev = false
+
+# Every fifteen minutes, on the hour's quarters. The workflow's own cron keeps GitHub's
+# off-the-hour offsets as the fallback; this trigger is the run that starts on time.
+[triggers]
+crons = ["*/15 * * * *"]

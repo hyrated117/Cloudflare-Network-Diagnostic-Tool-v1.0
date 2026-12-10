@@ -13,7 +13,36 @@ entries have been removed. The first version in this repository is `1.0.0`.
 
 ## [Unreleased]
 
+## [1.0.2] - 2026-12-10
+
 ### Added
+- `Tools/test_session_survival.py` runs `trace_route` against stand-in `traceroute` and
+  `tracepath` scripts on both servers, covering the branch that runs a tool, which the
+  conformance runs skip by emptying PATH: the argv carries `--` before the destination, a
+  non-zero exit is reported with its code, and `tracepath` is used when `traceroute` is
+  absent. POSIX only. The fake traceroute in `Tools/test_parity.py` and the argv check in
+  `Tools/test_injection.py` were updated for the new `--`.
+- `Tools/check-pr-runs.py` reports an open pull request whose head never ran a workflow
+  that requires it: it lists the open pull requests, reads the workflow runs on each head
+  through the Actions runs API, and prints one `stalled: ` line for a head past a
+  thirty-minute grace that did not start both `ci.yml` and `pin-review.yml`, since `main`'s
+  required checks on it will wait for a status nothing sends. A head that started only one
+  of the two is reported too, because a dispatch of `ci.yml` starts that half only; and a
+  run GitHub holds for approval on a fork is not counted as started, since it posts no
+  check, so the finding names the approval as the repair instead of a commit. The file
+  that started a run is what is judged rather than the check runs it posts, because a run
+  of `codeql.yml`, an audit or the dependency review posts check runs from the same
+  `github-actions` app, and the app alone cannot tell the gate's jobs from them. It names
+  the repairs — an empty commit on the branch, which starts both workflows, a dispatch of
+  `ci.yml`, which starts that one only, or an approval for a run GitHub holds — and never
+  fails a run: its last line says whether every head was read, and `main-health-audit.yml`
+  files one issue from the stalled lines, closing it on a read that finds none. A draft is
+  left out, and a read that cannot answer ends `state: incomplete` so the issue stays
+  open. `Tools/test_check_pr_runs.py` pins every ending from replayed answers, with no
+  network. The issue step itself carries two dispatch-only drills, `simulate_pr_stall` and
+  `simulate_pr_clear`, which stage the log it reads after the real read and succeed: run
+  back-to-back they file the drill's issue and then close it, and each says in its body
+  that no head was read.
 - `Tools/check-workers-builds.py` judges one commit by the check runs it carries: it names
   every `Workers Builds:` row and compares the other checks with the count on a commit
   from before the disconnect, so the two red rows, a list below that count and a read that
@@ -52,6 +81,11 @@ entries have been removed. The first version in this repository is `1.0.0`.
   notices still keep the dates the walk reached and the audit still does not fail.
   `Tools/test_check_main_health.py` pins the line for a failed check-run read and for a
   failed page of the commit listing.
+- A streak whose commit the listing carries no date for now prints the same
+  `walk: incomplete` line, so the workflow leaves the deadline issue open instead of reading
+  the run's silence as a clear: the notice has no date, so it can never escalate. The
+  notice itself and the warning stay as they were and the audit still does not fail.
+  `Tools/test_check_main_health.py` pins the line for that case too.
 - `Tools/check-workflows.py` holds the alert-register guard to the three files it diffs and
   to `--report-only` on the line that runs the base branch's checker, so an edit that drops
   one path or the flag fails the pull request instead of leaving every run green with the
@@ -1427,12 +1461,22 @@ entries have been removed. The first version in this repository is `1.0.0`.
   still gets one scheduled run. The reading behind it, taken on 2026-12-09, found 15
   scheduled runs in 5.4 days against the 96 a day the cron asks for, with gaps of 5.0 to
   13.0 hours. Both entries stay: the daily one is the floor, and the quarter-hourly one
-  judges a red tip within the hour when GitHub places it. `Tools/check-audit-runs.py`
-  reads both and keeps its 36-hour bound, since the longest slot either declares is a day,
-  and `Tools/check-workflows.py` still finds a daily cron. The workflow header,
-  `CONTRIBUTING.md` and `docs/Workers-Builds.md` now name both entries rather than the
-  quarter-hourly one alone: the runbook's artifact was re-recorded at revision 50 and
-  `docs/Workers-Builds.state` re-pinned to it.
+  judges a red tip within the quarter-hour when GitHub places it.
+  `Tools/check-audit-runs.py` reads both and keeps its 36-hour bound, since the longest
+  slot either declares is a day, and `Tools/check-workflows.py` still finds a daily cron.
+  The workflow header and `CONTRIBUTING.md` now name both entries rather than the
+  quarter-hourly one alone.
+- `.github/workflows/codeql.yml` sets `permissions: contents: read` at the top, as the other
+  workflows do, so a job added later starts read-only. `analyze` keeps its own block, which
+  replaces the default for that job.
+- Lint findings in `Tools/` are cleared: an unused import, f-strings with no placeholder,
+  unused loop variables, and a `noqa` that says why `check-runtimes.py` imports `yaml`
+  without using it. `test_check_ruleset.py` copies its default `conditions` instead of
+  handing every test the same dict.
+- `server/index.js` drops a `port` constant in `dohTest` that nothing read; the request
+  takes the port from the URL itself.
+- `server/index.py` no longer configures `logging`: the module set up a logger at import
+  that nothing used.
 - `Tools/check-audit-runs.py` accepts a recorded start that names only its cron, and dates it
   from the commit that carried it: the newest commit whose parsed `schedule:` gained that
   cron, read from the checkout's history, with that commit's own committer date as the
@@ -2070,6 +2114,32 @@ entries have been removed. The first version in this repository is `1.0.0`.
   the server does not speak
 
 ### Fixed
+- The PowerShell installers choose a `python.exe` or `py.exe` that actually runs Python 3.8
+  or newer. They took the first `python.exe` on PATH, which on a stock Windows machine is
+  often the Microsoft Store alias: it prints a notice and exits non-zero, so the installer
+  wrote a config whose command could never start the server. `Find-Python` runs each
+  candidate and skips one that fails; with none left the installer says so and stops.
+- `cloudflare-mcp start` no longer writes its log line to stdout. The server it launches
+  inherits stdout and speaks JSON-RPC on it, so the `Starting MCP server` line reached an
+  MCP client as its first, malformed message. `start` now logs to stderr.
+  `Tools/check-installers.py` runs `cli.js start` and fails on any stdout line that is not
+  JSON-RPC; its handshake skips such lines, which is how this went unnoticed.
+- The PowerShell installers write their JSON files as UTF-8 without a byte order mark.
+  Windows PowerShell 5.1 writes one for `Set-Content -Encoding utf8`, and Node's
+  `JSON.parse` and Python's `json` both reject a file that starts with one.
+  `Tools/check-installers.ps1` now reads the bytes, because `ConvertFrom-Json` accepts a
+  mark that those parsers do not; `Tools/check-installers.py` does the same check.
+- Both servers read stdin as UTF-8 whatever the platform or the chunking. The Node server
+  decoded each chunk on its own, so a character split across two pipe writes came back as
+  two U+FFFD. The Python server used the locale's codepage, so a cp1252 pipe (Windows)
+  turned `é` into `Ã©`, and a stray invalid byte became a lone surrogate that was written
+  back out where Node answers U+FFFD. Node now sets the stream's encoding and Python
+  reconfigures stdin to UTF-8 with `replace`; `Tools/test_session_survival.py` drives both
+  with a split character, a cp1252 pipe and an invalid byte.
+- A `tools/call` naming an `Object.prototype` member (`constructor`, `__proto__`,
+  `toString`) is answered `Unknown tool '<name>'` by the Node server, as the Python server
+  already did. It looked the name up on the tools object itself, found Object's own
+  members, and answered with an internal `Cannot read properties of undefined` message.
 - Part G's step 2 now says the trigger listing carries the same `repo_connection.repo_name`
   as the build record, not a `repo_name` of its own: the listing route's result nests it
   under `repo_connection` — Cloudflare's API reference and its own Workers Builds types both
@@ -2408,6 +2478,19 @@ entries have been removed. The first version in this repository is `1.0.0`.
   nothing to the profile it runs in.
 
 ### Security
+- `SECURITY.md` says what `Tools/doh-tls-reset-key.pem` is: the key of a self-signed
+  loopback test certificate that only `Tools/check-conformance.py` loads, and that no
+  server, installer or release artifact reads. `.github/secret_scanning.yml` excludes it from
+  GitHub secret scanning so a scanner's report of it is not mistaken for a leak. It stays
+  committed rather than generated, because generating it would need `openssl` on every CI
+  runner, and only the macOS job names one.
+- `Tools/check-archive.py --extract-to` no longer extracts unchecked on a Python without
+  `tarfile`'s `filter` argument (before 3.8.17, 3.9.17, 3.10.12, 3.11.4 and 3.12). The
+  fallback now refuses links, special files, and any member that would land outside the
+  destination, and extracts nothing if one is found. `extract()` returns whether it did.
+- `trace_route` passes `--` before the destination in both servers on Linux and macOS, so a
+  destination can never be read as an option by `traceroute` or `tracepath`, even if the
+  leading-dash check is ever relaxed. `tracert` on Windows is unchanged.
 - `export_results` defuses CSV formula injection (CWE-1236) in both servers: a string cell
   that starts with `=`, `+`, `-`, `@`, a tab or a carriage return is prefixed with an
   apostrophe, so an export opened in Excel or LibreOffice reads it as text instead of

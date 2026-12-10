@@ -5,7 +5,6 @@ import decimal
 import http.client
 import ipaddress
 import json
-import logging
 import math
 import os
 import socket
@@ -191,10 +190,6 @@ class DeadlineGuard:
             self._timer = None
 
 
-logging.basicConfig(level=logging.INFO, stream=sys.stderr, format="%(asctime)s - %(name)s - %(levelname)s - %(message)s")
-logger = logging.getLogger(__name__)
-
-
 def now():
     """UTC with milliseconds and a `Z`, the exact shape `new Date().toISOString()` gives.
 
@@ -210,7 +205,9 @@ def trace_candidates():
         # Windows ships tracert rather than traceroute. -d skips reverse DNS and
         # -h/-w bound a full run well inside the 20 second timeout.
         return [("tracert", ["-d", "-h", "15", "-w", "300"])]
-    return [("traceroute", []), ("tracepath", [])]
+    # `--` ends option parsing, so the destination can never be read as a flag even if the
+    # leading-dash check above it is ever relaxed.
+    return [("traceroute", ["--"]), ("tracepath", ["--"])]
 
 
 def find_on_path(command):
@@ -617,7 +614,7 @@ class DiagnosticServer:
     """MCP-style JSON-RPC stdio server with network diagnostic tools."""
 
     def __init__(self):
-        self.version = "1.0.1"
+        self.version = "1.0.2"
         self.name = "Cloudflare Network Diagnostic Tool"
         self.tools = {
             "dns_check": {
@@ -942,6 +939,13 @@ class DiagnosticServer:
         return None if notification else {"jsonrpc": "2.0", "id": msg_id, "result": result}
 
     def run(self):
+        # JSON-RPC over stdio is UTF-8. Python would otherwise use the locale's encoding:
+        # cp1252 on a Windows pipe turned `é` into `Ã©`, and under a UTF-8 locale a stray
+        # invalid byte became a lone surrogate (surrogateescape) that was written back
+        # out, where Node substitutes U+FFFD. `replace` gives both servers one answer.
+        reconfigure = getattr(sys.stdin, "reconfigure", None)
+        if reconfigure is not None:
+            reconfigure(encoding="utf-8", errors="replace")
         for raw_line in sys.stdin:
             line = raw_line.strip()
             if not line:

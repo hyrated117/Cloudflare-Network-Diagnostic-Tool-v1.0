@@ -55,10 +55,12 @@ entries have been removed. The first version in this repository is `1.0.0`.
 - `Tools/check-workflows.py` fails a workflow step that reads `github.base_ref` unless its
   `if:` limits it to a pull request, since only a pull request has a base branch: a push,
   the cron and a dispatch leave the value empty, so the step reads nothing or fails on an
-  empty path and no run says which. The read is the value a step runs, tests, passes on or
-  exports, and the limit is the alert register's guard limit, so a disjunction, a negation,
-  an ordering and a second event beside the pull request fail there too. To meet it,
-  `security-scan.yml` splits its comparison in two: the base copy's comparison runs on a
+  empty path and no run says which. The read is an expression — the `${{ }}` bodies of a
+  field, and the whole of an `if:` — so a message repeating the name reads nothing, and
+  `github['base_ref']` is the same read as the dotted form. The limit is the alert
+  register's guard limit, so a disjunction, a negation, an ordering, a second event beside
+  the pull request, or a comparison taken of the bracketed guard fail there too. To meet
+  it, `security-scan.yml` splits its comparison in two: the base copy's comparison runs on a
   pull request alone, and the merge's own check runs on every other event and reads no
   base. The change takes the workflow-check count from 26 to 27.
 - The alert-register check runs on a pull request too, report-only:

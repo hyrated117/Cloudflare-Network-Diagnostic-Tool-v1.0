@@ -314,10 +314,13 @@ running for real.
 Base branch reads: a step that runs, tests, passes on or exports `github.base_ref` needs a
 pull request, because only a pull request has a base branch. A push, the cron and a
 dispatch leave it empty, so such a step reads nothing, or fails on an empty path, with no
-run saying which happened. Its `if:` is held to the alert register's guard limit, so a
-disjunction, a negation, an ordering or a second event beside the pull request fails there
-too. That is why `security-scan.yml` compares the register in two steps: the base copy's
-comparison runs on a pull request alone, and the merge's own check needs no base.
+run saying which happened. The read is an expression — the `${{ }}` bodies a field holds, and
+the whole of an `if:` — so a message repeating the name reads nothing, and
+`github['base_ref']` is the same read as the dotted form. Its `if:` is held to the alert
+register's guard limit, so a disjunction, a negation, an ordering, a second event beside the
+pull request, or a comparison taken of the bracketed guard fails there too. That is why
+`security-scan.yml` compares the register in two steps: the base copy's comparison runs on a
+pull request alone, and the merge's own check needs no base.
 
 Stale-audit repair: `.github/workflows/dispatch-stale-audits.yml` starts an audit that
 `Tools/check-audit-runs.py` reports as stale, and it is held apart from the audits
@@ -555,6 +558,17 @@ ALERT_WIDENING = "||"
 ALERT_GUARD_NEGATION = re.compile(
     r"!(?!=)\s*\(*\s*(?:github\.event_name\b|'pull_request')"
 )
+# And a bracket is a value of its own: `(github.event_name == 'pull_request') == false`
+# names the pull request inside it and runs on every event the brackets leave out, and the
+# same comparison the other way round does too. The brackets have to hold the comparison for
+# this to be the fault, so a bracketed value compared with another is left to the rule that
+# decides what the comparison names.
+ALERT_GUARD_RESULT_COMPARISON = re.compile(
+    r"\(\s*(?:[^()]|\([^()]*\))*github\.event_name\s*(?:==|!=|>=|<=|>|<)"
+    r"(?:[^()]|\([^()]*\))*\)\s*(?:==|!=|>=|<=|>|<)"
+    r"|(?:==|!=|>=|<=|>|<)\s*\(\s*(?:[^()]|\([^()]*\))*github\.event_name\s*"
+    r"(?:==|!=|>=|<=|>|<)"
+)
 # And a conjunction can add one just as quietly: `github.event_name == 'pull_request' &&
 # github.event_name == 'push'` names the pull request and runs on a push as well. Every
 # comparison the `if:` makes against the event is read, on either side of the operator, so
@@ -575,32 +589,45 @@ ALERT_EVENT_ALLOWED = ("'pull_request'",)
 # reads nothing or fails on an empty path, and no run says which. The limit asked of its
 # `if:` is the alert register's guard limit, asked here once for both rules.
 BASE_REF = "github.base_ref"
+# The read is an expression: a message that says the name is empty on a push reads nothing,
+# and neither does a comment naming it. An `if:` is an expression from end to end, and every
+# other field holds one only inside `${{ }}`. The index form names the same value.
+EXPRESSION = re.compile(r"\$\{\{(.*?)\}\}", re.S)
+BASE_REF_READ = re.compile(r"github\.base_ref\b|github\s*\[\s*['\"]base_ref['\"]\s*\]")
 BASE_REF_FIELDS = ("run", "if", "with", "env")
 
 
 def reads_base_ref(step):
-    """Whether a step reads the base branch in what it runs, tests, passes on or exports."""
+    """Whether a step reads the base branch in an expression it runs, tests or passes on."""
     for field in BASE_REF_FIELDS:
         value = step.get(field)
-        if isinstance(value, dict):
-            value = " ".join(str(item) for item in value.values())
-        if BASE_REF in str(value or ""):
-            return True
+        texts = value.values() if isinstance(value, dict) else (value,)
+        for text in texts:
+            text = str(text or "")
+            bodies = (text,) if field == "if" else EXPRESSION.findall(text)
+            if any(BASE_REF_READ.search(body) for body in bodies):
+                return True
     return False
 
 
 def pull_request_limit(limit):
     """The clause saying why an `if:` admits an event that is not a pull request, or None.
 
-    The question has four parts: the `if:` names the pull request, every comparison against
-    `github.event_name` is an equality against it, no disjunction wraps the comparison, and
-    no negation does. The answer is the finished clause both rules print after a subject of
-    their own, so the two cannot word one fault two ways.
+    The question has five parts: the `if:` names the pull request, every comparison against
+    `github.event_name` is an equality against it, no disjunction wraps the comparison, no
+    negation does, and no operator is taken of the bracketed comparison, since `(...) ==
+    false` is the negation written another way. The answer is the finished clause both rules
+    print after a subject of their own, so the two cannot word one fault two ways.
     """
     if ALERT_WIDENING in limit:
         return "holds a `||`, so the other side can admit the step"
     if ALERT_GUARD_NEGATION.search(limit):
         return "negates the comparison, so every event the brackets leave out runs it"
+    if ALERT_GUARD_RESULT_COMPARISON.search(limit):
+        return (
+            "compares the bracketed comparison, so `== false` runs the step on every "
+            "event the brackets leave out"
+        )
     for match in ALERT_EVENT_COMPARISON.finditer(limit):
         named = (match.group("after") or match.group("before") or "").strip()
         operator = match.group("op_after") or match.group("op_before")

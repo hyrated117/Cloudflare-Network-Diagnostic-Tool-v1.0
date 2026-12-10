@@ -64,9 +64,10 @@ check — passes, and a `security-scan.yml` whose guard step stops naming one of
 files it diffs, or whose comparison runs the base branch's checker without
 `--report-only`, each fail, while the shipped workflow passes, and a step that reads `github.base_ref` whose
 `if:` does not hold it to a pull request — no limit at all, a disjunction, a negation, an
-ordering, a second event beside the pull request, a read in `with:` or one in the `if:` —
-while a step limited to a pull request, one with the comparison reversed and every shipped
-workflow pass, and the checks `main`
+ordering, a second event beside the pull request, a comparison taken of the bracketed
+guard, a read in `with:` or one in the `if:` — while a step limited to a pull request, one
+with the comparison reversed, one that reads it by index, one naming it only in a message
+and every shipped workflow pass, and the checks `main`
 requires from `ci.yml`: a `paths`,
 `paths-ignore` or `types` filter on its trigger, a matrix leg renamed, dropped or added, a
 required job renamed or removed, a job that gained an `if:` and a renamed job in
@@ -6252,6 +6253,39 @@ class BaseRefRule(unittest.TestCase):
     def test_a_reversed_limit_passes(self):
         data = self.workflow()
         self.guard(data)["if"] = "'pull_request' == github.event_name"
+        self.assertEqual(self.failures(data), [])
+
+    def test_the_bracketed_guard_compared_with_false_fails(self):
+        data = self.workflow()
+        self.guard(data)["if"] = "(github.event_name == 'pull_request') == false"
+        self.assert_fails(data, "compares the bracketed comparison")
+
+    def test_the_bracketed_guard_compared_with_false_the_other_way_fails(self):
+        data = self.workflow()
+        self.guard(data)["if"] = "false == (github.event_name == 'pull_request')"
+        self.assert_fails(data, "compares the bracketed comparison")
+
+    def test_a_bracketed_guard_passes(self):
+        data = self.workflow()
+        self.guard(data)["if"] = "('pull_request' == github.event_name)"
+        self.assertEqual(self.failures(data), [])
+
+    def test_an_indexed_read_fails(self):
+        data = self.workflow()
+        self.guard(data).pop("if")
+        self.guard(data)["env"] = {"BASE": "${{ github['base_ref'] }}"}
+        self.assert_fails(data, "never names a pull request")
+
+    def test_an_indexed_read_under_the_limit_passes(self):
+        data = self.workflow()
+        self.guard(data)["env"] = {"BASE": "${{ github['base_ref'] }}"}
+        self.assertEqual(self.failures(data), [])
+
+    def test_a_message_that_names_the_base_passes(self):
+        data = self.workflow()
+        self.guard(data).pop("if")
+        self.guard(data).pop("env")
+        self.guard(data)["run"] = "echo 'github.base_ref is empty on a push'\n"
         self.assertEqual(self.failures(data), [])
 
     def test_a_step_that_reads_no_base_passes(self):

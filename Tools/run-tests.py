@@ -69,9 +69,9 @@ NOT_HERE = {
     ),
     "check-pins.py": "asks GitHub and Docker Hub; pin-audit.yml runs it daily",
     "check-pr-runs.py": (
-        "asks the GitHub API for each open pull request's head and the check runs on "
-        "it; main-health-audit.yml asks on every run and files one issue for a head "
-        "no GitHub Actions run was created for"
+        "asks the GitHub API for each open pull request's head and the workflow runs "
+        "on it; main-health-audit.yml asks on every run and files one issue for a head "
+        "whose runs never came from a workflow that requires it"
     ),
     "check-ruleset.py": (
         "asks the GitHub API for a stored ruleset; ruleset-audit.yml runs it daily and "

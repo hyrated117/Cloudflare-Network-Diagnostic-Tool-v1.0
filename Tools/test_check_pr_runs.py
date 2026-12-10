@@ -3,10 +3,10 @@
 
 The live read is exercised by `.github/workflows/main-health-audit.yml`; this file pins
 what the reading means for each answer, with no network. The cases are the ones the audit
-exists to tell apart: a head the gate is working on, a head whose only run is another
-app's, a head with no run at all, one young enough that GitHub has not written its run yet,
-a draft, and a read that could not answer. Each is held to the line it prints, because the
-workflow's issue step greps `stalled: ` and reads `state: ` to leave that issue open.
+exists to tell apart: a head the gate is working on, a head whose runs are all from other
+workflows, a head with no run at all, one young enough that GitHub has not written its run
+yet, a draft, and a read that could not answer. Each is held to the line it prints, because
+the workflow's issue step greps `stalled: ` and reads `state: ` to leave that issue open.
 """
 
 import contextlib
@@ -42,9 +42,14 @@ def pull(number=318, sha=SHA, branch="topic", draft=False):
     }
 
 
-def runs(*slugs):
-    """Check runs by the app slug that posted each, as the answer carries them."""
-    return [{"app": {"slug": slug}} for slug in slugs]
+def full(name):
+    """A workflow's path, from the bare file name the cases read best with."""
+    return name if "/" in name else f".github/workflows/{name}"
+
+
+def runs(*paths):
+    """Workflow runs by the file that started each, as the runs answer carries them."""
+    return [{"path": full(path)} for path in paths]
 
 
 class AuditTest(unittest.TestCase):
@@ -77,9 +82,13 @@ class AuditTest(unittest.TestCase):
             at=AT,
         )
 
-    def test_a_head_with_an_actions_run_is_not_a_finding(self):
+    def test_a_head_that_ran_ci_is_not_a_finding(self):
+        count, findings, early, unknown = self.audit([pull()], {SHA: runs("ci.yml")})
+        self.assertEqual((count, findings, early, unknown), (1, [], [], []))
+
+    def test_a_head_that_ran_only_pin_review_is_not_a_finding(self):
         count, findings, early, unknown = self.audit(
-            [pull()], {SHA: runs("github-actions")}
+            [pull()], {SHA: runs("pin-review.yml", "codeql.yml")}
         )
         self.assertEqual((count, findings, early, unknown), (1, [], [], []))
 
@@ -92,14 +101,18 @@ class AuditTest(unittest.TestCase):
         number, branch, sha, age, landed, reported = findings[0]
         self.assertEqual((number, branch, sha), (318, "topic", SHA))
         self.assertAlmostEqual(age, 180.0)
-        self.assertEqual((landed, reported), (AT.replace(hour=9), 0))
+        self.assertEqual((landed, reported), (AT.replace(hour=9), ()))
 
-    def test_a_head_with_only_another_apps_run_is_a_finding(self):
+    def test_a_head_with_only_other_workflows_is_a_finding(self):
         count, findings, early, unknown = self.audit(
-            [pull()], {SHA: runs("coderabbit")}, {SHA: AT.replace(hour=9)}
+            [pull()],
+            {SHA: runs("codeql.yml", "security-scan.yml", "codeql.yml")},
+            {SHA: AT.replace(hour=9)},
         )
         self.assertEqual((count, early, unknown), (1, [], []))
-        self.assertEqual(findings[0][-1], 1)
+        self.assertEqual(
+            findings[0][-1], (full("codeql.yml"), full("security-scan.yml"))
+        )
 
     def test_a_head_inside_the_grace_is_early_and_not_a_finding(self):
         count, findings, early, unknown = self.audit(
@@ -156,19 +169,35 @@ class ReportTest(unittest.TestCase):
 
     def test_a_stalled_head_prints_the_line_the_workflow_greps(self):
         landed = AT.replace(hour=9)
-        status, out = self.report([(318, "topic", SHA, 180.0, landed, 0)])
+        status, out = self.report([(318, "topic", SHA, 180.0, landed, ())])
         self.assertEqual(status, 0)
         self.assertIn("stalled: pull request #318 (topic) at 584658e", out)
-        self.assertIn("has no check run from GitHub Actions 3.0h after", out)
+        self.assertIn("has no run of ci.yml or pin-review.yml 3.0h after", out)
         self.assertIn("2026-12-10T09:00:00Z", out)
-        self.assertIn("gh workflow run ci.yml --ref <branch>", out)
-        self.assertIn("::warning title=pull request with no Actions run::", out)
+        self.assertIn("it has no workflow run at all", out)
+        self.assertIn("Push a commit to that branch (an empty one is enough)", out)
+        self.assertIn("`pin-review.yml` has no `workflow_dispatch`", out)
+        self.assertIn("::warning title=pull request whose head never ran", out)
         self.assertIn("state: complete", out)
+
+    def test_a_head_whose_runs_are_other_workflows_names_them(self):
+        landed = AT.replace(hour=9)
+        status, out = self.report(
+            [(7, "topic", SHA, 60.0, landed, (full("codeql.yml"),))]
+        )
+        self.assertEqual(status, 0)
+        self.assertIn(
+            "its 1 workflow run(s) came from other workflows (codeql.yml)", out
+        )
 
     def test_a_clean_read_prints_ok_and_complete(self):
         status, out = self.report([])
         self.assertEqual(status, 0)
-        self.assertIn("ok: every head of the 1 open pull request(s) has a check run", out)
+        self.assertIn(
+            "ok: every head of the 1 open pull request(s) has a run of ci.yml or "
+            "pin-review.yml",
+            out,
+        )
         self.assertIn("state: complete", out)
 
     def test_a_read_that_could_not_answer_ends_incomplete(self):
@@ -181,7 +210,7 @@ class ReportTest(unittest.TestCase):
     def test_an_early_head_is_printed_and_not_stalled(self):
         status, out = self.report([], early=[(5, "topic", SHA, 4.0)])
         self.assertEqual(status, 0)
-        self.assertIn("early: pull request #5 (topic) at 584658e has no check run yet", out)
+        self.assertIn("early: pull request #5 (topic) at 584658e has no run of ci.yml", out)
         self.assertNotIn("stalled: ", out)
         self.assertIn("state: complete", out)
 
@@ -189,11 +218,19 @@ class ReportTest(unittest.TestCase):
 class ShapeTest(unittest.TestCase):
     """The small readings the audit depends on."""
 
-    def test_app_slug_reads_the_recorded_app_and_survives_a_missing_one(self):
-        self.assertEqual(pr_runs.app_slug({"app": {"slug": "github-actions"}}), "github-actions")
-        self.assertEqual(pr_runs.app_slug({"app": {"name": "no slug"}}), "")
-        self.assertEqual(pr_runs.app_slug({"app": None}), "")
-        self.assertEqual(pr_runs.app_slug({}), "")
+    def test_run_path_reads_the_workflow_and_survives_a_missing_one(self):
+        self.assertEqual(
+            pr_runs.run_path({"path": ".github/workflows/ci.yml"}),
+            ".github/workflows/ci.yml",
+        )
+        self.assertEqual(pr_runs.run_path({"path": None}), "")
+        self.assertEqual(pr_runs.run_path({}), "")
+
+    def test_the_gate_is_the_two_workflows_every_required_check_runs_in(self):
+        self.assertEqual(
+            pr_runs.GATE_WORKFLOWS,
+            (".github/workflows/ci.yml", ".github/workflows/pin-review.yml"),
+        )
 
 
 if __name__ == "__main__":

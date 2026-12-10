@@ -14,12 +14,16 @@ entries have been removed. The first version in this repository is `1.0.0`.
 ## [Unreleased]
 
 ### Added
-- `Tools/check-pr-runs.py` reports an open pull request whose head never got a GitHub
-  Actions run: it lists the open pull requests, reads the check runs on each head, and
-  prints one `stalled: ` line for a head past a thirty-minute grace with no run from
-  `github-actions`, since `main`'s required checks on it will wait for a status nothing
-  sends. It names the two repairs — a dispatch of `ci.yml` on the branch, or an empty
-  commit — and never fails a run: its last line says whether every head was read, and
+- `Tools/check-pr-runs.py` reports an open pull request whose head never ran a workflow
+  that requires it: it lists the open pull requests, reads the workflow runs on each head
+  through the Actions runs API, and prints one `stalled: ` line for a head past a
+  thirty-minute grace with no run of `ci.yml` or `pin-review.yml`, since `main`'s required
+  checks on it will wait for a status nothing sends. The file that started a run is what
+  is judged rather than the check runs it posts, because a run of `codeql.yml`, an audit or
+  the dependency review posts check runs from the same `github-actions` app, and the app
+  alone cannot tell the gate's jobs from them. It names the two repairs — an empty commit
+  on the branch, which starts both workflows, or a dispatch of `ci.yml`, which starts that
+  one only — and never fails a run: its last line says whether every head was read, and
   `main-health-audit.yml` files one issue from the stalled lines, closing it on a read
   that finds none. A draft is left out, and a read that cannot answer ends
   `state: incomplete` so the issue stays open. `Tools/test_check_pr_runs.py` pins every

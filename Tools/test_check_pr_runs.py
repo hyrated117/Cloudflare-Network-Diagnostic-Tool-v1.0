@@ -3,7 +3,8 @@
 
 The live read is exercised by `.github/workflows/main-health-audit.yml`; this file pins
 what the reading means for each answer, with no network. The cases are the ones the audit
-exists to tell apart: a head the gate is working on, a head whose runs are all from other
+exists to tell apart: a head that started both gate workflows, one that started only one,
+one whose gate run GitHub holds for approval, a head whose runs are all from other
 workflows, a head with no run at all, one young enough that GitHub has not written its run
 yet, a draft, and a read that could not answer. Each is held to the line it prints, because
 the workflow's issue step greps `stalled: ` and reads `state: ` to leave that issue open.
@@ -52,6 +53,14 @@ def runs(*paths):
     return [{"path": full(path)} for path in paths]
 
 
+def held(*names):
+    """Runs GitHub holds for approval: completed, with no check run behind them."""
+    return [
+        {"path": full(name), "status": "completed", "conclusion": "action_required"}
+        for name in names
+    ]
+
+
 class AuditTest(unittest.TestCase):
     """What each answer from the API means, with the clock held still."""
 
@@ -82,28 +91,31 @@ class AuditTest(unittest.TestCase):
             at=AT,
         )
 
-    def test_a_head_that_ran_ci_is_not_a_finding(self):
-        count, findings, early, unknown = self.audit([pull()], {SHA: runs("ci.yml")})
-        self.assertEqual((count, findings, early, unknown), (1, [], [], []))
-
-    def test_a_head_that_ran_only_pin_review_is_not_a_finding(self):
+    def test_a_head_that_started_both_gate_workflows_is_not_a_finding(self):
         count, findings, early, unknown = self.audit(
-            [pull()], {SHA: runs("pin-review.yml", "codeql.yml")}
+            [pull()], {SHA: runs("ci.yml", "pin-review.yml", "codeql.yml")}
         )
         self.assertEqual((count, findings, early, unknown), (1, [], [], []))
 
-    def test_a_head_with_no_run_past_the_grace_is_a_finding(self):
+    def test_a_head_that_started_only_ci_is_a_finding(self):
         count, findings, early, unknown = self.audit(
-            [pull()], {SHA: runs()}, {SHA: AT.replace(hour=9)}
+            [pull()], {SHA: runs("ci.yml")}, {SHA: AT.replace(hour=9)}
         )
         self.assertEqual((count, early, unknown), (1, [], []))
         self.assertEqual(len(findings), 1)
-        number, branch, sha, age, landed, reported = findings[0]
-        self.assertEqual((number, branch, sha), (318, "topic", SHA))
-        self.assertAlmostEqual(age, 180.0)
-        self.assertEqual((landed, reported), (AT.replace(hour=9), ()))
+        finding = findings[0]
+        self.assertEqual(finding["missing"], (full("pin-review.yml"),))
+        self.assertEqual(finding["waiting"], ())
+        self.assertEqual(finding["other"], ())
 
-    def test_a_head_with_only_other_workflows_is_a_finding(self):
+    def test_a_head_that_started_only_pin_review_is_a_finding(self):
+        count, findings, early, unknown = self.audit(
+            [pull()], {SHA: runs("pin-review.yml")}, {SHA: AT.replace(hour=9)}
+        )
+        self.assertEqual((count, early, unknown), (1, [], []))
+        self.assertEqual(findings[0]["missing"], (full("ci.yml"),))
+
+    def test_other_workflow_runs_do_not_make_the_gate(self):
         count, findings, early, unknown = self.audit(
             [pull()],
             {SHA: runs("codeql.yml", "security-scan.yml", "codeql.yml")},
@@ -111,17 +123,74 @@ class AuditTest(unittest.TestCase):
         )
         self.assertEqual((count, early, unknown), (1, [], []))
         self.assertEqual(
-            findings[0][-1], (full("codeql.yml"), full("security-scan.yml"))
+            findings[0]["other"], (full("codeql.yml"), full("security-scan.yml"))
         )
+
+    def test_a_head_with_no_run_past_the_grace_is_a_finding(self):
+        count, findings, early, unknown = self.audit(
+            [pull()], {SHA: runs()}, {SHA: AT.replace(hour=9)}
+        )
+        self.assertEqual((count, early, unknown), (1, [], []))
+        self.assertEqual(len(findings), 1)
+        finding = findings[0]
+        self.assertEqual((finding["number"], finding["branch"], finding["sha"]), (318, "topic", SHA))
+        self.assertAlmostEqual(finding["age"], 180.0)
+        self.assertEqual(finding["landed"], AT.replace(hour=9))
+        self.assertEqual(finding["missing"], pr_runs.GATE_WORKFLOWS)
 
     def test_a_head_inside_the_grace_is_early_and_not_a_finding(self):
         count, findings, early, unknown = self.audit(
-            [pull()], {SHA: runs()}, {SHA: AT.replace(minute=45, hour=11)}
+            [pull()], {SHA: runs("ci.yml")}, {SHA: AT.replace(minute=45, hour=11)}
         )
         self.assertEqual((count, findings, unknown), (1, [], []))
         self.assertEqual(len(early), 1)
         self.assertEqual(early[0][0], 318)
         self.assertAlmostEqual(early[0][3], 15.0)
+
+    def test_a_gate_run_held_for_approval_is_not_started(self):
+        count, findings, early, unknown = self.audit(
+            [pull()], {SHA: held("ci.yml")}, {SHA: AT.replace(hour=9)}
+        )
+        self.assertEqual((count, early, unknown), (1, [], []))
+        finding = findings[0]
+        self.assertEqual(finding["missing"], pr_runs.GATE_WORKFLOWS)
+        self.assertEqual(finding["waiting"], (full("ci.yml"),))
+
+    def test_both_gate_runs_held_for_approval_are_a_finding(self):
+        count, findings, early, unknown = self.audit(
+            [pull()], {SHA: held("ci.yml", "pin-review.yml")}, {SHA: AT.replace(hour=9)}
+        )
+        self.assertEqual((count, early, unknown), (1, [], []))
+        self.assertEqual(findings[0]["waiting"], pr_runs.GATE_WORKFLOWS)
+
+    def test_a_held_run_beside_a_started_one_names_only_the_held_workflow(self):
+        count, findings, early, unknown = self.audit(
+            [pull()],
+            {SHA: runs("ci.yml") + held("pin-review.yml")},
+            {SHA: AT.replace(hour=9)},
+        )
+        self.assertEqual((count, early, unknown), (1, [], []))
+        finding = findings[0]
+        self.assertEqual(finding["missing"], (full("pin-review.yml"),))
+        self.assertEqual(finding["waiting"], (full("pin-review.yml"),))
+
+    def test_an_approval_that_started_one_run_clears_a_stranded_held_one(self):
+        count, findings, early, unknown = self.audit(
+            [pull()],
+            {SHA: held("ci.yml") + runs("ci.yml", "pin-review.yml")},
+        )
+        self.assertEqual((count, findings, early, unknown), (1, [], [], []))
+
+    def test_a_status_of_action_required_is_a_held_run(self):
+        answer = [
+            {"path": full("ci.yml"), "status": "action_required", "conclusion": None},
+            {"path": full("pin-review.yml")},
+        ]
+        count, findings, early, unknown = self.audit(
+            [pull()], {SHA: answer}, {SHA: AT.replace(hour=9)}
+        )
+        self.assertEqual((count, early, unknown), (1, [], []))
+        self.assertEqual(findings[0]["waiting"], (full("ci.yml"),))
 
     def test_a_draft_is_not_judged(self):
         count, findings, early, unknown = self.audit(
@@ -152,6 +221,29 @@ class AuditTest(unittest.TestCase):
         self.assertEqual(unknown, [str(error)])
 
 
+def finding(
+    number=7,
+    branch="topic",
+    sha=SHA,
+    age=60.0,
+    landed=None,
+    missing=None,
+    waiting=(),
+    other=(),
+):
+    """One reported head, as `audit()` hands it to the report."""
+    return {
+        "number": number,
+        "branch": branch,
+        "sha": sha,
+        "age": age,
+        "landed": landed or AT.replace(hour=9),
+        "missing": missing or pr_runs.GATE_WORKFLOWS,
+        "waiting": tuple(waiting),
+        "other": tuple(other),
+    }
+
+
 class ReportTest(unittest.TestCase):
     """What the log says, which is what the workflow's issue step reads."""
 
@@ -168,36 +260,58 @@ class ReportTest(unittest.TestCase):
         return status, out.getvalue()
 
     def test_a_stalled_head_prints_the_line_the_workflow_greps(self):
-        landed = AT.replace(hour=9)
-        status, out = self.report([(318, "topic", SHA, 180.0, landed, ())])
+        status, out = self.report([finding(age=180.0)])
         self.assertEqual(status, 0)
-        self.assertIn("stalled: pull request #318 (topic) at 584658e", out)
+        self.assertIn("stalled: pull request #7 (topic) at 584658e", out)
         self.assertIn("has no run of ci.yml or pin-review.yml 3.0h after", out)
         self.assertIn("2026-12-10T09:00:00Z", out)
         self.assertIn("it has no workflow run at all", out)
         self.assertIn("Push a commit to that branch (an empty one is enough)", out)
         self.assertIn("`pin-review.yml` has no `workflow_dispatch`", out)
-        self.assertIn("::warning title=pull request whose head never ran", out)
+        self.assertIn("::warning title=pull request whose head cannot report", out)
         self.assertIn("state: complete", out)
 
     def test_a_head_whose_runs_are_other_workflows_names_them(self):
-        landed = AT.replace(hour=9)
-        status, out = self.report(
-            [(7, "topic", SHA, 60.0, landed, (full("codeql.yml"),))]
-        )
+        status, out = self.report([finding(other=(full("codeql.yml"),))])
         self.assertEqual(status, 0)
         self.assertIn(
             "its 1 workflow run(s) came from other workflows (codeql.yml)", out
         )
 
+    def test_a_head_that_started_only_one_gate_workflow_names_the_other(self):
+        status, out = self.report(
+            [finding(missing=(full("pin-review.yml"),))]
+        )
+        self.assertEqual(status, 0)
+        self.assertIn("has a run of ci.yml but no run of pin-review.yml", out)
+        self.assertIn("required checks in pin-review.yml", out)
+        self.assertIn("Push a commit to that branch", out)
+
+    def test_a_held_run_names_the_approval_as_the_repair(self):
+        status, out = self.report(
+            [finding(missing=(full("pin-review.yml"),), waiting=(full("pin-review.yml"),))]
+        )
+        self.assertEqual(status, 0)
+        self.assertIn("a run of ci.yml but its pin-review.yml run waiting for approval", out)
+        self.assertIn("pull request from a fork", out)
+        self.assertIn("Checks page (Approve and run)", out)
+        self.assertIn("later runs on that branch start without approval", out)
+        self.assertNotIn("Push a commit", out)
+
+    def test_one_held_run_and_one_absent_run_names_both(self):
+        status, out = self.report(
+            [finding(missing=pr_runs.GATE_WORKFLOWS, waiting=(full("ci.yml"),))]
+        )
+        self.assertEqual(status, 0)
+        self.assertIn(
+            "has its ci.yml run waiting for approval and no run of pin-review.yml", out
+        )
+
     def test_a_clean_read_prints_ok_and_complete(self):
         status, out = self.report([])
         self.assertEqual(status, 0)
-        self.assertIn(
-            "ok: every head of the 1 open pull request(s) has a run of ci.yml or "
-            "pin-review.yml",
-            out,
-        )
+        self.assertIn("started both ci.yml and pin-review.yml", out)
+        self.assertIn("no gate run waits for approval", out)
         self.assertIn("state: complete", out)
 
     def test_a_read_that_could_not_answer_ends_incomplete(self):
@@ -210,7 +324,11 @@ class ReportTest(unittest.TestCase):
     def test_an_early_head_is_printed_and_not_stalled(self):
         status, out = self.report([], early=[(5, "topic", SHA, 4.0)])
         self.assertEqual(status, 0)
-        self.assertIn("early: pull request #5 (topic) at 584658e has no run of ci.yml", out)
+        self.assertIn(
+            "early: pull request #5 (topic) at 584658e has not started both ci.yml and "
+            "pin-review.yml yet",
+            out,
+        )
         self.assertNotIn("stalled: ", out)
         self.assertIn("state: complete", out)
 
@@ -225,6 +343,19 @@ class ShapeTest(unittest.TestCase):
         )
         self.assertEqual(pr_runs.run_path({"path": None}), "")
         self.assertEqual(pr_runs.run_path({}), "")
+
+    def test_a_run_is_held_only_by_the_approval_word(self):
+        self.assertTrue(pr_runs.awaiting_approval({"conclusion": "action_required"}))
+        self.assertTrue(pr_runs.awaiting_approval({"status": "action_required"}))
+        self.assertFalse(pr_runs.awaiting_approval({"conclusion": "success"}))
+        self.assertFalse(pr_runs.awaiting_approval({"status": "completed"}))
+        self.assertFalse(pr_runs.awaiting_approval({}))
+
+    def test_gate_state_counts_a_workflow_once_any_run_started(self):
+        started, waiting = pr_runs.gate_state(
+            held("ci.yml") + runs("ci.yml", "codeql.yml")
+        )
+        self.assertEqual((started, waiting), ({full("ci.yml")}, set()))
 
     def test_the_gate_is_the_two_workflows_every_required_check_runs_in(self):
         self.assertEqual(

@@ -38,7 +38,8 @@ the file, since no line holds it. A copy that cannot be read at all — a symlin
 is not a file, bytes that are not UTF-8 — and a `--live` read without the revision it was
 read at are refused before anything is compared: each is annotated on the file that has to
 change, the guard itself where the command line is the fault, and written to the step
-summary, so a run that stops there is not one line on stderr and nothing on its page. A doc that ends before the record has no line to point
+summary, so a run that stops there is not one line on stderr and nothing on its page. A
+doc that ends before the record has no line to point
 at, and then only the log message names the place. A trailing
 blank line is not text, so
 the blank line the app leaves between the page and its seals is not a difference. The
@@ -141,12 +142,14 @@ PIN_AGE_DAYS = 30
 # counted.
 STEP_LIMIT = 10
 HEADROOM = 3
-# What is left for this guard's own errors. The pin's warning is a `::warning`, a level of its
+# What is left for this guard's own errors. The pin's warning is a `::warning`, a level of
+# its
 # own, so it takes nothing out of this: holding an error slot back for it dropped a doc line
 # the step had room for.
 ANNOTATION_BUDGET = STEP_LIMIT - HEADROOM
 # The doc lines the error budget cannot hold are annotated as notices, which GitHub counts
-# apart from errors and warnings. Nothing else in the step writes a notice, so all ten are the
+# apart from errors and warnings. Nothing else in the step writes a notice, so all ten are
+# the
 # divergent doc lines' to fill.
 NOTICE_LIMIT = 10
 # Where GitHub hands a step a file whose Markdown it shows on the run's own page.
@@ -789,7 +792,8 @@ def main(root=ROOT, live=None, revision=None, outline=None, today=None):
     doc changed on more lines than the annotations can name would otherwise say nothing about
     the rest in one run. A warning about the pin is a level of its own and costs no error
     slot. A summary of the failure is appended to `$GITHUB_STEP_SUMMARY` when the step has
-    one — for any failure, not only one with a diff to draw — since the summary is not capped.
+    one — for any failure, not only one with a diff to draw — since the summary is not
+    capped.
     A copy that cannot be read at all, and a `--live` read without its revision, are refused
     before the comparison: each is annotated on the file that has to change and summarized
     too, since such a run would otherwise show nothing at all on its page.
@@ -906,8 +910,10 @@ def main(root=ROOT, live=None, revision=None, outline=None, today=None):
     for fault in annotated:
         annotate(fault.path, fault.line, fault.message)
     # A doc line the error budget cannot hold still points at the runbook text: notices are a
-    # level of their own, so the rest go out there rather than being dropped. Only doc lines —
-    # a refused seal or a moved pin keeps its place in the log and the summary, since a notice
+    # level of their own, so the rest go out there rather than being dropped. Only doc
+    # lines —
+    # a refused seal or a moved pin keeps its place in the log and the summary, since a
+    # notice
     # would read as the milder finding it is not.
     doc_past_errors = [fault for fault in faults[len(annotated):] if fault.path == DOC]
     noticed = doc_past_errors[:NOTICE_LIMIT]

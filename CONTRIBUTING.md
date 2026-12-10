@@ -160,6 +160,27 @@ only that every green run since has said nothing about the doc, so the warning i
 for the live read. A live read that passes says to record today's date there; a date that
 is not `YYYY-MM-DD`, or is after today, is refused, since it would never come due.
 
+Recording that read is no longer a hand copy. `Tools/pin-runbook.py` takes the three
+things a reader with the doc open has — the text as the app serves it, the block outline it
+serves beside that text, and the revision it shows — and writes both copies and the state
+from them:
+
+```bash
+python3 Tools/pin-runbook.py --live <doc-as-served.md> --outline <block-outline.txt> \
+    --revision <n>
+```
+
+The record is written byte for byte, so its character count is the app's `totalChars`; the
+runbook is its body, with the app's blank line above the seals and the seals themselves
+dropped. The digest is the record's own, and `recorded` is the day of the read — today,
+unless `--recorded <day>` says otherwise. The guard then runs on what was written, with
+the same three arguments, so a re-pin is one command and its own check. A read with no seal
+lines, a seal the outline does not carry, a revision older than the pin, a `recorded` that
+is not a day or is after today, and a text with carriage returns or no final newline are
+refused before anything is written, and so is a read that names one of the tree's three
+files; a pin the guard refuses after the write is put back, so a refused command leaves the
+tree as it was. `--artifact <id>` names the doc where the state pins none.
+
 A skip's reason is prose, so the rule holds it to the tree as well: every workflow the
 reason names must exist and must run that file in a `run:` block, a reason that names no
 workflow fails because a file some other step happens to mention backs no claim, and a

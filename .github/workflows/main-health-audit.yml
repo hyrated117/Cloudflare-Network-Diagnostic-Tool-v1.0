@@ -175,8 +175,9 @@ name: Main health
 # title choice and that cleanup in place.
 #
 # The pull-request watch has two branches of its own, and neither is reachable on a settled
-# repository: a head with no run of `ci.yml` or `pin-review.yml` is the fault, and a clear
-# is what the next run gets after a repair. So it carries a drill for each, `simulate_pr_stall` and
+# repository: a head that did not start both `ci.yml` and `pin-review.yml`, or whose gate
+# run GitHub holds for approval, is the fault, and a clear is what the next run gets after a
+# repair. So it carries a drill for each, `simulate_pr_stall` and
 # `simulate_pr_clear`, which stage the log the issue step reads, after the read and with no
 # failure, and file under a drill title of its own. Run back-to-back, the first files the
 # drill's issue and the second closes it; a later run that is not a drill closes one left
@@ -554,8 +555,8 @@ jobs:
       # A required check that is never created is the one gate no red row reports: the
       # pull request reads "Expected - waiting for status to be reported" for as long as
       # it stays open, and nothing fails. Two heads here have done that (`584658e` and
-      # `f513254`), so this reads every open pull request's head and names one whose runs
-      # never came from `ci.yml` or `pin-review.yml`, where every required check is a job.
+      # `f513254`), so this reads every open pull request's head and names one that did not
+      # start both `ci.yml` and `pin-review.yml`, or whose run waits for approval on a fork.
       # Any other workflow's run posts check runs from the same app, so the app alone says
       # nothing about the gate. It runs on a pass alone: a failed audit already files its
       # own issue, and one run with two issues is two places to read. The read never fails
@@ -636,7 +637,7 @@ jobs:
                 canned=$(printf 'The main health audit was drilled with simulate_pr_stall on run %s. No head of any pull request was read, so nothing here is known to be stalled: the line below is canned, and it is the one a real finding files.\n\n ' "$run_url")
                 canned=${canned% }
               fi
-              body=$(printf '%sThe main health audit on run %s found an open pull request whose head carries no run of ci.yml or pin-review.yml. Every required check is a job in one of the two, so none can report on it and the pull request waits for a status nothing sends.\n\n%s\n\nThe lines came from %s, where the heads are read. An empty commit on the branch starts both workflows, since both trigger on pull_request; a dispatch of ci.yml on it starts that one only, because pin-review.yml has no workflow_dispatch.' "$canned" "$run_url" "$list" "$run_url")
+              body=$(printf '%sThe main health audit on run %s found an open pull request whose required checks cannot report: its head did not start both ci.yml and pin-review.yml, or GitHub holds one of those runs for approval on a fork. Every required check is a job in one of the two.\n\n%s\n\nThe lines came from %s, where the heads are read. An empty commit on the branch starts both workflows, since both trigger on pull_request; a dispatch of ci.yml on it starts that one only, because pin-review.yml has no workflow_dispatch; and a held run starts when a maintainer approves it on the Checks page of the pull request.' "$canned" "$run_url" "$list" "$run_url")
               gh issue create --title "$PR_RUNS_ISSUE" --body "$body"
             fi
           elif [ -n "$number" ]; then
@@ -645,7 +646,7 @@ jobs:
             elif [ "$drilled" = 'true' ]; then
               gh issue close "$number" --comment "The main health audit was drilled with simulate_pr_clear on run $run_url: the stalled line it staged was cleared, so the drill's issue closes. No head of any pull request was read by that drill."
             else
-              gh issue close "$number" --comment "The main health audit on run $run_url found no open pull request whose head carries no run of ci.yml or pin-review.yml, so this issue closes. Another one that appears files a new issue."
+              gh issue close "$number" --comment "The main health audit on run $run_url found no open pull request that is missing a run of ci.yml or pin-review.yml or waiting on an approval, so this issue closes. Another one that appears files a new issue."
             fi
           fi
           # A drill's issue is closed by the next successful run that is not a drill, so one

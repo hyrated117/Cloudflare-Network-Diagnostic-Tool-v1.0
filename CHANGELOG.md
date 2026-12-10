@@ -17,20 +17,24 @@ entries have been removed. The first version in this repository is `1.0.0`.
 - `Tools/check-pr-runs.py` reports an open pull request whose head never ran a workflow
   that requires it: it lists the open pull requests, reads the workflow runs on each head
   through the Actions runs API, and prints one `stalled: ` line for a head past a
-  thirty-minute grace with no run of `ci.yml` or `pin-review.yml`, since `main`'s required
-  checks on it will wait for a status nothing sends. The file that started a run is what
-  is judged rather than the check runs it posts, because a run of `codeql.yml`, an audit or
-  the dependency review posts check runs from the same `github-actions` app, and the app
-  alone cannot tell the gate's jobs from them. It names the two repairs — an empty commit
-  on the branch, which starts both workflows, or a dispatch of `ci.yml`, which starts that
-  one only — and never fails a run: its last line says whether every head was read, and
-  `main-health-audit.yml` files one issue from the stalled lines, closing it on a read
-  that finds none. A draft is left out, and a read that cannot answer ends
-  `state: incomplete` so the issue stays open. `Tools/test_check_pr_runs.py` pins every
-  ending from replayed answers, with no network. The issue step itself carries two
-  dispatch-only drills, `simulate_pr_stall` and `simulate_pr_clear`, which stage the log it
-  reads after the real read and succeed: run back-to-back they file the drill's issue and
-  then close it, and each says in its body that no head was read.
+  thirty-minute grace that did not start both `ci.yml` and `pin-review.yml`, since `main`'s
+  required checks on it will wait for a status nothing sends. A head that started only one
+  of the two is reported too, because a dispatch of `ci.yml` starts that half only; and a
+  run GitHub holds for approval on a fork is not counted as started, since it posts no
+  check, so the finding names the approval as the repair instead of a commit. The file
+  that started a run is what is judged rather than the check runs it posts, because a run
+  of `codeql.yml`, an audit or the dependency review posts check runs from the same
+  `github-actions` app, and the app alone cannot tell the gate's jobs from them. It names
+  the repairs — an empty commit on the branch, which starts both workflows, a dispatch of
+  `ci.yml`, which starts that one only, or an approval for a run GitHub holds — and never
+  fails a run: its last line says whether every head was read, and `main-health-audit.yml`
+  files one issue from the stalled lines, closing it on a read that finds none. A draft is
+  left out, and a read that cannot answer ends `state: incomplete` so the issue stays
+  open. `Tools/test_check_pr_runs.py` pins every ending from replayed answers, with no
+  network. The issue step itself carries two dispatch-only drills, `simulate_pr_stall` and
+  `simulate_pr_clear`, which stage the log it reads after the real read and succeed: run
+  back-to-back they file the drill's issue and then close it, and each says in its body
+  that no head was read.
 - `Tools/check-workers-builds.py` judges one commit by the check runs it carries: it names
   every `Workers Builds:` row and compares the other checks with the count on a commit
   from before the disconnect, so the two red rows, a list below that count and a read that

@@ -71,7 +71,7 @@ NOT_HERE = {
     "check-pr-runs.py": (
         "asks the GitHub API for each open pull request's head and the workflow runs "
         "on it; main-health-audit.yml asks on every run and files one issue for a head "
-        "whose runs never came from a workflow that requires it"
+        "that missed a gate workflow or whose run waits for approval"
     ),
     "check-ruleset.py": (
         "asks the GitHub API for a stored ruleset; ruleset-audit.yml runs it daily and "

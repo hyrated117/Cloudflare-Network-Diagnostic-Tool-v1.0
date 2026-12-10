@@ -26,7 +26,7 @@ Both check runs are posted by the GitHub App **Cloudflare Workers and Pages** (a
 | `Workers Builds: cloudflarediagnostictool-v1` | `28812e930e353da2e817e82da88582f1` | `cloudflarediagnostictool-v1` |
 | `Workers Builds: cloudflare-network-diagnostic-tool-v1-0` | `3ba49383db688b0be60074c7c47f473b` | `cloudflare-network-diagnostic-tool-v1-0` |
 
-Every sampled run has `started_at` equal to `completed_at` to the second, and its check output is empty. That points to the failure happening before the build checks anything out: the app cannot reach a usable build configuration for that repository. **The build error is read now for one Worker:** `npx wrangler deploy` refuses this tree with no static files to deploy, and the log of build `8581a469…` is quoted under **Reading, 2026-12-09 (cause confirmed): `642f91b`** below. The other Worker's log is still unread. The repository's own audit reads that streak too: [`Tools/check-main-health.py`](https://github.com/hyrated117/Cloudflare-Network-Diagnostic-Tool-v1.0/blob/main/Tools/check-main-health.py), which [`.github/workflows/main-health-audit.yml`](https://github.com/hyrated117/Cloudflare-Network-Diagnostic-Tool-v1.0/blob/main/.github/workflows/main-health-audit.yml) runs on every push to `main` and every fifteen minutes, names both checks with the zero-second duration each run reported, dates the streak against a seven-day deadline and, once it passes, prints an `escalate: ` line and files one issue instead of the notice; none of that fails the audit, since a check nothing requires cannot gate a merge. Whether removing the Git connection stops the app posting these checks is what Part C tests. **Enable Preview Builds** is a separate switch and is not part of this runbook: the checks on pull request heads link to `/production/builds/…`, so preview builds are not what posts them.
+Every sampled run has `started_at` equal to `completed_at` to the second, and its check output is empty. **The build error is read now for one Worker:** `npx wrangler deploy` refuses this tree with no static files to deploy, and the log of build `8581a469…` is quoted under **Reading, 2026-12-09 (cause confirmed): `642f91b`** below. The other Worker's log is still unread. The repository's own audit reads that streak too: [`Tools/check-main-health.py`](https://github.com/hyrated117/Cloudflare-Network-Diagnostic-Tool-v1.0/blob/main/Tools/check-main-health.py), which [`.github/workflows/main-health-audit.yml`](https://github.com/hyrated117/Cloudflare-Network-Diagnostic-Tool-v1.0/blob/main/.github/workflows/main-health-audit.yml) runs on every push to `main`, every fifteen minutes and once a day at 05:13Z, names both checks with the zero-second duration each run reported, dates the streak against a seven-day deadline and, once it passes, prints an `escalate: ` line and files one issue instead of the notice; none of that fails the audit, since a check nothing requires cannot gate a merge. Whether removing the Git connection stops the app posting these checks is what Part C tests. **Enable Preview Builds** is a separate switch and is not part of this runbook: the checks on pull request heads link to `/production/builds/…`, so preview builds are not what posts them.
 
 Two things worth knowing before you start:
 
@@ -325,7 +325,7 @@ The two connections were made about an hour apart on 2026-12-03: the first check
 
 **No commit on any ref holds a Wrangler configuration.** `git grep -Il wrangler` over all 909 commits reachable from every ref at this reading returns nothing, and `git log --all --diff-filter=A` finds no `.toml`, `.jsonc` or `wrangler.json` file ever added, so no branch has ever carried one. Nor is there an entry point a configuration could name: `server/index.js` is a JSON-RPC server on stdio that exports a `DiagnosticServer` class, `installers/cli.js` writes installer files, and both `package.json` files are private, with no deploy script and no Wrangler dependency. The default deploy command, `npx wrangler deploy`, has nothing to resolve in this tree, so no build of it can succeed whatever the commit changes.
 
-Which step refuses it — a missing configuration, a stale build token or a repository fetch — is still only in each account's build log. An unauthenticated `GET https://api.cloudflare.com/client/v4/accounts/<account id>/builds/builds/<build id>` on today's two builds answers `400` with error `9106`, the same refusal the earlier readings recorded, so nothing new reaches this repository. **[unconfirmed: the actual build error — unchanged, because GitHub carries no log text for either check]** Worker A still answers `200` with `application/json` and the same endpoint index at `https://cloudflarediagnostictool-v1.hyrated117.workers.dev/`, and Worker B still answers `404` with `error code: 1042`, so neither Worker's deployment came from these builds.
+Which step refuses it — a missing configuration, a stale build token or a repository fetch — is still only in each account's build log. An unauthenticated `GET https://api.cloudflare.com/client/v4/accounts/<account id>/builds/builds/<build id>` on today's two builds answers `400` with error `9106`, the same refusal the earlier readings recorded, so nothing new reaches this repository. **[unconfirmed: the actual build error — unchanged, because GitHub carries no log text for either check]** Worker A still answers `200` with `application/json` and the same endpoint index at `https://cloudflarediagnostictool-v1.hyrated117.workers.dev/`, and Worker B still answers `404` with `error code: 1042`, so neither of those builds is shown to have deployed anything; their logs were not read.
 
 ## Reading, 2026-12-08 (late): `b4409bc`
 
@@ -579,8 +579,7 @@ deploy phase before it refuses the tree. Wrangler 4.172.1 looks for a directory 
 files to upload, finds none, and the build fails. That is the whole cause. The 2026-12-08
 reading reached the same place from the tree alone — no Wrangler configuration on any ref,
 both `package.json` files private, no deploy script — and could not name the step; the log
-names it now. No Worker deployment came from either build, because the deploy stops before
-an upload.
+names it now. Build `8581a469…` deployed nothing, because the deploy stops before an upload.
 
 **The second account's log is still unread.** Build `872c7088…` belongs to
 `3ba49383db688b0be60074c7c47f473b`, and the only token available here answers `403`
@@ -600,7 +599,7 @@ account's open.
 [//]: # "fb-suggestion: eyJpZCI6ImItMG9jeTRkYSIsImtpbmQiOiJpZCIsImhhc2giOiIxMm40bjd1In0"
 [//]: # "fb-suggestion: eyJpZCI6ImItMGdrOGo3diIsImtpbmQiOiJpZCIsImhhc2giOiIxZ3FvODlmIn0"
 [//]: # "fb-suggestion: eyJpZCI6ImItMDYzbmRyNiIsImtpbmQiOiJpZCIsImhhc2giOiIwemR4dnhnIn0"
-[//]: # "fb-suggestion: eyJpZCI6ImItMWp4YXR6ciIsImtpbmQiOiJpZCIsImhhc2giOiIxOGNkOWFoIn0"
+[//]: # "fb-suggestion: eyJpZCI6ImItMWp4YXR6ciIsImtpbmQiOiJpZCIsImhhc2giOiIxYmQzZzU5In0"
 [//]: # "fb-suggestion: eyJpZCI6ImItMTlwYTF1dCIsImtpbmQiOiJpZCIsImhhc2giOiIwZnJ1MzV0In0"
 [//]: # "fb-suggestion: eyJpZCI6ImItMWw0dGQ2MyIsImtpbmQiOiJpZCIsImhhc2giOiIxbG9uaHZuIn0"
 [//]: # "fb-suggestion: eyJpZCI6ImItMWRqOGR1biIsImtpbmQiOiJpZCIsImhhc2giOiIwNmEydnpyIn0"
@@ -633,3 +632,5 @@ account's open.
 [//]: # "fb-suggestion: eyJpZCI6ImItMWloenV2ZyIsImtpbmQiOiJpZCIsImhhc2giOiIxZDhqaWc1In0"
 [//]: # "fb-suggestion: eyJpZCI6ImItMWR0cHd0YyIsImtpbmQiOiJpZCIsImhhc2giOiIxcHRub3NhIn0"
 [//]: # "fb-suggestion: eyJpZCI6ImItMDVkdHgzdSIsImtpbmQiOiJpZCIsImhhc2giOiIxMncwYjdrIn0"
+[//]: # "fb-suggestion: eyJpZCI6ImItMWdrNTBsZSIsImtpbmQiOiJpZCIsImhhc2giOiIwZ2FsYmFxIn0"
+[//]: # "fb-suggestion: eyJpZCI6ImItMHZidXAwbCIsImtpbmQiOiJpZCIsImhhc2giOiIwN2pxbzNuIn0"

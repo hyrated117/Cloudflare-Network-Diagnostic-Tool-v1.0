@@ -1429,10 +1429,10 @@ entries have been removed. The first version in this repository is `1.0.0`.
   13.0 hours. Both entries stay: the daily one is the floor, and the quarter-hourly one
   judges a red tip within the hour when GitHub places it. `Tools/check-audit-runs.py`
   reads both and keeps its 36-hour bound, since the longest slot either declares is a day,
-  and `Tools/check-workflows.py` still finds a daily cron. The workflow header and
-  `CONTRIBUTING.md` now name both entries rather than the quarter-hourly one alone; the
-  Workers-Builds runbook is a recorded artifact, so its copy is left for the next
-  re-record.
+  and `Tools/check-workflows.py` still finds a daily cron. The workflow header,
+  `CONTRIBUTING.md` and `docs/Workers-Builds.md` now name both entries rather than the
+  quarter-hourly one alone: the runbook's artifact was re-recorded at revision 50 and
+  `docs/Workers-Builds.state` re-pinned to it.
 - `Tools/check-audit-runs.py` accepts a recorded start that names only its cron, and dates it
   from the commit that carried it: the newest commit whose parsed `schedule:` gained that
   cron, read from the checkout's history, with that commit's own committer date as the

@@ -44,9 +44,10 @@ at, and then only the log message names the place. A trailing
 blank line is not text, so
 the blank line the app leaves between the page and its seals is not a difference. The
 seal lines are read before they are set aside — each has to decode to one block id, one
-kind and one hash, used once, with the padding the app leaves off added back before the
-payload is decoded — because a record without them is the doc copied beside itself,
-which proves nothing. What the seals are not is a check on the text they name: they are
+kind and one hash, used once, or to those plus the occurrence count the app gives a block id
+it has had to number, which is the one case a hash may be sealed twice, with the padding the
+app leaves off added back before the payload is decoded — because a record without them is
+the doc copied beside itself, which proves nothing. What the seals are not is a check on the text they name: they are
 read for their shape here, and the pin below is what catches an edit; `--outline` is what
 holds their ids and hashes to the doc's own blocks.
 
@@ -107,15 +108,8 @@ DOC = "docs/Workers-Builds.md"
 RECORD = "docs/Workers-Builds.artifact.md"
 STATE = "docs/Workers-Builds.state"
 
-# One trailing line per sealed block: the app's base64 of {"id", "kind", "hash"}, and,
-# where the block it kept shares its text with another, the block's "occurrence" among
-# those duplicates, which is what tells the two apart.
+# One trailing line per sealed block: the app's base64 of {"id", "kind", "hash"}.
 SEAL = re.compile(r'^\[//\]: # "fb-suggestion: ([A-Za-z0-9+/=]+)"$')
-# The fields every seal holds, and the one the app adds for a kept block whose text another
-# block shares. The occurrence is a whole number counting from one; a seal without it is a
-# block whose text is its own, and two such seals naming one hash are still refused.
-SEAL_FIELDS = ("id", "kind", "hash")
-SEAL_OCCURRENCE = "occurrence"
 # One line of the block list `read_artifact` serves beside the doc: the block's position,
 # kind, hash, the id the app gave it where it shows one, and the start of its text.
 BLOCK = re.compile(
@@ -207,10 +201,11 @@ def seals(lines):
     """The trailing seal lines set aside, and what is wrong with them.
 
     Returns `(body, sealed, problems, faults)`: the lines above the tail, each seal as the
-    line it sits on and the id, kind and hash it holds, one problem per line that is not a
-    seal the app could have written, and the same faults with the line each one sits on. A
-    record with no tail at all is refused here, because the comparison below cannot tell
-    that file from the doc copied beside itself.
+    line it sits on and the id, kind and hash it holds, the occurrence count too where the
+    app numbered the id, one problem per line that is not a seal the app could have written,
+    and the same faults with the line each one sits on. A record with no tail at all is
+    refused here, because the comparison below cannot tell that file from the doc copied
+    beside itself.
     """
     cut = len(lines)
     while cut and SEAL.match(lines[cut - 1]):
@@ -226,7 +221,7 @@ def seals(lines):
         problems.append(message)
         faults.append(Fault(RECORD, len(lines) or 1, message))
         return body, [], problems, faults
-    ids, hashes = set(), {}
+    ids, hashes = set(), set()
     sealed = []
     for number, line in enumerate(tail, cut + 1):
         encoded = SEAL.match(line).group(1)
@@ -249,41 +244,35 @@ def seals(lines):
             continue
         if (
             not isinstance(seal, dict)
-            or not set(SEAL_FIELDS) <= set(seal)
-            or set(seal) - set(SEAL_FIELDS) - {SEAL_OCCURRENCE}
+            or not {"id", "kind", "hash"} <= set(seal)
+            or set(seal) - {"id", "kind", "hash", "occurrence"}
         ):
             refused(
                 problems, faults, RECORD, number, "the seal is not one block id, kind and hash"
             )
             continue
-        if not all(isinstance(seal[name], str) and seal[name] for name in SEAL_FIELDS):
+        if not all(isinstance(seal[name], str) and seal[name] for name in ("id", "kind", "hash")):
             refused(problems, faults, RECORD, number, "the seal has an empty field")
             continue
-        occurrence = seal.get(SEAL_OCCURRENCE)
-        if SEAL_OCCURRENCE in seal and (
-            not isinstance(occurrence, int)
-            or isinstance(occurrence, bool)
-            or occurrence < 1
+        # The app numbers a block id it has had to give twice: `b-04erwhc.9` carries the
+        # count 6, and the hash it seals is the one the first copy of that id already used.
+        # A plain seal repeating a hash is still the record copied beside itself, so only a
+        # numbered one may share it, and a count is a whole number of two or more.
+        numbered = "occurrence" in seal
+        count = seal.get("occurrence")
+        if numbered and (
+            not isinstance(count, int) or isinstance(count, bool) or count < 2
         ):
             refused(
-                problems,
-                faults,
-                RECORD,
-                number,
-                "the seal's occurrence is not a positive whole number",
+                problems, faults, RECORD, number, "the seal's occurrence is not a count above one"
             )
             continue
         if seal["id"] in ids:
             refused(problems, faults, RECORD, number, f"block {seal['id']!r} is sealed twice")
-        # A seal without an occurrence says its block is the only one with that text, so it
-        # cannot share the hash with a seal that carries one; two occurrences of one hash
-        # are two blocks that share their text, which is what the app writes.
-        prior = hashes.setdefault(seal["hash"], set())
-        if None in prior or occurrence is None or occurrence in prior:
-            if prior:
-                refused(problems, faults, RECORD, number, f"hash {seal['hash']!r} is sealed twice")
+        if seal["hash"] in hashes and not numbered:
+            refused(problems, faults, RECORD, number, f"hash {seal['hash']!r} is sealed twice")
         ids.add(seal["id"])
-        prior.add(occurrence)
+        hashes.add(seal["hash"])
         sealed.append((number, seal))
     return body, sealed, problems, faults
 

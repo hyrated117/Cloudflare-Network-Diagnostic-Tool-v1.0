@@ -620,7 +620,12 @@ jobs:
               # for. The claim below is not replaced, only prefixed.
               canned=''
               if [ "$drilled" = 'true' ]; then
-                canned=$(printf 'The main health audit was drilled with simulate_pr_stall on run %s. No head of any pull request was read, so nothing here is known to be stalled: the line below is canned, and it is the one a real finding files.\n\n' "$run_url")
+                # The trailing space keeps the blank line: a command substitution strips
+                # the newlines at the end of printf's answer, so the space holds them and
+                # the line below takes it off. Without that, the canned sentence ran on
+                # into the one it introduces.
+                canned=$(printf 'The main health audit was drilled with simulate_pr_stall on run %s. No head of any pull request was read, so nothing here is known to be stalled: the line below is canned, and it is the one a real finding files.\n\n ' "$run_url")
+                canned=${canned% }
               fi
               body=$(printf '%sThe main health audit on run %s found an open pull request whose head carries no run of `ci.yml` or `pin-review.yml`. Every required check is a job in one of the two, so none can report on it and the pull request waits for a status nothing sends.\n\n%s\n\nThe lines came from %s, where the heads are read. An empty commit on the branch starts both workflows, since both trigger on `pull_request`; a dispatch of `ci.yml` on it starts that one only, because `pin-review.yml` has no `workflow_dispatch`.' "$canned" "$run_url" "$list" "$run_url")
               gh issue create --title "$PR_RUNS_ISSUE" --body "$body"

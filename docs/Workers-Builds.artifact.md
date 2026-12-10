@@ -2,7 +2,7 @@
 
 Two check runs appear on most commits to `hyrated117/Cloudflare-Network-Diagnostic-Tool-v1.0` — of the last twenty on `main` at the time of writing, eighteen carried both and two carried only one — and every run sampled failed within the same second it started. Nothing in this repository deploys a Worker, so the failures come from Cloudflare's Git integration, not from repo code. This runbook turns those two connections off and then proves two things: the checks stop firing, and the live Worker deployments are untouched.
 
-It was written on 2026-12-04 from GitHub API data on this repository. No Cloudflare dashboard access was available, so every dashboard detail the documentation does not state is marked **[unconfirmed]**. It was read twice on 2026-12-07, on four commits including the register merge and then on the twelve newest `main` commits, and once more that day on the squash merge `02d4c7c`; the three reads are recorded under **Reading, 2026-12-07**, **Second read, 2026-12-07** and **Reading, 2026-12-07 (after the cron merge)** below. It was read again on 2026-12-08 on `1066517`, the tip of `main` at the time, to date each connection and to ask whether either check had ever passed; that reading is recorded under **Reading, 2026-12-08** below. It was read once more at the end of that day on `b4409bc`, the last push of 2026-12-08, recorded under **Reading, 2026-12-08 (late): `b4409bc`** below. It was read once more on the merge of that reading, `4795345`, recorded under **Reading, 2026-12-09: `4795345`** below, and then again at 12:44Z on 2026-12-09, recorded under **Reading, 2026-12-09 (later)** below, and once more on the push that merged #299, `5dfd260`, recorded under **Reading, 2026-12-09 (after #299)** below. It was read once more on the push that merged #308, `83cf9a8`, recorded under **Reading, 2026-12-09 (after #308)** below. It was read once more on the push that merged #309, `18b1189`, recorded under **Reading, 2026-12-09 (after #309)** below. It was read once more at 16:10Z on 2026-12-09, on the build that merged #278, `642f91b`, when the Builds API returned a build log for the first time in these readings, recorded under **Reading, 2026-12-09 (cause confirmed): `642f91b`** below. It was read once more at 01:47Z on 2026-12-10, on the push that merged #322, `73209eb`, recorded under **Reading, 2026-12-10 (after #322): `73209eb`** below. It was read once more on 2026-12-10, on the push that merged #324, `fa15fc7`, recorded under **Reading, 2026-12-10 (after #324): `fa15fc7`** below. It was read once more at 06:40Z on 2026-12-10, on the push that merged #330, `22c0c1b`, recorded under **Reading, 2026-12-10 (after #330): `22c0c1b`** below. It was read once more at 09:05Z on 2026-12-10, on the push that merged #333, `6846054`, recorded under **Reading, 2026-12-10 (after #333): `6846054`** below. It was read once more at 09:30Z on 2026-12-10, on the push that merged #337, `de382a1`, recorded under **Reading, 2026-12-10 (after #337): `de382a1`** below. It was read once more at 10:47Z on 2026-12-10, on the push that merged #340, `57c323b`, recorded under **Reading, 2026-12-10 (after #340): `57c323b`** below. It was read once more at 11:19Z on 2026-12-10, on the push that merged #343, `91be125`, recorded under **Reading, 2026-12-10 (after #343): `91be125`** below. It was read once more at 11:38Z on 2026-12-10, on the push that merged #347, `8f03383`, recorded under **Reading, 2026-12-10 (after #347): `8f03383`** below.
+It was written on 2026-12-04 from GitHub API data on this repository. No Cloudflare dashboard access was available, so every dashboard detail the documentation does not state is marked **[unconfirmed]**. It was read twice on 2026-12-07, on four commits including the register merge and then on the twelve newest `main` commits, and once more that day on the squash merge `02d4c7c`; the three reads are recorded under **Reading, 2026-12-07**, **Second read, 2026-12-07** and **Reading, 2026-12-07 (after the cron merge)** below. It was read again on 2026-12-08 on `1066517`, the tip of `main` at the time, to date each connection and to ask whether either check had ever passed; that reading is recorded under **Reading, 2026-12-08** below. It was read once more at the end of that day on `b4409bc`, the last push of 2026-12-08, recorded under **Reading, 2026-12-08 (late): `b4409bc`** below. It was read once more on the merge of that reading, `4795345`, recorded under **Reading, 2026-12-09: `4795345`** below, and then again at 12:44Z on 2026-12-09, recorded under **Reading, 2026-12-09 (later)** below, and once more on the push that merged #299, `5dfd260`, recorded under **Reading, 2026-12-09 (after #299)** below. It was read once more on the push that merged #308, `83cf9a8`, recorded under **Reading, 2026-12-09 (after #308)** below. It was read once more on the push that merged #309, `18b1189`, recorded under **Reading, 2026-12-09 (after #309)** below. It was read once more at 16:10Z on 2026-12-09, on the build that merged #278, `642f91b`, when the Builds API returned a build log for the first time in these readings, recorded under **Reading, 2026-12-09 (cause confirmed): `642f91b`** below. It was read once more at 01:47Z on 2026-12-10, on the push that merged #322, `73209eb`, recorded under **Reading, 2026-12-10 (after #322): `73209eb`** below. It was read once more on 2026-12-10, on the push that merged #324, `fa15fc7`, recorded under **Reading, 2026-12-10 (after #324): `fa15fc7`** below. It was read once more at 06:40Z on 2026-12-10, on the push that merged #330, `22c0c1b`, recorded under **Reading, 2026-12-10 (after #330): `22c0c1b`** below. It was read once more at 09:05Z on 2026-12-10, on the push that merged #333, `6846054`, recorded under **Reading, 2026-12-10 (after #333): `6846054`** below. It was read once more at 09:08Z on 2026-12-10, on the push that merged #334, `ad629db`, recorded under **Reading, 2026-12-10 (after #334): `ad629db`** below. It was read once more at 09:17Z on 2026-12-10, on the push that merged #335, `4b7c800`, recorded under **Reading, 2026-12-10 (after #335): `4b7c800`** below. It was read once more at 09:40Z on 2026-12-10, on the push that merged #331, `85207a5`, recorded under **Reading, 2026-12-10 (after #331): `85207a5`** below. It was read once more at 09:41Z on 2026-12-10, on the push that merged #320, `b4a540b`, recorded under **Reading, 2026-12-10 (after #320): `b4a540b`** below.
 
 **Markers.** A detail followed by **[unconfirmed]** is dashboard chrome that Cloudflare's documentation does not state: where a button, the account switcher or a section sits, whether a dialog appears, whether there is a save step, and what a card looks like after a click. The documented parts are the menu names, the **Workers & Pages** page, **Settings**, **Builds**, the **Git Repository** card, **Manage**, **Disconnect**, and **Connect**. If an **[unconfirmed]** detail differs on your screen, follow the documented label and ignore the described position, dialog or save step.
 
@@ -15,7 +15,7 @@ Worker A is serving a live API. Worker B does not answer under that account's `w
 - Neither Worker name appears anywhere in this repository, so nothing in this tree calls them. Whoever uses them is outside the repository.
 - A live endpoint is not proof of use. Nothing here can read Cloudflare request analytics, routes or DNS. Before deleting either Worker, read its request analytics and its route and custom-domain list in the dashboard. The disconnect below does not depend on that answer.
 
-The readings below re-check both deployments; the newest, at 15:53Z on 2026-12-09 on the #309 merge `18b1189`, is **Reading, 2026-12-09 (after #309)**.
+The readings below re-check both deployments; the read at 09:40Z on 2026-12-10 on the #331 merge `85207a5` is **Reading, 2026-12-10 (after #331): `85207a5`**, and the reads made after it are recorded below it.
 
 ## What you are turning off
 
@@ -793,130 +793,244 @@ under **Reading, 2026-12-09 (after #308): `83cf9a8`, read at 15:26Z** above. The
 the sub-second failures stays unconfirmed for the second Worker, whose build log the token
 here cannot read.
 
-## Reading, 2026-12-10 (after #337): `de382a1`, read at 09:30Z
+## Reading, 2026-12-10 (after #334): `ad629db`, read at 09:08Z
 
-Read at 09:30Z on 2026-12-10, on `de382a1` — the squash merge of PR #337, the 1.0.2 release,
-pushed at 09:25:58Z — to see whether either connection moved when the release merge landed.
-Both fired again, and both failed in the second they started.
+Read at 09:08Z on 2026-12-10, on `ad629db` — the squash merge of PR #334, the commit that
+recorded the 06:40Z reading and pinned revision 53, pushed at 09:06Z — to see what the two
+connections do when that merge lands. Both fired again, and both failed in the second they
+started.
 
 | Check run | Check run id | Build, started to completed | Conclusion |
 | --- | --- | --- | --- |
-| `Workers Builds: cloudflarediagnostictool-v1` | `149041171669` | `fa404160-6def-4760-87a0-fdc6197c71b9`, 09:26:37Z to 09:26:37Z | `failure` |
-| `Workers Builds: cloudflare-network-diagnostic-tool-v1-0` | `149041151806` | `7643f1fb-adfc-4134-8c50-c557a91162be`, 09:26:35Z to 09:26:35Z | `failure` |
+| `Workers Builds: cloudflarediagnostictool-v1` | `149029863071` | `b0267165-fe44-4857-95b5-60ac2898591e`, 09:07:20Z to 09:07:20Z | `failure` |
+| `Workers Builds: cloudflare-network-diagnostic-tool-v1-0` | `149029844494` | `7663b07f-efb9-43a2-9fc8-560f39790bff`, 09:07:18Z to 09:07:18Z | `failure` |
 
-Both rows come from app `85455` and share one check suite, `131147515632`, and both carry
+Both rows come from app `85455` and share one check suite, `131138507744`, and both carry
 `output.text: null` with `annotations_count: 0`, so neither check says why it failed. Their
 `output.summary` names the build and its `/production/builds/…` page, and that summary is
-where the two build IDs above come from. The pair starts two seconds apart, so the rule
-stays each row's own start equal to its own finish. This commit carries no second, stranded
-row: the list holds exactly these two `Workers Builds` rows, and both are `completed`.
+where the two build IDs above come from. The pair starts two seconds apart, so the rule stays
+each row's own start equal to its own finish. This commit carries no second, stranded row:
+the list holds exactly these two `Workers Builds` rows, and both are `completed`.
 
 **Everything else required is green.** The eight checks ruleset `27486599` requires all
 completed with conclusion `success`:
 
 | Required check | Started to completed |
 | --- | --- |
-| `Validate (Node 20, Python 3.12)` | 09:26:05Z to 09:27:26Z |
-| `Validate (Node 18, Python 3.8)` | 09:26:04Z to 09:28:01Z |
-| `Core checks (Node 20, Python 3.12) / Core checks (ubuntu-latest)` | 09:26:04Z to 09:26:42Z |
-| `Core checks (Node 18, Python 3.8) / Core checks (ubuntu-22.04)` | 09:26:05Z to 09:26:54Z |
-| `Validate release package` | 09:26:05Z to 09:26:19Z |
-| `Validate Windows installers` | 09:26:22Z to 09:27:22Z |
-| `Lint workflows and shell` | 09:26:05Z to 09:26:18Z |
-| `Audit the pins a pull request changes` | 09:26:04Z to 09:26:13Z |
+| `Validate (Node 20, Python 3.12)` | 09:06:27Z to 09:07:53Z |
+| `Validate (Node 18, Python 3.8)` | 09:06:27Z to 09:07:43Z |
+| `Core checks (Node 20, Python 3.12) / Core checks (ubuntu-latest)` | 09:06:27Z to 09:07:05Z |
+| `Core checks (Node 18, Python 3.8) / Core checks (ubuntu-22.04)` | 09:06:26Z to 09:07:13Z |
+| `Validate release package` | 09:06:26Z to 09:06:39Z |
+| `Validate Windows installers` | 09:06:41Z to 09:07:43Z |
+| `Lint workflows and shell` | 09:06:26Z to 09:06:36Z |
+| `Audit the pins a pull request changes` | 09:06:26Z to 09:06:30Z |
 
-The commit's whole list holds twenty-one rows, and only the two Workers Builds rows are not
-`success`. **Required checks on the tip of main are not red** and **Required checks match the
-ruleset** passed too, so the two red rows blocked nothing and did not block this merge. This
-reading queried the commit's whole check list, so it covers every row.
+This reading queried the two Workers Builds names and those eight checks, not the commit's
+whole list, so it does not count the rows that are neither. The two red rows are not among
+the eight, so they blocked nothing and did not block this merge.
 
 The live hostnames were not re-read for this entry; the last read of them is the 15:26Z one
 under **Reading, 2026-12-09 (after #308): `83cf9a8`, read at 15:26Z** above. The error behind
 the sub-second failures stays unconfirmed for the second Worker, whose build log the token
 here cannot read.
 
-## Reading, 2026-12-10 (after #340): `57c323b`, read at 10:47Z
+## Reading, 2026-12-10 (after #335): `4b7c800`, read at 09:17Z
 
-Read at 10:47Z on 2026-12-10, on `57c323b` — the squash merge of PR #340, the commit
-that recorded the `de382a1` reading, pushed at 10:43:32Z — to see whether either connection
-moved when that merge landed. Both fired again, and both failed in the second they started.
+Read at 09:17Z on 2026-12-10, on `4b7c800` — the squash merge of PR #335, the commit that
+made the streak walk pass a commit that ran no check at all, pushed at 09:14Z — to see what
+the two connections do when that merge lands. Both fired again, and both failed in the second
+they started.
 
 | Check run | Check run id | Build, started to completed | Conclusion |
 | --- | --- | --- | --- |
-| `Workers Builds: cloudflarediagnostictool-v1` | `149088140753` | `6ebdd804-e60f-4c01-8bb0-09897fbd969f`, 10:44:21Z to 10:44:21Z | `failure` |
-| `Workers Builds: cloudflare-network-diagnostic-tool-v1-0` | `149088144139` | `cec417fe-9850-40f7-88b1-3b2e0f6a2863`, 10:44:21Z to 10:44:21Z | `failure` |
+| `Workers Builds: cloudflarediagnostictool-v1` | `149034496915` | `a688aa17-383b-4ed5-8a07-c06371f245ef`, 09:15:17Z to 09:15:17Z | `failure` |
+| `Workers Builds: cloudflare-network-diagnostic-tool-v1-0` | `149034500030` | `fcf63f67-ca08-4be0-b60b-6c3d95d4e8a9`, 09:15:17Z to 09:15:17Z | `failure` |
 
-Both rows come from app `85455` and share one check suite, `131183967288`, and both carry
+Both rows come from app `85455` and share one check suite, `131142236442`, and both carry
 `output.text: null` with `annotations_count: 0`, so neither check says why it failed. Their
 `output.summary` names the build and its `/production/builds/…` page, and that summary is
-where the two build IDs above come from. The pair starts in the same second, so the rule
-stays each row's own start equal to its own finish. This commit carries no second, stranded
-row: the list holds exactly these two `Workers Builds` rows, and both are `completed`.
+where the two build IDs above come from. The pair starts in the same second, so each row's
+own start equals its own finish.
+
+The stranded pair is here too: one `in_progress` row per Worker, `completed_at: null`, the
+first started at 09:14:52Z and the second at 09:14:53Z — before either finished row began —
+and both still `in_progress` when the list was read, about an hour and a half later. Each
+stranded row names the same build ID as its finished row.
 
 **Everything else required is green.** The eight checks ruleset `27486599` requires all
 completed with conclusion `success`:
 
 | Required check | Started to completed |
 | --- | --- |
-| `Validate (Node 20, Python 3.12)` | 10:43:39Z to 10:45:22Z |
-| `Validate (Node 18, Python 3.8)` | 10:43:39Z to 10:45:53Z |
-| `Core checks (Node 20, Python 3.12) / Core checks (ubuntu-latest)` | 10:43:39Z to 10:44:16Z |
-| `Core checks (Node 18, Python 3.8) / Core checks (ubuntu-22.04)` | 10:43:39Z to 10:44:21Z |
-| `Validate release package` | 10:43:39Z to 10:43:51Z |
-| `Validate Windows installers` | 10:43:53Z to 10:44:52Z |
-| `Lint workflows and shell` | 10:43:39Z to 10:43:44Z |
-| `Audit the pins a pull request changes` | 10:43:39Z to 10:43:46Z |
+| `Validate (Node 20, Python 3.12)` | 09:14:35Z to 09:16:16Z |
+| `Validate (Node 18, Python 3.8)` | 09:14:35Z to 09:16:34Z |
+| `Core checks (Node 20, Python 3.12) / Core checks (ubuntu-latest)` | 09:14:35Z to 09:15:12Z |
+| `Core checks (Node 18, Python 3.8) / Core checks (ubuntu-22.04)` | 09:14:35Z to 09:15:21Z |
+| `Validate release package` | 09:14:35Z to 09:14:46Z |
+| `Validate Windows installers` | 09:14:48Z to 09:15:35Z |
+| `Lint workflows and shell` | 09:14:35Z to 09:14:41Z |
+| `Audit the pins a pull request changes` | 09:14:35Z to 09:14:39Z |
 
-The commit's whole list holds twenty-one rows, and only the two Workers Builds rows are not
-`success`. **Required checks on the tip of main are not red** and **Required checks match the
-ruleset** passed too, so the two red rows blocked nothing and did not block this merge. This
-reading queried the commit's whole check list, so it covers every row.
+This reading queried the two Workers Builds names and those eight checks, not the commit's
+whole list, so it does not count the rows that are neither. The two red rows are not among
+the eight, so they blocked nothing and did not block this merge.
 
 The live hostnames were not re-read for this entry; the last read of them is the 15:26Z one
 under **Reading, 2026-12-09 (after #308): `83cf9a8`, read at 15:26Z** above. The error behind
-these same-second failures stays unconfirmed for the second Worker, whose build log the token
+the sub-second failures stays unconfirmed for the second Worker, whose build log the token
 here cannot read.
 
-## Reading, 2026-12-10 (after #343): `91be125`, read at 11:19Z
+## Reading, 2026-12-10 (after #331): `85207a5`, read at 09:40Z
 
-Read at 11:19Z on 2026-12-10, on `91be125` — the squash merge of PR #343, the commit
-that recorded the `57c323b` reading, pushed at 11:16:33Z — to see whether either connection
-moved when that merge landed. Both fired again, and both failed in the second they started.
+Read at 09:40Z on 2026-12-10, on `85207a5` — the squash merge of PR #331, the commit that
+printed the walk line for a streak the listing cannot date, pushed at 06:49:00Z — to see what
+the two connections do when that merge lands. Both fired again, and both failed in the second
+they started.
 
 | Check run | Check run id | Build, started to completed | Conclusion |
 | --- | --- | --- | --- |
-| `Workers Builds: cloudflarediagnostictool-v1` | `149107885606` | `af08b31f-ee7f-4522-b780-96c954b50e2d`, 11:17:14Z to 11:17:14Z | `failure` |
-| `Workers Builds: cloudflare-network-diagnostic-tool-v1-0` | `149107900613` | `e11313bf-4388-4115-b1c0-389effdb039b`, 11:17:15Z to 11:17:15Z | `failure` |
+| `Workers Builds: cloudflarediagnostictool-v1` | `148959940095` | `328e43ec-d097-40cf-8769-444c70aae038`, 06:49:38Z to 06:49:38Z | `failure` |
+| `Workers Builds: cloudflare-network-diagnostic-tool-v1-0` | `148959943400` | `51fcab1e-ec81-4f94-ab4a-95d3ae71ceff`, 06:49:38Z to 06:49:38Z | `failure` |
 
-Both rows come from app `85455` and share one check suite, `131199454614`, and both carry
-`output.text: null` with `annotations_count: 0`, so neither check says why it failed. Their
-`output.summary` names the build and its `/production/builds/…` page, and that summary is
-where the two build IDs above come from. The pair starts one second apart, and each row's own
-start equals its own finish. This commit carries no second, stranded row: the list holds
-exactly these two `Workers Builds` rows, and both are `completed`.
+Both rows come from app `85455` and share one check suite, `131083383399`, and both carry
+`output.text: null`, so neither check says why it failed. Their `output.summary` names the
+build and its `/production/builds/…` page, and that summary is where the two build IDs above
+come from. The pair starts in the same second, so each row's own start equals its own finish.
+This commit carries no second, stranded row: the list holds exactly these two `Workers
+Builds` rows, and both are `completed`.
 
 **Everything else required is green.** The eight checks ruleset `27486599` requires all
 completed with conclusion `success`:
 
 | Required check | Started to completed |
 | --- | --- |
-| `Validate (Node 20, Python 3.12)` | 11:16:42Z to 11:18:14Z |
-| `Validate (Node 18, Python 3.8)` | 11:16:42Z to 11:18:45Z |
-| `Core checks (Node 20, Python 3.12) / Core checks (ubuntu-latest)` | 11:16:42Z to 11:17:23Z |
-| `Core checks (Node 18, Python 3.8) / Core checks (ubuntu-22.04)` | 11:16:42Z to 11:17:32Z |
-| `Validate release package` | 11:16:42Z to 11:16:53Z |
-| `Validate Windows installers` | 11:16:56Z to 11:18:01Z |
-| `Lint workflows and shell` | 11:16:42Z to 11:16:47Z |
-| `Audit the pins a pull request changes` | 11:16:42Z to 11:16:47Z |
+| `Validate (Node 20, Python 3.12)` | 06:49:06Z to 06:50:33Z |
+| `Validate (Node 18, Python 3.8)` | 06:49:07Z to 06:51:25Z |
+| `Core checks (Node 20, Python 3.12) / Core checks (ubuntu-latest)` | 06:49:07Z to 06:49:44Z |
+| `Core checks (Node 18, Python 3.8) / Core checks (ubuntu-22.04)` | 06:49:06Z to 06:49:50Z |
+| `Validate release package` | 06:49:06Z to 06:49:18Z |
+| `Validate Windows installers` | 06:49:20Z to 06:50:15Z |
+| `Lint workflows and shell` | 06:49:06Z to 06:49:11Z |
+| `Audit the pins a pull request changes` | 06:49:06Z to 06:49:10Z |
 
-The commit's whole list holds twenty-one rows, and only the two Workers Builds rows are not
-`success`. **Required checks on the tip of main are not red** and **Required checks match the
-ruleset** passed too, so the two red rows blocked nothing and did not block this merge. This
-reading queried the commit's whole check list, so it covers every row.
+The commit's whole list holds twenty-one rows: the two Workers Builds rows, the eight required
+checks above, three CodeQL `Analyze` jobs, five audits — of the alert register, of both
+Node.js dependency trees, of the pinned actions and images, and of the published releases —
+**Required checks match the ruleset** and **Required checks on the tip of main are not red**,
+all `success`. `Supabase Preview` is the one other row: `in_progress` with
+`completed_at: null`, started at 06:49:03Z and still unfinished when the list was read two
+hours and fifty-one minutes later, and not one of the eight.
+
+**Required checks on the tip of main are not red** and **Required checks match the ruleset**
+passed too, so the two red rows blocked nothing and did not block this merge. This reading
+queried the commit's whole check list, so it covers every row.
 
 The live hostnames were not re-read for this entry; the last read of them is the 15:26Z one
 under **Reading, 2026-12-09 (after #308): `83cf9a8`, read at 15:26Z** above. The error behind
-these same-second failures stays unconfirmed for the second Worker, whose build log the token
+the sub-second failures stays unconfirmed for the second Worker, whose build log the token
+here cannot read.
+
+## Reading, 2026-12-10 (after #320): `b4a540b`, read at 09:41Z
+
+Read at 09:41Z on 2026-12-10, on `b4a540b` — the squash merge of PR #320, the commit that
+puts a daily entry in the audit's cron beside the quarter-hour one, pushed at 09:37Z — to
+see what the two connections do when that merge lands. Both fired again, and both failed in
+the second they started.
+
+| Check run | Check run id | Build, started to completed | Conclusion |
+| --- | --- | --- | --- |
+| `Workers Builds: cloudflarediagnostictool-v1` | `149048233631` | `70abcf54-0428-49f5-9ccb-a106ebdd982c`, 09:38:26Z to 09:38:26Z | `failure` |
+| `Workers Builds: cloudflare-network-diagnostic-tool-v1-0` | `149048269276` | `d58d099e-9ec8-4dd3-be7f-1dfa38e0c42b`, 09:38:30Z to 09:38:30Z | `failure` |
+
+Both rows come from app `85455` and share one check suite, and both carry
+`output.text: null` with `annotations_count: 0`, so neither check says why it failed. Their
+`output.summary` names the build and its `/production/builds/…` page, and that summary is
+where the two build IDs above come from. The pair starts four seconds apart, so the rule
+stays each row's own start equal to its own finish.
+
+This commit carries no second, stranded row: the list holds exactly these two `Workers
+Builds` rows, and both are `completed`.
+
+**Everything else required is green.** The eight checks ruleset `27486599` requires all
+completed with conclusion `success`:
+
+| Required check | Started to completed |
+| --- | --- |
+| `Validate (Node 20, Python 3.12)` | 09:37:20Z to 09:39:01Z |
+| `Validate (Node 18, Python 3.8)` | 09:37:20Z to 09:39:19Z |
+| `Core checks (Node 20, Python 3.12) / Core checks (ubuntu-latest)` | 09:37:20Z to 09:38:06Z |
+| `Core checks (Node 18, Python 3.8) / Core checks (ubuntu-22.04)` | 09:37:20Z to 09:38:10Z |
+| `Validate release package` | 09:37:20Z to 09:37:32Z |
+| `Validate Windows installers` | 09:37:34Z to 09:38:23Z |
+| `Lint workflows and shell` | 09:37:20Z to 09:37:32Z |
+| `Audit the pins a pull request changes` | 09:37:20Z to 09:37:31Z |
+
+The commit's whole list holds twenty-one rows: the two Workers Builds rows, the eight
+required checks above, three CodeQL `Analyze` jobs, five audits — of the alert register, of
+both Node.js dependency trees, of the pinned actions and images, and of the published
+releases — **Required checks match the ruleset**, **Required checks on the tip of main are
+not red**, and `Supabase Preview`, all `success`. Only the two Workers Builds rows are
+`failure`.
+
+**Required checks on the tip of main are not red** and **Required checks match the ruleset**
+passed too, so the two red rows blocked nothing and did not block this merge. This reading
+queried the commit's whole check list — `statusCheckRollup` returned twenty-one rows and
+none was `in_progress` — so it covers every row.
+
+The live hostnames were not re-read for this entry; the last read of them is the 15:26Z one
+under **Reading, 2026-12-09 (after #308): `83cf9a8`, read at 15:26Z** above. The error behind
+the sub-second failures stays unconfirmed for the second Worker, whose build log the token
+here cannot read.
+
+## Reading, 2026-12-10 (after #336): `1c41627`, read at 10:40Z
+
+Read at 10:40Z on 2026-12-10, on `1c41627` — the squash merge of PR #336, the commit that
+recorded the 09:05Z reading and pinned revision 54, pushed at 10:37Z — to see what the two
+connections do when that merge lands. Both fired again, and both failed in the second they
+started.
+
+| Check run | Check run id | Build, started to completed | Conclusion |
+| --- | --- | --- | --- |
+| `Workers Builds: cloudflarediagnostictool-v1` | `149084732670` | `48fc3864-5f76-471d-997a-ae50c0d73792`, 10:38:42Z to 10:38:42Z | `failure` |
+| `Workers Builds: cloudflare-network-diagnostic-tool-v1-0` | `149084731142` | `77946bc5-d776-4045-ad0f-c6e99b08e26e`, 10:38:42Z to 10:38:42Z | `failure` |
+
+Both rows come from app `85455` and share one check suite, `131181360380`, and their
+`output.summary` names the build and its `/production/builds/…` page, which is where the two
+build IDs above come from. Both rows start in the same second, and each row's own start
+equals its own finish. This commit carries no second, stranded row: the list holds exactly
+these two `Workers Builds` rows, and both are `completed`.
+
+**Everything else required is green.** The eight checks ruleset `27486599` requires all
+completed with conclusion `success`:
+
+| Required check | Started to completed |
+| --- | --- |
+| `Validate (Node 20, Python 3.12)` | 10:38:03Z to 10:39:28Z |
+| `Validate (Node 18, Python 3.8)` | 10:38:03Z to 10:40:08Z |
+| `Core checks (Node 20, Python 3.12) / Core checks (ubuntu-latest)` | 10:38:03Z to 10:38:41Z |
+| `Core checks (Node 18, Python 3.8) / Core checks (ubuntu-22.04)` | 10:38:03Z to 10:38:50Z |
+| `Validate release package` | 10:38:03Z to 10:38:15Z |
+| `Validate Windows installers` | 10:38:17Z to 10:39:13Z |
+| `Lint workflows and shell` | 10:38:03Z to 10:38:11Z |
+| `Audit the pins a pull request changes` | 10:38:02Z to 10:38:12Z |
+
+The commit's whole list holds twenty-one rows: the two Workers Builds rows, the eight
+required checks above, three CodeQL `Analyze` jobs, five audits — of the alert register, of
+both Node.js dependency trees, of the pinned actions and images, and of the published
+releases — **Required checks match the ruleset**, **Required checks on the tip of main are
+not red**, and `Supabase Preview`, all `success`. Only the two Workers Builds rows are
+`failure`, and neither is one of the eight.
+
+**Required checks on the tip of main are not red** and **Required checks match the ruleset**
+passed too, so the two red rows blocked nothing and did not block this merge. GitHub marks
+the commit's whole rollup `failure` for those two rows alone. This reading queried the
+commit's whole check list — `statusCheckRollup` returned twenty-one rows and none was
+`in_progress` — so it covers every row.
+
+The live hostnames were not re-read for this entry; the last read of them is the 15:26Z one
+under **Reading, 2026-12-09 (after #308): `83cf9a8`, read at 15:26Z** above. The error behind
+the sub-second failures stays unconfirmed for the second Worker, whose build log the token
 here cannot read.
 
 ## Reading, 2026-12-10 (after #347): `8f03383`, read at 11:38Z
@@ -962,9 +1076,9 @@ these same-second failures stays unconfirmed for the second Worker, whose build 
 here cannot read.
 
 [//]: # "fb-suggestion: eyJpZCI6ImItMW50cDN3NCIsImtpbmQiOiJpZCIsImhhc2giOiIwaGEzY2MyIn0"
-[//]: # "fb-suggestion: eyJpZCI6ImItMG9jeTRkYSIsImtpbmQiOiJpZCIsImhhc2giOiIxeWY0aDVqIn0"
+[//]: # "fb-suggestion: eyJpZCI6ImItMG9jeTRkYSIsImtpbmQiOiJpZCIsImhhc2giOiIwYjRqencwIn0"
 [//]: # "fb-suggestion: eyJpZCI6ImItMGdrOGo3diIsImtpbmQiOiJpZCIsImhhc2giOiIxZ3FvODlmIn0"
-[//]: # "fb-suggestion: eyJpZCI6ImItMDYzbmRyNiIsImtpbmQiOiJpZCIsImhhc2giOiIwemR4dnhnIn0"
+[//]: # "fb-suggestion: eyJpZCI6ImItMDYzbmRyNiIsImtpbmQiOiJpZCIsImhhc2giOiIwYjU3NWsyIn0"
 [//]: # "fb-suggestion: eyJpZCI6ImItMWp4YXR6ciIsImtpbmQiOiJpZCIsImhhc2giOiIxYmQzZzU5In0"
 [//]: # "fb-suggestion: eyJpZCI6ImItMTlwYTF1dCIsImtpbmQiOiJpZCIsImhhc2giOiIwZnJ1MzV0In0"
 [//]: # "fb-suggestion: eyJpZCI6ImItMWw0dGQ2MyIsImtpbmQiOiJpZCIsImhhc2giOiIxbG9uaHZuIn0"
@@ -1000,3 +1114,11 @@ here cannot read.
 [//]: # "fb-suggestion: eyJpZCI6ImItMDVkdHgzdSIsImtpbmQiOiJpZCIsImhhc2giOiIxMncwYjdrIn0"
 [//]: # "fb-suggestion: eyJpZCI6ImItMWdrNTBsZSIsImtpbmQiOiJpZCIsImhhc2giOiIwZ2FsYmFxIn0"
 [//]: # "fb-suggestion: eyJpZCI6ImItMHZidXAwbCIsImtpbmQiOiJpZCIsImhhc2giOiIwN2pxbzNuIn0"
+[//]: # "fb-suggestion: eyJpZCI6ImItMDRlcndoYy45Iiwia2luZCI6ImlkIiwiaGFzaCI6IjA0ZXJ3aGMiLCJvY2N1cnJlbmNlIjo2fQ"
+[//]: # "fb-suggestion: eyJpZCI6ImItMGExNDhmOS44Iiwia2luZCI6ImlkIiwiaGFzaCI6IjBhMTQ4ZjkiLCJvY2N1cnJlbmNlIjo1fQ"
+[//]: # "fb-suggestion: eyJpZCI6ImItMDRlcndoYy42Iiwia2luZCI6ImlkIiwiaGFzaCI6IjA0ZXJ3aGMiLCJvY2N1cnJlbmNlIjo3fQ"
+[//]: # "fb-suggestion: eyJpZCI6ImItMGExNDhmOS41Iiwia2luZCI6ImlkIiwiaGFzaCI6IjBhMTQ4ZjkiLCJvY2N1cnJlbmNlIjo2fQ"
+[//]: # "fb-suggestion: eyJpZCI6ImItMDRlcndoYy43Iiwia2luZCI6ImlkIiwiaGFzaCI6IjA0ZXJ3aGMiLCJvY2N1cnJlbmNlIjo4fQ"
+[//]: # "fb-suggestion: eyJpZCI6ImItMGExNDhmOS42Iiwia2luZCI6ImlkIiwiaGFzaCI6IjBhMTQ4ZjkiLCJvY2N1cnJlbmNlIjo3fQ"
+[//]: # "fb-suggestion: eyJpZCI6ImItMDRlcndoYy44Iiwia2luZCI6ImlkIiwiaGFzaCI6IjA0ZXJ3aGMiLCJvY2N1cnJlbmNlIjo5fQ"
+[//]: # "fb-suggestion: eyJpZCI6ImItMGExNDhmOS43Iiwia2luZCI6ImlkIiwiaGFzaCI6IjBhMTQ4ZjkiLCJvY2N1cnJlbmNlIjo4fQ"

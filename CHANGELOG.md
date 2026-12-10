@@ -14,6 +14,15 @@ entries have been removed. The first version in this repository is `1.0.0`.
 ## [Unreleased]
 
 ### Added
+- `Tools/check-workers-builds.py` judges one commit by the check runs it carries: it names
+  every `Workers Builds:` row and compares the other checks with the count on a commit
+  from before the disconnect, so the two red rows, a list below that count and a read that
+  stopped at the page limit each end in their own message instead of a count that reads
+  clean. The read asks the GitHub API and takes the commit to judge and the before commit
+  on the command line, so `Tools/run-tests.py` leaves it to Part C of
+  `docs/Workers-Builds.md` and `Tools/check-workflows.py` names it as run by no workflow.
+  `Tools/test_check_workers_builds.py` pins the pass, still-firing and short-list endings
+  from replayed answers, with no network.
 - `Tools/check-python-width.py` counts the prose lines of `Tools/*.py` and `server/*.py`
   that run past 93 columns: a line inside a docstring, or one that holds only a comment, is
   prose and is measured, while a code line is not however long it is, and neither is a
@@ -27,26 +36,22 @@ entries have been removed. The first version in this repository is `1.0.0`.
   watches the streak sees that every `Main health` run names both checks with that
   zero-second duration, dates the streak against a seven-day deadline and files one issue
   once it passes it, without failing, since neither check is required.
-- `Tools/check-workflows.py` holds the alert-register guard to the three files it diffs,
-  to `--report-only` on the line that runs the base branch's checker, and to a pull
-  request, so an edit that drops one path, the flag or the step's `if:` fails the pull
-  request instead of leaving every run green with the comparison gone. A push carries no
-  base branch, so a guard that ran on one would name an empty base and fail the merge
-  that changed the register. Every comparison that `if:` makes against
-  `github.event_name` has to name the pull request and be a bare equality: a conjunction
-  can bring a push or the cron in beside it, a `!=` admits every event it does not
-  exclude, an ordering compares two strings without asking which event this is, and a
-  negation around the comparison names the pull request inside its brackets and runs on
-  everything outside them. Only single quotes are read, since an expression holds no
-  double-quoted string, and the value is a quoted string or a bare word, so a bracket
-  around the comparison is not taken for part of it. The flag is held on the interpreter
-  line rather than as a word anywhere in the step, because the step also asks whether the
-  base copy knows it. `Tools/test_check_workflows.py` pins each dropped path, a guard
-  whose diff is gone, a guard with no limit, limited to a push, widened past a pull
-  request, naming a second event beside one, negating one, negating the limit itself or
-  ordering the events, a bracketed reversal, a comparison in double quotes, the same as a
-  double-quoted YAML scalar, a comparison without the flag, a flag named only in the
-  probe and the shipped workflow.
+- The main health audit's deadline step has a drill of its own, in two halves:
+  `simulate_escalation` stages one `escalate: ` line so the step files its issue, and
+  `simulate_cut_walk` stages one `walk: incomplete` line and no escalation, so the step
+  must leave that issue open rather than read its silence as a clear. Both are
+  dispatch-only booleans that default to false, stage the log after the audit and succeed;
+  both file under a `DEADLINE_DRILL_ISSUE` title of their own, and the next successful run
+  that is not a drill closes it. The closer closes nothing on either, because a staged log
+  judged nothing. `Tools/check-workflows.py` holds both inputs, both staged lines, the
+  title choice and that cleanup in place, and `Tools/test_check_workflows.py` drops each
+  to prove it fails.
+- A read that fails inside the main health audit's streak walk now prints one
+  `walk: incomplete` line, as a stop on the walk's budget already did, so the workflow
+  leaves the deadline issue open instead of reading the run's silence as a clear. The
+  notices still keep the dates the walk reached and the audit still does not fail.
+  `Tools/test_check_main_health.py` pins the line for a failed check-run read and for a
+  failed page of the commit listing.
 - `Tools/check-workflows.py` fails a workflow step that reads `github.base_ref` unless its
   `if:` limits it to a pull request, since only a pull request has a base branch: a push,
   the cron and a dispatch leave the value empty, so the step reads nothing or fails on an
@@ -82,7 +87,12 @@ entries have been removed. The first version in this repository is `1.0.0`.
   concluded, and a run still queued on an older commit did the same.
   `Tools/test_check_main_health.py` pins the queued newest commit keeping its streak, the
   count of commits the notice says it covered, and a check whose only other run is still
-  running not being a streak.
+  running not being a streak. The walk that dates a streak for its deadline now applies one
+  rule on both sides of the window: it starts at the oldest commit that concluded the check
+  red rather than the oldest one that only reported it, a commit that concluded it green or
+  did not report it ends the walk, and a commit whose run is still queued dates nothing and
+  ends nothing, as in the window. `Tools/test_check_main_health.py` pins the start and the
+  queued commit that walk passes.
 - The width checks exempt a run past the limit — a link whose URL alone is over — rather
   than the whole line, so the prose beside such a link is measured and wrapped and a
   sentence that is itself too long around one is fixed until only the link is over. The
@@ -153,15 +163,15 @@ entries have been removed. The first version in this repository is `1.0.0`.
   escalation, the escapes and a run with nothing to report writing neither.
 - The main health audit gives a non-required check a deadline rather than noticing it on
   every run forever: it walks back past the five-commit window while each commit ran the
-  check red, dates the oldest commit that carried the streak, and past seven days
+  check red, dates the oldest commit that concluded it red, and past seven days
   (`--deadline-days`) prints one `escalate: ` line instead of the notice. The walk follows
   the listing onto its next page when the commits it was handed run out, because a bound of
   one page dated this repository's four-day `Workers Builds` streak as a few hours old and
   no run could ever have escalated it; it pays one check-run read per commit walked, shared
-  by every check red there, stops at the first commit that did not run the check red and at
-  `WALK_LIMIT` commits, and walks to that boundary rather than stopping at the first date
-  old enough to escalate, since a commit's date is when it was written rather than when it
-  landed.
+  by every check red there, stops at the first commit that concluded it green or did not
+  report it and at `WALK_LIMIT` commits, and walks to that boundary rather than stopping at
+  the first date old enough to escalate, since a commit's date is when it was written rather
+  than when it landed.
   `.github/workflows/main-health-audit.yml` files one issue for those lines, found by its
   title, and closes it when a run prints none, so a run every fifteen minutes files one
   issue instead of ninety-six; it still does not fail the audit, since a check nothing
@@ -1387,6 +1397,17 @@ entries have been removed. The first version in this repository is `1.0.0`.
   cron no later commit restored, a commit the checkout does not have, a comment quoting the
   cron, a cron whose text another cron contains, a move that quotes the cron it moved off,
   a restored cron, and the same pin spelled out and shortened.
+- The Windows CI job runs `node installers/cli.js install` and then
+  `node installers/cli.js status`, and then `installers/install-mcp-server.py` with
+  `install` and `status`, so the folder both pick from `APPDATA` is proved on a real
+  Windows runner rather than under a faked platform. Each pass then checks that its
+  server, both config files and the log landed in
+  `%APPDATA%\Cloudflare-MCP`, so a change that writes the old `%USERPROFILE%\.local` path
+  again fails there. `install-mcp-server.py` gains the `status` command the CLI already
+  has: it names the folder, checks that both config files name one server, and that
+  they start the installed `server/index.py` with this Python, so a Node install left
+  on top of it fails the check. The step reads `$LASTEXITCODE` after each of its four
+  native commands, so a later success cannot hide an earlier failure.
 
 ### Removed
 - `.github/workflows/schedule-probe.yml`, the temporary probe whose own note said to remove
@@ -2359,6 +2380,21 @@ entries have been removed. The first version in this repository is `1.0.0`.
   TLS with a certificate the session is told to trust, and asserts the shared message on
   each server; `Tools/test_doh_deadline.py` pins the mapping where
   the socket chain is reachable and where it is not.
+- Every installer writes both `config/mcp-server.json` and `config/mcp-client.json` from
+  one entry, so a second install into the same folder cannot leave the two naming different
+  servers. `installers/cli.js` wrote only the server config, which left the client config
+  of whichever installer ran before it, aimed at the server the new install had replaced;
+  it writes both now, and `cloudflare-mcp status` reads both and fails when they disagree
+  rather than only checking that the server config exists. `Tools/check-installers.py`
+  installs every installer a second time into one folder and compares the two entries
+  after each.
+- `installers/cli.js` and `installers/install-mcp-server.py` keep the install under
+  `%APPDATA%\Cloudflare-MCP` on Windows, the folder both `.ps1` installers write, so
+  `cloudflare-mcp status` reads a PowerShell install instead of an empty folder under
+  `%USERPROFILE%\.local`. Both read the folder from `APPDATA` and stop with a message
+  when that variable is unset. `Tools/check-installers.py` points `APPDATA` and its
+  expected config directory at the temporary folder on Windows, so the check writes
+  nothing to the profile it runs in.
 
 ### Security
 - `export_results` defuses CSV formula injection (CWE-1236) in both servers: a string cell

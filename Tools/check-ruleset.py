@@ -77,7 +77,8 @@ not read as a drift, and it reads nothing from the stored ruleset either. Two mo
 traceback naming no check, so the reporter's two remaining branches run against real GitHub
 too; each says first that the failure was asked for. No further drill inputs follow: those
 are the last branches the reporter can take. The body those branches build is composed in
-`Tools/ruleset-audit-issue.sh` rather than in the step, so `Tools/test_ruleset_audit_issue.py`
+`Tools/ruleset-audit-issue.sh` rather than in the step,
+so `Tools/test_ruleset_audit_issue.py`
 can run all four against fake logs on every `Tools/run-tests.py` run, and the workflow hands
 the script the log, the run URL and the four inputs as they are.
 

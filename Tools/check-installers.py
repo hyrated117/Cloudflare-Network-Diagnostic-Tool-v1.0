@@ -6,10 +6,17 @@ point at a real, absolute script that answers a JSON-RPC session. The installers
 once wrote a relative "index.py", which MCP clients resolved against their own
 working directory and could not launch.
 
+Each installer must also write both config files, naming one server. They share a
+folder, so an installer that wrote only one of them left the second install's
+"mcp-server.json" beside the earlier "mcp-client.json", and a client that read the
+client file launched the server the other file had replaced. The pass below runs
+the installers a second time into one folder to hold that.
+
 By default the installers in this repository are checked. Pass --installers-root
 to check the copy inside an extracted release archive instead:
 
-    python3 Tools/check-archive.py dist/v1.0.0/mcp-installer-pack.tar.gz --extract-to dist/pack
+    python3 Tools/check-archive.py dist/v1.0.0/mcp-installer-pack.tar.gz
+                                   --extract-to dist/pack
     python3 Tools/check-installers.py --installers-root dist/pack
 """
 
@@ -24,6 +31,9 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 CLIENT_ENTRY = ("servers", "cloudflare-diagnostics")
+# Where the install lands under the home folder the check gives it. Windows keeps it
+# under %APPDATA%, which the CLI and the Python installer read from that variable.
+INSTALL_DIR = Path("Cloudflare-MCP") if os.name == "nt" else Path(".local") / "cloudflare-mcp"
 PROTOCOL = "2024-11-05"
 EXPECTED_TOOLS = ["dns_check", "doh_test", "trace_route", "health_score", "export_results"]
 SESSION = "".join(
@@ -108,13 +118,37 @@ def check_config(label, path, keys=()):
     handshake(label, launcher, script)
 
 
-def run_installer(label, command, workdir, client_config=True):
-    home = workdir / label
-    home.mkdir()
+def check_agreement(label, config_dir):
+    """Both config files must name the same launcher and the same server script."""
+    try:
+        server = json.loads((config_dir / "mcp-server.json").read_text(encoding="utf-8"))
+        client = json.loads((config_dir / "mcp-client.json").read_text(encoding="utf-8"))
+        for key in CLIENT_ENTRY:
+            client = client[key]
+        server_entry = (server.get("command"), list(server.get("args") or []))
+        client_entry = (client.get("command"), list(client.get("args") or []))
+    except (OSError, KeyError, TypeError, json.JSONDecodeError) as error:
+        return fail(f"{label}: cannot compare the two config files: {error}")
+
+    if server_entry != client_entry:
+        return fail(
+            f"{label}: mcp-server.json names {server_entry[0]} {server_entry[1]}, "
+            f"mcp-client.json names {client_entry[0]} {client_entry[1]}"
+        )
+    print(f"ok {label}: both config files name one server")
+
+
+def run_installer(label, command, home):
+    home.mkdir(parents=True, exist_ok=True)
+    environment = {**os.environ, "HOME": str(home)}
+    if os.name == "nt":
+        # Every installer reads %APPDATA% on Windows, so point that at the same folder
+        # and the run writes nothing to the real profile.
+        environment["APPDATA"] = str(home)
     completed = subprocess.run(
         command,
         cwd=tree_root,
-        env={**os.environ, "HOME": str(home)},
+        env=environment,
         capture_output=True,
         encoding="utf-8",
         text=True,
@@ -122,10 +156,10 @@ def run_installer(label, command, workdir, client_config=True):
     if completed.returncode != 0:
         return fail(f"{label}: installer exited {completed.returncode}: {completed.stderr.strip()}")
 
-    config_dir = home / ".local" / "cloudflare-mcp" / "config"
+    config_dir = home / INSTALL_DIR / "config"
     check_config(f"{label} server config", config_dir / "mcp-server.json")
-    if client_config:
-        check_config(f"{label} client config", config_dir / "mcp-client.json", CLIENT_ENTRY)
+    check_config(f"{label} client config", config_dir / "mcp-client.json", CLIENT_ENTRY)
+    check_agreement(label, config_dir)
 
 
 def main():
@@ -146,16 +180,27 @@ def main():
         return 1
     print(f"checking installers in {tree_root}")
 
+    installers = [
+        ("install-mcp-server.sh", ["bash", "installers/install-mcp-server.sh"]),
+        ("install-mcp-unified.sh", ["bash", "installers/install-mcp-unified.sh"]),
+        ("install-mcp-server.py", [sys.executable, "installers/install-mcp-server.py"]),
+    ]
+    node = shutil.which("node")
+    if node:
+        installers.append(("cli.js", [node, "installers/cli.js", "install"]))
+
     with tempfile.TemporaryDirectory() as tmp:
         workdir = Path(tmp)
-        run_installer("install-mcp-server.sh", ["bash", "installers/install-mcp-server.sh"], workdir)
-        run_installer("install-mcp-unified.sh", ["bash", "installers/install-mcp-unified.sh"], workdir)
-        run_installer(
-            "install-mcp-server.py", [sys.executable, "installers/install-mcp-server.py"], workdir
-        )
-        node = shutil.which("node")
-        if node:
-            run_installer("cli.js", [node, "installers/cli.js", "install"], workdir, client_config=False)
+        for label, command in installers:
+            run_installer(label, command, workdir / "alone" / label)
+
+        # One folder, one installer after another. The checks run after each install,
+        # so an installer that overwrote only one of the two files fails here even
+        # though the install alone passed above.
+        print("installing every installer again into one folder")
+        shared = workdir / "shared"
+        for label, command in installers:
+            run_installer(f"{label} into a used folder", command, shared)
 
     if failures:
         print(f"{len(failures)} installer check(s) failed", file=sys.stderr)

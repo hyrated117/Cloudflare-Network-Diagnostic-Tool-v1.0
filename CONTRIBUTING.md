@@ -160,6 +160,27 @@ only that every green run since has said nothing about the doc, so the warning i
 for the live read. A live read that passes says to record today's date there; a date that
 is not `YYYY-MM-DD`, or is after today, is refused, since it would never come due.
 
+Recording that read is no longer a hand copy. `Tools/pin-runbook.py` takes the three
+things a reader with the doc open has — the text as the app serves it, the block outline it
+serves beside that text, and the revision it shows — and writes both copies and the state
+from them:
+
+```bash
+python3 Tools/pin-runbook.py --live <doc-as-served.md> --outline <block-outline.txt> \
+    --revision <n>
+```
+
+The record is written byte for byte, so its character count is the app's `totalChars`; the
+runbook is its body, with the app's blank line above the seals and the seals themselves
+dropped. The digest is the record's own, and `recorded` is the day of the read — today,
+unless `--recorded <day>` says otherwise. The guard then runs on what was written, with
+the same three arguments, so a re-pin is one command and its own check. A read with no seal
+lines, a seal the outline does not carry, a revision older than the pin, a `recorded` that
+is not a day or is after today, and a text with carriage returns or no final newline are
+refused before anything is written, and so is a read that names one of the tree's three
+files; a pin the guard refuses after the write is put back, so a refused command leaves the
+tree as it was. `--artifact <id>` names the doc where the state pins none.
+
 A skip's reason is prose, so the rule holds it to the tree as well: every workflow the
 reason names must exist and must run that file in a `run:` block, a reason that names no
 workflow fails because a file some other step happens to mention backs no claim, and a
@@ -487,6 +508,18 @@ without the input: the staged pass carries an input of its own and closes it too
 `Tools/check-workflows.py` pins both sentences. The workflow header records what the cron
 has produced, and `Tools/check-audit-runs.py` prints the current count.
 
+The deadline step has two outcomes a settled `main` does not produce, so it carries a
+drill of its own with an input for each: `simulate_escalation` stages one `escalate: ` line
+so the step files its issue, and `simulate_cut_walk` stages one `walk: incomplete` line and
+no escalation, whose silence must leave that issue open. Both run after the audit and
+succeed, since the step runs only on a pass, and both file under `DEADLINE_DRILL_ISSUE`:
+under the real title a drill's escalation would read as a check past its deadline that no
+push can repair, and the cut walk beside it would leave that false finding open. The
+closer exits with a notice on either input, so a staged log closes no issue, and the next
+successful run that is not a drill closes the drill's issue. The two dispatches are run
+back-to-back, and `Tools/check-workflows.py` holds both inputs, both staged lines, the
+title choice and the cleanup in place.
+
 The pin, ruleset and verify-release audits hold the same second title, for the same reason
 in their own form: they comment a body onto the open issue rather than replacing it, and a
 drill reaches that reporter. With one title, a `simulate_failure` dispatch — or, on the
@@ -796,17 +829,19 @@ a streak, and one that passed on any of them is not; a run still queued or in pr
 not counted either way, so one still queued on the newest commit keeps the streak the
 commits behind it carry. That notice has a deadline of seven
 days (`--deadline-days`), because a sentence printed on every run is one a reader learns to
-skip: the audit walks back past the window while each commit ran the check red and dates
-the oldest commit that carried it — a commit that did not report it, ran it green or was
-still running it ends the walk, so the date reached is a lower bound the report calls "at
-least". The walk follows the listing onto its next page when the commits it was handed run
-out, and pays one check-run read per commit walked, shared by every check that is red
-there, and one listing read per `COMMIT_PAGE` commits; the listings carry each commit's
+skip: the audit dates the oldest commit that concluded the check red, walking back past the
+window while each commit ran it red; a commit that concluded it green or did not report it
+ends the walk, a commit whose run is still queued dates nothing and ends nothing, and the
+date reached is a lower bound the report calls "at least". The walk follows the listing
+onto its next page when the commits it was handed run out, and pays one check-run read per
+commit walked, shared by every check that is red there, and one listing read per
+`COMMIT_PAGE` commits; the listings carry each commit's
 date, so dating a streak reads nothing new. A repository that lands a page of commits
 inside the deadline would otherwise never date a streak past it: this one lands a hundred
 commits in a day and a half, and a walk bounded by the first page dated a four-day streak
 as a few hours old, so neither `Workers Builds` check could ever have escalated. It stops
-at the first commit that did not run the check red, or at `WALK_LIMIT` commits, so a check
+at the first commit that concluded the check green or did not report it, or at
+`WALK_LIMIT` commits, so a check
 red since the repository began still costs a read per commit walked rather than per commit
 that has ever landed, and it walks to that boundary rather than stopping once the date is
 old enough to escalate: a commit's date is when it was written, not when it landed, and
@@ -829,9 +864,10 @@ issue for those lines, found by its title and closed by a run that prints none, 
 every fifteen minutes files one issue rather than ninety-six; a listing that carries no
 date leaves the notice as it was and warns, since a deadline is not worth failing a tip
 over; so does a read that fails in the walk, which keeps the dates the walk reached rather
-than failing the run. `Tools/check-workflows.py` holds that step to filing once rather
+than failing the run and prints the same `walk: incomplete` line, so the deadline issue
+stays open on it too. `Tools/check-workflows.py` holds that step to filing once rather
 than per run, to closing the issue on a run that prints none, to leaving it open when the
-walk stopped on its budget, and to running only on a pass, so the escalation cannot quietly
+walk stopped short, and to running only on a pass, so the escalation cannot quietly
 go back to being a log line. Those notices are
 printed and counted but do not fail the run, since a red audit would then never go green
 over a condition no merge could fix, and they are appended to the step summary, the one
@@ -970,8 +1006,15 @@ than at tag time.
 A second job on Windows parses `installers/*.ps1` and runs
 `Tools/check-installers.ps1`. It also runs a real `trace_route` through `tracert`
 (`Tools/check-conformance.py --live-trace 127.0.0.1`), so the Windows tracer path is
-exercised instead of only handshaked. It then downloads the archive the Linux
-packaging job uploaded — the same bytes, not a second build — checks its SHA-256,
+exercised instead of only handshaked. The same job runs
+`node installers/cli.js install` and then `node installers/cli.js status`, and then
+`python installers/install-mcp-server.py install` and its `status`, which is the only
+place either `%APPDATA%` folder is read from a real `APPDATA` rather than a faked
+platform, and checks after each pass that the files landed there. It reads
+`$LASTEXITCODE` after each of those four commands, because a later success replaces
+it, and then downloads
+the archive the Linux packaging job uploaded — the same bytes, not a second build —
+checks its SHA-256,
 extracts it and runs the packaged PowerShell installers against it:
 
 ```powershell

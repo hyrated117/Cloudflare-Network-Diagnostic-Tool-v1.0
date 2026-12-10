@@ -319,7 +319,7 @@ def suite_python():
     )
     if installed.returncode != 0:
         print(
-            f"PyYAML is missing and could not be installed from Tools/wheels: "
+            "PyYAML is missing and could not be installed from Tools/wheels: "
             + last_line(installed.stderr),
             file=sys.stderr,
         )

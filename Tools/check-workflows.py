@@ -5359,10 +5359,10 @@ def check_strict_locale(label, data):
     before = len(problems)
     runner = False
     covered = set()
-    for job_name, job in (data.get("jobs") or {}).items():
+    for job in (data.get("jobs") or {}).values():
         if not isinstance(job, dict):
             continue
-        for number, step in enumerate(job.get("steps") or [], 1):
+        for step in job.get("steps") or []:
             if not isinstance(step, dict) or not isinstance(step.get("run"), str):
                 continue
             if not strict_locale_env(step):

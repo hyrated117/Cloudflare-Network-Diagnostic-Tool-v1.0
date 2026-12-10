@@ -103,6 +103,8 @@ def handshake(label, launcher, script):
 def check_config(label, path, keys=()):
     if not path.is_file():
         return fail(f"{label}: {path} was not written")
+    if path.read_bytes().startswith(b"\xef\xbb\xbf"):
+        return fail(f"{label}: {path} starts with a UTF-8 byte order mark, which JSON parsers reject")
     entry = json.loads(path.read_text(encoding="utf-8"))
     for key in keys:
         entry = entry[key]
@@ -116,6 +118,45 @@ def check_config(label, path, keys=()):
         return fail(f"{label}: command is not executable: {launcher}")
 
     handshake(label, launcher, script)
+
+
+def check_cli_start(label, home):
+    """`cli.js start` hands its stdout to the server, so every line on it must be JSON-RPC.
+
+    handshake() skips lines that are not JSON, which is how a log line printed before the
+    server started went unnoticed: a client reads that line as its first message.
+    """
+    completed = subprocess.run(
+        [shutil.which("node"), "installers/cli.js", "start"],
+        cwd=tree_root,
+        env={
+            **os.environ,
+            "HOME": str(home),
+            "USERPROFILE": str(home),
+            "APPDATA": str(home),
+        },
+        input=SESSION,
+        capture_output=True,
+        encoding="utf-8",
+        text=True,
+        timeout=30,
+    )
+    if completed.returncode != 0:
+        return fail(f"{label}: exited {completed.returncode}: {completed.stderr.strip()[:200]}")
+    lines = [line for line in completed.stdout.splitlines() if line.strip()]
+    stray = []
+    for line in lines:
+        try:
+            if json.loads(line).get("jsonrpc") == "2.0":
+                continue
+        except (ValueError, AttributeError):
+            pass
+        stray.append(line)
+    if stray:
+        return fail(f"{label}: stdout carried non-JSON-RPC output: {stray[0][:100]!r}")
+    if len(lines) != 3:
+        return fail(f"{label}: expected 3 replies on stdout, got {len(lines)}")
+    print(f"ok {label}: stdout is JSON-RPC only")
 
 
 def check_agreement(label, config_dir):
@@ -193,6 +234,9 @@ def main():
         workdir = Path(tmp)
         for label, command in installers:
             run_installer(label, command, workdir / "alone" / label)
+
+        if node:
+            check_cli_start("cli.js start", workdir / "alone" / "cli.js")
 
         # One folder, one installer after another. The checks run after each install,
         # so an installer that overwrote only one of the two files fails here even

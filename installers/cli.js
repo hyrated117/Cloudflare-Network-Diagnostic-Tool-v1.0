@@ -29,12 +29,13 @@ class MCPServerCLI {
     this.serverDir = path.join(this.installDir, 'server');
     this.configDir = path.join(this.installDir, 'config');
     this.logFile = path.join(this.installDir, 'install.log');
+    this.out = console.log;
   }
 
   log(message, level = 'INFO') {
     const timestamp = new Date().toISOString().slice(0, 19).replace('T', ' ');
     const msg = `[${timestamp}] [${level}] ${message}`;
-    console.log(msg);
+    this.out(msg);
     fs.mkdirSync(this.installDir, { recursive: true });
     fs.appendFileSync(this.logFile, `${msg}\n`, 'utf8');
   }
@@ -144,6 +145,9 @@ Commands:
   }
 
   startServer() {
+    // The child inherits stdout and speaks JSON-RPC on it, so every line this process
+    // prints from here on would reach the MCP client as a malformed message.
+    this.out = console.error;
     const serverFile = path.join(this.serverDir, 'index.js');
     if (!fs.existsSync(serverFile)) {
       this.error(`Server file not found: ${serverFile}. Run 'cloudflare-mcp install' first.`);

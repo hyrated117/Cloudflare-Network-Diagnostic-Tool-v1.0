@@ -599,13 +599,42 @@ ALERT_EVENT_ALLOWED = ("'pull_request'",)
 # reads nothing or fails on an empty path, and no run says which. The limit asked of its
 # `if:` is the alert register's guard limit, asked here once for both rules.
 BASE_REF = "github.base_ref"
+BASE_REF_READ = re.compile(r"github\.base_ref\b|github\s*\[\s*['\"]base_ref['\"]\s*\]")
+BASE_REF_FIELDS = ("run", "if", "with", "env")
 # The read is an expression: a message that says the name is empty on a push reads nothing,
 # and neither does a comment naming it. An `if:` is an expression from end to end, and every
 # other field holds one only inside `${{ }}`. The index form names the same value. An
-# expression ends at its own `}}`, not at one a quoted string holds.
-EXPRESSION = re.compile(r"\$\{\{((?:'(?:[^']|'')*'|[^'])*?)\}\}", re.S)
-BASE_REF_READ = re.compile(r"github\.base_ref\b|github\s*\[\s*['\"]base_ref['\"]\s*\]")
-BASE_REF_FIELDS = ("run", "if", "with", "env")
+# expression ends at its own `}}`, not at one a quoted string holds. Finding that end is a
+# walk rather than a pattern: a pattern that skipped a quoted run backtracked on a long run
+# of quotes, which CodeQL reads as a way to stall the check.
+def expression_bodies(text):
+    """The `${{ }}` bodies a field holds, each ended at the `}}` outside its quotes."""
+    bodies = []
+    index = text.find("${{")
+    while index >= 0:
+        start = index + 3
+        cursor = start
+        quoted = False
+        end = -1
+        while cursor < len(text):
+            char = text[cursor]
+            if quoted:
+                if char == "'":
+                    if text[cursor + 1 : cursor + 2] == "'":
+                        cursor += 1
+                    else:
+                        quoted = False
+            elif char == "'":
+                quoted = True
+            elif text.startswith("}}", cursor):
+                end = cursor
+                break
+            cursor += 1
+        if end < 0:
+            break
+        bodies.append(text[start:end])
+        index = text.find("${{", end + 2)
+    return bodies
 
 
 def reads_base_ref(step):
@@ -615,7 +644,7 @@ def reads_base_ref(step):
         texts = value.values() if isinstance(value, dict) else (value,)
         for text in texts:
             text = str(text or "")
-            bodies = (text,) if field == "if" else EXPRESSION.findall(text)
+            bodies = (text,) if field == "if" else expression_bodies(text)
             if any(BASE_REF_READ.search(body) for body in bodies):
                 return True
     return False

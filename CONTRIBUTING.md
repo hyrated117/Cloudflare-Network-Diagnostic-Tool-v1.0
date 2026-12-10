@@ -929,6 +929,12 @@ a job-level `if:` that would report `skipped` instead of checking anything, and 
 the trigger each fail, while the shipped shape passes.
 Requiring a name by hand is how a repository ends up with a check no run ever creates,
 pending on every pull request with no merge button that goes around it.
+A required name can also go unanswered on one commit: a push whose event GitHub never
+delivers starts no run at all, and the contexts it should have reported stay pending on
+that commit for good. A dispatch does not repair it. `workflow_dispatch` starts a run on
+the same commit, but its check runs are not the pull request's checks, so a required check
+on that pull request is still waiting. Only a new commit repairs it, because the commit is
+a fresh push and the same unfiltered workflows answer it.
 
 `lint` closes the other half of that gap without a container: it downloads `actionlint`
 from its release and checks the tarball against the sha256 written beside its version in

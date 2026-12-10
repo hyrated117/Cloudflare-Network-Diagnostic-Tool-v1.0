@@ -131,8 +131,9 @@ a docstring, or a line that holds only a comment, in every `Tools/*.py` and `ser
 counted however long it is, and neither is a trailing comment after code, since the count
 is of sentences rather than of the shape of a line — so it moves by wrapping a sentence
 and not by shortening a name. It is a census and not a gate: it prints every line past
-the limit, how many each file holds and the total, and exits 0, because the tools are not
-wrapped yet and a check that failed would block the work that wraps them.
+the limit, how many each file holds and the total, and exits 0. The wrap is done: no line
+in the 65 files is past the limit, and the census reports 0 in 0 of 65. It stays a census
+rather than a gate, so a new sentence that runs past the limit is reported, not failed.
 
 One check has modes CI cannot run. `Tools/check-runbook-copies.py --live <file>
 --revision <n>` holds the pinned revision and the recorded text to a read of the Freebuff

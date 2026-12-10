@@ -27,7 +27,8 @@ which is how the Windows job exercises the tracert path and the macOS `trace` jo
 traceroute macOS ships.
 
 The DoH cases are served by a loopback HTTP fixture listening on 127.0.0.1:0: it
-returns JSON bodies of exactly 64 KiB and one byte more, a body nested 20,000 levels deep, and a
+returns JSON bodies of exactly 64 KiB and one byte more,
+a body nested 20,000 levels deep, and a
 302, so the shared body cap, the shared parse depth and the refused redirect are asserted
 without contacting a DoH provider. `CNDT_DOH_TEST_ORIGIN` names that fixture's origin, so
 the session also proves a second private target is still refused with the switch set.
@@ -111,7 +112,8 @@ RESET_SETTLE_SECONDS = 0.5
 RESET_ATTEMPTS = 3
 # The same cut over TLS. An https body is read through the TLS layer, where a reset can
 # surface as a different exception than it does on a plaintext connection, so the shared
-# answer is pinned there too. The fixture completes a real handshake with the certificate below
+# answer is pinned there too. The fixture completes a real handshake
+# with the certificate below
 # and cuts the body inside it. The certificate is a loopback test certificate (`CN` and
 # SAN `IP:127.0.0.1`, valid to 2126); each server is told to trust it for this session
 # alone, through `SSL_CERT_FILE` and `NODE_EXTRA_CA_CERTS`, so no check is turned off.

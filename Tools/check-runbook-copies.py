@@ -107,8 +107,15 @@ DOC = "docs/Workers-Builds.md"
 RECORD = "docs/Workers-Builds.artifact.md"
 STATE = "docs/Workers-Builds.state"
 
-# One trailing line per sealed block: the app's base64 of {"id", "kind", "hash"}.
+# One trailing line per sealed block: the app's base64 of {"id", "kind", "hash"}, and,
+# where the block it kept shares its text with another, the block's "occurrence" among
+# those duplicates, which is what tells the two apart.
 SEAL = re.compile(r'^\[//\]: # "fb-suggestion: ([A-Za-z0-9+/=]+)"$')
+# The fields every seal holds, and the one the app adds for a kept block whose text another
+# block shares. The occurrence is a whole number counting from one; a seal without it is a
+# block whose text is its own, and two such seals naming one hash are still refused.
+SEAL_FIELDS = ("id", "kind", "hash")
+SEAL_OCCURRENCE = "occurrence"
 # One line of the block list `read_artifact` serves beside the doc: the block's position,
 # kind, hash, the id the app gave it where it shows one, and the start of its text.
 BLOCK = re.compile(
@@ -219,7 +226,7 @@ def seals(lines):
         problems.append(message)
         faults.append(Fault(RECORD, len(lines) or 1, message))
         return body, [], problems, faults
-    ids, hashes = set(), set()
+    ids, hashes = set(), {}
     sealed = []
     for number, line in enumerate(tail, cut + 1):
         encoded = SEAL.match(line).group(1)
@@ -240,20 +247,43 @@ def seals(lines):
                 "the seal is not one JSON object holding an id, a kind and a hash",
             )
             continue
-        if not isinstance(seal, dict) or set(seal) != {"id", "kind", "hash"}:
+        if (
+            not isinstance(seal, dict)
+            or not set(SEAL_FIELDS) <= set(seal)
+            or set(seal) - set(SEAL_FIELDS) - {SEAL_OCCURRENCE}
+        ):
             refused(
                 problems, faults, RECORD, number, "the seal is not one block id, kind and hash"
             )
             continue
-        if not all(isinstance(value, str) and value for value in seal.values()):
+        if not all(isinstance(seal[name], str) and seal[name] for name in SEAL_FIELDS):
             refused(problems, faults, RECORD, number, "the seal has an empty field")
+            continue
+        occurrence = seal.get(SEAL_OCCURRENCE)
+        if SEAL_OCCURRENCE in seal and (
+            not isinstance(occurrence, int)
+            or isinstance(occurrence, bool)
+            or occurrence < 1
+        ):
+            refused(
+                problems,
+                faults,
+                RECORD,
+                number,
+                "the seal's occurrence is not a positive whole number",
+            )
             continue
         if seal["id"] in ids:
             refused(problems, faults, RECORD, number, f"block {seal['id']!r} is sealed twice")
-        if seal["hash"] in hashes:
-            refused(problems, faults, RECORD, number, f"hash {seal['hash']!r} is sealed twice")
+        # A seal without an occurrence says its block is the only one with that text, so it
+        # cannot share the hash with a seal that carries one; two occurrences of one hash
+        # are two blocks that share their text, which is what the app writes.
+        prior = hashes.setdefault(seal["hash"], set())
+        if None in prior or occurrence is None or occurrence in prior:
+            if prior:
+                refused(problems, faults, RECORD, number, f"hash {seal['hash']!r} is sealed twice")
         ids.add(seal["id"])
-        hashes.add(seal["hash"])
+        prior.add(occurrence)
         sealed.append((number, seal))
     return body, sealed, problems, faults
 

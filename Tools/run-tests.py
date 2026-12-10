@@ -68,6 +68,11 @@ NOT_HERE = {
         "every push to main and on demand, and dates its cron in its header"
     ),
     "check-pins.py": "asks GitHub and Docker Hub; pin-audit.yml runs it daily",
+    "check-pr-runs.py": (
+        "asks the GitHub API for each open pull request's head and the workflow runs "
+        "on it; main-health-audit.yml asks on every run and files one issue for a head "
+        "that missed a gate workflow or whose run waits for approval"
+    ),
     "check-ruleset.py": (
         "asks the GitHub API for a stored ruleset; ruleset-audit.yml runs it daily and "
         "on demand"
@@ -80,6 +85,12 @@ NOT_HERE = {
     "check-verify-release.py": (
         "asks the Actions API for every published release's verifier run; "
         "verify-release-audit.yml reads them on every push to main and on demand"
+    ),
+    "check-workers-builds.py": (
+        "judges one commit's check list from the GitHub API and takes the commit to "
+        "judge and one from before the disconnect on its command line, which no "
+        "workflow has; Part C of docs/Workers-Builds.md is where it runs, and "
+        "NOT_IN_CI says why"
     ),
     "test_injection.py": (
         "drives the MCP servers; core-checks.yml runs it on both runtimes and, called "
@@ -308,7 +319,7 @@ def suite_python():
     )
     if installed.returncode != 0:
         print(
-            f"PyYAML is missing and could not be installed from Tools/wheels: "
+            "PyYAML is missing and could not be installed from Tools/wheels: "
             + last_line(installed.stderr),
             file=sys.stderr,
         )

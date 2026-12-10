@@ -2,7 +2,7 @@
 
 Two check runs appear on most commits to `hyrated117/Cloudflare-Network-Diagnostic-Tool-v1.0` — of the last twenty on `main` at the time of writing, eighteen carried both and two carried only one — and every run sampled failed within the same second it started. Nothing in this repository deploys a Worker, so the failures come from Cloudflare's Git integration, not from repo code. This runbook turns those two connections off and then proves two things: the checks stop firing, and the live Worker deployments are untouched.
 
-It was written on 2026-12-04 from GitHub API data on this repository. No Cloudflare dashboard access was available, so every dashboard detail the documentation does not state is marked **[unconfirmed]**. It was read twice on 2026-12-07, on four commits including the register merge and then on the twelve newest `main` commits, and once more that day on the squash merge `02d4c7c`; the three reads are recorded under **Reading, 2026-12-07**, **Second read, 2026-12-07** and **Reading, 2026-12-07 (after the cron merge)** below. It was read again on 2026-12-08 on `1066517`, the tip of `main` at the time, to date each connection and to ask whether either check had ever passed; that reading is recorded under **Reading, 2026-12-08** below.
+It was written on 2026-12-04 from GitHub API data on this repository. No Cloudflare dashboard access was available, so every dashboard detail the documentation does not state is marked **[unconfirmed]**. It was read twice on 2026-12-07, on four commits including the register merge and then on the twelve newest `main` commits, and once more that day on the squash merge `02d4c7c`; the three reads are recorded under **Reading, 2026-12-07**, **Second read, 2026-12-07** and **Reading, 2026-12-07 (after the cron merge)** below. It was read again on 2026-12-08 on `1066517`, the tip of `main` at the time, to date each connection and to ask whether either check had ever passed; that reading is recorded under **Reading, 2026-12-08** below. It was read once more at the end of that day on `b4409bc`, the last push of 2026-12-08, recorded under **Reading, 2026-12-08 (late): `b4409bc`** below. It was read once more on the merge of that reading, `4795345`, recorded under **Reading, 2026-12-09: `4795345`** below, and then again at 12:44Z on 2026-12-09, recorded under **Reading, 2026-12-09 (later)** below, and once more on the push that merged #299, `5dfd260`, recorded under **Reading, 2026-12-09 (after #299)** below. It was read once more on the push that merged #308, `83cf9a8`, recorded under **Reading, 2026-12-09 (after #308)** below. It was read once more on the push that merged #309, `18b1189`, recorded under **Reading, 2026-12-09 (after #309)** below. It was read once more at 16:10Z on 2026-12-09, on the build that merged #278, `642f91b`, when the Builds API returned a build log for the first time in these readings, recorded under **Reading, 2026-12-09 (cause confirmed): `642f91b`** below. It was read once more at 01:47Z on 2026-12-10, on the push that merged #322, `73209eb`, recorded under **Reading, 2026-12-10 (after #322): `73209eb`** below. It was read once more on 2026-12-10, on the push that merged #324, `fa15fc7`, recorded under **Reading, 2026-12-10 (after #324): `fa15fc7`** below. It was read once more at 06:40Z on 2026-12-10, on the push that merged #330, `22c0c1b`, recorded under **Reading, 2026-12-10 (after #330): `22c0c1b`** below.
 
 **Markers.** A detail followed by **[unconfirmed]** is dashboard chrome that Cloudflare's documentation does not state: where a button, the account switcher or a section sits, whether a dialog appears, whether there is a save step, and what a card looks like after a click. The documented parts are the menu names, the **Workers & Pages** page, **Settings**, **Builds**, the **Git Repository** card, **Manage**, **Disconnect**, and **Connect**. If an **[unconfirmed]** detail differs on your screen, follow the documented label and ignore the described position, dialog or save step.
 
@@ -15,6 +15,8 @@ Worker A is serving a live API. Worker B does not answer under that account's `w
 - Neither Worker name appears anywhere in this repository, so nothing in this tree calls them. Whoever uses them is outside the repository.
 - A live endpoint is not proof of use. Nothing here can read Cloudflare request analytics, routes or DNS. Before deleting either Worker, read its request analytics and its route and custom-domain list in the dashboard. The disconnect below does not depend on that answer.
 
+The readings below re-check both deployments; the newest, at 15:53Z on 2026-12-09 on the #309 merge `18b1189`, is **Reading, 2026-12-09 (after #309)**.
+
 ## What you are turning off
 
 Both check runs are posted by the GitHub App **Cloudflare Workers and Pages** (app slug `cloudflare-workers-and-pages`, app id `85455`) on `push` and `pull_request`. Each run belongs to a Worker in a different Cloudflare account:
@@ -24,7 +26,7 @@ Both check runs are posted by the GitHub App **Cloudflare Workers and Pages** (a
 | `Workers Builds: cloudflarediagnostictool-v1` | `28812e930e353da2e817e82da88582f1` | `cloudflarediagnostictool-v1` |
 | `Workers Builds: cloudflare-network-diagnostic-tool-v1-0` | `3ba49383db688b0be60074c7c47f473b` | `cloudflare-network-diagnostic-tool-v1-0` |
 
-Every sampled run has `started_at` equal to `completed_at` to the second, and its check output is empty. That points to the failure happening before the build checks anything out: the app cannot reach a usable build configuration for that repository. **[unconfirmed: the actual build error — the check output is empty and only the dashboard build log holds it]** The repository's own audit reads that streak too: [`Tools/check-main-health.py`](https://github.com/hyrated117/Cloudflare-Network-Diagnostic-Tool-v1.0/blob/main/Tools/check-main-health.py), which [`.github/workflows/main-health-audit.yml`](https://github.com/hyrated117/Cloudflare-Network-Diagnostic-Tool-v1.0/blob/main/.github/workflows/main-health-audit.yml) runs on every push to `main` and every fifteen minutes, names both checks with the zero-second duration each run reported, dates the streak against a seven-day deadline and, once it passes, prints an `escalate: ` line and files one issue instead of the notice; none of that fails the audit, since a check nothing requires cannot gate a merge. Whether removing the Git connection stops the app posting these checks is what Part C tests. **Enable Preview Builds** is a separate switch and is not part of this runbook: the checks on pull request heads link to `/production/builds/…`, so preview builds are not what posts them.
+Every sampled run has `started_at` equal to `completed_at` to the second, and its check output is empty. **The build error is read now for one Worker:** `npx wrangler deploy` refuses this tree with no static files to deploy, and the log of build `8581a469…` is quoted under **Reading, 2026-12-09 (cause confirmed): `642f91b`** below. The other Worker's log is still unread. The repository's own audit reads that streak too: [`Tools/check-main-health.py`](https://github.com/hyrated117/Cloudflare-Network-Diagnostic-Tool-v1.0/blob/main/Tools/check-main-health.py), which [`.github/workflows/main-health-audit.yml`](https://github.com/hyrated117/Cloudflare-Network-Diagnostic-Tool-v1.0/blob/main/.github/workflows/main-health-audit.yml) runs on every push to `main`, every fifteen minutes and once a day at 05:13Z, names both checks with the zero-second duration each run reported, dates the streak against a seven-day deadline and, once it passes, prints an `escalate: ` line and files one issue instead of the notice; none of that fails the audit, since a check nothing requires cannot gate a merge. Whether removing the Git connection stops the app posting these checks is what Part C tests. **Enable Preview Builds** is a separate switch and is not part of this runbook: the checks on pull request heads link to `/production/builds/…`, so preview builds are not what posts them.
 
 Two things worth knowing before you start:
 
@@ -273,7 +275,8 @@ Every tag in this runbook, grouped by the page that answers it, so one signed-in
 
 **Not answerable from the dashboard pages above**
 
-- [ ] The actual build error behind the sub-second failure: it is only in the build log, reached through **View build history** or the check's details link. *What you are turning off*
+- [x] The actual build error behind the sub-second failure, for `cloudflarediagnostictool-v1`: `npx wrangler deploy` stops with `Could not detect a directory containing static files (e.g. html, css and js) for the project`, from the Builds API log of build `8581a469…`. *What you are turning off, Reading, 2026-12-09 (cause confirmed)*
+- [ ] The actual build error behind the sub-second failure, for `cloudflare-network-diagnostic-tool-v1-0`: only its account's build log holds it, and the token here answers `403` there. *What you are turning off*
 - [ ] Whether reconnecting later reproduces the same failure. *Part F*
 
 ## Part G: delete the two triggers with the Builds API
@@ -322,12 +325,430 @@ The two connections were made about an hour apart on 2026-12-03: the first check
 
 **No commit on any ref holds a Wrangler configuration.** `git grep -Il wrangler` over all 909 commits reachable from every ref at this reading returns nothing, and `git log --all --diff-filter=A` finds no `.toml`, `.jsonc` or `wrangler.json` file ever added, so no branch has ever carried one. Nor is there an entry point a configuration could name: `server/index.js` is a JSON-RPC server on stdio that exports a `DiagnosticServer` class, `installers/cli.js` writes installer files, and both `package.json` files are private, with no deploy script and no Wrangler dependency. The default deploy command, `npx wrangler deploy`, has nothing to resolve in this tree, so no build of it can succeed whatever the commit changes.
 
-Which step refuses it — a missing configuration, a stale build token or a repository fetch — is still only in each account's build log. An unauthenticated `GET https://api.cloudflare.com/client/v4/accounts/<account id>/builds/builds/<build id>` on today's two builds answers `400` with error `9106`, the same refusal the earlier readings recorded, so nothing new reaches this repository. **[unconfirmed: the actual build error — unchanged, because GitHub carries no log text for either check]** Worker A still answers `200` with `application/json` and the same endpoint index at `https://cloudflarediagnostictool-v1.hyrated117.workers.dev/`, and Worker B still answers `404` with `error code: 1042`, so neither Worker's deployment came from these builds.
+Which step refuses it — a missing configuration, a stale build token or a repository fetch — is still only in each account's build log. An unauthenticated `GET https://api.cloudflare.com/client/v4/accounts/<account id>/builds/builds/<build id>` on today's two builds answers `400` with error `9106`, the same refusal the earlier readings recorded, so nothing new reaches this repository. **[unconfirmed: the actual build error — unchanged, because GitHub carries no log text for either check]** Worker A still answers `200` with `application/json` and the same endpoint index at `https://cloudflarediagnostictool-v1.hyrated117.workers.dev/`, and Worker B still answers `404` with `error code: 1042`, so neither of those builds is shown to have deployed anything; their logs were not read.
+
+## Reading, 2026-12-08 (late): `b4409bc`
+
+Read on the last push of 2026-12-08 — `b4409bc`, the squash merge of PR #288, committed at 23:51:11Z — to date the two builds the state section above still describes from 2026-12-04, and to check the live hostnames again. Nothing moved: both connections still fire, both builds still finish in the second they start, and the two deployments answer as they did on 2026-12-07.
+
+| Check run | Build, started to completed | Conclusion |
+| --- | --- | --- |
+| `Workers Builds: cloudflarediagnostictool-v1` | `0de3255e-6362-43ca-8373-865b58ff62ba`, 23:51:48Z to 23:51:48Z | `failure` |
+| `Workers Builds: cloudflare-network-diagnostic-tool-v1-0` | `26eca465-39e6-497d-9262-12bdffdf062a`, 23:51:50Z to 23:51:50Z | `failure` |
+
+Both rows come from app `85455` and share one check suite, `130276588922`, and each details link still points at that account's `/production/builds/…` page. Both carry `output.text: null` with `annotations_count: 0`, and the annotations route for each build ID answers `404`, so GitHub holds no annotation to read either. The stranded pair is here as well: one `in_progress` run per Worker, `completed_at: null`, started at 23:51:23Z for `cloudflarediagnostictool-v1` and 23:51:26Z for the network Worker, both still `in_progress` when the check list was read at 02:37Z, two hours and forty-five minutes later.
+
+**The stranded pairs are not only Cloudflare's.** The same commit carries three `Supabase Preview` rows — one `success`, 23:51:43Z to 23:51:51Z, and two `in_progress` with `completed_at: null`, started at 23:51:15Z and 23:51:43Z. The commit's list is therefore twenty-six check runs: four Workers Builds and twenty-two that are not, of which nineteen are green and three are Supabase's. Twenty-two is not the twenty-four of the 2026-12-07 commits, which is why Part C reads a commit from before the disconnect instead of a floor someone counted: the judged commit must reach the before commit's count of checks that are not Workers Builds, whatever that count is on the day.
+
+The live hostnames were read at 02:37Z, about two hours and forty-five minutes after this push, in the same session as this reading:
+
+- `GET https://cloudflarediagnostictool-v1.hyrated117.workers.dev/` returns `200` with `content-type: application/json` and the same endpoint index under the name `Cloudflare Diagnostic Tool v1`: `GET /api/health`, `POST /api/dns`, `POST /api/ssl`, `POST /api/http`, `POST /api/ai`, `GET /api/r2`, `GET /api/history`, `GET /api/kv/:key`, `POST /api/kv`, `POST /api/full`.
+- `GET /api/health` on the same Worker returns `200` with `{"status":"ok","timestamp":"2026-12-09T02:37:22.648Z"}`.
+- `POST /api/dns` with `{"domain":"example.com"}` returns `200` with the same two A records (`104.20.23.154`, `172.66.147.243`) and `time_ms: 2`.
+- `POST /api/ssl` with the same body returns `200` with `status_code: 200`, `cloudflare_proxied: true`, `tls_version: "unknown"` and `time_ms: 10`.
+- `https://cloudflare-network-diagnostic-tool-v1-0.hyrated117.workers.dev/` still returns `404` in `text/plain` with `error code: 1042`.
+
+The build times above are 2026-12-08 UTC; the check list and the endpoint reads were taken after midnight, at 02:37Z on 2026-12-09 UTC. The error behind the sub-second failures is still unconfirmed, because this reading adds no log text: the same two access limits hold, and the checklist still lists it as unanswered.
+
+## Reading, 2026-12-09: `4795345`
+
+Read on the push run of `4795345` — the squash merge of PR #293, the commit that landed the 2026-12-08 (late) reading above, pushed at 03:04:35Z — to see whether either connection moved when that change merged. Neither did: each build still fails in the second it starts, and a second row per Worker is still stranded `in_progress`.
+
+| Check run | Build, started to completed | Conclusion |
+| --- | --- | --- |
+| `Workers Builds: cloudflarediagnostictool-v1` | `5931ea6b-51d0-4a45-a9e1-5f2a3b94b27f`, 03:05:14Z to 03:05:14Z | `failure` |
+| `Workers Builds: cloudflare-network-diagnostic-tool-v1-0` | `f0f22384-bf19-404f-8f76-877357ae5759`, 03:05:09Z to 03:05:09Z | `failure` |
+
+Both rows come from app `85455` and share one check suite, `130348008152`, and both carry `output.text: null` with `annotations_count: 0`, so neither check says why it failed. The two builds do not begin in the same second as each other here — 03:05:09Z for the network Worker and 03:05:14Z for `cloudflarediagnostictool-v1` — so the rule the earlier readings hold is each row's own start equal to its own finish, and this pair starts five seconds apart.
+
+The stranded pair is here too: one `in_progress` run per Worker, `completed_at: null`, both started at 03:04:47Z — before either finished row began — and both still `in_progress` when the check list was read at 03:07Z, about two and a half minutes later.
+
+**The stranded rows are not only Cloudflare's either.** This commit carries three `Supabase Preview` rows — one `success`, 03:05:03Z to 03:05:11Z, and two `in_progress` with `completed_at: null`, started at 03:04:35Z and 03:05:03Z. The commit's list is therefore twenty-five check runs: four Workers Builds and twenty-one that are not, of which nineteen are green and two are Supabase's stranded rows. Twenty-one is one fewer than the twenty-two `b4409bc` carried a few hours earlier, which is the count moving again: Part C reads the commit from before the disconnect rather than any number written here.
+
+**Everything else on the commit is green.** All eight workflow runs on `4795345` completed with conclusion `success` — CI, CodeQL Advanced, Security Scan, Pin audit, Pin review, Ruleset audit, Verify release audit and Main health — and CI was the last to finish, still `in_progress` at 03:04:54Z and done before 03:07Z. The eight checks ruleset `27486599` requires are among the green rows, as is **Required checks on the tip of main are not red**, so the two red Workers Builds rows block nothing and did not block this merge.
+
+The live hostnames were not re-read for this entry; the last read of them is the 02:37Z one under **Reading, 2026-12-08 (late): `b4409bc`** above. The error behind the sub-second failures is still unconfirmed, since this reading adds no log text either, and the checklist still lists it as unanswered.
+
+## Reading, 2026-12-09 (later): `4795345`, read at 12:44Z
+
+Read again at 12:43Z and 12:44Z on 2026-12-09, about nine hours and forty minutes after the push above, to see whether the stranded rows had ended and whether either deployment had moved. Neither had: the two builds on the tip are the same two, and the rows left `in_progress` at 03:07Z are still `in_progress`.
+
+| Check run | Build, started to completed | Conclusion |
+| --- | --- | --- |
+| `Workers Builds: cloudflarediagnostictool-v1` | `5931ea6b-51d0-4a45-a9e1-5f2a3b94b27f`, 03:05:14Z to 03:05:14Z | `failure` |
+| `Workers Builds: cloudflare-network-diagnostic-tool-v1-0` | `f0f22384-bf19-404f-8f76-877357ae5759`, 03:05:09Z to 03:05:09Z | `failure` |
+
+**The stranded rows do not end.** The two `in_progress` rows on `4795345` — both started at 03:04:47Z, one per Worker — still read `completed_at: null` at 12:44Z, nine hours and thirty-nine minutes later, so the second row of each push is not a build that finishes late: nothing has finished it yet. The `Supabase Preview` row that started at 03:05:03Z reads the same way at that hour.
+
+**The next push fired both connections as well.** `1a01cf7`, the commit that carries the reading above, was pushed to its branch at 03:33Z, and both checks appear on it with a build of their own:
+
+| Check run | Build, started to completed | Conclusion |
+| --- | --- | --- |
+| `Workers Builds: cloudflarediagnostictool-v1` | `7ef58b3e-7938-423b-a888-bc9c50a6f16e`, 03:34:19Z to 03:34:19Z | `failure` |
+| `Workers Builds: cloudflare-network-diagnostic-tool-v1-0` | `24db0f58-d6bc-4001-a912-8e9b31dd9899`, 03:34:05Z to 03:34:05Z | `failure` |
+
+Both come from app `85455`, share check suite `130357673599`, and carry `output.text: null` with `annotations_count: 0`. Each also has a second row that started before its finished row — 03:33:45Z for `cloudflarediagnostictool-v1` and 03:33:41Z for the network Worker — and both of those read `in_progress` with `completed_at: null` at 12:44Z, about nine hours after they began. The commit therefore carries the four-row shape the earlier readings found: the finished pair, then the stranded pair.
+
+The live hostnames were read at 12:43Z:
+
+- `https://cloudflarediagnostictool-v1.hyrated117.workers.dev/` returns `200` with `content-type: application/json` and the same endpoint index under the name `Cloudflare Diagnostic Tool v1`.
+- `GET /api/health` on the same Worker returns `200` with `{"status":"ok","timestamp":"2026-12-09T12:43:22.971Z"}`.
+- `https://cloudflare-network-diagnostic-tool-v1-0.hyrated117.workers.dev/` still returns `404` in `text/plain` with `error code: 1042`.
+
+The error behind the sub-second failures stays unconfirmed: a dashboard build page still needs a signed-in session, and the Builds API route still answers `400` with error `9106` for a build, so this reading adds no log text either and the checklist still lists it as unanswered.
+
+## Reading, 2026-12-09 (after #299): `5dfd260`, read at 14:33Z
+
+Read at 14:32Z and 14:33Z on 2026-12-09, on `5dfd260` — the squash merge of PR #299, the
+commit that landed the 12:44Z reading above, pushed at 14:28Z — to see what the two
+connections do when that merge lands. Both fired again, and both failed in the second they
+started.
+
+| Check run | Build, started to completed | Conclusion |
+| --- | --- | --- |
+| `Workers Builds: cloudflarediagnostictool-v1` | `35caf521-e34f-4f09-b04e-d5ea127ca0c9`, 14:29:30Z to 14:29:30Z | `failure` |
+| `Workers Builds: cloudflare-network-diagnostic-tool-v1-0` | `a340ae88-1037-43a5-add1-f9accfae8e60`, 14:29:35Z to 14:29:35Z | `failure` |
+
+Both rows come from app `85455` and share one check suite, `130634478136`, and both carry
+`output.text: null` with `annotations_count: 0`, so neither check says why it failed. Their
+`output.summary` names the build and its `/production/builds/…` page, and that summary is
+where the two build IDs above come from. The pair starts five seconds apart, as the 03:05Z
+pair did, so the rule stays each row's own start equal to its own finish.
+
+The stranded pair is here too: one `in_progress` row per Worker, `completed_at: null`, both
+started at 14:29:08Z — before either finished row began — and both still `in_progress` when
+the list was read at 14:33Z, four minutes later. Each stranded row names the same build ID as
+its finished row.
+
+**Everything else required is green.** All eight checks ruleset `27486599` requires completed
+with conclusion `success` between 14:29:03Z and 14:31:13Z, so the two red rows blocked
+nothing and did not block this merge. This reading queried the two Workers Builds names and
+those eight checks, not the commit's whole list, so it does not count the rows that are
+neither.
+
+The live hostnames were read at 14:32Z, about three minutes after the push:
+
+- `https://cloudflarediagnostictool-v1.hyrated117.workers.dev/` returns `200` with
+  `content-type: application/json` and the same endpoint index under the name
+  `Cloudflare Diagnostic Tool v1`.
+- `GET /api/health` on the same Worker returns `200` with
+  `{"status":"ok","timestamp":"2026-12-09T14:32:57.626Z"}`.
+- `https://cloudflare-network-diagnostic-tool-v1-0.hyrated117.workers.dev/` still returns
+  `404` in `text/plain` with `error code: 1042`.
+
+The error behind the sub-second failures stays unconfirmed: a dashboard build page still
+needs a signed-in session, and the Builds API route still answers `400` with error `9106` for
+this reading's first build, so this reading adds no log text either and the checklist still
+lists it as unanswered.
+
+## Reading, 2026-12-09 (after #308): `83cf9a8`, read at 15:26Z
+
+Read at 15:26Z on 2026-12-09, on `83cf9a8` — the squash merge of PR #308, the commit that
+landed the 14:33Z reading above — to see what the two connections do when that merge lands.
+Both fired again, and both failed in the second they started.
+
+| Check run | Build, started to completed | Conclusion |
+| --- | --- | --- |
+| `Workers Builds: cloudflarediagnostictool-v1` | `9b2a620b-4214-4797-a660-63bcaac1271b`, 15:03:33Z to 15:03:33Z | `failure` |
+| `Workers Builds: cloudflare-network-diagnostic-tool-v1-0` | `c669c915-c362-4741-bdb5-d19d8cab17cc`, 15:03:36Z to 15:03:36Z | `failure` |
+
+Both rows come from app `85455` and share one check suite, and both carry `output.text: null`
+with `annotations_count: 0`, so neither check says why it failed. Their `output.summary` names
+the build and its `/production/builds/…` page, and that summary is where the two build IDs
+above come from. This commit carries no second, stranded row: the list holds exactly these two
+`Workers Builds` rows, and both are `completed`, not the four-row shape the earlier readings
+found.
+
+**Everything else required is green.** The eight checks ruleset `27486599` requires all
+completed with conclusion `success`:
+
+| Required check | Started to completed |
+| --- | --- |
+| `Validate (Node 20, Python 3.12)` | 15:03:03Z to 15:04:38Z |
+| `Validate (Node 18, Python 3.8)` | 15:03:02Z to 15:04:56Z |
+| `Core checks (Node 20, Python 3.12) / Core checks (ubuntu-latest)` | 15:03:03Z to 15:03:43Z |
+| `Core checks (Node 18, Python 3.8) / Core checks (ubuntu-22.04)` | 15:03:02Z to 15:03:42Z |
+| `Validate release package` | 15:03:03Z to 15:03:21Z |
+| `Validate Windows installers` | 15:03:23Z to 15:04:35Z |
+| `Lint workflows and shell` | 15:03:03Z to 15:03:12Z |
+| `Audit the pins a pull request changes` | 15:03:02Z to 15:03:07Z |
+
+The commit's other checks were green too: the three CodeQL `Analyze` jobs, both dependency
+audits, the alert register, the pin audit, the release audit, the main-health check and the
+ruleset check, and `Supabase Preview` passed as well. This reading queried the commit's whole
+check list — `statusCheckRollup` returned 21 rows and none was `in_progress` — so it covers
+every row, not only the two Workers Builds names and the eight required checks.
+
+The live hostnames were read at 15:26Z, about twenty minutes after the push:
+
+- `https://cloudflarediagnostictool-v1.hyrated117.workers.dev/` returns `200` with
+  `content-type: application/json` and the same endpoint index under the name
+  `Cloudflare Diagnostic Tool v1`.
+- `GET /api/health` on the same Worker returns `200` with
+  `{"status":"ok","timestamp":"2026-12-09T14:32:57.626Z"}` — the timestamp the 14:32Z read
+  got, so this read added no new time to that body.
+- `https://cloudflare-network-diagnostic-tool-v1-0.hyrated117.workers.dev/` still returns
+  `404` in `text/plain` with `error code: 1042`.
+
+The error behind the sub-second failures stays unconfirmed: a dashboard build page still
+needs a signed-in session, and the Builds API route still answers `400` with error `9106` for
+this reading's first build, so this reading adds no log text either and the checklist still
+lists it as unanswered.
+
+## Reading, 2026-12-09 (after #309): `18b1189`, read at 15:53Z
+
+Read at 15:53Z on 2026-12-09, on `18b1189` — the squash merge of PR #309, the commit that
+landed the 14:33Z reading above — to see what the two connections do when that merge lands.
+Both fired again, and both failed in the second they started.
+
+| Check run | Build, started to completed | Conclusion |
+| --- | --- | --- |
+| `Workers Builds: cloudflarediagnostictool-v1` | `1efd062e-8eb3-43e5-9c79-e1d3cb1f247f`, 15:48:15Z to 15:48:15Z | `failure` |
+| `Workers Builds: cloudflare-network-diagnostic-tool-v1-0` | `99470945-9d59-487c-95c2-6d65653e3c13`, 15:48:17Z to 15:48:17Z | `failure` |
+
+Both rows come from app `85455` and share one check suite, `130679802936`, and both carry
+`output.text: null`, so neither check says why it failed. Their `output.summary` names the
+build and its `/production/builds/…` page, and that summary is where the two build IDs above
+come from. The pair starts two seconds apart, so the rule stays each row's own start equal to
+its own finish.
+
+The stranded pair is here too: one `in_progress` row per Worker, `completed_at: null`, both
+started at 15:47:49Z — before either finished row began — and both still `in_progress` when
+the list was read at 15:53Z, five minutes later. Each stranded row names the same build ID as
+its finished row.
+
+**Everything else is green.** All eight checks ruleset `27486599` requires completed with
+conclusion `success` between 15:47:27Z and 15:49:34Z, and the commit's whole list holds
+twenty-one rows, of which only these two are not `success`. The two red rows therefore blocked
+nothing.
+
+The error behind the sub-second failures stays unconfirmed: a dashboard build page still
+needs a signed-in session, and the Builds API route still answers `400` with error `9106` for
+a build, so this reading adds no log text either and the checklist still lists it as
+unanswered.
+
+## Reading, 2026-12-09 (cause confirmed): `642f91b`
+
+Read at 16:10Z on 2026-12-09, on `642f91b` — the squash merge of PR #278, pushed at
+14:35Z — when the Builds API returned a build log for the first time in these readings.
+Every earlier entry ends by calling the build error unconfirmed. It is confirmed now for
+`cloudflarediagnostictool-v1`, and the log shows as well that the zero-second check row is
+not a build that never ran.
+
+| Check run | Build, started to completed | Conclusion |
+| --- | --- | --- |
+| `Workers Builds: cloudflarediagnostictool-v1` | `8581a469-366b-4ec8-9630-b3a730435a56`, 14:35:52Z to 14:35:52Z | `failure` |
+| `Workers Builds: cloudflare-network-diagnostic-tool-v1-0` | `872c7088-b197-4b3a-9e88-83c34ce7c3d1`, 14:35:53Z to 14:35:53Z | `failure` |
+
+Both rows come from app `85455`, share one check suite, `130637977066`, and each carries
+`output.text: null` with `annotations_count: 0`. Their `output.summary` names the build and
+its `/production/builds/…` page, and that summary is where the two build IDs above come from.
+
+**The build ran for forty-five seconds.** The log of `8581a469…` records four phases, and
+each one ends where the next begins:
+
+| Phase | Started | Ended |
+| --- | --- | --- |
+| `initializing` | 14:35:07.292Z | 14:35:26.550Z |
+| `cloning` | 14:35:26.550Z | 14:35:28.031Z |
+| `installing_tools_and_deps` | 14:35:28.031Z | 14:35:28.265Z |
+| `deploying` | 14:35:28.265Z | 14:35:51.806Z |
+
+**The check's start equals its finish because the check is posted when the build ends.** The
+build begins at 14:35:07Z. Its deploy phase ends at 14:35:51Z, and the row's `started_at` and
+`completed_at` both read 14:35:52Z — the next second, and forty-five seconds after the build
+began. GitHub therefore stores one moment at both ends and reports no duration, while the
+account's log holds the whole run. A reader who judges the row alone sees a failure inside a
+second and no reason for it, which is the shape every earlier entry describes. **[unconfirmed:
+whether the app holds the row unposted until the build ends or posts it then with both stamps
+set alike — the row and the log together show what is stored, not which of the two it does]**
+
+**The deploy command stops on a tree with no static files.** The log reads, in order:
+
+```
+Executing user deploy command: npx wrangler deploy
+npm warn exec The following package was not found and will be installed: wrangler@4.172.1
+ ⛅️ wrangler 4.172.1
+✘ [ERROR] Could not detect a directory containing static files (e.g. html, css and js) for the project
+Failed: error occurred while running deploy command
+```
+
+`npx wrangler deploy` is the trigger's own deploy command — the log calls it the user deploy
+command, and this tree sets none — and it runs for about twenty-two seconds inside the
+deploy phase before it refuses the tree. Wrangler 4.172.1 looks for a directory of static
+files to upload, finds none, and the build fails. That is the whole cause. The 2026-12-08
+reading reached the same place from the tree alone — no Wrangler configuration on any ref,
+both `package.json` files private, no deploy script — and could not name the step; the log
+names it now. Build `8581a469…` deployed nothing, because the deploy stops before an upload.
+
+**The second account's log is still unread.** Build `872c7088…` belongs to
+`3ba49383db688b0be60074c7c47f473b`, and the only token available here answers `403`
+`Authentication error` (code `10000`) for that account, so its log was not read. That Worker
+builds the same repository with the same default deploy command, so the same error is
+likely, but it stays unverified. **[unconfirmed: the `cloudflare-network-diagnostic-tool-v1-0`
+build's own error text]**
+
+**This does not change the fix.** Disconnecting the repository in both accounts, Part A and
+Part B, or deleting the two triggers, Part G, is still what stops the checks. No build
+configuration belongs in this tree: one added to satisfy the deploy would let the next push
+publish whatever it found over the Worker that answers today. The error also answers one
+item in the Appendix's open list, which now records it for this Worker and leaves the other
+account's open.
+
+## Reading, 2026-12-10 (after #322): `73209eb`, read at 01:47Z
+
+Read at 01:47Z on 2026-12-10, on `73209eb` — the squash merge of PR #322, the commit that
+landed the pin tool, pushed at 01:41Z — to see what the two connections do when that merge
+lands. Both fired again, and both failed in the second they started.
+
+| Check run | Check run id | Build, started to completed | Conclusion |
+| --- | --- | --- | --- |
+| `Workers Builds: cloudflarediagnostictool-v1` | `148825374477` | `54a0f8d5-b2f7-4c43-8f0a-7a9870b17432`, 01:42:14Z to 01:42:14Z | `failure` |
+| `Workers Builds: cloudflare-network-diagnostic-tool-v1-0` | `148825414277` | `d9a578d9-07f8-4639-8d6d-1c931547a130`, 01:42:19Z to 01:42:19Z | `failure` |
+
+Both rows come from app `85455` and share one check suite, `130977089492`, and both carry
+`output.text: null` with `annotations_count: 0`, so neither check says why it failed. Their
+`output.summary` names the build and its `/production/builds/…` page, and that summary is
+where the two build IDs above come from. The pair starts five seconds apart, so the rule
+stays each row's own start equal to its own finish. This commit carries no second, stranded
+row: the list holds exactly these two `Workers Builds` rows, and both are `completed`.
+
+**Everything else required is green.** The eight checks ruleset `27486599` requires all
+completed with conclusion `success`:
+
+| Required check | Started to completed |
+| --- | --- |
+| `Validate (Node 20, Python 3.12)` | 01:41:43Z to 01:43:07Z |
+| `Validate (Node 18, Python 3.8)` | 01:41:43Z to 01:43:48Z |
+| `Core checks (Node 20, Python 3.12) / Core checks (ubuntu-latest)` | 01:41:43Z to 01:42:21Z |
+| `Core checks (Node 18, Python 3.8) / Core checks (ubuntu-22.04)` | 01:41:43Z to 01:42:29Z |
+| `Validate release package` | 01:41:43Z to 01:41:53Z |
+| `Validate Windows installers` | 01:41:56Z to 01:42:56Z |
+| `Lint workflows and shell` | 01:41:43Z to 01:41:48Z |
+| `Audit the pins a pull request changes` | 01:41:43Z to 01:41:48Z |
+
+The commit's whole list holds twenty-one rows, and only the two Workers Builds rows are not
+`success`. **Required checks on the tip of main are not red** and **Required checks match the
+ruleset** passed too, so the two red rows blocked nothing and did not block this merge. This
+reading queried the commit's whole check list, so it covers every row.
+
+The live hostnames were not re-read for this entry; the last read of them is the 15:26Z one
+under **Reading, 2026-12-09 (after #308): `83cf9a8`, read at 15:26Z** above. The error behind
+the sub-second failures stays unconfirmed for the second Worker, whose build log the token
+here cannot read.
+
+## Reading, 2026-12-10 (after #324): `fa15fc7`, read at 06:34Z
+
+Read at 06:34Z on 2026-12-10, on `fa15fc7` — the squash merge of PR #324, the commit that
+recorded the 01:47Z reading and pinned revision 51, pushed at 05:50Z — to see what the two
+connections do when that merge lands. Both fired again, and both failed in the second they
+started.
+
+| Check run | Check run id | Build, started to completed | Conclusion |
+| --- | --- | --- | --- |
+| `Workers Builds: cloudflarediagnostictool-v1` | `148934355542` | `ca47bddd-ec50-4e94-8196-f215fd929c4f`, 05:52:10Z to 05:52:10Z | `failure` |
+| `Workers Builds: cloudflare-network-diagnostic-tool-v1-0` | `148934439669` | `bea078bc-57b0-4ce4-ba49-0ca071681712`, 05:52:22Z to 05:52:22Z | `failure` |
+
+Both rows come from app `85455` and share one check suite, `131062598888`, and both carry
+`output.text: null` with `annotations_count: 0`, so neither check says why it failed. Their
+`output.summary` names the build and its `/production/builds/…` page, and that summary is
+where the two build IDs above come from. The pair starts twelve seconds apart, so the rule
+stays each row's own start equal to its own finish.
+
+The stranded pair is here too: one `in_progress` row per Worker, `completed_at: null`, the
+first started at 05:51:47Z and the second at 05:51:51Z — before either finished row began —
+and both still `in_progress` when the list was read, some thirty minutes later. Each
+stranded row names the same build ID as its finished row. Unlike the 01:47Z reading, whose
+list held exactly two rows, this commit carries both pairs.
+
+**Everything else required is green.** The eight checks ruleset `27486599` requires all
+completed with conclusion `success`:
+
+| Required check | Started to completed |
+| --- | --- |
+| `Validate (Node 20, Python 3.12)` | 05:51:05Z to 05:52:18Z |
+| `Validate (Node 18, Python 3.8)` | 05:51:03Z to 05:53:19Z |
+| `Core checks (Node 20, Python 3.12) / Core checks (ubuntu-latest)` | 05:51:05Z to 05:51:42Z |
+| `Core checks (Node 18, Python 3.8) / Core checks (ubuntu-22.04)` | 05:51:09Z to 05:52:11Z |
+| `Validate release package` | 05:50:57Z to 05:51:09Z |
+| `Validate Windows installers` | 05:51:11Z to 05:52:05Z |
+| `Lint workflows and shell` | 05:50:57Z to 05:51:02Z |
+| `Audit the pins a pull request changes` | 05:50:57Z to 05:51:04Z |
+
+The commit's whole list holds twenty-eight rows. Apart from the four Workers Builds rows, it
+holds the eight required checks above, five Supabase Preview rows (two `success` and three
+stranded `in_progress`), three CodeQL `Analyze` jobs, five audits — of the alert register,
+of both Node.js dependency trees, of the pinned actions and images, and of the published
+releases — and **Required checks match the ruleset**, all `success`. It also holds two runs
+of **Required checks on the tip of main are not red**: the push's own, 05:50:57Z to
+05:51:29Z, and the fifteen-minute audit's, 05:55:53Z to 05:56:19Z. Only the two finished
+Workers Builds rows are `failure`; the other two rows are the stranded ones.
+
+**Required checks on the tip of main are not red** and **Required checks match the ruleset**
+passed too, so the two red rows blocked nothing and did not block this merge. This reading
+queried the commit's whole check list, so it covers every row.
+
+The live hostnames were not re-read for this entry; the last read of them is the 15:26Z one
+under **Reading, 2026-12-09 (after #308): `83cf9a8`, read at 15:26Z** above. The error behind
+the sub-second failures stays unconfirmed for the second Worker, whose build log the token
+here cannot read.
+
+## Reading, 2026-12-10 (after #330): `22c0c1b`, read at 06:40Z
+
+Read at 06:40Z on 2026-12-10, on `22c0c1b` — the squash merge of PR #330, the commit that
+put the audit's timer in a Cloudflare Worker, pushed at 06:35:47Z — to see what the two
+connections do when that merge lands. Both fired again, and both failed in the second they
+started.
+
+| Check run | Check run id | Build, started to completed | Conclusion |
+| --- | --- | --- | --- |
+| `Workers Builds: cloudflarediagnostictool-v1` | `148954039410` | `4ebfa1c5-29c8-4e03-b395-31c82bc097cf`, 06:36:32Z to 06:36:32Z | `failure` |
+| `Workers Builds: cloudflare-network-diagnostic-tool-v1-0` | `148954029299` | `ab0a8879-3535-4349-afd7-53ad9882cf86`, 06:36:31Z to 06:36:31Z | `failure` |
+
+Both rows come from app `85455` and share one check suite, and both carry
+`output.text: null` with `annotations_count: 0`, so neither check says why it failed. Their
+`output.summary` names the build and its `/production/builds/…` page, and that summary is
+where the two build IDs above come from. The pair starts one second apart, so the rule stays
+each row's own start equal to its own finish.
+
+This commit carries no second, stranded row: the list holds exactly these two `Workers
+Builds` rows, and both are `completed`, not the four-row shape most earlier readings found.
+
+**Everything else required is green.** The eight checks ruleset `27486599` requires all
+completed with conclusion `success`:
+
+| Required check | Started to completed |
+| --- | --- |
+| `Validate (Node 20, Python 3.12)` | 06:35:53Z to 06:37:21Z |
+| `Validate (Node 18, Python 3.8)` | 06:35:53Z to 06:38:03Z |
+| `Core checks (Node 20, Python 3.12) / Core checks (ubuntu-latest)` | 06:35:54Z to 06:36:39Z |
+| `Core checks (Node 18, Python 3.8) / Core checks (ubuntu-22.04)` | 06:35:53Z to 06:36:38Z |
+| `Validate release package` | 06:35:53Z to 06:36:05Z |
+| `Validate Windows installers` | 06:36:07Z to 06:37:04Z |
+| `Lint workflows and shell` | 06:35:53Z to 06:36:05Z |
+| `Audit the pins a pull request changes` | 06:35:53Z to 06:36:01Z |
+
+The commit's whole list holds twenty-one rows: the two Workers Builds rows, the eight
+required checks above, three CodeQL `Analyze` jobs, four audits — of the alert register, of
+both Node.js dependency trees, of the pinned actions and images, and of the published
+releases — **Supabase Preview**, **Required checks match the ruleset** and **Required checks
+on the tip of main are not red**, all `success`. Only the two Workers Builds rows are
+`failure`, and they are not required.
+
+**Required checks on the tip of main are not red** and **Required checks match the ruleset**
+passed too, so the two red rows blocked nothing and did not block this merge. This reading
+queried the commit's whole check list, so it covers every row.
+
+The live hostnames were not re-read for this entry; the last read of them is the 15:26Z one
+under **Reading, 2026-12-09 (after #308): `83cf9a8`, read at 15:26Z** above. The error behind
+the sub-second failures stays unconfirmed for the second Worker, whose build log the token
+here cannot read.
 
 [//]: # "fb-suggestion: eyJpZCI6ImItMW50cDN3NCIsImtpbmQiOiJpZCIsImhhc2giOiIwaGEzY2MyIn0"
-[//]: # "fb-suggestion: eyJpZCI6ImItMG9jeTRkYSIsImtpbmQiOiJpZCIsImhhc2giOiIxeDAxNXdzIn0"
+[//]: # "fb-suggestion: eyJpZCI6ImItMG9jeTRkYSIsImtpbmQiOiJpZCIsImhhc2giOiIwajM1Y2hjIn0"
 [//]: # "fb-suggestion: eyJpZCI6ImItMGdrOGo3diIsImtpbmQiOiJpZCIsImhhc2giOiIxZ3FvODlmIn0"
-[//]: # "fb-suggestion: eyJpZCI6ImItMWp4YXR6ciIsImtpbmQiOiJpZCIsImhhc2giOiIwcDkxdXh4In0"
+[//]: # "fb-suggestion: eyJpZCI6ImItMDYzbmRyNiIsImtpbmQiOiJpZCIsImhhc2giOiIwemR4dnhnIn0"
+[//]: # "fb-suggestion: eyJpZCI6ImItMWp4YXR6ciIsImtpbmQiOiJpZCIsImhhc2giOiIxYmQzZzU5In0"
 [//]: # "fb-suggestion: eyJpZCI6ImItMTlwYTF1dCIsImtpbmQiOiJpZCIsImhhc2giOiIwZnJ1MzV0In0"
 [//]: # "fb-suggestion: eyJpZCI6ImItMWw0dGQ2MyIsImtpbmQiOiJpZCIsImhhc2giOiIxbG9uaHZuIn0"
 [//]: # "fb-suggestion: eyJpZCI6ImItMWRqOGR1biIsImtpbmQiOiJpZCIsImhhc2giOiIwNmEydnpyIn0"
@@ -357,5 +778,8 @@ Which step refuses it — a missing configuration, a stale build token or a repo
 [//]: # "fb-suggestion: eyJpZCI6ImItMGJsZDQxZSIsImtpbmQiOiJpZCIsImhhc2giOiIxN2hybG9tIn0"
 [//]: # "fb-suggestion: eyJpZCI6ImItMG4weGlhaiIsImtpbmQiOiJpZCIsImhhc2giOiIxMnFnYW5zIn0"
 [//]: # "fb-suggestion: eyJpZCI6ImItMDQxMWF0MiIsImtpbmQiOiJpZCIsImhhc2giOiIxYjc5b20yIn0"
+[//]: # "fb-suggestion: eyJpZCI6ImItMWloenV2ZyIsImtpbmQiOiJpZCIsImhhc2giOiIxZDhqaWc1In0"
 [//]: # "fb-suggestion: eyJpZCI6ImItMWR0cHd0YyIsImtpbmQiOiJpZCIsImhhc2giOiIxcHRub3NhIn0"
 [//]: # "fb-suggestion: eyJpZCI6ImItMDVkdHgzdSIsImtpbmQiOiJpZCIsImhhc2giOiIxMncwYjdrIn0"
+[//]: # "fb-suggestion: eyJpZCI6ImItMWdrNTBsZSIsImtpbmQiOiJpZCIsImhhc2giOiIwZ2FsYmFxIn0"
+[//]: # "fb-suggestion: eyJpZCI6ImItMHZidXAwbCIsImtpbmQiOiJpZCIsImhhc2giOiIwN2pxbzNuIn0"

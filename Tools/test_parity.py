@@ -144,15 +144,17 @@ DESTINATIONS = [
 
 # The corpus's traceroute: succeeds for any destination, and fails with a message on
 # stderr for the one below, so a completed trace and a failed one are both compared.
+# `--` comes first (both servers pass it), so the destination is the last argument.
 TRACE_SHIM = '''#!/bin/sh
-case "$1" in
+for last in "$@"; do :; done
+case "$last" in
   trace-fail.parity.test)
     echo "hop 1"
     echo "trace failed" >&2
     exit 1
     ;;
   *)
-    echo "traceroute to $1, 1 hop"
+    echo "traceroute to $last, 1 hop"
     exit 0
     ;;
 esac

@@ -27,20 +27,22 @@ Both now answer a tool result, so the calls that reach a handler are required to
 one and the transcript runs with a `traceroute` shim first on `PATH`, which reaches the
 spawn path without a live trace.
 
-Nothing here needs an external network: the DoH encoding case uses a loopback listener. The
-`core-checks` job in `ci.yml` and the daily macOS workflow run this as `Test
-session survival after a failed tool call`.
+Nothing here needs an external network: the DoH encoding case uses a loopback
+listener. The `core-checks` job in `ci.yml` and the daily macOS workflow run this
+as `Test session survival after a failed tool call`.
 
 Usage: python3 Tools/test_session_survival.py
 """
 
 import json
 import os
+import shutil
 import socketserver
 import subprocess
 import sys
 import tempfile
 import threading
+import time
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -295,6 +297,129 @@ def node_dispatcher():
     )
 
 
+def stdin_session(command, env, chunks, pause=0.3):
+    """Write `chunks` (bytes) to a server's stdin with a pause between them; return stdout.
+
+    The pause matters: a request split across two writes arrives as two chunks, which is
+    how a multi-byte character ends up straddling a boundary on a real pipe.
+    """
+    process = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env)
+    for index, chunk in enumerate(chunks):
+        process.stdin.write(chunk)
+        process.stdin.flush()
+        if index < len(chunks) - 1:
+            time.sleep(pause)
+    process.stdin.close()
+    stdout = process.stdout.read().decode("utf-8")
+    stderr = process.stderr.read().decode("utf-8", errors="replace")
+    process.wait(timeout=20)
+    process.stdout.close()
+    process.stderr.close()
+    return stdout, stderr
+
+
+def export_content(stdout):
+    """The `content` an `export_results` answer carries, or None when it is not one."""
+    try:
+        return json.loads(stdout.splitlines()[0])["result"]["structuredContent"]["content"]
+    except (IndexError, KeyError, TypeError, ValueError):
+        return None
+
+
+def input_decoding(env):
+    """stdin is UTF-8 on both servers, whatever the chunking or the platform's codepage.
+
+    Three defects, each found by driving a real pipe:
+
+    - Node decoded every chunk on its own, so a character split across two writes came
+      back as two U+FFFD;
+    - Python used the locale's encoding, so a cp1252 pipe (Windows) turned `é` into `Ã©`;
+    - Python kept an invalid byte as a lone surrogate (surrogateescape) and wrote it back
+      out, where Node answers U+FFFD.
+
+    Python runs with `PYTHONIOENCODING=cp1252` to stand in for the Windows pipe.
+    """
+
+    def request(results):
+        message = {
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "tools/call",
+            "params": {"name": "export_results", "arguments": {"format": "json", "results": results}},
+        }
+        return (json.dumps(message, ensure_ascii=False) + "\n").encode("utf-8")
+
+    text = "\u00e9\U0001F600\u65e5\u672c"
+    whole = request({"k": text})
+    cut = whole.index("\u00e9".encode("utf-8")) + 1  # inside the two-byte character
+    bad = request({"k": "a\u0000b"}).replace(b"\\u0000", b"\xff")  # a raw byte no UTF-8 string holds
+    cases = (
+        ("a character split across two writes", [whole[:cut], whole[cut:]], {"k": text}),
+        ("a non-ASCII request in one write", [whole], {"k": text}),
+        ("an invalid byte", [bad], {"k": "a\ufffdb"}),
+    )
+    servers = (
+        ("python", [sys.executable, str(SERVER_PY)], dict(env, PYTHONIOENCODING="cp1252")),
+        ("node", ["node", str(SERVER_JS)], env),
+    )
+    for label, command, server_env in servers:
+        for description, chunks, expected in cases:
+            stdout, stderr = stdin_session(command, server_env, chunks)
+            want = json.dumps(expected, indent=2, ensure_ascii=False)
+            expect(
+                export_content(stdout) == want and not stderr.strip(),
+                f"{label} reads {description} as UTF-8",
+                json.dumps({"stdout": stdout[:200], "stderr": stderr[:200]}),
+            )
+
+    # A name that is not a tool is "Unknown tool" on both; Node used to find
+    # `Object.prototype` members and answer with an internal TypeError.
+    for name in ("constructor", "__proto__", "toString", "hasOwnProperty"):
+        probe = (json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": name, "arguments": {}}}) + "\n").encode("utf-8")
+        for label, command, server_env in servers:
+            stdout, _ = stdin_session(command, server_env, [probe])
+            try:
+                message = json.loads(stdout.splitlines()[0])["error"]["message"]
+            except (IndexError, KeyError, ValueError):
+                message = stdout[:200]
+            expect(message == f"Unknown tool '{name}'", f"{label} answers `{name}` as an unknown tool", message)
+
+
+def trace_tool_runs(env):
+    """`trace_route` runs the tool it finds, with `--` before the destination.
+
+    The conformance runs empty PATH so both servers answer `unavailable`, which leaves the
+    branch that runs a tool to the macOS job alone. A script that echoes its argv stands
+    in for `traceroute` and `tracepath` here (POSIX only: Windows runs `tracert`).
+    """
+    if os.name == "nt":
+        return
+    node = shutil.which("node")
+    servers = (("python", [sys.executable, str(SERVER_PY)]), ("node", [node, str(SERVER_JS)]))
+    request = (json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "trace_route", "arguments": {"destination": "example.com"}}}) + "\n").encode("utf-8")
+    # PATH holds only the scratch directory, so the script sticks to shell builtins.
+    script = '#!/bin/sh\nprintf "%s argv:" "${0##*/}"\nfor a in "$@"; do printf " [%s]" "$a"; done\nprintf "\\n"\nexit '
+    cases = (
+        ("traceroute", {"traceroute": 0}, {"status": "ok", "returnCode": 0, "output": "traceroute argv: [--] [example.com]"}),
+        ("a failing traceroute", {"traceroute": 3}, {"status": "error", "returnCode": 3, "output": "traceroute argv: [--] [example.com]"}),
+        ("tracepath when traceroute is absent", {"tracepath": 0}, {"status": "ok", "returnCode": 0, "output": "tracepath argv: [--] [example.com]"}),
+    )
+    for description, tools, expected in cases:
+        with tempfile.TemporaryDirectory() as scratch:
+            for name, code in tools.items():
+                path = Path(scratch) / name
+                path.write_text(script + str(code) + "\n", encoding="utf-8")
+                path.chmod(0o755)
+            for label, command in servers:
+                stdout, _ = stdin_session(command, dict(env, PATH=scratch), [request])
+                try:
+                    result = json.loads(stdout.splitlines()[0])["result"]["structuredContent"]
+                except (IndexError, KeyError, ValueError):
+                    result = {"unparsed": stdout[:200]}
+                got = {key: result.get(key) for key in expected}
+                expect(got == expected, f"{label} runs {description} as `-- <destination>`", json.dumps(result)[:300])
+
+
 def main():
     # BaseRequestHandler does nothing: TCPServer accepts and closes each connection.
     with tempfile.TemporaryDirectory() as scratch, socketserver.TCPServer(("127.0.0.1", 0), socketserver.BaseRequestHandler) as listener:
@@ -349,6 +474,10 @@ def main():
         "every call both servers must agree on is in the transcript",
         json.dumps(sorted(set(MUST_MATCH) - set(python))),
     )
+
+    # Only the shim is needed here, not the loopback origin; the env is the same.
+    input_decoding(env)
+    trace_tool_runs(env)
 
     python_dispatcher()
     node_dispatcher()

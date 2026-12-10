@@ -5151,6 +5151,10 @@ NOT_CHECKS = {
         "writes a version bump into the tree; the release procedure runs it by hand, "
         "and a workflow that ran it would rewrite files instead of checking them"
     ),
+    "pin-runbook.py": (
+        "writes the runbook's two copies and its pin from a read of the Freebuff doc; "
+        "no workflow can open that doc, and the read the guard checks is a person's"
+    ),
     "version_sites.py": (
         "a module `check-version.py` and `stamp-version.py` import, not a script"
     ),

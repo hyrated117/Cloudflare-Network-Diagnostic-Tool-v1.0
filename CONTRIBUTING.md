@@ -160,6 +160,27 @@ only that every green run since has said nothing about the doc, so the warning i
 for the live read. A live read that passes says to record today's date there; a date that
 is not `YYYY-MM-DD`, or is after today, is refused, since it would never come due.
 
+Recording that read is no longer a hand copy. `Tools/pin-runbook.py` takes the three
+things a reader with the doc open has — the text as the app serves it, the block outline it
+serves beside that text, and the revision it shows — and writes both copies and the state
+from them:
+
+```bash
+python3 Tools/pin-runbook.py --live <doc-as-served.md> --outline <block-outline.txt> \
+    --revision <n>
+```
+
+The record is written byte for byte, so its character count is the app's `totalChars`; the
+runbook is its body, with the app's blank line above the seals and the seals themselves
+dropped. The digest is the record's own, and `recorded` is the day of the read — today,
+unless `--recorded <day>` says otherwise. The guard then runs on what was written, with
+the same three arguments, so a re-pin is one command and its own check. A read with no seal
+lines, a seal the outline does not carry, a revision older than the pin, a `recorded` that
+is not a day or is after today, and a text with carriage returns or no final newline are
+refused before anything is written, and so is a read that names one of the tree's three
+files; a pin the guard refuses after the write is put back, so a refused command leaves the
+tree as it was. `--artifact <id>` names the doc where the state pins none.
+
 A skip's reason is prose, so the rule holds it to the tree as well: every workflow the
 reason names must exist and must run that file in a `run:` block, a reason that names no
 workflow fails because a file some other step happens to mention backs no claim, and a
@@ -908,6 +929,12 @@ a job-level `if:` that would report `skipped` instead of checking anything, and 
 the trigger each fail, while the shipped shape passes.
 Requiring a name by hand is how a repository ends up with a check no run ever creates,
 pending on every pull request with no merge button that goes around it.
+A required name can also go unanswered on one commit: a push whose event GitHub never
+delivers starts no run at all, and the contexts it should have reported stay pending on
+that commit for good. A dispatch does not repair it. `workflow_dispatch` starts a run on
+the same commit, but its check runs are not the pull request's checks, so a required check
+on that pull request is still waiting. Only a new commit repairs it, because the commit is
+a fresh push and the same unfiltered workflows answer it.
 
 `lint` closes the other half of that gap without a container: it downloads `actionlint`
 from its release and checks the tarball against the sha256 written beside its version in
@@ -986,10 +1013,14 @@ A second job on Windows parses `installers/*.ps1` and runs
 `Tools/check-installers.ps1`. It also runs a real `trace_route` through `tracert`
 (`Tools/check-conformance.py --live-trace 127.0.0.1`), so the Windows tracer path is
 exercised instead of only handshaked. The same job runs
-`node installers/cli.js install` and then `node installers/cli.js status`, which is the
-only place the CLI's `%APPDATA%` folder is read from a real `APPDATA` rather than a
-faked platform, and checks that the files landed there. It then downloads the archive the
-Linux packaging job uploaded — the same bytes, not a second build — checks its SHA-256,
+`node installers/cli.js install` and then `node installers/cli.js status`, and then
+`python installers/install-mcp-server.py install` and its `status`, which is the only
+place either `%APPDATA%` folder is read from a real `APPDATA` rather than a faked
+platform, and checks after each pass that the files landed there. It reads
+`$LASTEXITCODE` after each of those four commands, because a later success replaces
+it, and then downloads
+the archive the Linux packaging job uploaded — the same bytes, not a second build —
+checks its SHA-256,
 extracts it and runs the packaged PowerShell installers against it:
 
 ```powershell

@@ -1208,3 +1208,44 @@ The live hostnames were not re-read for this entry; the last read of them is the
 under **Reading, 2026-12-09 (after #308): `83cf9a8`, read at 15:26Z** above. The error behind
 the sub-second failures stays unconfirmed for the second Worker, whose build log the token
 here cannot read.
+
+## Reading, 2026-12-10 (after #353): `0198291`, read at 15:21Z
+
+Read at 15:21Z on 2026-12-10, on `0198291` — the squash merge of PR #353, the commit that
+recorded the revision 65 pin, pushed at 15:14Z — to see what the two connections do when
+that merge lands. Both fired again, and both failed in the second they started.
+
+| Check run | Check run id | Build, started to completed | Conclusion |
+| --- | --- | --- | --- |
+| `Workers Builds: cloudflarediagnostictool-v1` | `149264311606` | `b60251f2-a5a3-497b-9d82-c5d3a014f7d7`, 15:16:27Z to 15:16:27Z | `failure` |
+| `Workers Builds: cloudflare-network-diagnostic-tool-v1-0` | `149264286127` | `8824763f-ec8d-48a0-8f59-219e5756110a`, 15:16:25Z to 15:16:25Z | `failure` |
+
+Both rows come from app `85455` and share one check suite, `131321112309`, and both carry
+`output.text: null` with `annotations_count: 0`, so neither check says why it failed. Their
+`output.summary` names the build and its `/production/builds/…` page, and that summary is
+where the two build IDs above come from. The pair starts two seconds apart, so the rule
+stays each row's own start equal to its own finish. This commit carries no second, stranded
+row: the list holds exactly these two `Workers Builds` rows, and both are `completed`.
+
+**Everything else required is green.** The eight checks ruleset `27486599` requires all
+completed with conclusion `success`:
+
+| Required check | Started to completed |
+| --- | --- |
+| `Validate (Node 20, Python 3.12)` | 15:14:47Z to 15:16:10Z |
+| `Validate (Node 18, Python 3.8)` | 15:14:46Z to 15:17:08Z |
+| `Core checks (Node 20, Python 3.12) / Core checks (ubuntu-latest)` | 15:14:47Z to 15:15:28Z |
+| `Core checks (Node 18, Python 3.8) / Core checks (ubuntu-22.04)` | 15:14:47Z to 15:15:38Z |
+| `Validate release package` | 15:14:46Z to 15:14:59Z |
+| `Validate Windows installers` | 15:15:01Z to 15:15:59Z |
+| `Lint workflows and shell` | 15:14:46Z to 15:14:53Z |
+| `Audit the pins a pull request changes` | 15:14:46Z to 15:14:54Z |
+
+This reading queried the two Workers Builds names and those eight checks, not the commit's
+whole list, so it does not count the rows that are neither. The two red rows are not among
+the eight, so they blocked nothing and did not block this merge.
+
+The live hostnames were not re-read for this entry; the last read of them is the 15:26Z one
+under **Reading, 2026-12-09 (after #308): `83cf9a8`, read at 15:26Z** above. The error behind
+the sub-second failures stays unconfirmed for the second Worker, whose build log the token
+here cannot read.

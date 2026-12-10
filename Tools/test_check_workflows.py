@@ -6132,6 +6132,35 @@ class AlertRegisterRule(unittest.TestCase):
         self.steps(data)[0]["if"] = "('pull_request' == github.event_name)"
         self.assertEqual(self.failures(data), [])
 
+    def test_a_grouped_value_beside_the_pull_request_fails(self):
+        data = self.workflow()
+        self.steps(data)[0]["if"] = (
+            "github.event_name == 'pull_request' && github.event_name == ('push')"
+        )
+        self.assert_fails(data, "names 'push'")
+
+    def test_a_grouped_value_on_the_left_fails(self):
+        data = self.workflow()
+        self.steps(data)[0]["if"] = (
+            "github.event_name == 'pull_request' && ('push') == github.event_name"
+        )
+        self.assert_fails(data, "names 'push'")
+
+    def test_a_grouped_pull_request_passes(self):
+        data = self.workflow()
+        self.steps(data)[0]["if"] = "github.event_name == ('pull_request')"
+        self.assertEqual(self.failures(data), [])
+
+    def test_a_negated_conjunction_fails(self):
+        data = self.workflow()
+        self.steps(data)[0]["if"] = "!(true && github.event_name == 'pull_request')"
+        self.assert_fails(data, "negates the comparison")
+
+    def test_a_grouped_reversal_compared_with_false_fails(self):
+        data = self.workflow()
+        self.steps(data)[0]["if"] = "('pull_request' == github.event_name) == false"
+        self.assert_fails(data, "compares the bracketed comparison")
+
     def test_a_double_quote_around_the_value_fails(self):
         data = self.workflow()
         self.steps(data)[0]["if"] = 'github.event_name == "pull_request"'
@@ -6269,6 +6298,14 @@ class BaseRefRule(unittest.TestCase):
         data = self.workflow()
         self.guard(data)["if"] = "('pull_request' == github.event_name)"
         self.assertEqual(self.failures(data), [])
+
+    def test_a_quoted_brace_does_not_end_the_expression(self):
+        data = self.workflow()
+        self.guard(data).pop("if")
+        self.guard(data)["env"] = {
+            "BASE": "${{ format('{{\"base\":\"{0}\"}}', github.base_ref) }}"
+        }
+        self.assert_fails(data, "never names a pull request")
 
     def test_an_indexed_read_fails(self):
         data = self.workflow()

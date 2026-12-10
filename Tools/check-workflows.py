@@ -545,29 +545,36 @@ ALERT_MODE_CALL = re.compile(
 # dispatch carry no base branch, so `github.base_ref` is empty and the three-dot diff
 # names an empty base: the job would fail on the merge that changed the register instead
 # of comparing it, and nobody would read that as the guard having moved.
-ALERT_GUARD_LIMIT = re.compile(
-    r"\bgithub\.event_name\s*==\s*'pull_request'"
-    r"|'pull_request'\s*==\s*github\.event_name\b"
-)
 # A disjunction adds a way in: `github.event_name == 'pull_request' || true` still names
 # the pull request and no longer limits the step to one.
 ALERT_WIDENING = "||"
+# The event compared with a value, on either side of the operator, and a group may hold
+# either operand, so `github.event_name == ('push')` is still a comparison with a push.
+EVENT_GUARD_COMPARISON = (
+    r"(?:github\.event_name\s*(?:==|!=|>=|<=|>|<)"
+    r"|(?:==|!=|>=|<=|>|<)\s*github\.event_name\b)"
+)
 # So does a negation around the comparison: `!(github.event_name == 'pull_request')` names
-# the pull request inside the brackets and runs on every event outside them. An inequality
-# holds a `!` of its own, so the lookahead passes one by.
+# the pull request inside the brackets and runs on every event outside them, and another
+# operand in the brackets does not help: `!(true && github.event_name == 'pull_request')`
+# runs on a push. An inequality holds a `!` of its own, so the lookahead passes one by.
 ALERT_GUARD_NEGATION = re.compile(
-    r"!(?!=)\s*\(*\s*(?:github\.event_name\b|'pull_request')"
+    r"!(?!=)\s*\(\s*(?:[^()]|\([^()]*\))*"
+    + EVENT_GUARD_COMPARISON
+    + r"|!(?!=)\s*\(*\s*(?:github\.event_name\b|'pull_request')"
 )
 # And a bracket is a value of its own: `(github.event_name == 'pull_request') == false`
 # names the pull request inside it and runs on every event the brackets leave out, and the
 # same comparison the other way round does too. The brackets have to hold the comparison for
-# this to be the fault, so a bracketed value compared with another is left to the rule that
-# decides what the comparison names.
+# this to be the fault, so a grouped value compared with the event, `('pull_request') ==
+# github.event_name`, is left to the rule that decides what the comparison names.
 ALERT_GUARD_RESULT_COMPARISON = re.compile(
-    r"\(\s*(?:[^()]|\([^()]*\))*github\.event_name\s*(?:==|!=|>=|<=|>|<)"
-    r"(?:[^()]|\([^()]*\))*\)\s*(?:==|!=|>=|<=|>|<)"
-    r"|(?:==|!=|>=|<=|>|<)\s*\(\s*(?:[^()]|\([^()]*\))*github\.event_name\s*"
-    r"(?:==|!=|>=|<=|>|<)"
+    r"\(\s*(?:[^()]|\([^()]*\))*"
+    + EVENT_GUARD_COMPARISON
+    + r"(?:[^()]|\([^()]*\))*\)\s*(?:==|!=|>=|<=|>|<)"
+    r"|(?:==|!=|>=|<=|>|<)\s*\(\s*(?:[^()]|\([^()]*\))*"
+    + EVENT_GUARD_COMPARISON
+    + r"(?:[^()]|\([^()]*\))*\)"
 )
 # And a conjunction can add one just as quietly: `github.event_name == 'pull_request' &&
 # github.event_name == 'push'` names the pull request and runs on a push as well. Every
@@ -575,12 +582,15 @@ ALERT_GUARD_RESULT_COMPARISON = re.compile(
 # the event named beside `github.event_name` has to be the pull request each time. The
 # operator is read too: a `!=` admits every event it does not exclude, and `>`, `<`, `>=`
 # and `<=` order two strings without asking which event this is. The value is a quoted
-# string or a bare word, so a bracket holding the comparison is not read as part of it.
+# string or a bare word, and a group around the value is read through.
+EVENT_VALUE = r"\(*\s*(?:'[^']*'|[A-Za-z0-9_.\-]+)\s*\)*"
 ALERT_EVENT_COMPARISON = re.compile(
-    r"\bgithub\.event_name\s*(?P<op_after>==|!=|>=|<=|>|<)\s*"
-    r"(?P<after>'[^']*'|[A-Za-z0-9_.\-]+)"
-    r"|(?P<before>'[^']*'|[A-Za-z0-9_.\-]+)\s*(?P<op_before>==|!=|>=|<=|>|<)\s*"
-    r"github\.event_name\b"
+    r"\bgithub\.event_name\s*(?P<op_after>==|!=|>=|<=|>|<)\s*(?P<after>"
+    + EVENT_VALUE
+    + r")"
+    r"|(?P<before>"
+    + EVENT_VALUE
+    + r")\s*(?P<op_before>==|!=|>=|<=|>|<)\s*github\.event_name\b"
 )
 # An expression holds no double-quoted string, so only the single-quoted event is read.
 ALERT_EVENT_ALLOWED = ("'pull_request'",)
@@ -591,8 +601,9 @@ ALERT_EVENT_ALLOWED = ("'pull_request'",)
 BASE_REF = "github.base_ref"
 # The read is an expression: a message that says the name is empty on a push reads nothing,
 # and neither does a comment naming it. An `if:` is an expression from end to end, and every
-# other field holds one only inside `${{ }}`. The index form names the same value.
-EXPRESSION = re.compile(r"\$\{\{(.*?)\}\}", re.S)
+# other field holds one only inside `${{ }}`. The index form names the same value. An
+# expression ends at its own `}}`, not at one a quoted string holds.
+EXPRESSION = re.compile(r"\$\{\{((?:'(?:[^']|'')*'|[^'])*?)\}\}", re.S)
 BASE_REF_READ = re.compile(r"github\.base_ref\b|github\s*\[\s*['\"]base_ref['\"]\s*\]")
 BASE_REF_FIELDS = ("run", "if", "with", "env")
 
@@ -628,8 +639,10 @@ def pull_request_limit(limit):
             "compares the bracketed comparison, so `== false` runs the step on every "
             "event the brackets leave out"
         )
+    saw = False
     for match in ALERT_EVENT_COMPARISON.finditer(limit):
         named = (match.group("after") or match.group("before") or "").strip()
+        named = named.strip("() ").strip()
         operator = match.group("op_after") or match.group("op_before")
         if operator != "==":
             return (
@@ -641,7 +654,8 @@ def pull_request_limit(limit):
                 f"names {named} beside github.event_name, so an event that is not a "
                 "pull request runs it"
             )
-    if ALERT_GUARD_LIMIT.search(limit):
+        saw = True
+    if saw:
         return None
     return "never names a pull request"
 

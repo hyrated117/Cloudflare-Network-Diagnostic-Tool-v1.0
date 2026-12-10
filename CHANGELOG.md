@@ -91,11 +91,14 @@ entries have been removed. The first version in this repository is `1.0.0`.
   empty path and no run says which. The read is an expression — the `${{ }}` bodies of a
   field, and the whole of an `if:` — so a message repeating the name reads nothing, and
   `github['base_ref']` is the same read as the dotted form. The limit is the alert
-  register's guard limit, so a disjunction, a negation, an ordering, a second event beside
-  the pull request, or a comparison taken of the bracketed guard fail there too. To meet
-  it, `security-scan.yml` splits its comparison in two: the base copy's comparison runs on a
-  pull request alone, and the merge's own check runs on every other event and reads no
-  base. The change takes the workflow-check count from 26 to 27.
+  register's guard limit, so a disjunction, a negation (also one around a conjunction), an
+  ordering, a second event beside the pull request (a group around its value holds one
+  just the same), or a comparison taken of the bracketed guard fail there too. An
+  expression ends at its own `}}`, not at one a quoted string holds, so
+  `format('{{a}}', github.base_ref)` is read. To meet the rule, `security-scan.yml` splits
+  its comparison in two: the base copy's comparison runs on a pull request alone, and the
+  merge's own check runs on every other event and reads no base. The change takes the
+  workflow-check count from 26 to 27.
 - The alert-register check runs on a pull request too, report-only:
   `Tools/check-security-alerts.py --report-only` compares the register with the
   code-scanning API exactly as the merge run does, prints each finding as a `::warning` on

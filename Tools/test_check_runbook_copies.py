@@ -4,7 +4,8 @@
 Each rule is pinned both ways. Copies that agree stay quiet, and every way they can differ
 — a word changed, a line dropped, a line added, a record with no seal lines, a seal that
 is not base64, one that is not JSON, one that carries a field too many, one that repeats a
-member name, one with an empty field, two blocks sharing an id or a hash — fails with a
+member name, one with an empty field, one that numbers a block without a whole count of two
+or more, two blocks sharing an id or a hash — fails with a
 message naming the file and the line. A line inserted in the doc is pinned as one
 annotation on the line inserted rather than one on every line below it, and a differing
 line's annotation quotes the record's line to copy, with the whitespace a reader cannot see
@@ -253,6 +254,36 @@ class Copies(unittest.TestCase):
         self.assert_refused(
             "not one block id, kind and hash",
             recorded=record(DOC_TEXT, seal("b-1", "aaa", extra="x")),
+        )
+
+    def test_the_numbered_form_of_a_seal_is_read(self):
+        """The app numbers a block id it gives twice, and that seal shares the block's hash."""
+        self.assertEqual(
+            self.problems(
+                recorded=record(
+                    DOC_TEXT, seal("b-1", "aaa"), seal("b-1.2", "aaa", occurrence=2)
+                )
+            ),
+            [],
+        )
+
+    def test_a_numbered_seal_whose_count_is_not_a_number_is_refused(self):
+        self.assert_refused(
+            "occurrence is not a count above one",
+            recorded=record(DOC_TEXT, seal("b-1.2", "aaa", occurrence="two")),
+        )
+
+    def test_a_numbered_seal_with_a_count_of_one_is_refused(self):
+        self.assert_refused(
+            "occurrence is not a count above one",
+            recorded=record(DOC_TEXT, seal("b-1.2", "aaa", occurrence=1)),
+        )
+
+    def test_a_plain_seal_that_repeats_a_hash_is_still_refused(self):
+        """A second copy of the text, not the app's numbering of one block twice."""
+        self.assert_refused(
+            "hash 'aaa' is sealed twice",
+            recorded=record(DOC_TEXT, seal("b-1", "aaa"), seal("b-2", "aaa")),
         )
 
     def test_a_seal_with_an_empty_field_is_refused(self):

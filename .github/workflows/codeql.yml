@@ -28,6 +28,11 @@ on:
   # adds no second cadence.
   workflow_dispatch:
 
+# Read-only unless a job asks for more, as the other workflows are; `analyze` lists what it
+# needs below, and a job-level block replaces this one.
+permissions:
+  contents: read
+
 jobs:
   analyze:
     name: Analyze (${{ matrix.language }})

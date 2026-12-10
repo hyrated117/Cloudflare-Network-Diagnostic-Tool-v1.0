@@ -8,7 +8,7 @@ import sys
 from datetime import datetime
 from pathlib import Path
 
-VERSION = "1.0.1"
+VERSION = "1.0.2"
 PROJECT_NAME = "Cloudflare Network Diagnostic Tool"
 WINDOWS = sys.platform == "win32"
 USAGE = f"""{PROJECT_NAME} - Python installer

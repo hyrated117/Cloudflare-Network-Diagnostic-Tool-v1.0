@@ -62,7 +62,8 @@ that slot fails — pinned here on both sides of it, so `waiting` cannot quietly
 state this check is in forever, and the line names the date it turns red. The first slot is
 pinned as the next one strictly after the landing, a bound the flag sets moves that date,
 and a cron or start point this cannot read leaves the wait unjudged and says which half was
-missing instead of passing silently. An unreadable date or an unanswerable request is `unknown` rather than red, the
+missing instead of passing silently. An unreadable date or an unanswerable request is
+`unknown` rather than red, the
 repair mode does not read it at all, and the watched name is held equal to the workflow
 `Tools/check-workflows.py` names its required checks in, so the two cannot part.
 
@@ -2109,7 +2110,8 @@ class Pins(unittest.TestCase):
 
     @contextlib.contextmanager
     def quoted_cron(self):
-        """A repository where a comment quoting the cron lands after the commit that set it."""
+        """A repository where a comment quoting the cron lands after the commit
+        that set it."""
         with tempfile.TemporaryDirectory() as folder:
             history = self.repository(folder)
             triggers = self.landed(

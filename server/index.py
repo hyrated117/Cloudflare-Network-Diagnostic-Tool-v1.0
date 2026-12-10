@@ -66,7 +66,8 @@ BLOCKED_DOH_NETWORKS = tuple(
 
 
 def doh_timeout_message():
-    """One message, and the same string in server/index.js, for a request over its deadline."""
+    """One message, and the same string in server/index.js, for a request
+    over its deadline."""
     return f"DoH request exceeded {DOH_TIMEOUT_SECONDS} seconds"
 
 
@@ -99,7 +100,8 @@ class CheckedHTTPConnection(http.client.HTTPConnection):
     guard = None
 
     def open_socket(self, timeout):
-        """A connected TCP socket: a literal dialed as itself, a name through the resolver."""
+        """A connected TCP socket: a literal dialed as itself,
+        a name through the resolver."""
         try:
             literal = ipaddress.ip_address(self.host)
         except ValueError:

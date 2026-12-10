@@ -255,6 +255,51 @@ class Copies(unittest.TestCase):
             recorded=record(DOC_TEXT, seal("b-1", "aaa", extra="x")),
         )
 
+    def test_a_seal_with_an_occurrence_is_read(self):
+        self.assertEqual(
+            self.problems(recorded=record(DOC_TEXT, seal("b-1", "aaa", occurrence=2))),
+            [],
+        )
+
+    def test_one_hash_sealed_at_two_occurrences_is_read(self):
+        self.assertEqual(
+            self.problems(
+                recorded=record(
+                    DOC_TEXT,
+                    seal("b-1", "aaa", occurrence=2),
+                    seal("b-2", "aaa", occurrence=3),
+                )
+            ),
+            [],
+        )
+
+    def test_one_hash_at_one_occurrence_is_still_refused(self):
+        self.assert_refused(
+            "hash 'aaa' is sealed twice",
+            recorded=record(
+                DOC_TEXT,
+                seal("b-1", "aaa", occurrence=2),
+                seal("b-2", "aaa", occurrence=2),
+            ),
+        )
+
+    def test_a_hash_sealed_with_and_without_an_occurrence_is_refused(self):
+        self.assert_refused(
+            "hash 'aaa' is sealed twice",
+            recorded=record(
+                DOC_TEXT,
+                seal("b-1", "aaa"),
+                seal("b-2", "aaa", occurrence=2),
+            ),
+        )
+
+    def test_a_seal_with_a_bad_occurrence_is_refused(self):
+        for bad in (0, -1, "2", True):
+            self.assert_refused(
+                "occurrence is not a positive whole number",
+                recorded=record(DOC_TEXT, seal("b-1", "aaa", occurrence=bad)),
+            )
+
     def test_a_seal_with_an_empty_field_is_refused(self):
         self.assert_refused(
             "empty field", recorded=record(DOC_TEXT, seal("b-1", ""))

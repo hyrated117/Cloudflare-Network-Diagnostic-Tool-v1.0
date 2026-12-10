@@ -88,7 +88,8 @@ name: Main health
 # trigger to that now, including that it reaches `main`. It also keeps the tip judged from
 # the moment it lands, which is the job the cron repeats only when GitHub places it.
 #
-# The job needs `checks: read` to see the check runs and `contents: read` for its
+# The job needs `checks: read` to see the check runs, `actions: read` to see which
+# workflow started the runs a pull request's head carries, and `contents: read` for its
 # checkout; `issues: write` is for the report below, because a scheduled failure is a red
 # row in a list nobody watches, so a failure is also written where it will be read: one
 # issue, opened by the first failure, refreshed by each later one and closed when the
@@ -166,6 +167,15 @@ name: Main health
 # on either of them. `Tools/check-workflows.py` holds both inputs, both staged lines, the
 # title choice and that cleanup in place.
 #
+# The pull-request watch has two branches of its own, and neither is reachable on a settled
+# repository: a head with no run of `ci.yml` or `pin-review.yml` is the fault, and a clear
+# is what the next run gets after a repair. So it carries a drill for each, `simulate_pr_stall` and
+# `simulate_pr_clear`, which stage the log the issue step reads, after the read and with no
+# failure, and file under a drill title of its own. Run back-to-back, the first files the
+# drill's issue and the second closes it; a later run that is not a drill closes one left
+# behind. The staged finding is prefixed with the sentence saying it was asked for, so the
+# body is not read as a head nobody fixed, and the staged clear says no head was read.
+#
 # The body those steps file is composed in `Tools/main-health-issue.sh` rather than in the
 # step, so `Tools/test_main_health_issue.py` can run its four branches against fake logs on
 # every `Tools/run-tests.py` — a dispatch is the only way to reach three of them on real
@@ -205,10 +215,23 @@ on:
         description: 'Drill the deadline guard: stage a cut walk, which must leave the issue open'
         type: boolean
         default: false
+      simulate_pr_stall:
+        description: 'Drill the pull-request issue: stage one stalled head so it files'
+        type: boolean
+        default: false
+      simulate_pr_clear:
+        description: 'Drill the pull-request closer: stage a clear so it closes the drill issue'
+        type: boolean
+        default: false
 
 permissions:
   contents: read
   checks: read
+  # The pull-request watch below lists the open pull requests, which a private
+  # repository refuses without this scope, and reads the workflow runs on each head,
+  # which needs this one; `checks: read` is what reads the runs' conclusions.
+  actions: read
+  pull-requests: read
   issues: write
 
 jobs:
@@ -226,6 +249,11 @@ jobs:
       # in, and the `simulate_partial` pass that followed closed it — ending a fault nobody
       # had fixed. Each issue step below chooses this title before it looks the issue up.
       AUDIT_DRILL_ISSUE: 'Main health: a drill of the audit issue steps (nothing was judged)'
+      # The pull-request issue is filed by a step of its own, and its two branches are the
+      # file and the close. A drill stages the log that step reads, so it files and keeps an
+      # issue of its own: under the real title a canned finding would read as a head nobody
+      # fixed, and the staged clear beside it would close that false finding.
+      PR_RUNS_DRILL_ISSUE: 'Main health: a drill of the pull-request issue step (nothing was read)'
     # No concurrency group: a dispatch, a scheduled run and a push are not three attempts
     # at one commit, and none of them should replace another while it waits.
     steps:
@@ -511,5 +539,113 @@ jobs:
             number=$(gh issue list --state open --limit 1000 --json number,title --jq ".[] | select(.title == \"$DEADLINE_ISSUE\") | .number" | head -1)
             if [ -n "$number" ]; then
               gh issue close "$number" --comment "A drill's issue is closed by the next successful run that is not a drill: the main health audit on run $run_url read the deadline step for real, and the drill that filed this asked for an escalation rather than finding one. No check was judged by that drill."
+            fi
+          fi
+
+      # A required check that is never created is the one gate no red row reports: the
+      # pull request reads "Expected - waiting for status to be reported" for as long as
+      # it stays open, and nothing fails. Two heads here have done that (`584658e` and
+      # `f513254`), so this reads every open pull request's head and names one whose runs
+      # never came from `ci.yml` or `pin-review.yml`, where every required check is a job.
+      # Any other workflow's run posts check runs from the same app, so the app alone says
+      # nothing about the gate. It runs on a pass alone: a failed audit already files its
+      # own issue, and one run with two issues is two places to read. The read never fails
+      # this job — a gate waiting on a status is a fault to report, not a fault in the
+      # tree — so its last line says whether every head was read.
+      - name: Find open pull requests whose head has no run of the gate
+        if: success()
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -o pipefail
+          python3 Tools/check-pr-runs.py 2>&1 | tee pr-runs.log
+
+      # The file and close branches of the step below are the two outcomes a settled
+      # repository does not produce on demand: no open head is stalled today, and a clear is
+      # what the next run gets after a repair. Each drill stages the log that step reads,
+      # after the read above and with no failure, so the step runs as it does on a real pass
+      # and the two dispatches run back to back: the first files the drill's issue, and the
+      # second closes it. Nothing is read from a head here either.
+      - name: Stage a stalled head for the pull-request issue
+        if: ${{ inputs.simulate_pr_stall }}
+        run: |
+          # canned pull-request stall: this line is staged, not read from any head
+          printf 'stalled: pull request #0 (canned-branch) at 0000000 has no run of ci.yml or pin-review.yml 1.0h after that head landed (2026-01-01T00:00:00Z): it has no workflow run at all, so the required checks on it will wait for a status nothing sends; this line was asked for with workflow_dispatch, no head was read\nstate: complete\n' > pr-runs.log
+
+      - name: Stage a clear for the pull-request issue
+        if: ${{ inputs.simulate_pr_clear }}
+        run: |
+          # canned pull-request clear: this state is staged, not read from any head
+          printf 'state: complete\n' > pr-runs.log
+
+      # One issue, found by its title, rather than a comment per run: this workflow runs
+      # every fifteen minutes, and the finding is the same set until the heads are fixed.
+      # A run that names no head closes the issue, so one left behind does not read as
+      # current. A read that could not answer is not a clear, so `state: incomplete`
+      # leaves it open for a run that can judge every head.
+      - name: File one issue for a head with no Actions run
+        if: success()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          PR_RUNS_ISSUE: 'Main health: an open pull request has no run of ci.yml or pin-review.yml'
+        run: |
+          set -o errexit
+          # The lookup pipes `gh` into `head`, and a pipeline reports the status of its
+          # last command: without pipefail a refused lookup reads as "no issue open",
+          # the step exits 0, and the issue is filed again on the next run.
+          set -o pipefail
+          stalled=$(grep '^stalled: ' pr-runs.log || true)
+          state=$(sed -n 's/^state: \([a-z]*\).*/\1/p' pr-runs.log | head -1)
+          # A drill stages the log this step reads, so it files and keeps an issue of its
+          # own: under the real title a canned finding would read as a head nobody fixed,
+          # and the staged clear beside it would close that false finding. The choice sits
+          # before the lookup, which is what names the issue. A scheduled or pushed run
+          # carries no inputs.
+          drilled=''
+          if [ "${{ inputs.simulate_pr_stall }}" = 'true' ] || [ "${{ inputs.simulate_pr_clear }}" = 'true' ]; then
+            PR_RUNS_ISSUE="$PR_RUNS_DRILL_ISSUE"
+            drilled='true'
+          fi
+          number=$(gh issue list --state open --limit 1000 --json number,title --jq ".[] | select(.title == \"$PR_RUNS_ISSUE\") | .number" | head -1)
+          run_url="${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+          if [ -n "$stalled" ]; then
+            # One issue, not one per run, and no comment on an open one: it already says
+            # this, and the sets are read from the same read. A closed issue is a set that
+            # cleared, so the next one files a fresh issue.
+            if [ -z "$number" ]; then
+              list=$(printf '%s\n' "$stalled" | sed 's/^stalled: /- /')
+              # A staged finding judged nothing, so the sentence saying so goes first; the
+              # body is otherwise the one a real finding files, which is what the drill is
+              # for. The claim below is not replaced, only prefixed.
+              canned=''
+              if [ "$drilled" = 'true' ]; then
+                # The trailing space keeps the blank line: a command substitution strips
+                # the newlines at the end of printf's answer, so the space holds them and
+                # the line below takes it off. Without that, the canned sentence ran on
+                # into the one it introduces.
+                canned=$(printf 'The main health audit was drilled with simulate_pr_stall on run %s. No head of any pull request was read, so nothing here is known to be stalled: the line below is canned, and it is the one a real finding files.\n\n ' "$run_url")
+                canned=${canned% }
+              fi
+              body=$(printf '%sThe main health audit on run %s found an open pull request whose head carries no run of ci.yml or pin-review.yml. Every required check is a job in one of the two, so none can report on it and the pull request waits for a status nothing sends.\n\n%s\n\nThe lines came from %s, where the heads are read. An empty commit on the branch starts both workflows, since both trigger on pull_request; a dispatch of ci.yml on it starts that one only, because pin-review.yml has no workflow_dispatch.' "$canned" "$run_url" "$list" "$run_url")
+              gh issue create --title "$PR_RUNS_ISSUE" --body "$body"
+            fi
+          elif [ -n "$number" ]; then
+            if [ "$state" = 'incomplete' ]; then
+              echo "::notice::a read could not answer on this run, so no stalled head here is not a clear: the pull-request issue stays open for a run that can judge every head"
+            elif [ "$drilled" = 'true' ]; then
+              gh issue close "$number" --comment "The main health audit was drilled with simulate_pr_clear on run $run_url: the stalled line it staged was cleared, so the drill's issue closes. No head of any pull request was read by that drill."
+            else
+              gh issue close "$number" --comment "The main health audit on run $run_url found no open pull request whose head carries no run of ci.yml or pin-review.yml, so this issue closes. Another one that appears files a new issue."
+            fi
+          fi
+          # A drill's issue is closed by the next successful run that is not a drill, so one
+          # left behind does not read as a head nobody fixed. The lookup is the same one, by
+          # the drill title, and this is the step's second use of it.
+          if [ -z "$drilled" ]; then
+            PR_RUNS_ISSUE="$PR_RUNS_DRILL_ISSUE"
+            number=$(gh issue list --state open --limit 1000 --json number,title --jq ".[] | select(.title == \"$PR_RUNS_ISSUE\") | .number" | head -1)
+            if [ -n "$number" ]; then
+              gh issue close "$number" --comment "A drill's issue is closed by the next successful run that is not a drill: the main health audit on run $run_url read the pull requests for real, and the drill that filed this staged a finding rather than reading one. No head was read by that drill."
             fi
           fi

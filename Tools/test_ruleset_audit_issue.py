@@ -199,7 +199,7 @@ class IssueBodyRule(unittest.TestCase):
         self.assertEqual(shown[0], INDENT + line[:500])
         self.assertEqual(
             shown[-1],
-            INDENT + f"… the output above is cut: cut at 500 characters a line. "
+            INDENT + "… the output above is cut: cut at 500 characters a line. "
             "The run log has the rest.",
         )
         # The count is still the whole finding, not the part that fits.
@@ -383,7 +383,7 @@ class IssueBodyRule(unittest.TestCase):
         )
         self.assert_filed(run)
         self.assertIn(
-            f"by workflow_dispatch (simulate_failure and simulate_drift).",
+            "by workflow_dispatch (simulate_failure and simulate_drift).",
             self.opening(run),
         )
         self.assertIn(

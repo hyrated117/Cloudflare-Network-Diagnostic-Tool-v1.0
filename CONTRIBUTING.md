@@ -131,8 +131,9 @@ a docstring, or a line that holds only a comment, in every `Tools/*.py` and `ser
 counted however long it is, and neither is a trailing comment after code, since the count
 is of sentences rather than of the shape of a line — so it moves by wrapping a sentence
 and not by shortening a name. It is a census and not a gate: it prints every line past
-the limit, how many each file holds and the total, and exits 0, because the tools are not
-wrapped yet and a check that failed would block the work that wraps them.
+the limit, how many each file holds and the total, and exits 0. The wrap is nearly done —
+one line in one of 65 files is past the limit — so a check that failed would still block
+the work that wraps it. The census counts that line down to zero.
 
 One check has modes CI cannot run. `Tools/check-runbook-copies.py --live <file>
 --revision <n>` holds the pinned revision and the recorded text to a read of the Freebuff
@@ -861,7 +862,7 @@ budget has not dated a streak past the deadline it stopped short of, so it print
 rather than reading a run that escalated nothing as a clear. Past the deadline it prints
 one `escalate: ` line instead of the notice. The workflow's last step files one
 issue for those lines, found by its title and closed by a run that prints none, so a run
-every fifteen minutes files one issue rather than ninety-six; a listing that carries no
+either cron files one issue rather than one per run; a listing that carries no
 date leaves the notice as it was, warns and prints the same `walk: incomplete` line, since
 a streak with no date never reaches the deadline and a deadline is not worth failing a tip
 over; so does a read that fails in the walk, which keeps the dates the walk reached rather

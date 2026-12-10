@@ -86,14 +86,16 @@ streaks than that has the rest in the log and the summary.
 
 That notice has a deadline, because a sentence printed on every run is one a reader learns
 to skip. The audit dates the oldest commit that concluded the check red: it walks back
-from the window while each commit ran it red, a commit that concluded it green or did not
-report it ends that walk, and a commit whose run is still queued gives no date and ends
-nothing, since a run that concluded nothing cannot say the check was red there. Once that
-date is older than `DEADLINE_DAYS` (seven, `--deadline-days`), the check is escalated
-instead of noticed: the run prints an `escalate: ` line and
-`.github/workflows/main-health-audit.yml` files one issue for it,
-found by its title, so the ninety-six runs a day a cron would make still file one issue
-rather than ninety-six comments. A run that prints no such line closes it, so an issue
+from the window while each commit ran it red. A commit that concluded it green, or that ran
+other checks without this one, ends that walk, because the streak may have begun there. A
+commit whose run is still queued gives no date and ends nothing, and so does a commit that
+ran no check at all: a run that concluded nothing cannot say the check was red there, and
+neither can a commit GitHub started no run for, which is why such a commit must not reset a
+deadline the way a green one does. Once that date is older than `DEADLINE_DAYS` (seven,
+`--deadline-days`), the check is escalated instead of noticed: it prints an `escalate: ` line
+and `.github/workflows/main-health-audit.yml` files one issue for it,
+found by its title, so the runs either cron asks for still file one issue rather than a
+comment per run. A run that prints no such line closes it, so an issue
 left behind by a check that went green does not read as current.
 
 The walk is not bounded by the listing the window came from. A repository that lands more
@@ -289,8 +291,8 @@ class Repeated(NamedTuple):
     instant: bool
     url: str
     # The committer date of the oldest commit that carried the streak, or None when the
-    # listing carries no date for it, and how many commits concluded the check red. The date
-    # is a lower bound on the streak's age, since the walk stops at `WALK_LIMIT` commits.
+    # listing carries no date for it, and how many commits the walk read for it. The date is
+    # a lower bound on the streak's age, since the walk stops at `WALK_LIMIT` commits.
     since: Optional[datetime] = None
     depth: int = 0
 
@@ -517,11 +519,13 @@ def dated(
     `history` is the window the streaks were found in, newest first, and `older` is the
     commits past it, newest first. The walk starts at the oldest window commit that
     concluded the check red, and reads commits further back while each one ran it red: a
-    commit that concluded it green, or did not report it at all, ends that streak's walk
-    there, because the streak may have begun at any of those. A commit whose run is still
-    queued or in progress concluded nothing, so it dates nothing and ends nothing, and the
-    walk passes it as the window does. That start is what keeps a queued run from dating a
-    streak by an age no concluded run supports, and it is one rule on both sides of the
+    commit that concluded it green, or that ran other checks without this one, ends that
+    streak's walk there, because the streak may have begun at any of those. A commit whose
+    run is still queued or in progress concluded nothing, and a commit that ran no check at
+    all carries no verdict on any check, so neither dates anything and neither ends
+    anything: the walk passes both, as the window does. That rule keeps a queued run from
+    dating a streak by an age no concluded run supports, and it keeps a commit GitHub started
+    no run for from ending a streak that outlives it. It is one rule on both sides of the
     window. So the date reached is a lower bound on the streak's age rather than the day it
     started, and the report says "at least" for it.
 
@@ -529,8 +533,8 @@ def dated(
     commit's runs are read once and every streak is judged from that read, so a second red
     check costs a date rather than a second pass over the same history. The walk goes on
     while any streak still has commits to walk, and each one stops at the first commit that
-    concluded it green or did not report it, or at `WALK_LIMIT` commits, which is the bound
-    that keeps a check red since the repository began affordable.
+    concluded it green or ran other checks without it, or at `WALK_LIMIT` commits, which is
+    the bound that keeps a check red since the repository began affordable.
 
     The walk does not stop where `older` runs out. `more(page)` reads the next page of
     commits, because a repository that lands more than a page inside `deadline` would
@@ -679,11 +683,20 @@ def dated(
             )
             break
         walked += 1
+        silent = not latest
         still = []
         for index in walking:
             run = latest.get(repeated[index].context)
             if red(run):
                 oldest[index] = sha
+                depths[index] += 1
+                still.append(index)
+            elif silent:
+                # No check ran on this commit at all, which is how a push GitHub started no
+                # run for looks rather than a green verdict: it is silence like a queued
+                # run, so the streak walks past it instead of ending here. It dates nothing,
+                # because its own date is no evidence the check was red. It counts toward
+                # `WALK_LIMIT`, so a branch full of such commits still bounds the reads.
                 depths[index] += 1
                 still.append(index)
             elif run is not None and not concluded(run):

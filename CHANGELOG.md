@@ -52,6 +52,11 @@ entries have been removed. The first version in this repository is `1.0.0`.
   notices still keep the dates the walk reached and the audit still does not fail.
   `Tools/test_check_main_health.py` pins the line for a failed check-run read and for a
   failed page of the commit listing.
+- A streak whose commit the listing carries no date for now prints the same
+  `walk: incomplete` line, so the workflow leaves the deadline issue open instead of reading
+  the run's silence as a clear: the notice has no date, so it can never escalate. The
+  notice itself and the warning stay as they were and the audit still does not fail.
+  `Tools/test_check_main_health.py` pins the line for that case too.
 - `Tools/check-workflows.py` holds the alert-register guard to the three files it diffs and
   to `--report-only` on the line that runs the base branch's checker, so an edit that drops
   one path or the flag fails the pull request instead of leaving every run green with the

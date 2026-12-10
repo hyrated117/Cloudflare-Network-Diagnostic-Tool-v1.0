@@ -112,8 +112,9 @@ commit dated 2026-11-28 that merged in December, so stopping at the first old da
 date a four-day streak as ten. A walk that reaches `WALK_LIMIT` is *at least* that old
 and the report says so. The listings carry every
 commit's committer date, so dating the streak reads nothing new; a listing that carries no
-date for the commit the walk reached leaves the notice as it was, with a warning, because
-the deadline is not worth failing a tip over. A read that fails inside the walk is the
+date for the commit the walk reached leaves the notice as it was, with a warning and the
+same `walk: ` line, because a streak with no date can never reach the deadline and the
+run's silence over it is no clear. A read that fails inside the walk is the
 same best effort: the notices keep the dates the walk had reached, with a warning naming
 the read, rather than failing a tip whose required checks were judged, and the run prints
 one `walk: ` line so the workflow leaves the deadline issue open on it. Every page of that
@@ -543,7 +544,9 @@ def dated(
     own. A commit the listing has no date for is best effort in the same way — the deadline
     is a reason to fix an integration, not a judgment of the tip — so the streak's notice
     is left exactly as it was, with a warning naming the commit, rather than failing an
-    audit whose required checks are fine. A read that fails in the walk is best effort for
+    audit whose required checks are fine. That streak has no date, so it can never reach
+    the deadline either, and the run prints the same `walk: ` line for it: a notice that
+    will never escalate is no clear. A read that fails in the walk is best effort for
     the same reason: the notices keep the dates the walk had reached, with a warning naming
     the read, because a date short of the streak's age is worth more than failing a tip
     whose required checks were judged. That stop still prints the `walk: ` line below: the
@@ -565,10 +568,10 @@ def dated(
     that failed, and the run says its walk was incomplete for the same reason the clock's
     own stop does.
 
-    A stop on that budget, and a stop on a read that failed, print one `walk: ` line beside
-    the warning, because neither has dated a streak past the deadline it stopped short of:
-    the workflow that files the escalations reads the line and leaves its issue open rather
-    than reading a run that escalated nothing as a clear.
+    A stop on that budget, a stop on a read that failed, and a streak the listing cannot
+    date all print one `walk: ` line, because none of them can date a streak past the
+    deadline its notice needs: the workflow that files the escalations reads the line and
+    leaves its issue open rather than reading a run that escalated nothing as a clear.
     """
     clock = clock or now
     reserve = read_seconds() if reserve is None else reserve
@@ -593,12 +596,12 @@ def dated(
     stop = clock() + timedelta(seconds=max(budget - reserve, 0.0))
 
     def walk_stopped(detail):
-        """Say the walk stopped short of dating a streak, so its silence is no clear.
+        """Say a streak was left undated, so this run's silence is no clear.
 
         The workflow reads this line before it closes the deadline issue: a walk that
-        stopped, on its budget or on a read that failed, has not dated a streak past the
-        deadline, so a run that prints no `escalate: ` line is not a clear and that issue
-        stays open.
+        stopped, on its budget or on a read that failed, and a streak the listing carries
+        no date for, have not dated a streak past the deadline, so a run that prints no
+        `escalate: ` line is not a clear and that issue stays open.
         """
         print(f"walk: incomplete ({detail})")
 
@@ -689,6 +692,7 @@ def dated(
                 still.append(index)
         walking = still
     dated_items = []
+    undated = False
     for index, item in enumerate(repeated):
         since = known.get(oldest[index])
         if oldest[index] is not None and since is None:
@@ -697,6 +701,16 @@ def dated(
                 f"listing carries no date for {oldest[index]}",
                 file=sys.stderr,
             )
+            # A notice with no date can never reach the deadline, so the workflow's closer
+            # would read this run's silence over it as a clear. One line covers every
+            # streak the listing left undated.
+            if not undated:
+                walk_stopped(
+                    f"{walked} commit(s) walked, but the listing carries no date for a "
+                    "commit a streak runs back to, so that streak has no date and "
+                    "cannot reach the deadline"
+                )
+                undated = True
         dated_items.append(item._replace(since=since, depth=depths[index]))
     return dated_items
 

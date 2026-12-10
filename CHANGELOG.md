@@ -47,6 +47,15 @@ entries have been removed. The first version in this repository is `1.0.0`.
   ordering the events, a bracketed reversal, a comparison in double quotes, the same as a
   double-quoted YAML scalar, a comparison without the flag, a flag named only in the
   probe and the shipped workflow.
+- `Tools/check-workflows.py` fails a workflow step that reads `github.base_ref` unless its
+  `if:` limits it to a pull request, since only a pull request has a base branch: a push,
+  the cron and a dispatch leave the value empty, so the step reads nothing or fails on an
+  empty path and no run says which. The read is the value a step runs, tests, passes on or
+  exports, and the limit is the alert register's guard limit, so a disjunction, a negation,
+  an ordering and a second event beside the pull request fail there too. To meet it,
+  `security-scan.yml` splits its comparison in two: the base copy's comparison runs on a
+  pull request alone, and the merge's own check runs on every other event and reads no
+  base. The change takes the workflow-check count from 26 to 27.
 - The alert-register check runs on a pull request too, report-only:
   `Tools/check-security-alerts.py --report-only` compares the register with the
   code-scanning API exactly as the merge run does, prints each finding as a `::warning` on
@@ -515,8 +524,7 @@ entries have been removed. The first version in this repository is `1.0.0`.
   gains a `check_verify_report` rule, so a `verify-release.yml` that drops the reporter,
   the job's `always()` or its two guards, either verification from `needs`,
   `issues: write`, the title, the tag, a token or repository, pipefail, either asset, the
-  digest comparison, the pinned lookup, the cap or the closer fails `Validate`; it takes
-  the workflow-check count to 26.
+  digest comparison, the pinned lookup, the cap or the closer fails `Validate`.
 - `verify-release.yml` carries a `simulate_failure` drill, so its report and close steps run
   on GitHub instead of waiting for a broken release. Both steps are the half a passing
   verification never reaches, and the only other way to reach them is a release whose
@@ -1134,7 +1142,7 @@ entries have been removed. The first version in this repository is `1.0.0`.
   which are clean today so any finding fails the job. `shellcheck` is installed in the
   job from its pinned release tarball and checked against the asset's SHA-256, so the
   runner image cannot move it
-- `Tools/check-workflows.py` plus a `Validate` step, asserting the 26 rules that fail
+- `Tools/check-workflows.py` plus a `Validate` step, asserting the 27 rules that fail
   silently on GitHub. It fails when `ci.yml`, `codeql.yml`, `dependency-review.yml` or
   `security-scan.yml` puts a `branches`/`branches-ignore` filter back on `pull_request` or
   drops the trigger (a filter only matches a listed base branch, so it skips a pull request

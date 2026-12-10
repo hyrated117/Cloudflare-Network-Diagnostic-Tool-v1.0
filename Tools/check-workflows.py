@@ -3,7 +3,7 @@
 unpinned code, drop half of a command without saying so, discard a command's failure, or
 cancel a run that is waiting for a runner.
 
-All 26 checks are about failures GitHub reports as nothing at all.
+All 27 checks are about failures GitHub reports as nothing at all.
 Triggers: a `branches:` filter on `pull_request` only matches a pull request whose base
 branch is listed. `main` is the only long-lived branch, so the filter looks harmless,
 but a pull request from a fork targets the fork's own branch, and the filter skips
@@ -309,6 +309,14 @@ move. The line is held rather than the word, because the step also asks whether 
 copy knows the flag, and a guard that only greps for it would pass with the comparison
 running for real.
 
+Base branch reads: a step that runs, tests, passes on or exports `github.base_ref` needs a
+pull request, because only a pull request has a base branch. A push, the cron and a
+dispatch leave it empty, so such a step reads nothing, or fails on an empty path, with no
+run saying which happened. Its `if:` is held to the alert register's guard limit, so a
+disjunction, a negation, an ordering or a second event beside the pull request fails there
+too. That is why `security-scan.yml` compares the register in two steps: the base copy's
+comparison runs on a pull request alone, and the merge's own check needs no base.
+
 Stale-audit repair: `.github/workflows/dispatch-stale-audits.yml` starts an audit that
 `Tools/check-audit-runs.py` reports as stale, and it is held apart from the audits
 because it is the one workflow here that writes to the Actions API. The watchdog runs
@@ -560,6 +568,53 @@ ALERT_EVENT_COMPARISON = re.compile(
 )
 # An expression holds no double-quoted string, so only the single-quoted event is read.
 ALERT_EVENT_ALLOWED = ("'pull_request'",)
+# A step that runs, tests, passes on or exports `github.base_ref` needs a base branch, and
+# only a pull request has one: a push, the cron and a dispatch leave it empty, so the step
+# reads nothing or fails on an empty path, and no run says which. The limit asked of its
+# `if:` is the alert register's guard limit, asked here once for both rules.
+BASE_REF = "github.base_ref"
+BASE_REF_FIELDS = ("run", "if", "with", "env")
+
+
+def reads_base_ref(step):
+    """Whether a step reads the base branch in what it runs, tests, passes on or exports."""
+    for field in BASE_REF_FIELDS:
+        value = step.get(field)
+        if isinstance(value, dict):
+            value = " ".join(str(item) for item in value.values())
+        if BASE_REF in str(value or ""):
+            return True
+    return False
+
+
+def pull_request_limit(limit):
+    """The clause saying why an `if:` admits an event that is not a pull request, or None.
+
+    The question has four parts: the `if:` names the pull request, every comparison against
+    `github.event_name` is an equality against it, no disjunction wraps the comparison, and
+    no negation does. The answer is the finished clause both rules print after a subject of
+    their own, so the two cannot word one fault two ways.
+    """
+    if ALERT_WIDENING in limit:
+        return "holds a `||`, so the other side can admit the step"
+    if ALERT_GUARD_NEGATION.search(limit):
+        return "negates the comparison, so every event the brackets leave out runs it"
+    for match in ALERT_EVENT_COMPARISON.finditer(limit):
+        named = (match.group("after") or match.group("before") or "").strip()
+        operator = match.group("op_after") or match.group("op_before")
+        if operator != "==":
+            return (
+                f"compares github.event_name with {operator}, which admits every event "
+                "the value leaves out"
+            )
+        if named not in ALERT_EVENT_ALLOWED:
+            return (
+                f"names {named} beside github.event_name, so an event that is not a "
+                "pull request runs it"
+            )
+    if ALERT_GUARD_LIMIT.search(limit):
+        return None
+    return "never names a pull request"
 
 
 def audit_invocation(script):
@@ -4923,36 +4978,13 @@ def check_alert_register(label, data):
     else:
         script = str(guard.get("run") or "")
         limit = str(guard.get("if") or "")
-        if (
-            ALERT_WIDENING in limit
-            or ALERT_GUARD_NEGATION.search(limit)
-            or not ALERT_GUARD_LIMIT.search(limit)
-        ):
+        clause = pull_request_limit(limit)
+        if clause is not None:
             fail(
-                f"{label}: the step that decides whether to compare the register runs "
-                "outside a pull request, where a push carries no base branch and the "
-                "diff would name an empty one"
+                f"{label}: the step that decides whether to compare the register "
+                f"runs outside a pull request: its `if:` {clause}; a push carries no "
+                "base branch and the diff would name an empty one"
             )
-        else:
-            # The limit above already fails an `if:` that never names a pull request, so
-            # only a second event and an inequality have to be caught here.
-            for match in ALERT_EVENT_COMPARISON.finditer(limit):
-                named = (match.group("after") or match.group("before") or "").strip()
-                operator = match.group("op_after") or match.group("op_before")
-                if operator != "==":
-                    fail(
-                        f"{label}: the step that decides whether to compare the "
-                        f"register compares github.event_name with {operator}, which "
-                        "admits every event the value leaves out; a push among them "
-                        "carries no base branch, and the diff would name an empty one"
-                    )
-                elif named not in ALERT_EVENT_ALLOWED:
-                    fail(
-                        f"{label}: the step that decides whether to compare the "
-                        f"register compares github.event_name with {named}, so its "
-                        "`if:` names an event that is not a pull request, where a push "
-                        "carries no base branch and the diff would name an empty one"
-                    )
         loop = ALERT_PATH_LOOP.search(script)
         listed = loop.group(1).split() if loop else []
         if not listed:
@@ -4991,6 +5023,46 @@ def check_alert_register(label, data):
         print(
             f"ok {label}: compares the register on a pull request that changes one of "
             "its three files, report-only"
+        )
+
+
+def check_base_ref(loaded):
+    """A step that reads `github.base_ref` must run on a pull request alone.
+
+    Only a pull request has a base branch, so a push, the cron and a dispatch leave
+    `github.base_ref` empty: a step that builds a path from it reads nothing, or fails on an
+    empty one, and no run says which of the two happened. The read is the value a step
+    runs, tests, passes on or exports, and its `if:` is held to the alert register's guard
+    limit, so a disjunction, a negation, an ordering and a second event beside the pull
+    request all fail here as they do there.
+    """
+    before = len(problems)
+    reads = 0
+    for workflow, data in sorted(loaded.items()):
+        if not isinstance(data, dict):
+            continue
+        label = f".github/workflows/{workflow}"
+        for job_name, job in (data.get("jobs") or {}).items():
+            if not isinstance(job, dict):
+                continue
+            for number, step in enumerate(job.get("steps") or [], 1):
+                if not isinstance(step, dict) or not reads_base_ref(step):
+                    continue
+                reads += 1
+                where = f"job {job_name!r} step {number}"
+                if step.get("name"):
+                    where = f"{where} ({step['name']!r})"
+                clause = pull_request_limit(str(step.get("if") or ""))
+                if clause is None:
+                    continue
+                fail(
+                    f"{label}: {where} reads {BASE_REF}, which a push, the cron and a "
+                    f"dispatch leave empty, and its `if:` {clause}"
+                )
+    if len(problems) == before:
+        print(
+            f"ok {reads} step(s) reading {BASE_REF}: every one runs on a pull request "
+            "alone"
         )
 
 
@@ -5629,6 +5701,7 @@ def main():
             loaded,
         )
 
+    check_base_ref(loaded)
     check_suite_runner(loaded)
     if CI_WORKFLOW in loaded:
         check_strict_locale(f".github/workflows/{CI_WORKFLOW}", loaded[CI_WORKFLOW])
@@ -5646,7 +5719,8 @@ def main():
             "Copilot setup steps, scheduled "
             "macOS checks, macOS calls in a gate, the release's dispatch of the "
             "verifier, the report a failed verification files, the alert register's "
-            "pull-request comparison, the shared checks "
+            "pull-request comparison, a step that reads the base branch where there is "
+            "none, the shared checks "
             "workflow, the scheduled audits, the daily run "
             "that judges a quiet tip of main, the weekly CodeQL cron the watch ages, "
             "the suite "

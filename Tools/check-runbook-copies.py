@@ -44,9 +44,10 @@ at, and then only the log message names the place. A trailing
 blank line is not text, so
 the blank line the app leaves between the page and its seals is not a difference. The
 seal lines are read before they are set aside — each has to decode to one block id, one
-kind and one hash, used once, with the padding the app leaves off added back before the
-payload is decoded — because a record without them is the doc copied beside itself,
-which proves nothing. What the seals are not is a check on the text they name: they are
+kind and one hash, used once, or to those plus the occurrence count the app gives a block id
+it has had to number, which is the one case a hash may be sealed twice, with the padding the
+app leaves off added back before the payload is decoded — because a record without them is
+the doc copied beside itself, which proves nothing. What the seals are not is a check on the text they name: they are
 read for their shape here, and the pin below is what catches an edit; `--outline` is what
 holds their ids and hashes to the doc's own blocks.
 
@@ -200,10 +201,11 @@ def seals(lines):
     """The trailing seal lines set aside, and what is wrong with them.
 
     Returns `(body, sealed, problems, faults)`: the lines above the tail, each seal as the
-    line it sits on and the id, kind and hash it holds, one problem per line that is not a
-    seal the app could have written, and the same faults with the line each one sits on. A
-    record with no tail at all is refused here, because the comparison below cannot tell
-    that file from the doc copied beside itself.
+    line it sits on and the id, kind and hash it holds, the occurrence count too where the
+    app numbered the id, one problem per line that is not a seal the app could have written,
+    and the same faults with the line each one sits on. A record with no tail at all is
+    refused here, because the comparison below cannot tell that file from the doc copied
+    beside itself.
     """
     cut = len(lines)
     while cut and SEAL.match(lines[cut - 1]):
@@ -240,17 +242,34 @@ def seals(lines):
                 "the seal is not one JSON object holding an id, a kind and a hash",
             )
             continue
-        if not isinstance(seal, dict) or set(seal) != {"id", "kind", "hash"}:
+        if (
+            not isinstance(seal, dict)
+            or not {"id", "kind", "hash"} <= set(seal)
+            or set(seal) - {"id", "kind", "hash", "occurrence"}
+        ):
             refused(
                 problems, faults, RECORD, number, "the seal is not one block id, kind and hash"
             )
             continue
-        if not all(isinstance(value, str) and value for value in seal.values()):
+        if not all(isinstance(seal[name], str) and seal[name] for name in ("id", "kind", "hash")):
             refused(problems, faults, RECORD, number, "the seal has an empty field")
+            continue
+        # The app numbers a block id it has had to give twice: `b-04erwhc.9` carries the
+        # count 6, and the hash it seals is the one the first copy of that id already used.
+        # A plain seal repeating a hash is still the record copied beside itself, so only a
+        # numbered one may share it, and a count is a whole number of two or more.
+        numbered = "occurrence" in seal
+        count = seal.get("occurrence")
+        if numbered and (
+            not isinstance(count, int) or isinstance(count, bool) or count < 2
+        ):
+            refused(
+                problems, faults, RECORD, number, "the seal's occurrence is not a count above one"
+            )
             continue
         if seal["id"] in ids:
             refused(problems, faults, RECORD, number, f"block {seal['id']!r} is sealed twice")
-        if seal["hash"] in hashes:
+        if seal["hash"] in hashes and not numbered:
             refused(problems, faults, RECORD, number, f"hash {seal['hash']!r} is sealed twice")
         ids.add(seal["id"])
         hashes.add(seal["hash"])

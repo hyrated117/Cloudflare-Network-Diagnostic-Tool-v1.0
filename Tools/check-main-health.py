@@ -94,8 +94,8 @@ neither can a commit GitHub started no run for, which is why such a commit must 
 deadline the way a green one does. Once that date is older than `DEADLINE_DAYS` (seven,
 `--deadline-days`), the check is escalated instead of noticed: it prints an `escalate: ` line
 and `.github/workflows/main-health-audit.yml` files one issue for it,
-found by its title, so the ninety-six runs a day a cron would make still file one issue
-rather than ninety-six comments. A run that prints no such line closes it, so an issue
+found by its title, so the runs either cron asks for still file one issue rather than a
+comment per run. A run that prints no such line closes it, so an issue
 left behind by a check that went green does not read as current.
 
 The walk is not bounded by the listing the window came from. A repository that lands more

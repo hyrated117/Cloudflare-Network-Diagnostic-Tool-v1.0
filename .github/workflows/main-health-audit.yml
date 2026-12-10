@@ -45,8 +45,8 @@ name: Main health
 # escalation are then read on the run's page and through the check run's annotations
 # endpoint, neither of which needs a token, where the log they also land in is the half a
 # reader has to be signed in for. The last step below turns those lines into one
-# issue, found by its title: a run every fifteen minutes would otherwise file ninety-six a
-# day, and a comment per run would bury the one sentence a reader needs. A run that prints
+# issue, found by its title: a comment per run would file one for every slot the cron asks
+# for, and bury the one sentence a reader needs. A run that prints
 # none closes it, so an issue left behind by a check that went green does not read as
 # current — unless the walk stopped short, which the audit says in one `walk: ` line: a
 # walk that stopped on its budget or on a read that failed dated nothing past the
@@ -75,6 +75,13 @@ name: Main health
 # measurement of the same dated kind — this workflow's first run recorded as a time, not as
 # a count it keeps current — and `Tools/check-audit-runs.py` prints the current count on
 # every judged run, so this paragraph is a dated reading rather than a promise.
+# A second entry, `- cron: '13 5 * * *'`, asks for one run a day beside the quarter-hour
+# one: it is the floor for a day that the dispatcher and the cron both miss, and its hour
+# is clear of the other daily crons here. Those crons arrive eight to thirteen hours after
+# their minute, so this one will too, and it still lands once a day. Both entries stay,
+# because a daily entry alone would leave a tip that goes red without a merge unjudged for
+# up to a day, where the quarter-hourly one judges it within the quarter-hour whenever
+# GitHub places it.
 # While `main` stays red, each run
 # replaces the body of the same issue rather than adding a comment: a comment per run would
 # stack over a body that already says the same thing, and what a reader needs is the current
@@ -198,11 +205,13 @@ on:
   # succeeded.
   push:
     branches: [ main ]
-  # Every fifteen minutes, off the hour, as a fallback: GitHub starts scheduled runs late
-  # under load and skips some, so `infra/main-health-dispatch/` dispatches this workflow on
-  # its own fifteen-minute cron, and this cron covers the case where a dispatch fails.
+  # Every fifteen minutes, off the hour, as a fallback, and once a day as well: GitHub
+  # starts scheduled runs late under load and skips some, so `infra/main-health-dispatch/`
+  # dispatches this workflow on its own fifteen-minute cron, and these entries cover a
+  # dispatch that fails and a day that fills with no run at all.
   schedule:
     - cron: '7,22,37,52 * * * *'
+    - cron: '13 5 * * *'
   workflow_dispatch:
     inputs:
       simulate_failure:
@@ -484,8 +493,8 @@ jobs:
       # requires cannot gate a merge, and no push to this repository can repair a build that
       # fails before it reads the tree. It does have a deadline, counted by the audit, so a
       # streak past it is printed as an `escalate: ` line instead. This step turns those
-      # lines into one issue, found by its title, so a run every fifteen minutes files one
-      # issue rather than ninety-six comments; a run that prints none closes it, so an issue
+      # lines into one issue, found by its title, so a run of either cron files one
+      # issue rather than one comment per run; a run that prints none closes it, so an issue
       # left behind by a check that went green does not read as current. A walk that stopped
       # short is the exception, on its budget or on a read that failed: it dated nothing past
       # the deadline, and the audit says so in one `walk: ` line, so this step leaves the

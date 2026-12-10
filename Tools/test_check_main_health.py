@@ -32,8 +32,10 @@ a `Validate` run saying so:
   of a name on each commit decides;
 - that notice has a deadline, so it is not repeated forever: the streak is dated from the
   oldest commit that concluded it red, walking back past the window while every commit ran
-  it red; a commit that concluded it green or did not report it ends the walk, a commit
-  whose run is still queued dates nothing and ends nothing, and the date reached is a lower
+  it red; a commit that concluded it green or ran other checks without this one ends the
+  walk, a commit whose run is still queued dates nothing and ends nothing, and so does a
+  commit that ran no check at all, which is how a push GitHub started no run for looks and
+  must read as silence rather than as a green; the date reached is a lower
   bound the report says "at least" for. The walk starts at the oldest commit in the window
   that concluded the check red, not one that only reported it. Under `DEADLINE_DAYS` (seven,
   `--deadline-days`) the notice names the date the deadline falls on; past it the notice
@@ -675,8 +677,73 @@ class Deadline(unittest.TestCase):
             "o/r",
             None,
         )
-        # The commit that never ran it is where the streak may have begun, so the window's
-        # oldest commit is what the streak is dated from.
+        # The commit ran the required checks and not this one, so it is where the streak may
+        # have begun: the window's oldest commit is what the streak is dated from.
+        self.assertEqual(2, dated[0].depth)
+        self.assertEqual(FIXED - timedelta(days=2), dated[0].since)
+
+    def test_the_walk_passes_a_commit_that_ran_no_check_at_all(self):
+        # A push GitHub started no run for leaves a commit with no check on it. That is
+        # silence, not a green verdict, so the streak walks past it and is dated from the
+        # older commit that did run the check red.
+        history = recent(green() + [workers()], green() + [workers()])
+        silent, red_commit = "c" * 40, "d" * 40
+        runs = {silent: [], red_commit: green() + [workers(number=701)]}
+        dates = {sha: FIXED - timedelta(days=2) for sha, _runs in history}
+        dates[silent] = FIXED - timedelta(days=3)
+        dates[red_commit] = FIXED - timedelta(days=4)
+        dated = main_health.dated(
+            self.streak(),
+            history,
+            [silent, red_commit],
+            lambda _repo, sha, _token=None, _until=None: runs[sha],
+            dates,
+            "o/r",
+            None,
+        )
+        self.assertEqual(1, len(dated), dated)
+        # Both window commits, the silent one and the red one behind it were read.
+        self.assertEqual(4, dated[0].depth)
+        self.assertEqual(FIXED - timedelta(days=4), dated[0].since)
+
+    def test_a_commit_that_ran_no_check_is_never_the_date_of_a_streak(self):
+        # The listing ends at the silent commit, so no red commit sits behind it to date
+        # the streak: the date stays the window's oldest one, never the silent commit's.
+        history = recent(green() + [workers()], green() + [workers()])
+        silent = "c" * 40
+        dates = {sha: FIXED - timedelta(days=2) for sha, _runs in history}
+        dates[silent] = FIXED - timedelta(days=4)
+        dated = main_health.dated(
+            self.streak(),
+            history,
+            [silent],
+            lambda _repo, _sha, _token=None, _until=None: [],
+            dates,
+            "o/r",
+            None,
+        )
+        self.assertEqual(3, dated[0].depth)
+        self.assertEqual(FIXED - timedelta(days=2), dated[0].since)
+
+    def test_the_walk_stops_where_a_commit_ran_other_checks_without_it(self):
+        # The pair of the test above: checks did run on this commit, and this one did not,
+        # so the streak may have begun there and the walk ends on it.
+        history = recent(green() + [workers()], green() + [workers()])
+        older = ["c" * 40, "d" * 40]
+        runs = {"c" * 40: green(), "d" * 40: green() + [workers(number=701)]}
+        dates = {sha: FIXED - timedelta(days=2) for sha, _runs in history}
+        dates.update({sha: FIXED - timedelta(days=4) for sha in older})
+        dated = main_health.dated(
+            self.streak(),
+            history,
+            older,
+            lambda _repo, sha, _token=None, _until=None: runs[sha],
+            dates,
+            "o/r",
+            None,
+        )
+        # The commit that ran the required checks and not this one ends it, and the older
+        # red commit behind it is never read.
         self.assertEqual(2, dated[0].depth)
         self.assertEqual(FIXED - timedelta(days=2), dated[0].since)
 

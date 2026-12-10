@@ -2,14 +2,16 @@
 """Self-test for the rules in Tools/check-workflows.py.
 
 Each rule is pinned against a failure GitHub reports as nothing: a trigger that skips a
-pull request based anywhere but `main`, a job that inherits the six-hour default, a `uses:` that can move under a commit that already passed, a `uses:` the repository's
+pull request based anywhere but `main`, a job that inherits the six-hour default, a
+`uses:` that can move under a commit that already passed, a `uses:` the repository's
 Actions allow-list would refuse at startup — a container image, an action from a third
 party, or a local path that is not a file under `.github/` — which creates no job at all,
 a continuation character
 followed by whitespace, a `concurrency.group` keyed on the ref, which the next push or
 dispatch replaces so a waiting run is cancelled unseen, and a `copilot-setup-steps` file,
 job or step list that disappeared, or that only prints or checks out, which Copilot reads
-and GitHub runs anyway, and a scheduled `macos.yml` that lost a trigger or its call to the shared checks, or a
+and GitHub runs anyway, and a scheduled `macos.yml` that lost a trigger or its call to
+the shared checks, or a
 `core-checks.yml` that stopped being callable or lost one of its six checks, which no push
 would report because the workflow gates nothing, and a `ci.yml` or `release.yml` that calls
 the macOS workflow, runs a job on a macOS runner — directly, through a matrix value or
@@ -57,7 +59,8 @@ no log at all, one that leaves a traceback naming no check — each of which mus
 shape its branch is for (no log, or a log with no `FAIL: ` line), never gate the audit step,
 and print the sentence saying the failure was asked for inside that branch rather than in
 the claim branch, where it would still print for a real failure,
-and a pin review whose check is required on `main`: a trigger-level `paths` filter fails because GitHub then
+and a pin review whose check is required on `main`: a trigger-level `paths` filter
+fails because GitHub then
 creates no run at all for a pull request that changes anything else, while the filter
 inside the job — a step output the audit is gated on, in a job named for the required
 check — passes, and a `security-scan.yml` whose guard step stops naming one of the three
@@ -76,7 +79,9 @@ and the hand-only repair that starts a stale audit: a `schedule` or `push` trigg
 because it would dispatch without being asked, a missing `actions: write` or a command
 without its flag fails because a hand dispatch would then repair nothing, and the write
 scope or the flag moving into `ci.yml` fails because a required check that runs for every
-pull request must not hold a token that starts runs, while the shipped workflow passes.A step in a job that waits on other jobs and `if: always()` started is held to what it
+pull request must not hold a token that starts runs, while the shipped workflow
+passes.A step in a job that waits on other jobs and `if: always()` started is held
+to what it
 waits on too: a guard on `failure()` or `success()` fails, since both report that job's
 own status, which `always()` leaves green, so the step is skipped on the run it exists for
 or runs when it should not, while a guard reading `needs.<job>.result`, a job with `needs`
@@ -2354,7 +2359,8 @@ class ScheduledAuditRule:
         return check_workflows.problems
 
     def body_call(self):
-        """The lines that compose the issue body, for an audit that has a script; else none."""
+        """The lines that compose the issue body, for an audit that has a script; else
+        none."""
         return ""
 
     def drift_spec(self):
@@ -2478,7 +2484,8 @@ class ScheduledAuditRule:
         )
 
     def cleaned_run(self, run):
-        """`run` with the drill cleanup a passing run needs after it closes the real issue."""
+        """`run` with the drill cleanup a passing run needs after it closes the real
+        issue."""
         if (
             not self.AUDIT.get("drill_issue")
             or LOOKUP not in run
@@ -3392,7 +3399,8 @@ class RulesetReporter(ScheduledAuditRule):
     TEST = "Tools/test_ruleset_audit_issue.py"
 
     def drills(self):
-        """Every drill the body has a branch for: the failure drill, drift, and the shapes."""
+        """Every drill the body has a branch for: the failure drill, drift, and the
+        shapes."""
         spec = self.AUDIT["drill"]
         found = [spec]
         if spec.get("drift"):
@@ -3401,7 +3409,8 @@ class RulesetReporter(ScheduledAuditRule):
         return found
 
     def flag_text(self, drill, source=None):
-        """The step text that hands one drill input to the script, without its indentation."""
+        """The step text that hands one drill input to the script, without its
+        indentation."""
         return "--" + drill + ' "${{ inputs.' + (source or drill) + ' }}"'
 
     def body_call(self):
@@ -4110,7 +4119,8 @@ class MainHealthAuditRule(unittest.TestCase):
         return paths
 
     def shipped(self):
-        """The workflow as GitHub reads it, with the `on:` key spelled the way YAML 1.1 does."""
+        """The workflow as GitHub reads it, with the `on:` key spelled the way YAML 1.1
+        does."""
         import yaml
 
         path = pathlib.Path(__file__).resolve().parent.parent / self.LABEL
@@ -4325,7 +4335,8 @@ class AuditTriggerRule(unittest.TestCase):
         check_workflows.problems.clear()
 
     def shipped(self, name):
-        """The workflow as GitHub reads it, with the `on:` key spelled the way YAML 1.1 does."""
+        """The workflow as GitHub reads it, with the `on:` key spelled the way YAML 1.1
+        does."""
         import yaml
 
         path = pathlib.Path(__file__).resolve().parent.parent / ".github" / "workflows" / name

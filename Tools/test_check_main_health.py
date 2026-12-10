@@ -44,11 +44,11 @@ a `Validate` run saying so:
   few hours old, and it stops at the first commit that concluded it green or did not
   report it, or at `WALK_LIMIT`, never at the first old date, since a commit's date is when
   it was written rather than when it landed; the listings carry the dates, so the walk asks
-  for no commit twice, and a listing that carries no date for the commit it reached leaves the notice as
-  it was with a warning, rather than failing an audit whose required checks are fine; one
-  walk dates every streak, reading each commit's runs once for all of them, and a read that
-  fails inside it keeps the notice with a warning and prints the `walk:` line below,
-  instead of failing the audit; the pages
+  for no commit twice, and a listing that carries no date for the commit it reached leaves
+  the notice as it was with a warning and the same `walk: incomplete` line, rather than
+  failing an audit whose required checks are fine; one walk dates every streak, reading each
+  commit's runs once for all of them, and a read that fails inside it keeps the notice with a
+  warning and prints the `walk:` line below, instead of failing the audit; the pages
   are pinned to the tip the audit judged, so a push between two of them cannot shift the
   history under the walk, and the walk stops at a wall-clock budget measured from the
   audit's start, keeping the dates it reached rather than leaving the job to be cancelled
@@ -1021,7 +1021,8 @@ class Deadline(unittest.TestCase):
         # left as it was and the warning names it, rather than the audit failing over a
         # notice.
         err = io.StringIO()
-        with contextlib.redirect_stderr(err):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
             dated = main_health.dated(
                 self.streak(),
                 recent(green() + [workers()], green() + [workers()]),
@@ -1034,6 +1035,18 @@ class Deadline(unittest.TestCase):
         self.assertIsNone(dated[0].since)
         self.assertIn("could not date the streak", err.getvalue())
         self.assertNotIn("Traceback", err.getvalue())
+        # The notice has no date, so it can never escalate, and a run that printed nothing
+        # here would read as a clear to the step that closes the deadline issue. The line
+        # is the one a stopped walk prints, and it is printed once.
+        self.assertEqual(
+            ["walk: incomplete"],
+            [
+                line.split(" (")[0]
+                for line in out.getvalue().splitlines()
+                if line.startswith("walk: ")
+            ],
+        )
+        self.assertIn("no date", out.getvalue())
 
 
 class Report(unittest.TestCase):
@@ -1652,6 +1665,9 @@ class Report(unittest.TestCase):
         self.assertNotIn("reaches the", out)
         self.assertIn("warning: could not date the streak", err)
         self.assertNotIn("FAIL", err)
+        # With no date the notice never reaches the deadline, and the closer reads a run
+        # that escalated nothing as a clear: the `walk: ` line keeps that issue open.
+        self.assertIn("walk: incomplete", out)
 
     def test_no_repository_fails_instead_of_judging_nothing(self):
         with mock.patch.dict(main_health.os.environ, {}, clear=True):

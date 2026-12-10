@@ -13,6 +13,8 @@ entries have been removed. The first version in this repository is `1.0.0`.
 
 ## [Unreleased]
 
+## [1.0.2] - 2026-12-10
+
 ### Added
 - `Tools/test_session_survival.py` runs `trace_route` against stand-in `traceroute` and
   `tracepath` scripts on both servers, covering the branch that runs a tool, which the

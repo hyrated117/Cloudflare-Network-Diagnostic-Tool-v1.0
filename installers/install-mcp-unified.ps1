@@ -33,7 +33,7 @@ function Find-Python {
     return $null
 }
 
-$version = "1.0.1"
+$version = "1.0.2"
 $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
 $pythonSource = Join-Path $repoRoot "server\index.py"
 $nodeSource = Join-Path $repoRoot "server\index.js"

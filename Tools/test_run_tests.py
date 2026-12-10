@@ -71,7 +71,8 @@ class Running(unittest.TestCase):
         return status, out.getvalue().splitlines()
 
     def status(self, directory):
-        """The suite's exit status, with the output `capture` explains kept out of the log."""
+        """The suite's exit status, with the output `capture` explains
+        kept out of the log."""
         return self.capture(directory)[0]
 
     def test_every_child_passing_passes(self):
@@ -97,7 +98,8 @@ class Running(unittest.TestCase):
         self.assertEqual(self.status(directory), 1)
 
     def test_a_green_run_emits_no_error_annotation(self):
-        """Every child passed, so the log carries no `::error`: an annotation means a failure."""
+        """Every child passed, so the log carries no `::error`:
+        an annotation means a failure."""
         directory = self.suite(("test_ok.py", "print('fine')\n"))
         status, lines = self.capture(directory)
         self.assertEqual(status, 0)

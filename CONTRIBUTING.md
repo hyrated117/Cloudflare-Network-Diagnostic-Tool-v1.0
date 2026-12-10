@@ -862,7 +862,8 @@ rather than reading a run that escalated nothing as a clear. Past the deadline i
 one `escalate: ` line instead of the notice. The workflow's last step files one
 issue for those lines, found by its title and closed by a run that prints none, so a run
 every fifteen minutes files one issue rather than ninety-six; a listing that carries no
-date leaves the notice as it was and warns, since a deadline is not worth failing a tip
+date leaves the notice as it was, warns and prints the same `walk: incomplete` line, since
+a streak with no date never reaches the deadline and a deadline is not worth failing a tip
 over; so does a read that fails in the walk, which keeps the dates the walk reached rather
 than failing the run and prints the same `walk: incomplete` line, so the deadline issue
 stays open on it too. `Tools/check-workflows.py` holds that step to filing once rather
@@ -929,6 +930,12 @@ a job-level `if:` that would report `skipped` instead of checking anything, and 
 the trigger each fail, while the shipped shape passes.
 Requiring a name by hand is how a repository ends up with a check no run ever creates,
 pending on every pull request with no merge button that goes around it.
+A required name can also go unanswered on one commit: a push whose event GitHub never
+delivers starts no run at all, and the contexts it should have reported stay pending on
+that commit for good. A dispatch does not repair it. `workflow_dispatch` starts a run on
+the same commit, but its check runs are not the pull request's checks, so a required check
+on that pull request is still waiting. Only a new commit repairs it, because the commit is
+a fresh push and the same unfiltered workflows answer it.
 
 `lint` closes the other half of that gap without a container: it downloads `actionlint`
 from its release and checks the tarball against the sha256 written beside its version in

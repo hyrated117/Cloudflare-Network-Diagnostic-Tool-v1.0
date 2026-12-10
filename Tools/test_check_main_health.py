@@ -32,8 +32,10 @@ a `Validate` run saying so:
   of a name on each commit decides;
 - that notice has a deadline, so it is not repeated forever: the streak is dated from the
   oldest commit that concluded it red, walking back past the window while every commit ran
-  it red; a commit that concluded it green or did not report it ends the walk, a commit
-  whose run is still queued dates nothing and ends nothing, and the date reached is a lower
+  it red; a commit that concluded it green or ran other checks without this one ends the
+  walk, a commit whose run is still queued dates nothing and ends nothing, and so does a
+  commit that ran no check at all, which is how a push GitHub started no run for looks and
+  must read as silence rather than as a green; the date reached is a lower
   bound the report says "at least" for. The walk starts at the oldest commit in the window
   that concluded the check red, not one that only reported it. Under `DEADLINE_DAYS` (seven,
   `--deadline-days`) the notice names the date the deadline falls on; past it the notice
@@ -44,11 +46,11 @@ a `Validate` run saying so:
   few hours old, and it stops at the first commit that concluded it green or did not
   report it, or at `WALK_LIMIT`, never at the first old date, since a commit's date is when
   it was written rather than when it landed; the listings carry the dates, so the walk asks
-  for no commit twice, and a listing that carries no date for the commit it reached leaves the notice as
-  it was with a warning, rather than failing an audit whose required checks are fine; one
-  walk dates every streak, reading each commit's runs once for all of them, and a read that
-  fails inside it keeps the notice with a warning and prints the `walk:` line below,
-  instead of failing the audit; the pages
+  for no commit twice, and a listing that carries no date for the commit it reached leaves
+  the notice as it was with a warning and the same `walk: incomplete` line, rather than
+  failing an audit whose required checks are fine; one walk dates every streak, reading each
+  commit's runs once for all of them, and a read that fails inside it keeps the notice with a
+  warning and prints the `walk:` line below, instead of failing the audit; the pages
   are pinned to the tip the audit judged, so a push between two of them cannot shift the
   history under the walk, and the walk stops at a wall-clock budget measured from the
   audit's start, keeping the dates it reached rather than leaving the job to be cancelled
@@ -675,8 +677,73 @@ class Deadline(unittest.TestCase):
             "o/r",
             None,
         )
-        # The commit that never ran it is where the streak may have begun, so the window's
-        # oldest commit is what the streak is dated from.
+        # The commit ran the required checks and not this one, so it is where the streak may
+        # have begun: the window's oldest commit is what the streak is dated from.
+        self.assertEqual(2, dated[0].depth)
+        self.assertEqual(FIXED - timedelta(days=2), dated[0].since)
+
+    def test_the_walk_passes_a_commit_that_ran_no_check_at_all(self):
+        # A push GitHub started no run for leaves a commit with no check on it. That is
+        # silence, not a green verdict, so the streak walks past it and is dated from the
+        # older commit that did run the check red.
+        history = recent(green() + [workers()], green() + [workers()])
+        silent, red_commit = "c" * 40, "d" * 40
+        runs = {silent: [], red_commit: green() + [workers(number=701)]}
+        dates = {sha: FIXED - timedelta(days=2) for sha, _runs in history}
+        dates[silent] = FIXED - timedelta(days=3)
+        dates[red_commit] = FIXED - timedelta(days=4)
+        dated = main_health.dated(
+            self.streak(),
+            history,
+            [silent, red_commit],
+            lambda _repo, sha, _token=None, _until=None: runs[sha],
+            dates,
+            "o/r",
+            None,
+        )
+        self.assertEqual(1, len(dated), dated)
+        # Both window commits, the silent one and the red one behind it were read.
+        self.assertEqual(4, dated[0].depth)
+        self.assertEqual(FIXED - timedelta(days=4), dated[0].since)
+
+    def test_a_commit_that_ran_no_check_is_never_the_date_of_a_streak(self):
+        # The listing ends at the silent commit, so no red commit sits behind it to date
+        # the streak: the date stays the window's oldest one, never the silent commit's.
+        history = recent(green() + [workers()], green() + [workers()])
+        silent = "c" * 40
+        dates = {sha: FIXED - timedelta(days=2) for sha, _runs in history}
+        dates[silent] = FIXED - timedelta(days=4)
+        dated = main_health.dated(
+            self.streak(),
+            history,
+            [silent],
+            lambda _repo, _sha, _token=None, _until=None: [],
+            dates,
+            "o/r",
+            None,
+        )
+        self.assertEqual(3, dated[0].depth)
+        self.assertEqual(FIXED - timedelta(days=2), dated[0].since)
+
+    def test_the_walk_stops_where_a_commit_ran_other_checks_without_it(self):
+        # The pair of the test above: checks did run on this commit, and this one did not,
+        # so the streak may have begun there and the walk ends on it.
+        history = recent(green() + [workers()], green() + [workers()])
+        older = ["c" * 40, "d" * 40]
+        runs = {"c" * 40: green(), "d" * 40: green() + [workers(number=701)]}
+        dates = {sha: FIXED - timedelta(days=2) for sha, _runs in history}
+        dates.update({sha: FIXED - timedelta(days=4) for sha in older})
+        dated = main_health.dated(
+            self.streak(),
+            history,
+            older,
+            lambda _repo, sha, _token=None, _until=None: runs[sha],
+            dates,
+            "o/r",
+            None,
+        )
+        # The commit that ran the required checks and not this one ends it, and the older
+        # red commit behind it is never read.
         self.assertEqual(2, dated[0].depth)
         self.assertEqual(FIXED - timedelta(days=2), dated[0].since)
 
@@ -1021,7 +1088,8 @@ class Deadline(unittest.TestCase):
         # left as it was and the warning names it, rather than the audit failing over a
         # notice.
         err = io.StringIO()
-        with contextlib.redirect_stderr(err):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
             dated = main_health.dated(
                 self.streak(),
                 recent(green() + [workers()], green() + [workers()]),
@@ -1034,6 +1102,18 @@ class Deadline(unittest.TestCase):
         self.assertIsNone(dated[0].since)
         self.assertIn("could not date the streak", err.getvalue())
         self.assertNotIn("Traceback", err.getvalue())
+        # The notice has no date, so it can never escalate, and a run that printed nothing
+        # here would read as a clear to the step that closes the deadline issue. The line
+        # is the one a stopped walk prints, and it is printed once.
+        self.assertEqual(
+            ["walk: incomplete"],
+            [
+                line.split(" (")[0]
+                for line in out.getvalue().splitlines()
+                if line.startswith("walk: ")
+            ],
+        )
+        self.assertIn("no date", out.getvalue())
 
 
 class Report(unittest.TestCase):
@@ -1652,6 +1732,9 @@ class Report(unittest.TestCase):
         self.assertNotIn("reaches the", out)
         self.assertIn("warning: could not date the streak", err)
         self.assertNotIn("FAIL", err)
+        # With no date the notice never reaches the deadline, and the closer reads a run
+        # that escalated nothing as a clear: the `walk: ` line keeps that issue open.
+        self.assertIn("walk: incomplete", out)
 
     def test_no_repository_fails_instead_of_judging_nothing(self):
         with mock.patch.dict(main_health.os.environ, {}, clear=True):

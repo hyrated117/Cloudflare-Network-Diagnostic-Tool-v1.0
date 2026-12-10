@@ -14,6 +14,27 @@ entries have been removed. The first version in this repository is `1.0.0`.
 ## [Unreleased]
 
 ### Added
+- `Tools/check-pr-runs.py` reports an open pull request whose head never ran a workflow
+  that requires it: it lists the open pull requests, reads the workflow runs on each head
+  through the Actions runs API, and prints one `stalled: ` line for a head past a
+  thirty-minute grace that did not start both `ci.yml` and `pin-review.yml`, since `main`'s
+  required checks on it will wait for a status nothing sends. A head that started only one
+  of the two is reported too, because a dispatch of `ci.yml` starts that half only; and a
+  run GitHub holds for approval on a fork is not counted as started, since it posts no
+  check, so the finding names the approval as the repair instead of a commit. The file
+  that started a run is what is judged rather than the check runs it posts, because a run
+  of `codeql.yml`, an audit or the dependency review posts check runs from the same
+  `github-actions` app, and the app alone cannot tell the gate's jobs from them. It names
+  the repairs — an empty commit on the branch, which starts both workflows, a dispatch of
+  `ci.yml`, which starts that one only, or an approval for a run GitHub holds — and never
+  fails a run: its last line says whether every head was read, and `main-health-audit.yml`
+  files one issue from the stalled lines, closing it on a read that finds none. A draft is
+  left out, and a read that cannot answer ends `state: incomplete` so the issue stays
+  open. `Tools/test_check_pr_runs.py` pins every ending from replayed answers, with no
+  network. The issue step itself carries two dispatch-only drills, `simulate_pr_stall` and
+  `simulate_pr_clear`, which stage the log it reads after the real read and succeed: run
+  back-to-back they file the drill's issue and then close it, and each says in its body
+  that no head was read.
 - `Tools/check-workers-builds.py` judges one commit by the check runs it carries: it names
   every `Workers Builds:` row and compares the other checks with the count on a commit
   from before the disconnect, so the two red rows, a list below that count and a read that
@@ -52,6 +73,18 @@ entries have been removed. The first version in this repository is `1.0.0`.
   notices still keep the dates the walk reached and the audit still does not fail.
   `Tools/test_check_main_health.py` pins the line for a failed check-run read and for a
   failed page of the commit listing.
+- A streak whose commit the listing carries no date for now prints the same
+  `walk: incomplete` line, so the workflow leaves the deadline issue open instead of reading
+  the run's silence as a clear: the notice has no date, so it can never escalate. The
+  notice itself and the warning stay as they were and the audit still does not fail.
+  `Tools/test_check_main_health.py` pins the line for that case too.
+- `Tools/check-workflows.py` holds the alert-register guard to the three files it diffs and
+  to `--report-only` on the line that runs the base branch's checker, so an edit that drops
+  one path or the flag fails the pull request instead of leaving every run green with the
+  comparison gone. The flag is held on the interpreter line rather than as a word anywhere
+  in the step, because the step also asks whether the base copy knows it.
+  `Tools/test_check_workflows.py` pins each dropped path, a guard whose diff is gone, a
+  comparison without the flag, a flag named only in the probe and the shipped workflow.
 - `Tools/check-workflows.py` fails a workflow step that reads `github.base_ref` unless its
   `if:` limits it to a pull request, since only a pull request has a base branch: a push,
   the cron and a dispatch leave the value empty, so the step reads nothing or fails on an

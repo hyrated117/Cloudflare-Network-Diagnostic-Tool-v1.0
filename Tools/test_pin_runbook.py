@@ -102,7 +102,11 @@ class Pin(unittest.TestCase):
                 "revision 7",
                 f"record {hashlib.sha256(text.encode('utf-8')).hexdigest()}",
                 f"recorded {date.today().isoformat()}",
+                f"outline {hashlib.sha256(outline.read_bytes()).hexdigest()}",
             ],
+        )
+        self.assertEqual(
+            written[pin_runbook.OUTLINE], outline.read_text(encoding="utf-8")
         )
         self.assertTrue(written[pin_runbook.DOC].endswith(BODY))
 

@@ -11,14 +11,17 @@ day of the read moves the pin's age.
 
 This takes the three things a reader with the doc open has — the text as the app serves it,
 the block outline it serves beside that text, and the revision it shows — and writes
-`docs/Workers-Builds.artifact.md` as that text, `docs/Workers-Builds.md` as its body, and
-`docs/Workers-Builds.state` with the artifact, the revision, the record's own sha256 and the
-day of the read. The record is written byte for byte, so its character count is the app's
+`docs/Workers-Builds.artifact.md` as that text, `docs/Workers-Builds.md` as its body,
+`docs/Workers-Builds.outline.txt` as that outline, and `docs/Workers-Builds.state` with the
+artifact, the revision, the record's own sha256, the day of the read and the outline's own
+sha256. The outline is written with its digest for the same reason the record is: the guard
+reads it on every run, and a file nobody pinned is a block list that can be edited alone. The record is written byte for byte, so its character count is the app's
 `totalChars`; the copy is the body with the trailing blank lines dropped and one final
-newline, which is the shape the runbook has. The guard is then run with the same three
-arguments, as `ci.yml` cannot run it, and a pin the guard refuses is put back: the tree is
-read before anything is written and restored on a failure, so a refused command leaves what
-was there.
+newline, which is the shape the runbook has. The guard is then run on what was written — the
+copies, the pin and the committed outline, with the live read and its revision — so the run
+`ci.yml` makes on every commit is the one this command just passed; a pin the guard refuses
+is put back, and the tree is read before anything is written and restored on a failure, so
+a refused command leaves what was there.
 
 The seal and state rules are the guard's own, loaded from it rather than written again: this
 tool writes the files that guard judges, and a second reader of a seal line or of the
@@ -45,7 +48,8 @@ ROOT = Path(__file__).resolve().parent.parent
 DOC = "docs/Workers-Builds.md"
 RECORD = "docs/Workers-Builds.artifact.md"
 STATE = "docs/Workers-Builds.state"
-COPIES = (DOC, RECORD, STATE)
+OUTLINE = "docs/Workers-Builds.outline.txt"
+COPIES = (DOC, RECORD, STATE, OUTLINE)
 
 
 def rules():
@@ -71,13 +75,14 @@ def copy_of(body):
     return "\n".join(body) + "\n"
 
 
-def state_text(artifact, revision, digest, recorded):
-    """The state's four lines, in the order the guard reads them."""
+def state_text(artifact, revision, digest, recorded, outline):
+    """The state's lines, in the order the guard reads them; the outline's last."""
     return (
         f"artifact {artifact}\n"
         f"revision {revision}\n"
         f"record {digest}\n"
         f"recorded {recorded}\n"
+        f"outline {outline}\n"
     )
 
 
@@ -166,6 +171,22 @@ def pin(root=ROOT, served=None, outline=None, revision=None, artifact=None, reco
     outline_problems, _, _ = check.outline_read(str(outline), text)
     if outline_problems:
         return outline_problems
+    # The bytes, for the same reason as the served text: what is written and what is
+    # pinned has to be the read itself, not a reading of it that normalised its line ends.
+    try:
+        listed = Path(outline).read_bytes()
+    except OSError as error:
+        return [f"cannot read the outline at {outline}: {error.strerror or error}"]
+    if b"\r" in listed:
+        return [
+            f"the outline at {outline} has carriage returns: the app serves LF, so a "
+            "state pinned to it would name bytes that are not the read"
+        ]
+    if not listed.endswith(b"\n"):
+        return [
+            f"the outline at {outline} does not end with a newline: the read was cut "
+            "short, so copy it again in one piece"
+        ]
     previous, problems = previous_state(root / STATE)
     if problems:
         return problems
@@ -196,7 +217,10 @@ def pin(root=ROOT, served=None, outline=None, revision=None, artifact=None, reco
     writes = {
         DOC: copy_of(check.trimmed(body)).encode("utf-8"),
         RECORD: data,
-        STATE: state_text(chosen, revision, digest, day).encode("utf-8"),
+        OUTLINE: listed,
+        STATE: state_text(
+            chosen, revision, digest, day, hashlib.sha256(listed).hexdigest()
+        ).encode("utf-8"),
     }
     olds = {}
     for name in COPIES:
@@ -210,9 +234,7 @@ def pin(root=ROOT, served=None, outline=None, revision=None, artifact=None, reco
             f"ok {STATE} already pins revision {revision}, artifact {chosen}, "
             f"recorded {day}: nothing to write"
         )
-        result = check.main(
-            root=root, live=str(served), revision=revision, outline=str(outline)
-        )
+        result = check.main(root=root, live=str(served), revision=revision)
         return [result] if isinstance(result, str) else 0
     try:
         for name in COPIES:
@@ -232,9 +254,7 @@ def pin(root=ROOT, served=None, outline=None, revision=None, artifact=None, reco
             "usually moves it, so check the read is the one you meant to pin",
             file=sys.stderr,
         )
-    result = check.main(
-        root=root, live=str(served), revision=revision, outline=str(outline)
-    )
+    result = check.main(root=root, live=str(served), revision=revision)
     if isinstance(result, str):
         restore(root, olds)
         return [f"the guard refused the pin and the tree was put back: {result}"]

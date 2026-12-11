@@ -101,7 +101,9 @@ entries have been removed. The first version in this repository is `1.0.0`.
   and — where a pull request of several commits was merged as one squash commit, so that
   no branch commit's own patch is on `main` — by the branch's whole change read as one
   patch and matched against each commit on `main` since the branch diverged that touched
-  those files. Without those reads the case the tool exists for would report as work to
+  those files. The patch travels as bytes and the names are read NUL-delimited, so a
+  Latin-1 file or a name like `café.txt` is read as it is rather than failing the read or
+  naming no file. Without those reads the case the tool exists for would report as work to
   push. A shallow checkout is refused rather than answered: a count or an ancestry test
   that stops at the shallow boundary is a guess, so the refusal names `git fetch --unshallow`
   fetches nothing itself. A branch the merge retired is still read as retired when a commit

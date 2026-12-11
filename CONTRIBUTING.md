@@ -46,6 +46,13 @@ the patch id of a commit on `main` since then that touched those files: the squa
 A branch carrying one change that never landed still reads as work to push, because no
 read finds its change in `main`.
 
+The read compares patches, and it reads history rather than the tree. A patch id ignores
+whitespace, so a change that differs from a landed one only in spacing can read as landed.
+A squash commit reverted afterwards is still the commit that carried the work, so the
+branch still reads as landed while `main` no longer holds it. And a squash commit that also
+changed a file the branch did not touch carries another patch id, so that merge still reads
+as work to push.
+
 It reads refs and writes none, and it takes the remote column from
 the last fetch unless `--live` asks `origin` itself, so it runs with no network. Exit 1
 means the push would duplicate work already on `main` or recreate a remote branch the merge

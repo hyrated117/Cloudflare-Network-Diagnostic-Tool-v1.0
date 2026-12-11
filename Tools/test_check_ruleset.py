@@ -45,6 +45,7 @@ fake `urlopen` the way the other audits' self-tests do.
 """
 
 import contextlib
+import copy
 import importlib.util
 import io
 import json
@@ -102,7 +103,7 @@ def ruleset(
     extra_rules=(),
     bypass_actors=(),
     target="branch",
-    conditions={"ref_name": {"exclude": [], "include": ["~DEFAULT_BRANCH"]}},
+    conditions={"ref_name": {"exclude": [], "include": ["~DEFAULT_BRANCH"]}},  # noqa: B006 - copied below
     app_id=check_ruleset.REQUIRED_APP_ID,
 ):
     """A ruleset shaped like the API's, defaulting to a sound one."""
@@ -148,7 +149,7 @@ def ruleset(
         data["target"] = target
     data["bypass_actors"] = list(bypass_actors)
     if conditions is not None:
-        data["conditions"] = conditions
+        data["conditions"] = copy.deepcopy(conditions)  # not the shared default
     return data
 
 

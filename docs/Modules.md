@@ -186,7 +186,8 @@ connects to may match a blocked range, and redirects are not followed.
 ## trace_route
 
 Runs the platform's traceroute: `traceroute`, falling back to `tracepath` on
-Linux/macOS, and `tracert -d -h 15 -w 300` on Windows.
+Linux/macOS, passing `--` before the destination, and `tracert -d -h 15 -w 300` on
+Windows.
 
 - 20 second timeout, argv array (no shell), destination must contain no whitespace
   and must not start with `-`.

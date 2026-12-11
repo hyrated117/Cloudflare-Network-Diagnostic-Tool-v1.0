@@ -243,7 +243,7 @@ const canonicalAddress = (address) => {
 // bound a full run well inside the timeout.
 const traceCandidates = (platform = process.platform) => (platform === 'win32'
   ? [['tracert', ['-d', '-h', '15', '-w', '300']]]
-  : [['traceroute', []], ['tracepath', []]]);
+  : [['traceroute', ['--']], ['tracepath', ['--']]]);
 
 const isDirectExecution = () => {
   const argv1 = process.argv[1];
@@ -257,7 +257,7 @@ const isDirectExecution = () => {
 
 class DiagnosticServer {
   constructor() {
-    this.version = '1.0.1';
+    this.version = '1.0.2';
     this.name = 'Cloudflare Network Diagnostic Tool';
     this.tools = {
       dns_check: {
@@ -349,7 +349,6 @@ class DiagnosticServer {
     // `new URL` already refuses a non-numeric or out-of-range port, which Python now does
     // too.
     const host = url.hostname.replace(/^\[|\]$/g, '');
-    const port = url.port ? Number(url.port) : url.protocol === 'https:' ? 443 : 80;
     const fixture = url.origin === dohTestOrigin();
     if (net.isIP(host)) {
       // A literal is judged before dialing: nothing has to connect to know where it leads,
@@ -470,7 +469,9 @@ class DiagnosticServer {
 
   async callTool(name, args) {
     if (typeof name !== 'string') throw new TypeError('tool name must be a string');
-    const tool = this.tools[name];
+    // Own keys only: `this.tools['constructor']` is Object's function, which passed the
+    // old truthiness test and then failed on `inputSchema` with an internal message.
+    const tool = Object.hasOwn(this.tools, name) ? this.tools[name] : undefined;
     if (!tool) throw new Error(`Unknown tool '${name}'`);
     if (!args || typeof args !== 'object' || Array.isArray(args)) throw new TypeError('arguments must be a JSON object');
     for (const key of tool.inputSchema.required || []) {
@@ -527,6 +528,10 @@ class DiagnosticServer {
   }
 
   async run(input = process.stdin, output = process.stdout) {
+    // Without an encoding each chunk is a Buffer, and `buffer += chunk` decodes it on its
+    // own: a multi-byte character split across two chunks became two U+FFFD. The
+    // stream's decoder carries the partial character to the next chunk.
+    if (typeof input.setEncoding === 'function') input.setEncoding('utf8');
     let buffer = '';
     for await (const chunk of input) {
       buffer += chunk;

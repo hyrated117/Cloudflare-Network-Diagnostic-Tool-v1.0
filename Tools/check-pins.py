@@ -260,7 +260,8 @@ def waiting(headers):
 
 
 def rate_limited_message(error, detail=""):
-    """What a rate-limited lookup means: the tag was not resolved, so the pin is not wrong."""
+    """What a rate-limited lookup means: the tag was not resolved, so the pin is not
+    wrong."""
     headers = getattr(error, "headers", None) or {}
     body = " ".join(str(detail).split())[:200]
     said = f": {body}" if body else ""

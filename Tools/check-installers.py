@@ -15,7 +15,8 @@ the installers a second time into one folder to hold that.
 By default the installers in this repository are checked. Pass --installers-root
 to check the copy inside an extracted release archive instead:
 
-    python3 Tools/check-archive.py dist/v1.0.0/mcp-installer-pack.tar.gz --extract-to dist/pack
+    python3 Tools/check-archive.py dist/v1.0.0/mcp-installer-pack.tar.gz
+                                   --extract-to dist/pack
     python3 Tools/check-installers.py --installers-root dist/pack
 """
 
@@ -30,6 +31,9 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 CLIENT_ENTRY = ("servers", "cloudflare-diagnostics")
+# Where the install lands under the home folder the check gives it. Windows keeps it
+# under %APPDATA%, which the CLI and the Python installer read from that variable.
+INSTALL_DIR = Path("Cloudflare-MCP") if os.name == "nt" else Path(".local") / "cloudflare-mcp"
 PROTOCOL = "2024-11-05"
 EXPECTED_TOOLS = ["dns_check", "doh_test", "trace_route", "health_score", "export_results"]
 SESSION = "".join(
@@ -99,6 +103,8 @@ def handshake(label, launcher, script):
 def check_config(label, path, keys=()):
     if not path.is_file():
         return fail(f"{label}: {path} was not written")
+    if path.read_bytes().startswith(b"\xef\xbb\xbf"):
+        return fail(f"{label}: {path} starts with a UTF-8 byte order mark, which JSON parsers reject")
     entry = json.loads(path.read_text(encoding="utf-8"))
     for key in keys:
         entry = entry[key]
@@ -112,6 +118,45 @@ def check_config(label, path, keys=()):
         return fail(f"{label}: command is not executable: {launcher}")
 
     handshake(label, launcher, script)
+
+
+def check_cli_start(label, home):
+    """`cli.js start` hands its stdout to the server, so every line on it must be JSON-RPC.
+
+    handshake() skips lines that are not JSON, which is how a log line printed before the
+    server started went unnoticed: a client reads that line as its first message.
+    """
+    completed = subprocess.run(
+        [shutil.which("node"), "installers/cli.js", "start"],
+        cwd=tree_root,
+        env={
+            **os.environ,
+            "HOME": str(home),
+            "USERPROFILE": str(home),
+            "APPDATA": str(home),
+        },
+        input=SESSION,
+        capture_output=True,
+        encoding="utf-8",
+        text=True,
+        timeout=30,
+    )
+    if completed.returncode != 0:
+        return fail(f"{label}: exited {completed.returncode}: {completed.stderr.strip()[:200]}")
+    lines = [line for line in completed.stdout.splitlines() if line.strip()]
+    stray = []
+    for line in lines:
+        try:
+            if json.loads(line).get("jsonrpc") == "2.0":
+                continue
+        except (ValueError, AttributeError):
+            pass
+        stray.append(line)
+    if stray:
+        return fail(f"{label}: stdout carried non-JSON-RPC output: {stray[0][:100]!r}")
+    if len(lines) != 3:
+        return fail(f"{label}: expected 3 replies on stdout, got {len(lines)}")
+    print(f"ok {label}: stdout is JSON-RPC only")
 
 
 def check_agreement(label, config_dir):
@@ -136,10 +181,15 @@ def check_agreement(label, config_dir):
 
 def run_installer(label, command, home):
     home.mkdir(parents=True, exist_ok=True)
+    environment = {**os.environ, "HOME": str(home)}
+    if os.name == "nt":
+        # Every installer reads %APPDATA% on Windows, so point that at the same folder
+        # and the run writes nothing to the real profile.
+        environment["APPDATA"] = str(home)
     completed = subprocess.run(
         command,
         cwd=tree_root,
-        env={**os.environ, "HOME": str(home)},
+        env=environment,
         capture_output=True,
         encoding="utf-8",
         text=True,
@@ -147,7 +197,7 @@ def run_installer(label, command, home):
     if completed.returncode != 0:
         return fail(f"{label}: installer exited {completed.returncode}: {completed.stderr.strip()}")
 
-    config_dir = home / ".local" / "cloudflare-mcp" / "config"
+    config_dir = home / INSTALL_DIR / "config"
     check_config(f"{label} server config", config_dir / "mcp-server.json")
     check_config(f"{label} client config", config_dir / "mcp-client.json", CLIENT_ENTRY)
     check_agreement(label, config_dir)
@@ -184,6 +234,9 @@ def main():
         workdir = Path(tmp)
         for label, command in installers:
             run_installer(label, command, workdir / "alone" / label)
+
+        if node:
+            check_cli_start("cli.js start", workdir / "alone" / "cli.js")
 
         # One folder, one installer after another. The checks run after each install,
         # so an installer that overwrote only one of the two files fails here even

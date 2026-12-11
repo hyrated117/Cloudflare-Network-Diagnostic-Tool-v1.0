@@ -8,24 +8,34 @@ import { fileURLToPath } from 'node:url';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
-const VERSION = '1.0.1';
+const VERSION = '1.0.2';
 const PROJECT_NAME = 'Cloudflare Network Diagnostic Tool';
+
+// The PowerShell installers write under %APPDATA%\Cloudflare-MCP on Windows, and
+// `status` reads this path, so a CLI run there must look in the same folder.
+function defaultInstallDir() {
+  if (process.platform === 'win32') {
+    if (!process.env.APPDATA) throw new Error('APPDATA is not set, so the install folder is unknown');
+    return path.join(process.env.APPDATA, 'Cloudflare-MCP');
+  }
+  const homeDir = process.env.HOME || os.homedir();
+  if (!homeDir) throw new Error('Unable to determine the user home directory');
+  return path.join(homeDir, '.local', 'cloudflare-mcp');
+}
 
 class MCPServerCLI {
   constructor() {
-    const homeDir = process.env.HOME || process.env.USERPROFILE || os.homedir();
-    if (!homeDir) throw new Error('Unable to determine the user home directory');
-    this.homeDir = homeDir;
-    this.installDir = path.join(homeDir, '.local', 'cloudflare-mcp');
+    this.installDir = defaultInstallDir();
     this.serverDir = path.join(this.installDir, 'server');
     this.configDir = path.join(this.installDir, 'config');
     this.logFile = path.join(this.installDir, 'install.log');
+    this.out = console.log;
   }
 
   log(message, level = 'INFO') {
     const timestamp = new Date().toISOString().slice(0, 19).replace('T', ' ');
     const msg = `[${timestamp}] [${level}] ${message}`;
-    console.log(msg);
+    this.out(msg);
     fs.mkdirSync(this.installDir, { recursive: true });
     fs.appendFileSync(this.logFile, `${msg}\n`, 'utf8');
   }
@@ -135,6 +145,9 @@ Commands:
   }
 
   startServer() {
+    // The child inherits stdout and speaks JSON-RPC on it, so every line this process
+    // prints from here on would reach the MCP client as a malformed message.
+    this.out = console.error;
     const serverFile = path.join(this.serverDir, 'index.js');
     if (!fs.existsSync(serverFile)) {
       this.error(`Server file not found: ${serverFile}. Run 'cloudflare-mcp install' first.`);

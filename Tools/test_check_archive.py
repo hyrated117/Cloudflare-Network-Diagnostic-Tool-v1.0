@@ -2,7 +2,8 @@
 """Self-test for the rules in Tools/check-archive.py.
 
 The archive check is the release gate: nothing is published unless it reports
-`release archive: shippable`. Each rule it asserts is pinned here both ways, against small archives built in a
+`release archive: shippable`. Each rule it asserts is pinned here both ways,
+against small archives built in a
 temporary directory: a pack missing a required file, carrying
 build junk, stamped with a half-bumped version, or with a wrong or absent checksum must
 fail, and a sound pack must pass. The gate's exit status is exercised through the CLI
@@ -23,6 +24,7 @@ import sys
 import tarfile
 import tempfile
 import unittest
+import unittest.mock
 
 TOOL = pathlib.Path(__file__).resolve().parent / "check-archive.py"
 SPEC = importlib.util.spec_from_file_location("check_archive", TOOL)
@@ -294,7 +296,7 @@ class Extraction(ArchiveCase):
     def test_extract_writes_the_tree(self):
         archive = self.build(pack_files())
         destination = self.root / "tree"
-        out, _ = self.assert_rule(check_archive.extract, (archive, destination), None)
+        out, _ = self.assert_rule(check_archive.extract, (archive, destination), True)
         self.assertIn(f"extracted to {destination}", out)
         self.assertEqual((destination / "VERSION").read_text(encoding="utf-8").strip(), VERSION)
         self.assertTrue((destination / "server" / "index.js").is_file())
@@ -348,6 +350,91 @@ class Gate(ArchiveCase):
         completed = self.run_tool(archive, "--extract-to", destination)
         self.assertEqual(completed.returncode, 0, completed.stderr)
         self.assertTrue((destination / "VERSION").is_file())
+
+
+class ExtractRule(ArchiveCase):
+    """`--extract-to` never writes outside its destination, on any Python.
+
+    tarfile's `data` filter does this on current Pythons. Older patch releases reject the
+    `filter` argument, and the fallback used to extract everything unchecked; these tests
+    make the filter argument unavailable to exercise that path.
+    """
+
+    def without_filter(self):
+        original = tarfile.TarFile.extractall
+
+        def extractall(tar, path=".", members=None, *, numeric_owner=False, **extra):
+            if "filter" in extra:
+                raise TypeError("extractall() got an unexpected keyword argument 'filter'")
+            return original(tar, path, members, numeric_owner=numeric_owner)
+
+        return unittest.mock.patch.object(tarfile.TarFile, "extractall", extractall)
+
+    def archive_with(self, *members):
+        path = self.root / PACK
+        with tarfile.open(path, "w:gz") as tar:
+            for info, data in members:
+                tar.addfile(info, io.BytesIO(data) if data is not None else None)
+        return path
+
+    def file_member(self, name, data=b"x"):
+        info = tarfile.TarInfo(name)
+        info.size = len(data)
+        return info, data
+
+    def link_member(self, name, target):
+        info = tarfile.TarInfo(name)
+        info.type = tarfile.SYMTYPE
+        info.linkname = target
+        return info, None
+
+    def extract_with_fallback(self, archive):
+        destination = self.root / "out"
+        with self.without_filter():
+            return self.capture(check_archive.extract, archive, destination), destination
+
+    def test_sound_archive_extracts_on_the_fallback_path(self):
+        archive = self.build(pack_files())
+        (result, out, _), destination = self.extract_with_fallback(archive)
+        self.assertIs(result, True)
+        self.assertTrue((destination / "VERSION").is_file())
+        self.assertIn("extracted to", out)
+
+    def test_parent_directory_member_is_refused(self):
+        archive = self.archive_with(self.file_member("../escaped.txt"))
+        (result, _, err), destination = self.extract_with_fallback(archive)
+        self.assertIs(result, False)
+        self.assertIn("../escaped.txt would be written outside the destination", err)
+        self.assertFalse((self.root / "escaped.txt").exists())
+
+    def test_absolute_member_is_refused(self):
+        outside = self.root / "absolute.txt"
+        archive = self.archive_with(self.file_member(str(outside)))
+        (result, _, err), _ = self.extract_with_fallback(archive)
+        self.assertIs(result, False)
+        self.assertIn("outside the destination", err)
+        self.assertFalse(outside.exists())
+
+    def test_symlink_member_is_refused(self):
+        archive = self.archive_with(self.link_member("link", "/etc"))
+        (result, _, err), destination = self.extract_with_fallback(archive)
+        self.assertIs(result, False)
+        self.assertIn("link is a link", err)
+        self.assertFalse((destination / "link").exists())
+
+    def test_nothing_is_extracted_when_any_member_is_refused(self):
+        archive = self.archive_with(self.file_member("fine.txt"), self.file_member("../bad.txt"))
+        (result, _, _), destination = self.extract_with_fallback(archive)
+        self.assertIs(result, False)
+        self.assertFalse((destination / "fine.txt").exists())
+
+    def test_cli_fails_when_extraction_is_refused(self):
+        archive = self.archive_with(self.file_member("../escaped.txt"))
+        completed = self.run_tool(archive, "--extract-to", self.root / "out")
+        # The pack is also missing its required files, so the gate stops before extracting;
+        # either way nothing may land outside the destination.
+        self.assertNotEqual(completed.returncode, 0)
+        self.assertFalse((self.root / "escaped.txt").exists())
 
 
 if __name__ == "__main__":

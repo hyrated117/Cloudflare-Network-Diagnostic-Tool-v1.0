@@ -128,10 +128,11 @@ A tool that completes but fails returns a normal result with
   Python a traceback — so capture stderr (`2>/dev/null` hides exactly that).
 - `PYTHONUNBUFFERED=1` (the installers set it) only affects output buffering; it
   does not enable logging. Timestamps appear inside tool results, not in logs.
-- Only three installers log, and they write `install.log` inside
-  `~/.local/cloudflare-mcp/`: `install-mcp-server.py`, `installers/cli.js` and
-  `install-mcp-unified.sh`. `install-mcp-server.sh` and both PowerShell installers
-  write no log, so `%APPDATA%\Cloudflare-MCP\install.log` never appears.
+- Only three installers log, and they write `install.log` inside the install folder,
+  `~/.local/cloudflare-mcp/` or `%APPDATA%\Cloudflare-MCP\` on Windows:
+  `install-mcp-server.py`, `installers/cli.js` and `install-mcp-unified.sh`.
+  `install-mcp-server.sh` and both PowerShell installers write no log, so a folder
+  where only those ran has none.
 
 ## Performance
 

@@ -21,7 +21,6 @@ import contextlib
 import importlib.util
 import io
 import pathlib
-import sys
 import tempfile
 import unittest
 

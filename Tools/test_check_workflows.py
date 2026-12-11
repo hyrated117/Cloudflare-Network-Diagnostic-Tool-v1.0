@@ -2,14 +2,16 @@
 """Self-test for the rules in Tools/check-workflows.py.
 
 Each rule is pinned against a failure GitHub reports as nothing: a trigger that skips a
-pull request based anywhere but `main`, a job that inherits the six-hour default, a `uses:` that can move under a commit that already passed, a `uses:` the repository's
+pull request based anywhere but `main`, a job that inherits the six-hour default, a
+`uses:` that can move under a commit that already passed, a `uses:` the repository's
 Actions allow-list would refuse at startup — a container image, an action from a third
 party, or a local path that is not a file under `.github/` — which creates no job at all,
 a continuation character
 followed by whitespace, a `concurrency.group` keyed on the ref, which the next push or
 dispatch replaces so a waiting run is cancelled unseen, and a `copilot-setup-steps` file,
 job or step list that disappeared, or that only prints or checks out, which Copilot reads
-and GitHub runs anyway, and a scheduled `macos.yml` that lost a trigger or its call to the shared checks, or a
+and GitHub runs anyway, and a scheduled `macos.yml` that lost a trigger or its call to
+the shared checks, or a
 `core-checks.yml` that stopped being callable or lost one of its six checks, which no push
 would report because the workflow gates nothing, and a `ci.yml` or `release.yml` that calls
 the macOS workflow, runs a job on a macOS runner — directly, through a matrix value or
@@ -57,7 +59,8 @@ no log at all, one that leaves a traceback naming no check — each of which mus
 shape its branch is for (no log, or a log with no `FAIL: ` line), never gate the audit step,
 and print the sentence saying the failure was asked for inside that branch rather than in
 the claim branch, where it would still print for a real failure,
-and a pin review whose check is required on `main`: a trigger-level `paths` filter fails because GitHub then
+and a pin review whose check is required on `main`: a trigger-level `paths` filter
+fails because GitHub then
 creates no run at all for a pull request that changes anything else, while the filter
 inside the job — a step output the audit is gated on, in a job named for the required
 check — passes, and a `security-scan.yml` whose guard step stops naming one of the three
@@ -76,7 +79,9 @@ and the hand-only repair that starts a stale audit: a `schedule` or `push` trigg
 because it would dispatch without being asked, a missing `actions: write` or a command
 without its flag fails because a hand dispatch would then repair nothing, and the write
 scope or the flag moving into `ci.yml` fails because a required check that runs for every
-pull request must not hold a token that starts runs, while the shipped workflow passes.A step in a job that waits on other jobs and `if: always()` started is held to what it
+pull request must not hold a token that starts runs, while the shipped workflow
+passes.A step in a job that waits on other jobs and `if: always()` started is held
+to what it
 waits on too: a guard on `failure()` or `success()` fails, since both report that job's
 own status, which `always()` leaves green, so the step is skipped on the run it exists for
 or runs when it should not, while a guard reading `needs.<job>.result`, a job with `needs`
@@ -2354,7 +2359,8 @@ class ScheduledAuditRule:
         return check_workflows.problems
 
     def body_call(self):
-        """The lines that compose the issue body, for an audit that has a script; else none."""
+        """The lines that compose the issue body, for an audit that has a script; else
+        none."""
         return ""
 
     def drift_spec(self):
@@ -2478,7 +2484,8 @@ class ScheduledAuditRule:
         )
 
     def cleaned_run(self, run):
-        """`run` with the drill cleanup a passing run needs after it closes the real issue."""
+        """`run` with the drill cleanup a passing run needs after it closes the real
+        issue."""
         if (
             not self.AUDIT.get("drill_issue")
             or LOOKUP not in run
@@ -3392,7 +3399,8 @@ class RulesetReporter(ScheduledAuditRule):
     TEST = "Tools/test_ruleset_audit_issue.py"
 
     def drills(self):
-        """Every drill the body has a branch for: the failure drill, drift, and the shapes."""
+        """Every drill the body has a branch for: the failure drill, drift, and the
+        shapes."""
         spec = self.AUDIT["drill"]
         found = [spec]
         if spec.get("drift"):
@@ -3401,7 +3409,8 @@ class RulesetReporter(ScheduledAuditRule):
         return found
 
     def flag_text(self, drill, source=None):
-        """The step text that hands one drill input to the script, without its indentation."""
+        """The step text that hands one drill input to the script, without its
+        indentation."""
         return "--" + drill + ' "${{ inputs.' + (source or drill) + ' }}"'
 
     def body_call(self):
@@ -4110,7 +4119,8 @@ class MainHealthAuditRule(unittest.TestCase):
         return paths
 
     def shipped(self):
-        """The workflow as GitHub reads it, with the `on:` key spelled the way YAML 1.1 does."""
+        """The workflow as GitHub reads it, with the `on:` key spelled the way YAML 1.1
+        does."""
         import yaml
 
         path = pathlib.Path(__file__).resolve().parent.parent / self.LABEL
@@ -4325,7 +4335,8 @@ class AuditTriggerRule(unittest.TestCase):
         check_workflows.problems.clear()
 
     def shipped(self, name):
-        """The workflow as GitHub reads it, with the `on:` key spelled the way YAML 1.1 does."""
+        """The workflow as GitHub reads it, with the `on:` key spelled the way YAML 1.1
+        does."""
         import yaml
 
         path = pathlib.Path(__file__).resolve().parent.parent / ".github" / "workflows" / name
@@ -4813,6 +4824,216 @@ class PartialCloserRule(unittest.TestCase):
         self.assertEqual(len(problems), 1, problems)
         self.assertIn("inside the branch inputs.simulate_partial selects", problems[0])
 
+
+class DeadlineDrillRule(unittest.TestCase):
+    """The drills that stage the deadline step's two outcomes.
+
+    A settled `main` neither escalates a check nor stops its walk, so the last step's
+    filing and its cut-walk guard are only ever reached by a real deadline. Two drills
+    stage the log it reads: one writes an `escalate: ` line so the step files its issue,
+    the other writes a `walk: incomplete` line with no escalation, so the step must leave
+    that issue open. These cases drop each, move each before the audit, break each,
+    unguard each, and strip the step's drill title and its cleanup.
+    """
+
+    AUDIT = check_workflows.SCHEDULED_AUDITS[2]
+    LABEL = ".github/workflows/main-health-audit.yml"
+    FILE = AUDIT["drill"]["deadline"]["file"]
+    CUT = AUDIT["drill"]["deadline"]["cut"]
+    TITLE = AUDIT["drill"]["deadline"]["title"]
+    CHOICE = 'DEADLINE_ISSUE="$%s"' % TITLE
+
+    def setUp(self):
+        check_workflows.problems.clear()
+
+    def shipped(self):
+        import yaml
+
+        path = pathlib.Path(__file__).resolve().parent.parent / self.LABEL
+        data = yaml.safe_load(path.read_text(encoding="utf-8"))
+        if True in data:
+            data["on"] = data.pop(True)
+        return data
+
+    def steps(self, data):
+        return next(iter(data["jobs"].values()))["steps"]
+
+    def staging(self, data, spec):
+        return next(
+            step
+            for step in self.steps(data)
+            if spec["marker"] in str(step.get("run") or "")
+        )
+
+    def escalator(self, data):
+        return next(
+            step
+            for step in self.steps(data)
+            if "DEADLINE_ISSUE" in (step.get("env") or {})
+        )
+
+    def failures(self, data):
+        quiet(check_workflows.check_scheduled_audit, self.LABEL, data, self.AUDIT)
+        return check_workflows.problems
+
+    @unittest.skipUnless(HAVE_YAML, "check-workflows.py imports PyYAML inside main()")
+    def test_the_shipped_drills_pass(self):
+        self.assertEqual(self.failures(self.shipped()), [])
+
+    @unittest.skipUnless(HAVE_YAML, "check-workflows.py imports PyYAML inside main()")
+    def test_a_dropped_escalation_drill_fails(self):
+        data = self.shipped()
+        self.steps(data).remove(self.staging(data, self.FILE))
+        problems = self.failures(data)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("never exercised", problems[0])
+
+    @unittest.skipUnless(HAVE_YAML, "check-workflows.py imports PyYAML inside main()")
+    def test_a_dropped_cut_walk_drill_fails(self):
+        data = self.shipped()
+        self.steps(data).remove(self.staging(data, self.CUT))
+        problems = self.failures(data)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("keeps the deadline issue open", problems[0])
+
+    @unittest.skipUnless(HAVE_YAML, "check-workflows.py imports PyYAML inside main()")
+    def test_a_cut_walk_drill_a_schedule_reaches_fails(self):
+        data = self.shipped()
+        self.staging(data, self.CUT)["if"] = "${{ true }}"
+        problems = self.failures(data)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("not gated on inputs.simulate_cut_walk", problems[0])
+
+    @unittest.skipUnless(HAVE_YAML, "check-workflows.py imports PyYAML inside main()")
+    def test_an_escalation_drill_writing_another_log_fails(self):
+        data = self.shipped()
+        step = self.staging(data, self.FILE)
+        step["run"] = step["run"].replace("> main-health.log", "> staged.log")
+        problems = self.failures(data)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("does not write main-health.log", problems[0])
+
+    @unittest.skipUnless(HAVE_YAML, "check-workflows.py imports PyYAML inside main()")
+    def test_a_cut_walk_drill_writing_no_walk_line_fails(self):
+        # Without the line, the step reads the audit's own verdict, which on a stable main
+        # escalates nothing and closes the deadline issue: the guard goes untested.
+        data = self.shipped()
+        step = self.staging(data, self.CUT)
+        step["run"] = step["run"].replace("walk: incomplete", "walk: done")
+        problems = self.failures(data)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("writes no `walk: incomplete` line", problems[0])
+
+    @unittest.skipUnless(HAVE_YAML, "check-workflows.py imports PyYAML inside main()")
+    def test_an_escalation_drill_that_fails_the_job_fails(self):
+        data = self.shipped()
+        self.staging(data, self.FILE)["run"] += "\nexit 1"
+        problems = self.failures(data)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("fails the job", problems[0])
+
+    @unittest.skipUnless(HAVE_YAML, "check-workflows.py imports PyYAML inside main()")
+    def test_a_cut_walk_drill_before_the_audit_fails(self):
+        # Before the audit, the tip's real judgment overwrites the staged walk line, and the
+        # drill silently stops reaching the guard it exists for.
+        data = self.shipped()
+        step = self.staging(data, self.CUT)
+        self.steps(data).remove(step)
+        self.steps(data).insert(0, step)
+        problems = self.failures(data)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("before the step running", problems[0])
+
+    @unittest.skipUnless(HAVE_YAML, "check-workflows.py imports PyYAML inside main()")
+    def test_the_audit_gated_on_the_cut_walk_input_fails(self):
+        data = self.shipped()
+        for step in self.steps(data):
+            if self.AUDIT["script"] in str(step.get("run") or ""):
+                step["if"] = "${{ inputs.simulate_cut_walk }}"
+        problems = self.failures(data)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("is gated on inputs.simulate_cut_walk", problems[0])
+
+    @unittest.skipUnless(HAVE_YAML, "check-workflows.py imports PyYAML inside main()")
+    def test_an_undeclared_escalation_input_fails(self):
+        data = self.shipped()
+        del data["on"]["workflow_dispatch"]["inputs"]["simulate_escalation"]
+        problems = self.failures(data)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("declares no 'simulate_escalation' input", problems[0])
+
+    @unittest.skipUnless(HAVE_YAML, "check-workflows.py imports PyYAML inside main()")
+    def test_a_cut_walk_input_defaulting_to_true_fails(self):
+        data = self.shipped()
+        data["on"]["workflow_dispatch"]["inputs"]["simulate_cut_walk"]["default"] = True
+        problems = self.failures(data)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("input defaults to True instead of false", problems[0])
+
+    @unittest.skipUnless(HAVE_YAML, "check-workflows.py imports PyYAML inside main()")
+    def test_a_step_without_the_drill_title_fails(self):
+        data = self.shipped()
+        del self.escalator(data)["env"][self.TITLE]
+        problems = self.failures(data)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("sets no DEADLINE_DRILL_ISSUE", problems[0])
+
+    @unittest.skipUnless(HAVE_YAML, "check-workflows.py imports PyYAML inside main()")
+    def test_a_drill_title_chosen_after_the_lookup_fails(self):
+        data = self.shipped()
+        step = self.escalator(data)
+        step["run"] = step["run"].replace(self.CHOICE + "\n", "", 1)
+        step["run"] = step["run"].replace(
+            "          number=$(gh issue list",
+            "          " + self.CHOICE + "\n          number=$(gh issue list",
+            1,
+        )
+        problems = self.failures(data)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("before it looks the issue up", problems[0])
+
+    @unittest.skipUnless(HAVE_YAML, "check-workflows.py imports PyYAML inside main()")
+    def test_a_drill_title_without_a_branch_on_both_inputs_fails(self):
+        data = self.shipped()
+        step = self.escalator(data)
+        step["run"] = step["run"].replace(
+            "${{ inputs.simulate_cut_walk }}", "${{ inputs.simulate_drift }}", 1
+        )
+        problems = self.failures(data)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("without a branch on the drill inputs", problems[0])
+
+    @unittest.skipUnless(HAVE_YAML, "check-workflows.py imports PyYAML inside main()")
+    def test_a_drill_issue_never_closed_fails(self):
+        data = self.shipped()
+        step = self.escalator(data)
+        step["run"] = step["run"][: step["run"].index("# A drill's issue is closed")]
+        problems = self.failures(data)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("chooses DEADLINE_DRILL_ISSUE once", problems[0])
+
+    @unittest.skipUnless(HAVE_YAML, "check-workflows.py imports PyYAML inside main()")
+    def test_a_drill_title_chosen_with_no_close_fails(self):
+        data = self.shipped()
+        step = self.escalator(data)
+        step["run"] = "\n".join(
+            line
+            for line in step["run"].splitlines()
+            if 'gh issue close "$number" --comment "A drill' not in line
+        )
+        problems = self.failures(data)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("last without closing it", problems[0])
+
+    @unittest.skipUnless(HAVE_YAML, "check-workflows.py imports PyYAML inside main()")
+    def test_a_cleanup_a_drill_run_reaches_fails(self):
+        # Without the guard, one dispatch ends the issue the other has to leave open.
+        data = self.shipped()
+        step = self.escalator(data)
+        step["run"] = step["run"].replace('if [ -z "$drilled" ]; then', "if true; then")
+        problems = self.failures(data)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("keeps a drill run out", problems[0])
 
 class DrillIssueRule(unittest.TestCase):
     """A drill must not file under, or close, the issue a real finding is filed in.

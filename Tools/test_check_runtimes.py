@@ -725,7 +725,8 @@ jobs:
 
 @unittest.skipUnless(yaml, "PyYAML is needed to parse an anchor")
 class VerifyPinParsing(Base):
-    """A real anchored `uses:` and its alias come back as one object, which the rule reads."""
+    """A real anchored `uses:` and its alias come back as one object, which the rule
+    reads."""
 
     ANCHORED = """
 jobs:

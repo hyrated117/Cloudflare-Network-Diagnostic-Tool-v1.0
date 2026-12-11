@@ -53,6 +53,16 @@ The single-runtime installers place the server at `server/index.py` or
 .\installers\install-mcp-unified.ps1 -InstallDir D:\tools\cloudflare-mcp
 ```
 
+The Python installer and the Node CLI use that folder on Windows too, so
+`node installers\cli.js status` reads the install a `.ps1` file wrote.
+
+### Python installer
+
+```bash
+python3 installers/install-mcp-server.py install   # copies server/index.py, writes the configs
+python3 installers/install-mcp-server.py status    # names the folder and checks both configs
+```
+
 ### Node CLI
 
 ```bash
@@ -60,6 +70,9 @@ node installers/cli.js install   # copies server/index.js and writes both config
 node installers/cli.js status    # checks the installation
 node installers/cli.js start     # runs the installed server on stdio
 ```
+
+On Windows the CLI uses `%APPDATA%\Cloudflare-MCP`, the folder both `.ps1` installers
+write, and not `%USERPROFILE%\.local`.
 
 ## Usage
 

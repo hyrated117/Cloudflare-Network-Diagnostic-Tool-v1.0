@@ -14,18 +14,21 @@ that pins the record that moved — escaped for the workflow parser and left out
 holds the fault; a copy that cannot be read at all — a symlink, a path that is not a file,
 bytes that are not UTF-8 — and a `--live` read without its revision are refused before the
 comparison, and each is annotated on the file that has to change and written to the step
-summary, which the pin cases hold for all four; GitHub keeps ten errors per step and the runner writes three of them, so the
+summary, which the pin cases hold for all four; GitHub keeps ten errors per step and the
+runner writes three of them, so the
 guard stops its errors three short and sends the doc lines past them out as `::notice`
 annotations under the ten notices GitHub counts apart from errors, and only what neither
 level holds is counted in the log. The copies' own faults — a refused seal, a state line, a
 moved pin — take the error budget before any doc line, so a wide divergence spends what the
-budget has left instead of all of it, and a pin the step could not annotate is not one. A `::warning` about the pin is a level of its own and
+budget has left instead of all of it, and a pin the step could not annotate is not one. A
+`::warning` about the pin is a level of its own and
 costs no error slot. The whole divergence is printed in the log as a unified diff, which the
 caps do not touch, and a summary of every failure — a state line alone, a pin that moved, a
 live read with no diff — is written to `$GITHUB_STEP_SUMMARY` when the step has one, so
 nothing fails silently on the run page. The shipped pair's own run captures the output,
 defuses the commands in it and holds the summary still, so a failing capture carried in an
-assertion message posts nothing and the run's summary is written once. The pin is pinned too, on a
+assertion message posts nothing and the run's summary is written once. The pin is pinned too,
+on a
 temporary tree: a record whose digest moved is refused, a state that pins no key, a
 revision that is not a number and a record that is not a digest each fail, and a sound
 tree passes end to end.
@@ -251,6 +254,51 @@ class Copies(unittest.TestCase):
             "not one block id, kind and hash",
             recorded=record(DOC_TEXT, seal("b-1", "aaa", extra="x")),
         )
+
+    def test_a_seal_with_an_occurrence_is_read(self):
+        self.assertEqual(
+            self.problems(recorded=record(DOC_TEXT, seal("b-1", "aaa", occurrence=2))),
+            [],
+        )
+
+    def test_one_hash_sealed_at_two_occurrences_is_read(self):
+        self.assertEqual(
+            self.problems(
+                recorded=record(
+                    DOC_TEXT,
+                    seal("b-1", "aaa", occurrence=2),
+                    seal("b-2", "aaa", occurrence=3),
+                )
+            ),
+            [],
+        )
+
+    def test_one_hash_at_one_occurrence_is_still_refused(self):
+        self.assert_refused(
+            "hash 'aaa' is sealed twice",
+            recorded=record(
+                DOC_TEXT,
+                seal("b-1", "aaa", occurrence=2),
+                seal("b-2", "aaa", occurrence=2),
+            ),
+        )
+
+    def test_a_hash_sealed_with_and_without_an_occurrence_is_refused(self):
+        self.assert_refused(
+            "hash 'aaa' is sealed twice",
+            recorded=record(
+                DOC_TEXT,
+                seal("b-1", "aaa"),
+                seal("b-2", "aaa", occurrence=2),
+            ),
+        )
+
+    def test_a_seal_with_a_bad_occurrence_is_refused(self):
+        for bad in (0, -1, "2", True):
+            self.assert_refused(
+                "occurrence is not a positive whole number",
+                recorded=record(DOC_TEXT, seal("b-1", "aaa", occurrence=bad)),
+            )
 
     def test_a_seal_with_an_empty_field_is_refused(self):
         self.assert_refused(
@@ -635,7 +683,9 @@ class Pin(NoSummary):
         self.write(check.DOC, "".join(f"Changed {number}.\n" for number in range(1, 16)))
 
     def test_the_errors_stop_short_of_the_step_limit(self):
-        """Three of GitHub's ten errors are the runner's: this guard, the self-test, the step."""
+        """Three of GitHub's ten errors are the runner's: this guard, the self-test,
+        the step.
+        """
         self.assertGreaterEqual(check.HEADROOM, 3)
         self.assertEqual(check.ANNOTATION_BUDGET, check.STEP_LIMIT - check.HEADROOM)
         self.fifteen_changed_lines()
@@ -672,7 +722,9 @@ class Pin(NoSummary):
         self.assertIn(f"{left} fault(s) left out of the annotations", stderr)
 
     def test_a_moved_pin_is_annotated_ahead_of_a_wide_divergence(self):
-        """The pin says the record is not the artifact's text, so it cannot wait on the diff."""
+        """The pin says the record is not the artifact's text, so it cannot wait on the
+        diff.
+        """
         self.fifteen_changed_lines()
         record = (self.root / check.RECORD).read_text(encoding="utf-8")
         self.write(check.STATE, state(record, digest="0" * 64))
@@ -698,7 +750,9 @@ class Pin(NoSummary):
         self.assertNotIn("left out of the annotations", stderr)
 
     def test_a_refused_seal_is_annotated_ahead_of_a_wide_divergence(self):
-        """The record's own seal is the fault; the doc lines fill what the budget has left."""
+        """The record's own seal is the fault; the doc lines fill
+        what the budget has left.
+        """
         body = "".join(f"Step {number}.\n" for number in range(1, 16))
         broken = record(body, seal("b-1", "aaa"), raw_seal("not json"))
         self.write(check.RECORD, broken)
@@ -742,7 +796,9 @@ class Pin(NoSummary):
         self.assertNotIn(check.MARK, written)
 
     def test_the_doc_lines_no_annotation_holds_are_marked_in_the_step_summary(self):
-        """Eight lines past the errors and the notices: the page says which of them they are."""
+        """Eight lines past the errors and the notices: the page says
+        which of them they are.
+        """
         body = "".join(f"Step {number}.\n" for number in range(1, 26))
         sound = record(body, seal("b-1", "aaa"))
         self.write(check.STATE, state(sound))
@@ -799,7 +855,9 @@ class Pin(NoSummary):
         self.assertIn("16 fault(s) left out of the annotations", stderr)
 
     def test_the_mark_follows_the_hunk_headers_not_the_line_order(self):
-        """The lines the copies share split the diff, so a mark's line comes from its hunk."""
+        """The lines the copies share split the diff, so a mark's line
+        comes from its hunk.
+        """
         body = "".join(f"Step {number}.\n" for number in range(1, 41))
         sound = record(body, seal("b-1", "aaa"))
         self.write(check.STATE, state(sound))
@@ -866,7 +924,9 @@ class Pin(NoSummary):
         self.assertIn("no diff", stderr)
 
     def test_a_state_fault_beside_a_divergence_is_listed_in_the_summary(self):
-        """The pin's fault is annotated first, named beside the diff and counted in the log."""
+        """The pin's fault is annotated first, named beside the diff and
+        counted in the log.
+        """
         self.fifteen_changed_lines()
         recorded = (self.root / check.RECORD).read_text(encoding="utf-8")
         self.write(check.STATE, state(recorded, digest="0" * 64))

@@ -77,11 +77,13 @@ not instead of it, and it never writes either.
 
 That read is asked for rather than remembered: the state's own date is how long the pin has
 gone unread, and past `PIN_AGE_DAYS` the check warns — a GitHub `::warning` on the state's
-line and a line in the log — instead of failing, because an old pin is not evidence the
-record is wrong, only that every green run since has said nothing about the doc. The
-warning names the date and the days since and asks for the live read; a live read that
-passes says to record today's date there. A date that is not `YYYY-MM-DD`, and one dated
-after today, are refused, since neither can come due.
+line and a line in the log — because an old pin is not evidence the record is wrong, only
+that every green run since has said nothing about the doc. The warning names the date and
+the days since and asks for the live read; a live read that passes says to record today's
+date there. A warning does not stop a run, so a pin unread for `PIN_MAX_AGE_DAYS` — three
+warning intervals — is refused instead, on that same line: that refusal is what keeps a
+record nobody has read from passing every run for the rest of the year. A date that is not
+`YYYY-MM-DD`, and one dated after today, are refused, since neither can come due.
 
     python3 Tools/check-runbook-copies.py
     python3 Tools/check-runbook-copies.py --live <doc-as-served.md> --revision <n>
@@ -140,6 +142,11 @@ STATE_KEYS = ("artifact", "revision", "record", "recorded")
 # about a doc this repository cannot open, and the state says when that claim was last held
 # to one: this warning is what asks for the read, since a maintainer's memory is not a check.
 PIN_AGE_DAYS = 30
+# Days a pin may go unread before the check refuses rather than warns: three of the warning
+# intervals, so the read it asks for is asked three times before work in the tree stops. A
+# `::warning` is a level of its own and a run that carries one is green, so the warning
+# alone lets a stale record pass every run; this limit is what does not.
+PIN_MAX_AGE_DAYS = 90
 # GitHub keeps ten annotations per level per step and drops the rest of that level, so a tree
 # with more faults than a level holds counts the ones it could not annotate in the log. The
 # step writes errors of its own — the runner names this guard and the self-test that re-runs
@@ -832,10 +839,10 @@ def main(root=ROOT, live=None, revision=None, outline=None, today=None):
     itself — the one thing this tree cannot do for itself — and the command fails when the
     doc's text or its revision has moved past them. The state's recorded date is judged
     against `today` (the wall clock where none is given), which is how the self-test holds a
-    date at the interval's edge; a pin older than `PIN_AGE_DAYS`, or a date after today, is
-    the subject of a warning or a refusal as described above. `outline` is the block list
-    the app serves beside that text, and holds each of the record's seals to the block it
-    names; it is read on its own or beside a live read.
+    date at the interval's edge; a pin older than `PIN_AGE_DAYS` is warned about and one
+    older than `PIN_MAX_AGE_DAYS` is refused, and a date after today is refused. `outline`
+    is the block list the app serves beside that text, and holds each of the record's seals
+    to the block it names; it is read on its own or beside a live read.
     """
     for name in (DOC, RECORD, STATE):
         if (root / name).is_symlink():
@@ -886,7 +893,7 @@ def main(root=ROOT, live=None, revision=None, outline=None, today=None):
 
     now = date.today() if today is None else today
     day = recorded_day(pinned.get("recorded", ""))
-    stale = None
+    stale, unread = None, None
     if day is not None:
         if day > now:
             detail = (
@@ -896,8 +903,11 @@ def main(root=ROOT, live=None, revision=None, outline=None, today=None):
             )
             problems.append(detail)
             faults.append(Fault(STATE, places.get("recorded", 1), detail))
-        elif (now - day).days > PIN_AGE_DAYS:
-            stale = (now - day).days
+        else:
+            if (now - day).days > PIN_AGE_DAYS:
+                stale = (now - day).days
+            if (now - day).days > PIN_MAX_AGE_DAYS:
+                unread = (now - day).days
 
     live_problems, live_diff = [], []
     if live is not None or revision is not None:
@@ -916,7 +926,23 @@ def main(root=ROOT, live=None, revision=None, outline=None, today=None):
         faults += outline_faults
 
     warning = None
-    if stale is not None:
+    if unread is not None:
+        if live is not None and not live_problems:
+            detail = (
+                f"{STATE} was last recorded on {day.isoformat()}, {unread} days ago: this "
+                f"read is current, so record {now.isoformat()} there as `recorded`, and "
+                "the runs that cannot read the doc know the pin was read"
+            )
+        else:
+            detail = (
+                f"{STATE} was last recorded on {day.isoformat()}, {unread} days ago, past "
+                f"the {PIN_MAX_AGE_DAYS} days this check allows: nothing here can read "
+                "the doc, so run `--live <doc> --revision <n>` and record today's date "
+                "there"
+            )
+        problems.append(detail)
+        faults.append(Fault(STATE, places.get("recorded", 1), detail))
+    elif stale is not None:
         if live is not None and not live_problems:
             warning = (
                 f"{STATE} was last recorded on {day.isoformat()}, {stale} days ago: this "

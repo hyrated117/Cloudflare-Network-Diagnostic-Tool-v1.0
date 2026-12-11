@@ -50,8 +50,10 @@ reads checks both and writes nothing.
 
 The state's recorded date is pinned against a held clock: a date inside the interval is
 quiet, one exactly at it is still quiet, one day past it warns on the state's line and still
-passes the run, a live read that passes asks for today's date instead, and a date that is
-not `YYYY-MM-DD`, a day that is not a day, and a date after today are refused.
+passes the run, a live read that passes asks for today's date instead, a date past
+`PIN_MAX_AGE_DAYS` is refused on that line — a current read at that age included, since the
+date is the one line to write — and a date that is not `YYYY-MM-DD`, a day that is not a
+day, and a date after today are refused.
 
 Stdlib only, and the repository is only read by the last case, which runs the shipped
 copies through the check.
@@ -981,6 +983,32 @@ class Pin(NoSummary):
         self.assertIn("--live", stdout)
         self.assertIn("WARN:", stderr)
 
+    def test_a_pin_at_the_longest_interval_still_only_warns(self):
+        """The last day of the long interval is still a warning, not a refusal."""
+        self.write(check.STATE, state(SOUND, recorded="2026-11-01"))
+        later = datetime.date(2026, 11, 1) + datetime.timedelta(
+            days=check.PIN_MAX_AGE_DAYS
+        )
+        stdout, stderr, result = self.run_main(today=later)
+        self.assertEqual(result, 0, stderr)
+        self.assertIn("::warning", stdout)
+        self.assertNotIn("::error", stdout)
+
+    def test_a_pin_past_the_longest_interval_is_refused(self):
+        """An unread pin stops the run on the state's line, not only the log."""
+        self.write(check.STATE, state(SOUND, recorded="2026-11-01"))
+        later = datetime.date(2026, 11, 1) + datetime.timedelta(
+            days=check.PIN_MAX_AGE_DAYS + 1
+        )
+        stdout, stderr, result = self.run_main(today=later)
+        self.assertIsInstance(result, str, result)
+        self.assertIn(
+            f"past the {check.PIN_MAX_AGE_DAYS} days this check allows", stderr
+        )
+        self.assertIn("91 days ago", stderr)
+        self.assertIn(f"::error file={check.STATE},line=4,col=1::", stdout)
+        self.assertNotIn("::warning", stdout)
+
     def test_a_pin_dated_after_today_is_refused(self):
         self.write(check.STATE, state(SOUND, recorded="2026-12-02"))
         stdout, stderr, result = self.run_main(today=datetime.date(2026, 12, 1))
@@ -1047,6 +1075,18 @@ class Live(NoSummary):
         self.assertIn("::warning", stdout)
         self.assertIn("this read is current", stdout)
         self.assertIn("record 2026-12-02", stdout)
+
+    def test_a_current_read_past_the_longest_interval_is_refused_for_the_date(self):
+        """The record is current, so the date is the only line to write: it still stops."""
+        self.write(check.STATE, state(SOUND, recorded="2026-11-01"))
+        later = datetime.date(2026, 11, 1) + datetime.timedelta(
+            days=check.PIN_MAX_AGE_DAYS + 1
+        )
+        stdout, stderr, result = self.run_live(SOUND, today=later)
+        self.assertIsInstance(result, str, result)
+        self.assertIn("this read is current", stderr)
+        self.assertIn(f"record {later.isoformat()}", stderr)
+        self.assertIn(f"::error file={check.STATE},line=4,col=1::", stdout)
 
     def test_a_read_without_the_seal_lines_is_read(self):
         _, stderr, result = self.run_live(DOC_TEXT)

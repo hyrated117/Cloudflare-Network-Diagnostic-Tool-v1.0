@@ -154,6 +154,13 @@ block was given where it has one — and holds every seal to it: the id must sti
 block, carrying the hash the seal recorded. It reads no text, so it is run beside `--live`,
 not instead of it.
 
+That list is committed as well as read on demand: `docs/Workers-Builds.outline.txt` is the
+outline the app served at the pinned revision, and `docs/Workers-Builds.state` pins its
+digest in an `outline` line of its own, so the `Validate` job holds the seals to those
+blocks on every run without a session to read the doc with. An outline that moved alone is
+refused on the state's line, like a record that did. `--outline` is still the live read, for
+a doc that has moved past the pin.
+
 That read is asked for rather than remembered. `docs/Workers-Builds.state` also records the
 date the pin was last held to one, and past 30 days the check posts a `::warning` on that
 line and prints the reason, not a failure: an old pin is not evidence the record is wrong,
@@ -163,8 +170,8 @@ is not `YYYY-MM-DD`, or is after today, is refused, since it would never come du
 
 Recording that read is no longer a hand copy. `Tools/pin-runbook.py` takes the three
 things a reader with the doc open has — the text as the app serves it, the block outline it
-serves beside that text, and the revision it shows — and writes both copies and the state
-from them:
+serves beside that text, and the revision it shows — and writes both copies, the outline and
+the state from them:
 
 ```bash
 python3 Tools/pin-runbook.py --live <doc-as-served.md> --outline <block-outline.txt> \
@@ -173,13 +180,15 @@ python3 Tools/pin-runbook.py --live <doc-as-served.md> --outline <block-outline.
 
 The record is written byte for byte, so its character count is the app's `totalChars`; the
 runbook is its body, with the app's blank line above the seals and the seals themselves
-dropped. The digest is the record's own, and `recorded` is the day of the read — today,
-unless `--recorded <day>` says otherwise. The guard then runs on what was written, with
-the same three arguments, so a re-pin is one command and its own check. A read with no seal
-lines, a seal the outline does not carry, a revision older than the pin, a `recorded` that
-is not a day or is after today, and a text with carriage returns or no final newline are
-refused before anything is written, and so is a read that names one of the tree's three
-files; a pin the guard refuses after the write is put back, so a refused command leaves the
+dropped. The digest is the record's own, the state pins the outline's own beside it, and
+`recorded` is the day of the read — today, unless `--recorded <day>` says otherwise. The
+guard then runs on what was written, with the read and its revision, so a re-pin is one
+command and its own check, and the outline it reads is the one the run `Validate` makes
+reads. A read with no seal lines, a seal the outline does not carry, a revision older than
+the pin, a `recorded` that is not a day or is after today, and a text with carriage returns
+or no final newline are refused before anything is written, and so is a read that names one
+of the tree's four files; a pin the guard refuses after the write is put back, so a refused
+command leaves the
 tree as it was. `--artifact <id>` names the doc where the state pins none.
 
 A skip's reason is prose, so the rule holds it to the tree as well: every workflow the
@@ -197,7 +206,7 @@ must be in a family, named in `NOT_HERE` with the workflow that runs it, or name
 belongs to the release procedure, `version_sites.py` is a module the version tools
 import, and `validate-json.py` is a skip because `ci.yml` runs it with a path.
 
-`Tools/check-workflows.py` uses the same pinned PyYAML and asserts 26 things that fail
+`Tools/check-workflows.py` uses the same pinned PyYAML and asserts 27 things that fail
 silently on GitHub. A `branches:` filter on `pull_request` only matches a pull request whose
 base is listed, so with `main` as the one long-lived branch it still skips a pull request
 opened from a fork against its own branch; in `ci.yml`, `codeql.yml`, `dependency-review.yml`

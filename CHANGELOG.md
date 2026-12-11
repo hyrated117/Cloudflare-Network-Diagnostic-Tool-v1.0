@@ -13,6 +13,16 @@ entries have been removed. The first version in this repository is `1.0.0`.
 
 ## [Unreleased]
 
+### Added
+- `docs/Workers-Builds.outline.txt` is the block outline the app served beside the runbook
+  at the pinned revision, and `docs/Workers-Builds.state` pins its digest in an `outline`
+  line. `Tools/check-runbook-copies.py` reads it on every run with no flags — the run the
+  required `Validate` job makes — and holds the record's 60 seals to the blocks it lists, so
+  a seal naming a block, or a hash, the app never served fails there instead of waiting for
+  a live read. An outline that moved alone is refused like a record that did, on the
+  state's own line. `Tools/pin-runbook.py` writes the file and the digest with the copies,
+  so one read of the doc re-pins all four.
+
 ## [1.0.2] - 2026-12-10
 
 ### Added
@@ -68,13 +78,13 @@ entries have been removed. The first version in this repository is `1.0.0`.
 - The main health audit's deadline step has a drill of its own, in two halves:
   `simulate_escalation` stages one `escalate: ` line so the step files its issue, and
   `simulate_cut_walk` stages one `walk: incomplete` line and no escalation, so the step
-  must leave that issue open rather than read its silence as a clear. Both are dispatch-only
-  booleans that default to false, stage the log after the audit and succeed; both file
-  under a `DEADLINE_DRILL_ISSUE` title of their own, and the next successful run that is
-  not a drill closes it. The closer closes nothing on either, because a staged log judged
-  nothing. `Tools/check-workflows.py` holds both inputs, both staged lines, the title
-  choice and that cleanup in place, and `Tools/test_check_workflows.py` drops each to
-  prove it fails.
+  must leave that issue open rather than read its silence as a clear. Both are
+  dispatch-only booleans that default to false, stage the log after the audit and succeed;
+  both file under a `DEADLINE_DRILL_ISSUE` title of their own, and the next successful run
+  that is not a drill closes it. The closer closes nothing on either, because a staged log
+  judged nothing. `Tools/check-workflows.py` holds both inputs, both staged lines, the
+  title choice and that cleanup in place, and `Tools/test_check_workflows.py` drops each
+  to prove it fails.
 - A read that fails inside the main health audit's streak walk now prints one
   `walk: incomplete` line, as a stop on the walk's budget already did, so the workflow
   leaves the deadline issue open instead of reading the run's silence as a clear. The
@@ -93,6 +103,20 @@ entries have been removed. The first version in this repository is `1.0.0`.
   in the step, because the step also asks whether the base copy knows it.
   `Tools/test_check_workflows.py` pins each dropped path, a guard whose diff is gone, a
   comparison without the flag, a flag named only in the probe and the shipped workflow.
+- `Tools/check-workflows.py` fails a workflow step that reads `github.base_ref` unless its
+  `if:` limits it to a pull request, since only a pull request has a base branch: a push,
+  the cron and a dispatch leave the value empty, so the step reads nothing or fails on an
+  empty path and no run says which. The read is an expression — the `${{ }}` bodies of a
+  field, and the whole of an `if:` — so a message repeating the name reads nothing, and
+  `github['base_ref']` is the same read as the dotted form. The limit is the alert
+  register's guard limit, so a disjunction, a negation (also one around a conjunction), an
+  ordering, a second event beside the pull request (a group around its value holds one
+  just the same), or a comparison taken of the bracketed guard fail there too. An
+  expression ends at its own `}}`, not at one a quoted string holds, so
+  `format('{{a}}', github.base_ref)` is read. To meet the rule, `security-scan.yml` splits
+  its comparison in two: the base copy's comparison runs on a pull request alone, and the
+  merge's own check runs on every other event and reads no base. The change takes the
+  workflow-check count from 26 to 27.
 - The alert-register check runs on a pull request too, report-only:
   `Tools/check-security-alerts.py --report-only` compares the register with the
   code-scanning API exactly as the merge run does, prints each finding as a `::warning` on
@@ -566,8 +590,7 @@ entries have been removed. The first version in this repository is `1.0.0`.
   gains a `check_verify_report` rule, so a `verify-release.yml` that drops the reporter,
   the job's `always()` or its two guards, either verification from `needs`,
   `issues: write`, the title, the tag, a token or repository, pipefail, either asset, the
-  digest comparison, the pinned lookup, the cap or the closer fails `Validate`; it takes
-  the workflow-check count to 26.
+  digest comparison, the pinned lookup, the cap or the closer fails `Validate`.
 - `verify-release.yml` carries a `simulate_failure` drill, so its report and close steps run
   on GitHub instead of waiting for a broken release. Both steps are the half a passing
   verification never reaches, and the only other way to reach them is a release whose
@@ -1185,7 +1208,7 @@ entries have been removed. The first version in this repository is `1.0.0`.
   which are clean today so any finding fails the job. `shellcheck` is installed in the
   job from its pinned release tarball and checked against the asset's SHA-256, so the
   runner image cannot move it
-- `Tools/check-workflows.py` plus a `Validate` step, asserting the 26 rules that fail
+- `Tools/check-workflows.py` plus a `Validate` step, asserting the 27 rules that fail
   silently on GitHub. It fails when `ci.yml`, `codeql.yml`, `dependency-review.yml` or
   `security-scan.yml` puts a `branches`/`branches-ignore` filter back on `pull_request` or
   drops the trigger (a filter only matches a listed base branch, so it skips a pull request

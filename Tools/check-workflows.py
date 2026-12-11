@@ -3,7 +3,7 @@
 unpinned code, drop half of a command without saying so, discard a command's failure, or
 cancel a run that is waiting for a runner.
 
-All 26 checks are about failures GitHub reports as nothing at all.
+All 27 checks are about failures GitHub reports as nothing at all.
 Triggers: a `branches:` filter on `pull_request` only matches a pull request whose base
 branch is listed. `main` is the only long-lived branch, so the filter looks harmless,
 but a pull request from a fork targets the fork's own branch, and the filter skips
@@ -314,6 +314,17 @@ move. The line is held rather than the word, because the step also asks whether 
 copy knows the flag, and a guard that only greps for it would pass with the comparison
 running for real.
 
+Base branch reads: a step that runs, tests, passes on or exports `github.base_ref` needs a
+pull request, because only a pull request has a base branch. A push, the cron and a
+dispatch leave it empty, so such a step reads nothing, or fails on an empty path, with no
+run saying which happened. The read is an expression — the `${{ }}` bodies a field holds, and
+the whole of an `if:` — so a message repeating the name reads nothing, and
+`github['base_ref']` is the same read as the dotted form. Its `if:` is held to the alert
+register's guard limit, so a disjunction, a negation, an ordering, a second event beside the
+pull request, or a comparison taken of the bracketed guard fails there too. That is why
+`security-scan.yml` compares the register in two steps: the base copy's comparison runs on a
+pull request alone, and the merge's own check needs no base.
+
 Stale-audit repair: `.github/workflows/dispatch-stale-audits.yml` starts an audit that
 `Tools/check-audit-runs.py` reports as stale, and it is held apart from the audits
 because it is the one workflow here that writes to the Actions API. The watchdog runs
@@ -533,6 +544,152 @@ ALERT_MODE_CALL = re.compile(
     + r"\b[^\n;&|]*"
     + re.escape(ALERT_MODE)
 )
+# The guard's own `if:` must stay limited to a pull request. A push, the cron and a
+# dispatch carry no base branch, so `github.base_ref` is empty and the three-dot diff
+# names an empty base: the job would fail on the merge that changed the register instead
+# of comparing it, and nobody would read that as the guard having moved.
+# A disjunction adds a way in: `github.event_name == 'pull_request' || true` still names
+# the pull request and no longer limits the step to one.
+ALERT_WIDENING = "||"
+# The event compared with a value, on either side of the operator, and a group may hold
+# either operand, so `github.event_name == ('push')` is still a comparison with a push.
+EVENT_GUARD_COMPARISON = (
+    r"(?:github\.event_name\s*(?:==|!=|>=|<=|>|<)"
+    r"|(?:==|!=|>=|<=|>|<)\s*github\.event_name\b)"
+)
+# So does a negation around the comparison: `!(github.event_name == 'pull_request')` names
+# the pull request inside the brackets and runs on every event outside them, and another
+# operand in the brackets does not help: `!(true && github.event_name == 'pull_request')`
+# runs on a push. An inequality holds a `!` of its own, so the lookahead passes one by.
+ALERT_GUARD_NEGATION = re.compile(
+    r"!(?!=)\s*\(\s*(?:[^()]|\([^()]*\))*"
+    + EVENT_GUARD_COMPARISON
+    + r"|!(?!=)\s*\(*\s*(?:github\.event_name\b|'pull_request')"
+)
+# And a bracket is a value of its own: `(github.event_name == 'pull_request') == false`
+# names the pull request inside it and runs on every event the brackets leave out, and the
+# same comparison the other way round does too. The brackets have to hold the comparison for
+# this to be the fault, so a grouped value compared with the event, `('pull_request') ==
+# github.event_name`, is left to the rule that decides what the comparison names.
+ALERT_GUARD_RESULT_COMPARISON = re.compile(
+    r"\(\s*(?:[^()]|\([^()]*\))*"
+    + EVENT_GUARD_COMPARISON
+    + r"(?:[^()]|\([^()]*\))*\)\s*(?:==|!=|>=|<=|>|<)"
+    r"|(?:==|!=|>=|<=|>|<)\s*\(\s*(?:[^()]|\([^()]*\))*"
+    + EVENT_GUARD_COMPARISON
+    + r"(?:[^()]|\([^()]*\))*\)"
+)
+# And a conjunction can add one just as quietly: `github.event_name == 'pull_request' &&
+# github.event_name == 'push'` names the pull request and runs on a push as well. Every
+# comparison the `if:` makes against the event is read, on either side of the operator, so
+# the event named beside `github.event_name` has to be the pull request each time. The
+# operator is read too: a `!=` admits every event it does not exclude, and `>`, `<`, `>=`
+# and `<=` order two strings without asking which event this is. The value is a quoted
+# string or a bare word, and a group around the value is read through.
+EVENT_VALUE = r"\(*\s*(?:'[^']*'|[A-Za-z0-9_.\-]+)\s*\)*"
+ALERT_EVENT_COMPARISON = re.compile(
+    r"\bgithub\.event_name\s*(?P<op_after>==|!=|>=|<=|>|<)\s*(?P<after>"
+    + EVENT_VALUE
+    + r")"
+    r"|(?P<before>"
+    + EVENT_VALUE
+    + r")\s*(?P<op_before>==|!=|>=|<=|>|<)\s*github\.event_name\b"
+)
+# An expression holds no double-quoted string, so only the single-quoted event is read.
+ALERT_EVENT_ALLOWED = ("'pull_request'",)
+# A step that runs, tests, passes on or exports `github.base_ref` needs a base branch, and
+# only a pull request has one: a push, the cron and a dispatch leave it empty, so the step
+# reads nothing or fails on an empty path, and no run says which. The limit asked of its
+# `if:` is the alert register's guard limit, asked here once for both rules.
+BASE_REF = "github.base_ref"
+BASE_REF_READ = re.compile(r"github\.base_ref\b|github\s*\[\s*['\"]base_ref['\"]\s*\]")
+BASE_REF_FIELDS = ("run", "if", "with", "env")
+# The read is an expression: a message that says the name is empty on a push reads nothing,
+# and neither does a comment naming it. An `if:` is an expression from end to end, and every
+# other field holds one only inside `${{ }}`. The index form names the same value. An
+# expression ends at its own `}}`, not at one a quoted string holds. Finding that end is a
+# walk rather than a pattern: a pattern that skipped a quoted run backtracked on a long run
+# of quotes, which CodeQL reads as a way to stall the check.
+def expression_bodies(text):
+    """The `${{ }}` bodies a field holds, each ended at the `}}` outside its quotes."""
+    bodies = []
+    index = text.find("${{")
+    while index >= 0:
+        start = index + 3
+        cursor = start
+        quoted = False
+        end = -1
+        while cursor < len(text):
+            char = text[cursor]
+            if quoted:
+                if char == "'":
+                    if text[cursor + 1 : cursor + 2] == "'":
+                        cursor += 1
+                    else:
+                        quoted = False
+            elif char == "'":
+                quoted = True
+            elif text.startswith("}}", cursor):
+                end = cursor
+                break
+            cursor += 1
+        if end < 0:
+            break
+        bodies.append(text[start:end])
+        index = text.find("${{", end + 2)
+    return bodies
+
+
+def reads_base_ref(step):
+    """Whether a step reads the base branch in an expression it runs, tests or passes on."""
+    for field in BASE_REF_FIELDS:
+        value = step.get(field)
+        texts = value.values() if isinstance(value, dict) else (value,)
+        for text in texts:
+            text = str(text or "")
+            bodies = (text,) if field == "if" else expression_bodies(text)
+            if any(BASE_REF_READ.search(body) for body in bodies):
+                return True
+    return False
+
+
+def pull_request_limit(limit):
+    """The clause saying why an `if:` admits an event that is not a pull request, or None.
+
+    The question has five parts: the `if:` names the pull request, every comparison against
+    `github.event_name` is an equality against it, no disjunction wraps the comparison, no
+    negation does, and no operator is taken of the bracketed comparison, since `(...) ==
+    false` is the negation written another way. The answer is the finished clause both rules
+    print after a subject of their own, so the two cannot word one fault two ways.
+    """
+    if ALERT_WIDENING in limit:
+        return "holds a `||`, so the other side can admit the step"
+    if ALERT_GUARD_NEGATION.search(limit):
+        return "negates the comparison, so every event the brackets leave out runs it"
+    if ALERT_GUARD_RESULT_COMPARISON.search(limit):
+        return (
+            "compares the bracketed comparison, so `== false` runs the step on every "
+            "event the brackets leave out"
+        )
+    saw = False
+    for match in ALERT_EVENT_COMPARISON.finditer(limit):
+        named = (match.group("after") or match.group("before") or "").strip()
+        named = named.strip("() ").strip()
+        operator = match.group("op_after") or match.group("op_before")
+        if operator != "==":
+            return (
+                f"compares github.event_name with {operator}, which admits every event "
+                "the value leaves out"
+            )
+        if named not in ALERT_EVENT_ALLOWED:
+            return (
+                f"names {named} beside github.event_name, so an event that is not a "
+                "pull request runs it"
+            )
+        saw = True
+    if saw:
+        return None
+    return "never names a pull request"
 
 
 def audit_invocation(script):
@@ -5040,7 +5197,11 @@ def check_alert_register(label, data):
     request that edits that file compared on the merge alone, and a comparison run
     without `--report-only` fails a branch over a tab another merge can move. The checker
     compared is the base branch's, so the line held is the one that runs it with the flag,
-    not any mention of the flag.
+    not any mention of the flag. The guard also runs on a pull request alone: a push, the
+    cron and a dispatch have no base branch, so the diff would name an empty base and fail
+    the merge that changed the register instead of comparing it. Every comparison in that
+    `if:` names the pull request and is a bare equality, so neither a conjunction beside
+    it, a negation around it nor an ordering can carry another event in.
     """
     if data is None:
         return fail(
@@ -5073,6 +5234,14 @@ def check_alert_register(label, data):
         )
     else:
         script = str(guard.get("run") or "")
+        limit = str(guard.get("if") or "")
+        clause = pull_request_limit(limit)
+        if clause is not None:
+            fail(
+                f"{label}: the step that decides whether to compare the register "
+                f"runs outside a pull request: its `if:` {clause}; a push carries no "
+                "base branch and the diff would name an empty one"
+            )
         loop = ALERT_PATH_LOOP.search(script)
         listed = loop.group(1).split() if loop else []
         if not listed:
@@ -5111,6 +5280,46 @@ def check_alert_register(label, data):
         print(
             f"ok {label}: compares the register on a pull request that changes one of "
             "its three files, report-only"
+        )
+
+
+def check_base_ref(loaded):
+    """A step that reads `github.base_ref` must run on a pull request alone.
+
+    Only a pull request has a base branch, so a push, the cron and a dispatch leave
+    `github.base_ref` empty: a step that builds a path from it reads nothing, or fails on an
+    empty one, and no run says which of the two happened. The read is the value a step
+    runs, tests, passes on or exports, and its `if:` is held to the alert register's guard
+    limit, so a disjunction, a negation, an ordering and a second event beside the pull
+    request all fail here as they do there.
+    """
+    before = len(problems)
+    reads = 0
+    for workflow, data in sorted(loaded.items()):
+        if not isinstance(data, dict):
+            continue
+        label = f".github/workflows/{workflow}"
+        for job_name, job in (data.get("jobs") or {}).items():
+            if not isinstance(job, dict):
+                continue
+            for number, step in enumerate(job.get("steps") or [], 1):
+                if not isinstance(step, dict) or not reads_base_ref(step):
+                    continue
+                reads += 1
+                where = f"job {job_name!r} step {number}"
+                if step.get("name"):
+                    where = f"{where} ({step['name']!r})"
+                clause = pull_request_limit(str(step.get("if") or ""))
+                if clause is None:
+                    continue
+                fail(
+                    f"{label}: {where} reads {BASE_REF}, which a push, the cron and a "
+                    f"dispatch leave empty, and its `if:` {clause}"
+                )
+    if len(problems) == before:
+        print(
+            f"ok {reads} step(s) reading {BASE_REF}: every one runs on a pull request "
+            "alone"
         )
 
 
@@ -5761,6 +5970,7 @@ def main():
             loaded,
         )
 
+    check_base_ref(loaded)
     check_suite_runner(loaded)
     if CI_WORKFLOW in loaded:
         check_strict_locale(f".github/workflows/{CI_WORKFLOW}", loaded[CI_WORKFLOW])
@@ -5778,7 +5988,8 @@ def main():
             "Copilot setup steps, scheduled "
             "macOS checks, macOS calls in a gate, the release's dispatch of the "
             "verifier, the report a failed verification files, the alert register's "
-            "pull-request comparison, the shared checks "
+            "pull-request comparison, a step that reads the base branch where there is "
+            "none, the shared checks "
             "workflow, the scheduled audits, the daily run "
             "that judges a quiet tip of main, the weekly CodeQL cron the watch ages, "
             "the suite "

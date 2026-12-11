@@ -50,8 +50,10 @@ reads checks both and writes nothing.
 
 The state's recorded date is pinned against a held clock: a date inside the interval is
 quiet, one exactly at it is still quiet, one day past it warns on the state's line and still
-passes the run, a live read that passes asks for today's date instead, and a date that is
-not `YYYY-MM-DD`, a day that is not a day, and a date after today are refused.
+passes the run, a live read that passes asks for today's date instead, a date past
+`PIN_MAX_AGE_DAYS` is refused on that line — a current read at that age included, since the
+date is the one line to write — and a date that is not `YYYY-MM-DD`, a day that is not a
+day, and a date after today are refused.
 
 Stdlib only, and the repository is only read by the last case, which runs the shipped
 copies through the check.
@@ -123,11 +125,26 @@ SOUND_OUTLINE = outline(
 )
 
 
-def state(record_text, artifact=ARTIFACT_ID, revision="28", digest=None, recorded=None):
-    """The pin, recorded today unless a case holds the date still."""
+def state(
+    record_text, artifact=ARTIFACT_ID, revision="28", digest=None, recorded=None,
+    outline=None,
+):
+    """The pin, recorded today unless a case holds the date still.
+
+    `outline` is the digest of the block list committed beside the copies, which the state
+    pins as a fifth line where a case has one.
+    """
     digest = digest or hashlib.sha256(record_text.encode("utf-8")).hexdigest()
     day = recorded or datetime.date.today().isoformat()
-    return f"artifact {artifact}\nrevision {revision}\nrecord {digest}\nrecorded {day}\n"
+    lines = [
+        f"artifact {artifact}",
+        f"revision {revision}",
+        f"record {digest}",
+        f"recorded {day}",
+    ]
+    if outline is not None:
+        lines.append(f"outline {outline}")
+    return "\n".join(lines) + "\n"
 
 
 def defused(text):
@@ -981,6 +998,32 @@ class Pin(NoSummary):
         self.assertIn("--live", stdout)
         self.assertIn("WARN:", stderr)
 
+    def test_a_pin_at_the_longest_interval_still_only_warns(self):
+        """The last day of the long interval is still a warning, not a refusal."""
+        self.write(check.STATE, state(SOUND, recorded="2026-11-01"))
+        later = datetime.date(2026, 11, 1) + datetime.timedelta(
+            days=check.PIN_MAX_AGE_DAYS
+        )
+        stdout, stderr, result = self.run_main(today=later)
+        self.assertEqual(result, 0, stderr)
+        self.assertIn("::warning", stdout)
+        self.assertNotIn("::error", stdout)
+
+    def test_a_pin_past_the_longest_interval_is_refused(self):
+        """An unread pin stops the run on the state's line, not only the log."""
+        self.write(check.STATE, state(SOUND, recorded="2026-11-01"))
+        later = datetime.date(2026, 11, 1) + datetime.timedelta(
+            days=check.PIN_MAX_AGE_DAYS + 1
+        )
+        stdout, stderr, result = self.run_main(today=later)
+        self.assertIsInstance(result, str, result)
+        self.assertIn(
+            f"past the {check.PIN_MAX_AGE_DAYS} days this check allows", stderr
+        )
+        self.assertIn("91 days ago", stderr)
+        self.assertIn(f"::error file={check.STATE},line=4,col=1::", stdout)
+        self.assertNotIn("::warning", stdout)
+
     def test_a_pin_dated_after_today_is_refused(self):
         self.write(check.STATE, state(SOUND, recorded="2026-12-02"))
         stdout, stderr, result = self.run_main(today=datetime.date(2026, 12, 1))
@@ -1047,6 +1090,18 @@ class Live(NoSummary):
         self.assertIn("::warning", stdout)
         self.assertIn("this read is current", stdout)
         self.assertIn("record 2026-12-02", stdout)
+
+    def test_a_current_read_past_the_longest_interval_is_refused_for_the_date(self):
+        """The record is current, so the date is the only line to write: it still stops."""
+        self.write(check.STATE, state(SOUND, recorded="2026-11-01"))
+        later = datetime.date(2026, 11, 1) + datetime.timedelta(
+            days=check.PIN_MAX_AGE_DAYS + 1
+        )
+        stdout, stderr, result = self.run_live(SOUND, today=later)
+        self.assertIsInstance(result, str, result)
+        self.assertIn("this read is current", stderr)
+        self.assertIn(f"record {later.isoformat()}", stderr)
+        self.assertIn(f"::error file={check.STATE},line=4,col=1::", stdout)
 
     def test_a_read_without_the_seal_lines_is_read(self):
         _, stderr, result = self.run_live(DOC_TEXT)
@@ -1258,6 +1313,79 @@ class Outline(NoSummary):
         self.assertEqual(result, 0, stderr.getvalue())
         self.assertIn("the doc's text is the record's", stdout.getvalue())
         self.assertIn("2 seal(s) resolve", stdout.getvalue())
+
+
+class Committed(NoSummary):
+    """The block outline committed beside the copies, which every run holds the seals to."""
+
+    def setUp(self):
+        super().setUp()
+        self.temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temporary.cleanup)
+        self.root = pathlib.Path(self.temporary.name)
+        self.write(check.DOC, DOC_TEXT)
+        self.write(check.RECORD, SOUND)
+        self.hold(SOUND_OUTLINE)
+
+    def write(self, name, text):
+        path = self.root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(text.encode("utf-8"))
+        return path
+
+    def hold(self, text):
+        """Commit one outline and pin its digest, as `pin-runbook.py` writes both."""
+        self.write(check.OUTLINE, text)
+        self.write(
+            check.STATE,
+            state(SOUND, outline=hashlib.sha256(text.encode("utf-8")).hexdigest()),
+        )
+
+    def run_tree(self):
+        """What a run with no flags writes to each stream, and what it returns."""
+        stdout, stderr = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+            result = check.main(self.root)
+        return stdout.getvalue(), stderr.getvalue(), result
+
+    def test_the_seals_resolve_to_the_committed_outline_on_every_run(self):
+        stdout, stderr, result = self.run_tree()
+        self.assertEqual(result, 0, stderr)
+        self.assertIn(f"{check.DOC} and {check.RECORD} agree line for line", stdout)
+        self.assertIn("2 seal(s) resolve", stdout)
+        self.assertIn(check.OUTLINE, stdout)
+
+    def test_an_outline_that_moved_alone_is_refused(self):
+        self.write(check.OUTLINE, SOUND_OUTLINE.replace("bbb", "ddd"))
+        stdout, stderr, result = self.run_tree()
+        self.assertIsInstance(result, str, result)
+        self.assertIn("has moved since it was pinned", stderr)
+        self.assertIn(f"::error file={check.STATE},line=5,col=1::", stdout)
+
+    def test_a_missing_outline_is_named(self):
+        (self.root / check.OUTLINE).unlink()
+        stdout, stderr, result = self.run_tree()
+        self.assertIsInstance(result, str, result)
+        self.assertIn("cannot read the committed outline", stderr)
+        self.assertIn(f"::error file={check.OUTLINE}::", stdout)
+
+    def test_a_seal_the_committed_outline_lacks_is_refused(self):
+        self.hold(
+            outline(
+                block(0, "h1", "ccc", "# Runbook"),
+                block(1, "paragraph", "aaa", "A step.", named="b-1"),
+            )
+        )
+        _, stderr, result = self.run_tree()
+        self.assertIsInstance(result, str, result)
+        self.assertIn("block 'b-2' is sealed in the record", stderr)
+
+    def test_a_state_that_pins_no_outline_reads_none(self):
+        """A state written before the outline was committed still reads as it did."""
+        self.write(check.STATE, state(SOUND))
+        stdout, stderr, result = self.run_tree()
+        self.assertEqual(result, 0, stderr)
+        self.assertNotIn("seal(s) resolve", stdout)
 
 
 class Repository(unittest.TestCase):

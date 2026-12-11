@@ -7,6 +7,11 @@ compatibility_date = "2026-12-10"
 # on a public hostname. `wrangler dev` still serves the handler for the test below.
 workers_dev = false
 
+# Workers Logs keeps the line a cron throws, where a silent failure leaves nothing to
+# read. `npx wrangler tail` streams the same line live.
+[observability]
+enabled = true
+
 # Every fifteen minutes, on the hour's quarters. The workflow's own cron keeps GitHub's
 # off-the-hour offsets as the fallback; this trigger is the run that starts on time.
 [triggers]

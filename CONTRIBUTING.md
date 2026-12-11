@@ -19,7 +19,6 @@ node --check installers/cli.js
 python3 -m compileall -q server installers Tools  # Python syntax
 python3 server/smoke_test.py                      # JSON-RPC smoke test, no network
 python3 Tools/validate-json.py .                  # JSON syntax
-python3 -m pip install --quiet pyyaml==6.0.3      # the only package the checks need
 python3 Tools/run-tests.py                        # every check and self-test, by discovery
 ```
 
@@ -30,6 +29,20 @@ without an edit to this file: the suite is not listed by hand here, in `README.m
 named in its `NOT_HERE` table with what it needs instead, and
 `Tools/check-workflows.py` fails when that table goes stale or when a workflow step or a
 document like this one runs a file the runner already runs with no argument of its own.
+
+A push is the one step the suite never sees. `Tools/pre-push.py` reads the branch checked
+out here before it leaves: whether every commit on it is already in `origin/main`, how
+many commits it has that `main` does not and how far behind it is, and whether
+`origin/<branch>` still exists. That last line is the one that matters, because a branch
+GitHub deleted on merge is recreated by an ordinary push with nothing but a
+`* [new branch]` line to show it, and the change it duplicates is then on `main` with its
+pull request closed. It reads refs and writes none, and it takes the remote column from
+the last fetch unless `--live` asks `origin` itself, so it runs with no network. Exit 1
+means the push would duplicate work already on `main` or recreate a remote branch the merge
+retired; 2 means nothing could be judged; a branch that is merely behind `main` is reported
+on an `ok` line and does not fail the push. It is not
+in the suite, since a workflow has no branch of its own to judge, which is why
+`Tools/check-workflows.py` names it in `NOT_CHECKS`.
 
 The release archive and the install from it are the exception, because each command
 takes an argument the runner has no path for:
@@ -64,12 +77,19 @@ messages, so fixing one does not just reveal the other. `CHANGELOG.md` is the on
 exemption: it records what each release shipped with, so a command quoted in an old entry
 must keep that version rather than follow the bump.
 
-`check-dependabot.py` is the one check that needs a package:
-`python3 -m pip install pyyaml==6.0.3`. CI installs that version from the committed wheels
-before running it, and every other tool here is stdlib-only. It checks the keys Dependabot
-needs and reports unrecognized ones as warnings rather than failures (GitHub keeps adding
-keys), and it exists because GitHub reads `dependabot.yml` only from the default branch and
-says nothing when the file is malformed, so a typo would silently stop the action updates.
+`check-dependabot.py` is the one check that needs a package, and `Tools/run-tests.py`
+installs it when the interpreter it starts under has none: it builds `.venv` beside the
+checkout from the wheels committed under `Tools/wheels` with `--no-index` — the pin
+`pyyaml==6.0.3` and the flag `ci.yml` installs with — and runs the suite inside it, so the
+list above is one command on a host with no package index. Those two wheels are the tags
+of CI's legs — `cp38` and `cp312`, both manylinux x86_64 — so they are not every host a
+contributor uses: one neither covers is told which tags `Tools/wheels` has and what to
+install instead, rather than getting an environment that cannot work. Where PyYAML is
+already installed the suite runs as it was started, and every other tool here is
+stdlib-only. It checks the keys Dependabot needs and reports unrecognized ones as warnings
+rather than failures (GitHub keeps adding keys), and it exists because GitHub reads
+`dependabot.yml` only from the default branch and says nothing when the file is malformed,
+so a typo would silently stop the action updates.
 
 `Tools/run-tests.py` runs every `Tools/test_*.py` and `Tools/check-*.py` by discovery, so
 `ci.yml` names the runner and not the suite; a file that cannot run there is named in its
@@ -88,14 +108,32 @@ makes and the shipped file itself. The limit is the changelog's own — its entr
 wrapped by hand to it — so the check only turns a rule kept by hand into one a run fails.
 
 `Tools/check-doc-width.py` holds the rest of the prose to the same limit: the notes at the
-root, every file under `docs/` and the instructions under `.github/`, with
-`Tools/test_check_doc_width.py` pinning the exemptions and judging every covered file. What
-cannot be wrapped is counted out — fenced code, a table row, a heading — and so is a line
-holding one run longer than the limit, a link whose URL alone is past it, since no wrap
-brings that line under the limit and the fix would be to move the link, not to break it.
-`docs/Workers-Builds.md` and the record beside it are left alone: that text is the app's,
-and `Tools/check-runbook-copies.py` compares the two copies line by line. Both checks read
+root, `.github/` with its issue and pull-request templates, every file under `docs/`, each
+release's notes under `release/` and the wheel note under `Tools/wheels/`, with
+`Tools/test_check_doc_width.py` pinning the exemptions, the scope and every covered file.
+What
+cannot be wrapped is counted out — fenced code, a table row, a heading — and so is a run
+longer than the limit, a link whose URL alone is past it, since no wrap brings that run
+under the limit and the fix would be to move the link, not to break it. The exemption is
+the run's and not the line's: the prose beside it is still measured and wrapped, so only
+the line left holding the link is over. A table row is counted out of the failure and
+printed as a note instead — how many rows are past the limit — since a row is its table's
+format and a break inside one ends it. Both checks read
 their rules from `Tools/prose_width.py`, so the number and the exemptions are written once.
+Both take `--fix`, which writes the wrap instead of asking for it: each reported line is
+split between two of its atoms, so every word, code span and link comes out as it went in,
+and a line already inside the limit is never touched — a wrap only adds breaks, never a
+join.
+
+`Tools/check-python-width.py` counts the same limit in the tools' own prose: a line inside
+a docstring, or a line that holds only a comment, in every `Tools/*.py` and `server/*.py`.
+`Tools/test_check_python_width.py` pins that reading and the scope. A code line is not
+counted however long it is, and neither is a trailing comment after code, since the count
+is of sentences rather than of the shape of a line — so it moves by wrapping a sentence
+and not by shortening a name. It is a census and not a gate: it prints every line past
+the limit, how many each file holds and the total, and exits 0. The wrap is done, so
+nothing in the tree is left past the limit. It stays a census rather than a gate, so a
+new sentence that runs past the limit is reported, not failed.
 
 One check has modes CI cannot run. `Tools/check-runbook-copies.py --live <file>
 --revision <n>` holds the pinned revision and the recorded text to a read of the Freebuff
@@ -116,12 +154,42 @@ block was given where it has one — and holds every seal to it: the id must sti
 block, carrying the hash the seal recorded. It reads no text, so it is run beside `--live`,
 not instead of it.
 
+That list is committed as well as read on demand: `docs/Workers-Builds.outline.txt` is the
+outline the app served at the pinned revision, and `docs/Workers-Builds.state` pins its
+digest in an `outline` line of its own, so the `Validate` job holds the seals to those
+blocks on every run without a session to read the doc with. An outline that moved alone is
+refused on the state's line, like a record that did. `--outline` is still the live read, for
+a doc that has moved past the pin.
+
 That read is asked for rather than remembered. `docs/Workers-Builds.state` also records the
 date the pin was last held to one, and past 30 days the check posts a `::warning` on that
 line and prints the reason, not a failure: an old pin is not evidence the record is wrong,
 only that every green run since has said nothing about the doc, so the warning is what asks
 for the live read. A live read that passes says to record today's date there; a date that
 is not `YYYY-MM-DD`, or is after today, is refused, since it would never come due.
+
+Recording that read is no longer a hand copy. `Tools/pin-runbook.py` takes the three
+things a reader with the doc open has — the text as the app serves it, the block outline it
+serves beside that text, and the revision it shows — and writes both copies, the outline and
+the state from them:
+
+```bash
+python3 Tools/pin-runbook.py --live <doc-as-served.md> --outline <block-outline.txt> \
+    --revision <n>
+```
+
+The record is written byte for byte, so its character count is the app's `totalChars`; the
+runbook is its body, with the app's blank line above the seals and the seals themselves
+dropped. The digest is the record's own, the state pins the outline's own beside it, and
+`recorded` is the day of the read — today, unless `--recorded <day>` says otherwise. The
+guard then runs on what was written, with the read and its revision, so a re-pin is one
+command and its own check, and the outline it reads is the one the run `Validate` makes
+reads. A read with no seal lines, a seal the outline does not carry, a revision older than
+the pin, a `recorded` that is not a day or is after today, and a text with carriage returns
+or no final newline are refused before anything is written, and so is a read that names one
+of the tree's four files; a pin the guard refuses after the write is put back, so a refused
+command leaves the
+tree as it was. `--artifact <id>` names the doc where the state pins none.
 
 A skip's reason is prose, so the rule holds it to the tree as well: every workflow the
 reason names must exist and must run that file in a `run:` block, a reason that names no
@@ -138,7 +206,7 @@ must be in a family, named in `NOT_HERE` with the workflow that runs it, or name
 belongs to the release procedure, `version_sites.py` is a module the version tools
 import, and `validate-json.py` is a skip because `ci.yml` runs it with a path.
 
-`Tools/check-workflows.py` uses the same pinned PyYAML and asserts 25 things that fail
+`Tools/check-workflows.py` uses the same pinned PyYAML and asserts 27 things that fail
 silently on GitHub. A `branches:` filter on `pull_request` only matches a pull request whose
 base is listed, so with `main` as the one long-lived branch it still skips a pull request
 opened from a fork against its own branch; in `ci.yml`, `codeql.yml`, `dependency-review.yml`
@@ -450,6 +518,18 @@ without the input: the staged pass carries an input of its own and closes it too
 `Tools/check-workflows.py` pins both sentences. The workflow header records what the cron
 has produced, and `Tools/check-audit-runs.py` prints the current count.
 
+The deadline step has two outcomes a settled `main` does not produce, so it carries a
+drill of its own with an input for each: `simulate_escalation` stages one `escalate: ` line
+so the step files its issue, and `simulate_cut_walk` stages one `walk: incomplete` line and
+no escalation, whose silence must leave that issue open. Both run after the audit and
+succeed, since the step runs only on a pass, and both file under `DEADLINE_DRILL_ISSUE`:
+under the real title a drill's escalation would read as a check past its deadline that no
+push can repair, and the cut walk beside it would leave that false finding open. The
+closer exits with a notice on either input, so a staged log closes no issue, and the next
+successful run that is not a drill closes the drill's issue. The two dispatches are run
+back-to-back, and `Tools/check-workflows.py` holds both inputs, both staged lines, the
+title choice and the cleanup in place.
+
 The pin, ruleset and verify-release audits hold the same second title, for the same reason
 in their own form: they comment a body onto the open issue rather than replacing it, and a
 drill reaches that reporter. With one title, a `simulate_failure` dispatch — or, on the
@@ -754,14 +834,58 @@ commits of `main` and names a non-required check that concluded red on every one
 that ran it, with the app that reported it and how many of the window's commits it
 covered: that is what the two `Workers Builds` runs from the Cloudflare app do on every
 commit, and neither can block a merge (neither is a required context) nor be repaired by
-any push. A check has to have reported on at least two of those commits to be called a
-streak, and one that passed on any of them is not. Those notices are printed and counted
-but do not fail
-the run, since a red audit would then never go green over a condition no merge could fix,
-and they are appended to the step summary, the one surface a green run shows on its own
-page. A run that fails writes that summary too: every finding — a red required check, a
-context that did not report within the grace, a read that never answered, a tip stamped
-in the future — is listed there with the run's counts, since the page the issue links to
+any push. A check has to have concluded red on at least two of those commits to be called
+a streak, and one that passed on any of them is not; a run still queued or in progress is
+not counted either way, so one still queued on the newest commit keeps the streak the
+commits behind it carry. That notice has a deadline of seven
+days (`--deadline-days`), because a sentence printed on every run is one a reader learns to
+skip: the audit dates the oldest commit that concluded the check red, walking back past the
+window while each commit ran it red; a commit that concluded it green or did not report it
+ends the walk, a commit whose run is still queued dates nothing and ends nothing, and the
+date reached is a lower bound the report calls "at least". The walk follows the listing
+onto its next page when the commits it was handed run out, and pays one check-run read per
+commit walked, shared by every check that is red there, and one listing read per
+`COMMIT_PAGE` commits; the listings carry each commit's
+date, so dating a streak reads nothing new. A repository that lands a page of commits
+inside the deadline would otherwise never date a streak past it: this one lands a hundred
+commits in a day and a half, and a walk bounded by the first page dated a four-day streak
+as a few hours old, so neither `Workers Builds` check could ever have escalated. It stops
+at the first commit that concluded the check green or did not report it, or at
+`WALK_LIMIT` commits, so a check
+red since the repository began still costs a read per commit walked rather than per commit
+that has ever landed, and it walks to that boundary rather than stopping once the date is
+old enough to escalate: a commit's date is when it was written, not when it landed, and
+this branch carries a commit dated 2026-11-28 that merged in December. Every page of that
+listing asks for the tip the audit already judged rather than the branch name, so a push
+between two pages cannot shift the boundary and hand the walk a commit it has already read,
+and the walk stops at a wall-clock budget measured from the audit's start — seven of the
+job's ten minutes — keeping the dates it reached rather than leaving the runner to cancel
+the job before it prints the tip it judged. That budget keeps the worst case of one read
+back, retries included, because the walk reads its clock before a read rather than during
+one: the read it starts last can still time out and retry, and the room left for it is
+what keeps that read inside the ten minutes too. A commit's check runs can take several
+pages, and each page asks that clock before it is requested, so a slow page stops the walk
+where it is rather than spending the job on the pages behind it. A walk that stops on that
+budget has not dated a streak past the deadline it stopped short of, so it prints one
+`walk: incomplete` line, and the workflow's last step leaves the deadline issue open on it
+rather than reading a run that escalated nothing as a clear. Past the deadline it prints
+one `escalate: ` line instead of the notice. The workflow's last step files one
+issue for those lines, found by its title and closed by a run that prints none, so a run
+either cron files one issue rather than one per run; a listing that carries no
+date leaves the notice as it was, warns and prints the same `walk: incomplete` line, since
+a streak with no date never reaches the deadline and a deadline is not worth failing a tip
+over; so does a read that fails in the walk, which keeps the dates the walk reached rather
+than failing the run and prints the same `walk: incomplete` line, so the deadline issue
+stays open on it too. `Tools/check-workflows.py` holds that step to filing once rather
+than per run, to closing the issue on a run that prints none, to leaving it open when the
+walk stopped short, and to running only on a pass, so the escalation cannot quietly
+go back to being a log line. Those notices are
+printed and counted but do not fail the run, since a red audit would then never go green
+over a condition no merge could fix, and they are appended to the step summary, the one
+surface a green run shows on its own page. A run that fails writes that summary too: every
+finding — a red required check, a context that did not report within the grace, a read
+that never answered, a tip stamped in the future — is listed there with the run's counts,
+since the page the issue links to
 is where a reader arrives first. A run with nothing to notice writes nothing, and a
 summary that cannot be written warns without failing the audit. The tip moves, and
 both of those reds cleared within the hour, one by the next merge and one by a re-run, so
@@ -816,6 +940,12 @@ a job-level `if:` that would report `skipped` instead of checking anything, and 
 the trigger each fail, while the shipped shape passes.
 Requiring a name by hand is how a repository ends up with a check no run ever creates,
 pending on every pull request with no merge button that goes around it.
+A required name can also go unanswered on one commit: a push whose event GitHub never
+delivers starts no run at all, and the contexts it should have reported stay pending on
+that commit for good. A dispatch does not repair it. `workflow_dispatch` starts a run on
+the same commit, but its check runs are not the pull request's checks, so a required check
+on that pull request is still waiting. Only a new commit repairs it, because the commit is
+a fresh push and the same unfiltered workflows answer it.
 
 `lint` closes the other half of that gap without a container: it downloads `actionlint`
 from its release and checks the tarball against the sha256 written beside its version in
@@ -893,8 +1023,15 @@ than at tag time.
 A second job on Windows parses `installers/*.ps1` and runs
 `Tools/check-installers.ps1`. It also runs a real `trace_route` through `tracert`
 (`Tools/check-conformance.py --live-trace 127.0.0.1`), so the Windows tracer path is
-exercised instead of only handshaked. It then downloads the archive the Linux
-packaging job uploaded — the same bytes, not a second build — checks its SHA-256,
+exercised instead of only handshaked. The same job runs
+`node installers/cli.js install` and then `node installers/cli.js status`, and then
+`python installers/install-mcp-server.py install` and its `status`, which is the only
+place either `%APPDATA%` folder is read from a real `APPDATA` rather than a faked
+platform, and checks after each pass that the files landed there. It reads
+`$LASTEXITCODE` after each of those four commands, because a later success replaces
+it, and then downloads
+the archive the Linux packaging job uploaded — the same bytes, not a second build —
+checks its SHA-256,
 extracts it and runs the packaged PowerShell installers against it:
 
 ```powershell

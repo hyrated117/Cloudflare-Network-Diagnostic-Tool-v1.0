@@ -98,7 +98,8 @@ Every one of those schedules is also aged from a recorded start, as the nightly 
 `NIGHTLY_SINCE`: each `SCHEDULE_SINCE` entry holds the moment a `schedule:` reached `main`,
 the cron that landed with it and the commit that set that cron, the first slot of that cron
 is read forward from the moment, and a cron that has produced nothing by that slot plus the
-bound fails rather than sitting in `waiting` for good. The moment and the cron are one entry because the wait means
+bound fails rather than sitting in `waiting` for good. The moment and the cron are one entry
+because the wait means
 something only while both describe the same trigger, so a cron edited without its moment
 re-recorded fails the run instead of being aged from a start that landed with a different
 one. That entry can also be written without a date at all — `(None, cron, None)` — and then
@@ -189,7 +190,8 @@ listed and scanned so a page of newer runs cannot hide it, plus one for the nigh
 for the weekly scan and one for each other scheduled workflow (`macos.yml` and
 `security-scan.yml` today) — on each of the two `Validate` legs, plus one more when a
 failure is being confirmed and one for the repository's other scheduled runs while the
-nightly's `schedule` has never produced one. `--dispatch-stale` skips the counts, the nightly and the tip, and it reads a schedule's
+nightly's `schedule` has never produced one. `--dispatch-stale` skips the counts, the
+nightly and the tip, and it reads a schedule's
 newest run to start the workflow behind it rather than to age or count it. Its own
 requests are two per audit — its last success, then the runs already on their way to the
 ref — one for each scheduled workflow it judges beside them (`codeql.yml` and every other
@@ -267,7 +269,8 @@ started the same way, with the same caveat; one with no record is not started at
 because nothing says whether its cron is dropping runs or has not come round.
 
 Usage:
-    python Tools/check-audit-runs.py [--repo owner/name] [--max-age-hours 36] [--grace-minutes 5]
+    python Tools/check-audit-runs.py [--repo owner/name] [--max-age-hours 36]
+                                    [--grace-minutes 5]
     python Tools/check-audit-runs.py --dispatch-stale [--ref main]
 """
 
@@ -569,7 +572,8 @@ def arrival(name, cron, root=ROOT):
         return (row, moment) if moment is not None else None
 
     def branch_setter(first, second):
-        """(newest branch commit that set the cron, unreadable) reachable only from second."""
+        """(newest branch commit that set the cron, unreadable) reachable only from
+        second."""
         rows = git_out(
             "log",
             "--format=%H",

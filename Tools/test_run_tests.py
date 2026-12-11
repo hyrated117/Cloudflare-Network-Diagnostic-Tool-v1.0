@@ -5,9 +5,11 @@ import importlib.util
 import io
 import os
 import pathlib
+import sys
 import tempfile
 import time
 import unittest
+from unittest import mock
 
 # `run-tests.py` has a hyphen, so it cannot be imported by name.
 RUNNER = pathlib.Path(__file__).resolve().parent / "run-tests.py"
@@ -69,7 +71,8 @@ class Running(unittest.TestCase):
         return status, out.getvalue().splitlines()
 
     def status(self, directory):
-        """The suite's exit status, with the output `capture` explains kept out of the log."""
+        """The suite's exit status, with the output `capture` explains
+        kept out of the log."""
         return self.capture(directory)[0]
 
     def test_every_child_passing_passes(self):
@@ -95,7 +98,8 @@ class Running(unittest.TestCase):
         self.assertEqual(self.status(directory), 1)
 
     def test_a_green_run_emits_no_error_annotation(self):
-        """Every child passed, so the log carries no `::error`: an annotation means a failure."""
+        """Every child passed, so the log carries no `::error`:
+        an annotation means a failure."""
         directory = self.suite(("test_ok.py", "print('fine')\n"))
         status, lines = self.capture(directory)
         self.assertEqual(status, 0)
@@ -204,6 +208,91 @@ class Running(unittest.TestCase):
     def test_the_default_timeout_fits_inside_the_validate_job(self):
         self.assertGreater(run_tests.TIMEOUT, 0)
         self.assertLess(run_tests.TIMEOUT, 15 * 60)
+
+
+CP312_LINUX = (
+    "pyyaml-6.0.3-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.whl"
+)
+CP38_LINUX = (
+    "PyYAML-6.0.3-cp38-cp38-manylinux2014_x86_64.manylinux_2_17_x86_64.whl"
+)
+MACOS_ARM64 = "pyyaml-6.0.3-cp312-cp312-macosx_11_0_arm64.whl"
+WINDOWS = "pyyaml-6.0.3-cp312-cp312-win_amd64.whl"
+LINUX = "linux_x86_64"
+MAC = "macosx_14_0_arm64"
+
+
+class Wheels(unittest.TestCase):
+    """Which of the committed wheels this interpreter and platform could install.
+
+    The host tags are given rather than read, so these hold on every machine: the runner
+    is asking what CI's legs cover, not what the test happens to be running on.
+    """
+
+    def test_the_committed_wheels_fit_the_legs_they_were_copied_for(self):
+        self.assertTrue(run_tests.wheel_fits(CP312_LINUX, "cp312", LINUX))
+        self.assertTrue(run_tests.wheel_fits(CP38_LINUX, "cp38", LINUX))
+
+    def test_a_wheel_for_another_platform_does_not_fit(self):
+        self.assertFalse(run_tests.wheel_fits(CP312_LINUX, "cp312", MAC))
+        self.assertFalse(run_tests.wheel_fits(CP312_LINUX, "cp312", "win_amd64"))
+        self.assertFalse(run_tests.wheel_fits(MACOS_ARM64, "cp312", LINUX))
+        self.assertFalse(run_tests.wheel_fits(WINDOWS, "cp312", "linux_aarch64"))
+
+    def test_a_wheel_for_another_interpreter_does_not_fit(self):
+        self.assertFalse(run_tests.wheel_fits(CP38_LINUX, "cp312", LINUX))
+        self.assertFalse(run_tests.wheel_fits(CP312_LINUX, "cp38", LINUX))
+
+    def test_a_stable_abi_wheel_fits_a_later_minor(self):
+        self.assertTrue(
+            run_tests.wheel_fits(
+                "pyyaml-6.0.3-cp38-abi3-manylinux2014_x86_64.whl", "cp312", LINUX
+            )
+        )
+        self.assertFalse(
+            run_tests.wheel_fits(
+                "pyyaml-6.0.3-cp312-abi3-manylinux2014_x86_64.whl", "cp38", LINUX
+            )
+        )
+
+    def test_a_pure_wheel_fits_everywhere(self):
+        self.assertTrue(run_tests.wheel_fits("PyYAML-6.0.3-py3-none-any.whl", "cp312", LINUX))
+        self.assertTrue(run_tests.wheel_fits("PyYAML-6.0.3-py3-none-any.whl", "cp38", MAC))
+
+    def test_a_name_it_cannot_read_counts_as_fitting(self):
+        # A wrong "no" would skip a wheel pip could install; a wrong "yes" costs one refusal.
+        self.assertTrue(run_tests.wheel_fits("pyyaml.whl"))
+        self.assertTrue(run_tests.wheel_fits("pyyaml-6.0.3-cp312-cp312.whl"))
+
+    def test_a_platform_with_no_wheel_is_named_and_nothing_is_built(self):
+        root = tempfile.TemporaryDirectory()
+        self.addCleanup(root.cleanup)
+        wheels = pathlib.Path(root.name) / "wheels"
+        wheels.mkdir()
+        (wheels / MACOS_ARM64).write_text("", encoding="utf-8")
+        built = []
+
+        def refuse(*args, **kwargs):
+            built.append(args)
+            raise AssertionError("no environment is built when no wheel fits")
+
+        err = io.StringIO()
+        with contextlib.ExitStack() as stack:
+            stack.enter_context(mock.patch.object(run_tests, "WHEELS", wheels))
+            stack.enter_context(
+                mock.patch.object(run_tests, "VENV", pathlib.Path(root.name) / ".venv")
+            )
+            stack.enter_context(mock.patch.object(run_tests, "has_pyyaml", lambda who: False))
+            stack.enter_context(mock.patch.object(run_tests.subprocess, "run", refuse))
+            stack.enter_context(contextlib.redirect_stderr(err))
+            python = run_tests.suite_python()
+        self.assertEqual(python, sys.executable)
+        self.assertEqual(built, [])
+        said = err.getvalue()
+        self.assertIn("Tools/wheels has no wheel", said)
+        self.assertIn(run_tests.host_python_tag(), said)
+        self.assertIn(run_tests.host_platform_tag(), said)
+        self.assertIn(MACOS_ARM64, said)
 
 
 if __name__ == "__main__":

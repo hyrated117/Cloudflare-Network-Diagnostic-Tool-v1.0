@@ -195,7 +195,8 @@ def path_resolution_checks():
             )
             os.chdir(original_cwd)
 
-            # Named by PATH, but not runnable: spawning it would raise, so it is no candidate.
+            # Named by PATH, but not runnable: spawning it would raise, so it is no
+            # candidate.
             not_runnable = named / "tracert"
             not_runnable.write_text("#!/bin/sh\necho should not have run\n", encoding="utf-8")
             not_runnable.chmod(0o644)

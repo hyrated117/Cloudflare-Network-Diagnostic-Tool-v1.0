@@ -14,10 +14,251 @@ entries have been removed. The first version in this repository is `1.0.0`.
 ## [Unreleased]
 
 ### Added
+- `docs/Workers-Builds.outline.txt` is the block outline the app served beside the runbook
+  at the pinned revision, and `docs/Workers-Builds.state` pins its digest in an `outline`
+  line. `Tools/check-runbook-copies.py` reads it on every run with no flags — the run the
+  required `Validate` job makes — and holds the record's 60 seals to the blocks it lists, so
+  a seal naming a block, or a hash, the app never served fails there instead of waiting for
+  a live read. An outline that moved alone is refused like a record that did, on the
+  state's own line. `Tools/pin-runbook.py` writes the file and the digest with the copies,
+  so one read of the doc re-pins all four.
+
+## [1.0.2] - 2026-12-10
+
+### Added
+- `Tools/test_session_survival.py` runs `trace_route` against stand-in `traceroute` and
+  `tracepath` scripts on both servers, covering the branch that runs a tool, which the
+  conformance runs skip by emptying PATH: the argv carries `--` before the destination, a
+  non-zero exit is reported with its code, and `tracepath` is used when `traceroute` is
+  absent. POSIX only. The fake traceroute in `Tools/test_parity.py` and the argv check in
+  `Tools/test_injection.py` were updated for the new `--`.
+- `Tools/check-pr-runs.py` reports an open pull request whose head never ran a workflow
+  that requires it: it lists the open pull requests, reads the workflow runs on each head
+  through the Actions runs API, and prints one `stalled: ` line for a head past a
+  thirty-minute grace that did not start both `ci.yml` and `pin-review.yml`, since `main`'s
+  required checks on it will wait for a status nothing sends. A head that started only one
+  of the two is reported too, because a dispatch of `ci.yml` starts that half only; and a
+  run GitHub holds for approval on a fork is not counted as started, since it posts no
+  check, so the finding names the approval as the repair instead of a commit. The file
+  that started a run is what is judged rather than the check runs it posts, because a run
+  of `codeql.yml`, an audit or the dependency review posts check runs from the same
+  `github-actions` app, and the app alone cannot tell the gate's jobs from them. It names
+  the repairs — an empty commit on the branch, which starts both workflows, a dispatch of
+  `ci.yml`, which starts that one only, or an approval for a run GitHub holds — and never
+  fails a run: its last line says whether every head was read, and `main-health-audit.yml`
+  files one issue from the stalled lines, closing it on a read that finds none. A draft is
+  left out, and a read that cannot answer ends `state: incomplete` so the issue stays
+  open. `Tools/test_check_pr_runs.py` pins every ending from replayed answers, with no
+  network. The issue step itself carries two dispatch-only drills, `simulate_pr_stall` and
+  `simulate_pr_clear`, which stage the log it reads after the real read and succeed: run
+  back-to-back they file the drill's issue and then close it, and each says in its body
+  that no head was read.
+- `Tools/check-workers-builds.py` judges one commit by the check runs it carries: it names
+  every `Workers Builds:` row and compares the other checks with the count on a commit
+  from before the disconnect, so the two red rows, a list below that count and a read that
+  stopped at the page limit each end in their own message instead of a count that reads
+  clean. The read asks the GitHub API and takes the commit to judge and the before commit
+  on the command line, so `Tools/run-tests.py` leaves it to Part C of
+  `docs/Workers-Builds.md` and `Tools/check-workflows.py` names it as run by no workflow.
+  `Tools/test_check_workers_builds.py` pins the pass, still-firing and short-list endings
+  from replayed answers, with no network.
+- `Tools/check-python-width.py` counts the prose lines of `Tools/*.py` and `server/*.py`
+  that run past 93 columns: a line inside a docstring, or one that holds only a comment, is
+  prose and is measured, while a code line is not however long it is, and neither is a
+  trailing comment after code. It is a census rather than a
+  gate — it prints every line past the limit, how many each file holds and the total, and
+  exits 0 — because the tools are not wrapped yet and a check that failed would block the
+  wrapping. `Tools/test_check_python_width.py` pins the reading, the scope and the status.
+- `docs/Workers-Builds.md` names the audit that already reports its failures: the
+  paragraph reading the sub-second build timestamps links `Tools/check-main-health.py`
+  and `.github/workflows/main-health-audit.yml`, so a reader asking whether anything
+  watches the streak sees that every `Main health` run names both checks with that
+  zero-second duration, dates the streak against a seven-day deadline and files one issue
+  once it passes it, without failing, since neither check is required.
+- The main health audit's deadline step has a drill of its own, in two halves:
+  `simulate_escalation` stages one `escalate: ` line so the step files its issue, and
+  `simulate_cut_walk` stages one `walk: incomplete` line and no escalation, so the step
+  must leave that issue open rather than read its silence as a clear. Both are
+  dispatch-only booleans that default to false, stage the log after the audit and succeed;
+  both file under a `DEADLINE_DRILL_ISSUE` title of their own, and the next successful run
+  that is not a drill closes it. The closer closes nothing on either, because a staged log
+  judged nothing. `Tools/check-workflows.py` holds both inputs, both staged lines, the
+  title choice and that cleanup in place, and `Tools/test_check_workflows.py` drops each
+  to prove it fails.
+- A read that fails inside the main health audit's streak walk now prints one
+  `walk: incomplete` line, as a stop on the walk's budget already did, so the workflow
+  leaves the deadline issue open instead of reading the run's silence as a clear. The
+  notices still keep the dates the walk reached and the audit still does not fail.
+  `Tools/test_check_main_health.py` pins the line for a failed check-run read and for a
+  failed page of the commit listing.
+- A streak whose commit the listing carries no date for now prints the same
+  `walk: incomplete` line, so the workflow leaves the deadline issue open instead of reading
+  the run's silence as a clear: the notice has no date, so it can never escalate. The
+  notice itself and the warning stay as they were and the audit still does not fail.
+  `Tools/test_check_main_health.py` pins the line for that case too.
+- `Tools/check-workflows.py` holds the alert-register guard to the three files it diffs and
+  to `--report-only` on the line that runs the base branch's checker, so an edit that drops
+  one path or the flag fails the pull request instead of leaving every run green with the
+  comparison gone. The flag is held on the interpreter line rather than as a word anywhere
+  in the step, because the step also asks whether the base copy knows it.
+  `Tools/test_check_workflows.py` pins each dropped path, a guard whose diff is gone, a
+  comparison without the flag, a flag named only in the probe and the shipped workflow.
+- `Tools/check-workflows.py` fails a workflow step that reads `github.base_ref` unless its
+  `if:` limits it to a pull request, since only a pull request has a base branch: a push,
+  the cron and a dispatch leave the value empty, so the step reads nothing or fails on an
+  empty path and no run says which. The read is an expression — the `${{ }}` bodies of a
+  field, and the whole of an `if:` — so a message repeating the name reads nothing, and
+  `github['base_ref']` is the same read as the dotted form. The limit is the alert
+  register's guard limit, so a disjunction, a negation (also one around a conjunction), an
+  ordering, a second event beside the pull request (a group around its value holds one
+  just the same), or a comparison taken of the bracketed guard fail there too. An
+  expression ends at its own `}}`, not at one a quoted string holds, so
+  `format('{{a}}', github.base_ref)` is read. To meet the rule, `security-scan.yml` splits
+  its comparison in two: the base copy's comparison runs on a pull request alone, and the
+  merge's own check runs on every other event and reads no base. The change takes the
+  workflow-check count from 26 to 27.
+- The alert-register check runs on a pull request too, report-only:
+  `Tools/check-security-alerts.py --report-only` compares the register with the
+  code-scanning API exactly as the merge run does, prints each finding as a `::warning` on
+  the file, writes the run's step summary and exits 0 whatever it finds, while every push
+  to `main` still fails on the same findings. `.github/workflows/security-scan.yml` runs
+  the job for a pull request that changes `docs/Security-Alerts.md`, the check or that
+  workflow, so a register edited before merge is compared against the tab it describes
+  without a green suite depending on an alert list another merge can move. The job decides
+  that from a three-dot diff against its base branch rather than from a `paths:` filter,
+  which scopes the whole workflow: listing the register there would also stop the
+  dependency audit running on a pull request that changes a lockfile. The diff turns rename
+  detection off, so moving the register away counts as changing it, and a pull request that
+  touches none of the three writes a line to the step summary saying the comparison was
+  skipped. The comparison a pull request gets runs the base branch's checker, because the
+  job hands `security-events: read` to whatever it executes and the branch's own copy could
+  read every alert record the repository holds. `Tools/test_check_security_alerts.py` pins
+  the report-only verdict, its warning annotation, the `ok` line a matching register prints
+  and a refused read passing as a warning.
+- The main health audit keeps a non-required check's streak while the newest commit's run
+  is still queued: `Tools/check-main-health.py` now leaves a run that has not concluded out
+  of the streak instead of dropping the whole check, because a run still queued is neither
+  red nor green and every push's first minutes carry one. Before this, a merge to `main`
+  silenced both `Workers Builds` notices and their deadlines until their builds had
+  concluded, and a run still queued on an older commit did the same.
+  `Tools/test_check_main_health.py` pins the queued newest commit keeping its streak, the
+  count of commits the notice says it covered, and a check whose only other run is still
+  running not being a streak. The walk that dates a streak for its deadline now applies one
+  rule on both sides of the window: it starts at the oldest commit that concluded the check
+  red rather than the oldest one that only reported it, a commit that concluded it green or
+  did not report it ends the walk, and a commit whose run is still queued dates nothing and
+  ends nothing, as in the window. `Tools/test_check_main_health.py` pins the start and the
+  queued commit that walk passes.
+- The width checks exempt a run past the limit — a link whose URL alone is over — rather
+  than the whole line, so the prose beside such a link is measured and wrapped and a
+  sentence that is itself too long around one is fixed until only the link is over. The
+  four lines in this tree whose only long run is a link still pass.
+  `Tools/check-doc-width.py` also prints how many table rows are past the limit, counted
+  out of the failure because a row is its table's format, and
+  `Tools/test_check_doc_width.py` pins both.
+- Both width checks take `--fix`, which writes the wrap instead of asking for it: each
+  reported line is split between two atoms in `Tools/prose_width.py`, so the words, the
+  code spans and the links come out as they went in, and `same_atoms()` is the comparison
+  that says so. A line already inside the limit is never touched, so a wrap only adds
+  breaks and never joins two, and a run past the limit is left whole on a line of its own,
+  with the prose beside it wrapped until nothing else in the line is over.
+  `Tools/test_check_doc_width.py` pins the atoms, the marker a list item and a quote keep,
+  and that every covered file is already at the point where a second wrap changes nothing;
+  `Tools/test_check_changelog_width.py` pins the same for the changelog itself.
+- `Tools/run-tests.py` installs the one package the suite needs when the interpreter it
+  starts under has none: it builds `.venv` beside the checkout from the wheels committed
+  under `Tools/wheels` — `--no-index`, the pin `ci.yml` installs — and runs the suite
+  inside it, so the command `CONTRIBUTING.md` gives is one command on a host with no
+  package index. Where PyYAML is already installed the suite runs as it was started; a
+  build or install that fails is named in one line and the suite still runs, because only
+  the files that read YAML need the parser and their own messages say so. The wheels carry
+  CI's two legs — `cp38` and `cp312`, both manylinux x86_64 — so a host neither covers is
+  told which tags are there and what to install, instead of getting an environment that
+  cannot work and two checks failing for a reason the runner never stated.
+- `Tools/pre-push.py` reads a branch before it is pushed: whether every commit on it is
+  already in `origin/main`, how many commits it has that `main` does not and how far
+  behind it is, and whether `origin/<branch>` still exists. A branch GitHub deleted on
+  merge is recreated by an ordinary push whose only sign is a `* [new branch]` line, so a
+  change already on `main` could be pushed over the name the merge retired; the read
+  touches no ref, and the remote column comes from the last fetch unless `--live` asks.
+  Exit 1 is for work already in `main` or a remote branch the push would recreate and 2
+  says nothing could be judged; a branch that is merely behind `main` is reported on an
+  `ok` line, since a hook that refused being behind would block ordinary pushes. "Already
+  in `main`" is read by ancestry and by `git cherry`, because a squash merge leaves the
+  branch's commits where they were and writes one new commit carrying their changes —
+  without that second read the case the tool exists for would report as work to push. A
+  shallow checkout is refused rather than answered: a count or an ancestry test that stops
+  at the shallow boundary is a guess, so the refusal names `git fetch --unshallow` and
+  fetches nothing itself. A branch the merge retired is still read as retired when a commit
+  has been added locally afterwards, because the last fetch's tracking ref is evidence that
+  the name existed and that the work on it landed. `Tools/test_pre_push.py` builds
+  throwaway repositories and pins a merged branch, one ahead, one behind, a branch whose
+  remote is gone, a detached HEAD, a shallow clone and a hook's arguments.
+- `Tools/check-security-alerts.py` holds `docs/Security-Alerts.md` to the code-scanning API,
+  so the register cannot drift again: it reads the `Open alerts` and `Dismissed` rows and
+  every alert row, asks the API for that tool's alerts in each state, and fails naming the
+  alert or the count row when the two disagree — an open alert with no row, a row for an
+  alert the API does not hold, a dismissal that has not landed, or a reading table it can no
+  longer parse. `.github/workflows/security-scan.yml` runs it on every push to `main`, on the
+  weekly cron and on demand, with `security-events: read`; pull requests skip it because the
+  register records GitHub's stored state rather than the commit under test. Each finding is
+  also written as an `::error` annotation on the register and to the run's step summary, and
+  a disagreement is read a second time so an alert dismissed between the two API reads is
+  reported as a move rather than as drift; the state column is found by its header, so a
+  column added after `State` cannot flip every row. The read's retry and rate-limit wording
+  come from `Tools/check-ruleset.py` rather than a second copy, and
+  `Tools/test_check_security_alerts.py` pins each disagreement offline beside the shipped
+  register's own rows.
+- The main health audit's dated notice and its `escalate: ` line are annotations on its
+  check run as well as log lines: `Tools/check-main-health.py` prints each as a `::notice`
+  or `::warning` workflow command, which GitHub shows on the run's page and answers from
+  the check run's annotations endpoint without a token, where the log needed one. The
+  command escapes a title's colon and a check's `%` or newline, so a check named to look
+  like a command cannot end it early, and GitHub's ten-per-level cap is what stops a wider
+  streak from writing more. `Tools/test_check_main_health.py` pins the notice, the
+  escalation, the escapes and a run with nothing to report writing neither.
+- The main health audit gives a non-required check a deadline rather than noticing it on
+  every run forever: it walks back past the five-commit window while each commit ran the
+  check red, dates the oldest commit that concluded it red, and past seven days
+  (`--deadline-days`) prints one `escalate: ` line instead of the notice. The walk follows
+  the listing onto its next page when the commits it was handed run out, because a bound of
+  one page dated this repository's four-day `Workers Builds` streak as a few hours old and
+  no run could ever have escalated it; it pays one check-run read per commit walked, shared
+  by every check red there, stops at the first commit that concluded it green or did not
+  report it and at `WALK_LIMIT` commits, and walks to that boundary rather than stopping at
+  the first date old enough to escalate, since a commit's date is when it was written rather
+  than when it landed.
+  `.github/workflows/main-health-audit.yml` files one issue for those lines, found by its
+  title, and closes it when a run prints none, so a run every fifteen minutes files one
+  issue instead of ninety-six; it still does not fail the audit, since a check nothing
+  requires cannot gate a merge and no push repairs a build that fails before it reads the
+  tree. A listing that carries no date for the commit the walk reached leaves the notice
+  as it was and warns, rather than failing a tip whose required checks are fine, and so
+  does a read that fails in the walk: the notice keeps the dates the walk reached. Every
+  page of that listing asks for the tip the audit judged rather than the branch name, so a
+  push between two pages cannot shift the history under the walk and spend its bound on a
+  commit it already read, and the walk stops at a wall-clock budget measured from the
+  audit's start — `WALK_SECONDS`, seven of the job's ten minutes — keeping the dates it
+  reached rather than leaving a slow API to have the runner cancel the job before the
+  audit prints the tip it already judged. That budget holds one read's worst case back,
+  since the walk reads its clock before a read rather than during one: the read it starts
+  last can still time out and retry, and the room kept for it is counted from the attempts
+  and the delay `Tools/check-ruleset.py` retries with, so a read begun at the end still
+  lands inside the job. A commit's check runs can take several pages, so each page asks
+  that clock before it is requested: a slow page stops the walk where it is instead of
+  spending the job on the pages behind it, and the notices keep the dates it reached. A
+  walk that stops on that budget says so in one `walk: incomplete` line, and the workflow
+  leaves the deadline issue open on it instead of reading a run that escalated nothing as
+  a clear: a walk that stopped short of the deadline never dated the streak past it, so the
+  issue stays for a run that can. `Tools/test_check_main_health.py` pins the walk, its
+  bound, the shared read for two reds, the pinned pages, the budget, the room one read
+  needs inside it, the paged read it cuts there, the line a stopped walk prints, the
+  failed-read fallback, the deadline and the undated case.
 - `Tools/check-doc-width.py` holds the rest of the Markdown prose to the 93 columns the
   changelog is held to — `README.md`, `CONTRIBUTING.md`, the other notes at the root, every
-  file under `docs/` and `.github/copilot-instructions.md` — and wraps the 28 paragraphs
-  that had drifted past it, every word unchanged. The rules live in `Tools/prose_width.py`,
+  file under `docs/`, `.github/` with its issue and pull-request templates, each release's
+  notes and the wheel note — and wraps the 29 paragraphs that had drifted past it, a release
+  note among them, every word unchanged. The rules live in `Tools/prose_width.py`,
   which the changelog check now reads too: fenced code, table rows and headings cannot be
   wrapped, and a line holding one run longer than the limit — a link whose URL alone is past
   it — is left alone rather than broken. `docs/Workers-Builds.md` and the record beside it
@@ -349,8 +590,7 @@ entries have been removed. The first version in this repository is `1.0.0`.
   gains a `check_verify_report` rule, so a `verify-release.yml` that drops the reporter,
   the job's `always()` or its two guards, either verification from `needs`,
   `issues: write`, the title, the tag, a token or repository, pipefail, either asset, the
-  digest comparison, the pinned lookup, the cap or the closer fails `Validate`; it takes
-  the workflow-check count from twenty to 25.
+  digest comparison, the pinned lookup, the cap or the closer fails `Validate`.
 - `verify-release.yml` carries a `simulate_failure` drill, so its report and close steps run
   on GitHub instead of waiting for a broken release. Both steps are the half a passing
   verification never reaches, and the only other way to reach them is a release whose
@@ -968,7 +1208,7 @@ entries have been removed. The first version in this repository is `1.0.0`.
   which are clean today so any finding fails the job. `shellcheck` is installed in the
   job from its pinned release tarball and checked against the asset's SHA-256, so the
   runner image cannot move it
-- `Tools/check-workflows.py` plus a `Validate` step, asserting the 25 rules that fail
+- `Tools/check-workflows.py` plus a `Validate` step, asserting the 27 rules that fail
   silently on GitHub. It fails when `ci.yml`, `codeql.yml`, `dependency-review.yml` or
   `security-scan.yml` puts a `branches`/`branches-ignore` filter back on `pull_request` or
   drops the trigger (a filter only matches a listed base branch, so it skips a pull request
@@ -1213,6 +1453,17 @@ entries have been removed. The first version in this repository is `1.0.0`.
   cron no later commit restored, a commit the checkout does not have, a comment quoting the
   cron, a cron whose text another cron contains, a move that quotes the cron it moved off,
   a restored cron, and the same pin spelled out and shortened.
+- The Windows CI job runs `node installers/cli.js install` and then
+  `node installers/cli.js status`, and then `installers/install-mcp-server.py` with
+  `install` and `status`, so the folder both pick from `APPDATA` is proved on a real
+  Windows runner rather than under a faked platform. Each pass then checks that its
+  server, both config files and the log landed in
+  `%APPDATA%\Cloudflare-MCP`, so a change that writes the old `%USERPROFILE%\.local` path
+  again fails there. `install-mcp-server.py` gains the `status` command the CLI already
+  has: it names the folder, checks that both config files name one server, and that
+  they start the installed `server/index.py` with this Python, so a Node install left
+  on top of it fails the check. The step reads `$LASTEXITCODE` after each of its four
+  native commands, so a later success cannot hide an earlier failure.
 
 ### Removed
 - `.github/workflows/schedule-probe.yml`, the temporary probe whose own note said to remove
@@ -1227,6 +1478,28 @@ entries have been removed. The first version in this repository is `1.0.0`.
   `Validate` and the entries that described them are gone
 
 ### Changed
+- The `Main health` audit asks for one daily run beside its quarter-hourly one:
+  `.github/workflows/main-health-audit.yml` adds `- cron: '13 5 * * *'` after
+  `- cron: '7,22,37,52 * * * *'`, so a day the dispatcher fills with no quarter-hour run
+  still gets one scheduled run. The reading behind it, taken on 2026-12-09, found 15
+  scheduled runs in 5.4 days against the 96 a day the cron asks for, with gaps of 5.0 to
+  13.0 hours. Both entries stay: the daily one is the floor, and the quarter-hourly one
+  judges a red tip within the quarter-hour when GitHub places it.
+  `Tools/check-audit-runs.py` reads both and keeps its 36-hour bound, since the longest
+  slot either declares is a day, and `Tools/check-workflows.py` still finds a daily cron.
+  The workflow header and `CONTRIBUTING.md` now name both entries rather than the
+  quarter-hourly one alone.
+- `.github/workflows/codeql.yml` sets `permissions: contents: read` at the top, as the other
+  workflows do, so a job added later starts read-only. `analyze` keeps its own block, which
+  replaces the default for that job.
+- Lint findings in `Tools/` are cleared: an unused import, f-strings with no placeholder,
+  unused loop variables, and a `noqa` that says why `check-runtimes.py` imports `yaml`
+  without using it. `test_check_ruleset.py` copies its default `conditions` instead of
+  handing every test the same dict.
+- `server/index.js` drops a `port` constant in `dohTest` that nothing read; the request
+  takes the port from the URL itself.
+- `server/index.py` no longer configures `logging`: the module set up a logger at import
+  that nothing used.
 - `Tools/check-audit-runs.py` accepts a recorded start that names only its cron, and dates it
   from the commit that carried it: the newest commit whose parsed `schedule:` gained that
   cron, read from the checkout's history, with that commit's own committer date as the
@@ -1864,6 +2137,38 @@ entries have been removed. The first version in this repository is `1.0.0`.
   the server does not speak
 
 ### Fixed
+- The PowerShell installers choose a `python.exe` or `py.exe` that actually runs Python 3.8
+  or newer. They took the first `python.exe` on PATH, which on a stock Windows machine is
+  often the Microsoft Store alias: it prints a notice and exits non-zero, so the installer
+  wrote a config whose command could never start the server. `Find-Python` runs each
+  candidate and skips one that fails; with none left the installer says so and stops.
+- `cloudflare-mcp start` no longer writes its log line to stdout. The server it launches
+  inherits stdout and speaks JSON-RPC on it, so the `Starting MCP server` line reached an
+  MCP client as its first, malformed message. `start` now logs to stderr.
+  `Tools/check-installers.py` runs `cli.js start` and fails on any stdout line that is not
+  JSON-RPC; its handshake skips such lines, which is how this went unnoticed.
+- The PowerShell installers write their JSON files as UTF-8 without a byte order mark.
+  Windows PowerShell 5.1 writes one for `Set-Content -Encoding utf8`, and Node's
+  `JSON.parse` and Python's `json` both reject a file that starts with one.
+  `Tools/check-installers.ps1` now reads the bytes, because `ConvertFrom-Json` accepts a
+  mark that those parsers do not; `Tools/check-installers.py` does the same check.
+- Both servers read stdin as UTF-8 whatever the platform or the chunking. The Node server
+  decoded each chunk on its own, so a character split across two pipe writes came back as
+  two U+FFFD. The Python server used the locale's codepage, so a cp1252 pipe (Windows)
+  turned `é` into `Ã©`, and a stray invalid byte became a lone surrogate that was written
+  back out where Node answers U+FFFD. Node now sets the stream's encoding and Python
+  reconfigures stdin to UTF-8 with `replace`; `Tools/test_session_survival.py` drives both
+  with a split character, a cp1252 pipe and an invalid byte.
+- A `tools/call` naming an `Object.prototype` member (`constructor`, `__proto__`,
+  `toString`) is answered `Unknown tool '<name>'` by the Node server, as the Python server
+  already did. It looked the name up on the tools object itself, found Object's own
+  members, and answered with an internal `Cannot read properties of undefined` message.
+- Part G's step 2 now says the trigger listing carries the same `repo_connection.repo_name`
+  as the build record, not a `repo_name` of its own: the listing route's result nests it
+  under `repo_connection` — Cloudflare's API reference and its own Workers Builds types both
+  show that shape — so an operator following the step was looking for a field the answer
+  does not carry. The stop check is unchanged. Both copies and the record's pin move
+  together, and `Tools/check-runbook-copies.py` is what catches them parting.
 - `Tools/check-audit-runs.py` dates a moved cron from the commit that actually carried it on
   the checked first-parent line. An ordinary merge that integrates a branch's cron move no
   longer takes the credit from the branch commit that set it; a merge that puts an older
@@ -2162,8 +2467,53 @@ entries have been removed. The first version in this repository is `1.0.0`.
   posted under that name could satisfy the merge gate. Each required context is now held
   to that app's id, and an unpinned context — or one pinned to another app — is reported
   with the id it needs
+- `doh_test` reports a response whose body stops before it is complete as a failed request
+  on both servers. Python's `read1` saw a short `Content-Length` body without raising and
+  answered `status: "ok"` with the partial body, while Node answered the bare stream error
+  `aborted`; both now return `DoH response ended before its body was complete`, for a body
+  framed by `Content-Length` and for a chunked body that ends before its last chunk.
+  `Tools/check-conformance.py` serves both cuts from its loopback fixture and asserts the
+  result on each server.
+- `doh_test` reports a body the peer cuts with a TCP reset as the same failed request as a
+  body that stops short on both servers. Python's body read let the platform's
+  `ConnectionResetError` through, so the result carried `[Errno 104] Connection reset by
+  peer` while Node answered `DoH response ended before its body was complete`; a reset is
+  now raised as the cut the `IncompleteRead` arm already answers, with the deadline still
+  winning when the clock closed the socket. `Tools/check-conformance.py` resets a
+  `Content-Length` body and a chunked one from a raw loopback fixture, resets a third over
+  TLS with a certificate the session is told to trust, and asserts the shared message on
+  each server; `Tools/test_doh_deadline.py` pins the mapping where
+  the socket chain is reachable and where it is not.
+- Every installer writes both `config/mcp-server.json` and `config/mcp-client.json` from
+  one entry, so a second install into the same folder cannot leave the two naming different
+  servers. `installers/cli.js` wrote only the server config, which left the client config
+  of whichever installer ran before it, aimed at the server the new install had replaced;
+  it writes both now, and `cloudflare-mcp status` reads both and fails when they disagree
+  rather than only checking that the server config exists. `Tools/check-installers.py`
+  installs every installer a second time into one folder and compares the two entries
+  after each.
+- `installers/cli.js` and `installers/install-mcp-server.py` keep the install under
+  `%APPDATA%\Cloudflare-MCP` on Windows, the folder both `.ps1` installers write, so
+  `cloudflare-mcp status` reads a PowerShell install instead of an empty folder under
+  `%USERPROFILE%\.local`. Both read the folder from `APPDATA` and stop with a message
+  when that variable is unset. `Tools/check-installers.py` points `APPDATA` and its
+  expected config directory at the temporary folder on Windows, so the check writes
+  nothing to the profile it runs in.
 
 ### Security
+- `SECURITY.md` says what `Tools/doh-tls-reset-key.pem` is: the key of a self-signed
+  loopback test certificate that only `Tools/check-conformance.py` loads, and that no
+  server, installer or release artifact reads. `.github/secret_scanning.yml` excludes it from
+  GitHub secret scanning so a scanner's report of it is not mistaken for a leak. It stays
+  committed rather than generated, because generating it would need `openssl` on every CI
+  runner, and only the macOS job names one.
+- `Tools/check-archive.py --extract-to` no longer extracts unchecked on a Python without
+  `tarfile`'s `filter` argument (before 3.8.17, 3.9.17, 3.10.12, 3.11.4 and 3.12). The
+  fallback now refuses links, special files, and any member that would land outside the
+  destination, and extracts nothing if one is found. `extract()` returns whether it did.
+- `trace_route` passes `--` before the destination in both servers on Linux and macOS, so a
+  destination can never be read as an option by `traceroute` or `tracepath`, even if the
+  leading-dash check is ever relaxed. `tracert` on Windows is unchanged.
 - `export_results` defuses CSV formula injection (CWE-1236) in both servers: a string cell
   that starts with `=`, `+`, `-`, `@`, a tab or a carriage return is prefixed with an
   apostrophe, so an export opened in Excel or LibreOffice reads it as text instead of

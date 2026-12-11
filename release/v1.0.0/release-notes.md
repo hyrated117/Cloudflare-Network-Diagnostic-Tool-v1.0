@@ -1,6 +1,7 @@
 # Cloudflare Network Diagnostic Tool — Release Notes v1.0.0
 
-**Release date:** 2026-06-19 (date of the first server commit in this repository; v1.0.0 itself was never tagged)
+**Release date:** 2026-06-19 (date of the first server commit in this repository; v1.0.0
+itself was never tagged)
 **Status:** initial release
 
 ## Overview

@@ -38,7 +38,8 @@ the file, since no line holds it. A copy that cannot be read at all — a symlin
 is not a file, bytes that are not UTF-8 — and a `--live` read without the revision it was
 read at are refused before anything is compared: each is annotated on the file that has to
 change, the guard itself where the command line is the fault, and written to the step
-summary, so a run that stops there is not one line on stderr and nothing on its page. A doc that ends before the record has no line to point
+summary, so a run that stops there is not one line on stderr and nothing on its page. A
+doc that ends before the record has no line to point
 at, and then only the log message names the place. A trailing
 blank line is not text, so
 the blank line the app leaves between the page and its seals is not a difference. The
@@ -46,7 +47,7 @@ seal lines are read before they are set aside — each has to decode to one bloc
 kind and one hash, used once, with the padding the app leaves off added back before the
 payload is decoded — because a record without them is the doc copied beside itself,
 which proves nothing. What the seals are not is a check on the text they name: they are
-read for their shape here, and the pin below is what catches an edit; `--outline` is what
+read for their shape here, and the pin below is what catches an edit; the outline is what
 holds their ids and hashes to the doc's own blocks.
 
 The pin is what makes the record a claim rather than a second copy: the digest in
@@ -74,13 +75,24 @@ per block, with the id each block carries — and holds every seal to it: the id
 a block, with the hash the seal recorded. It reads no text, so it is run beside `--live`,
 not instead of it, and it never writes either.
 
+That list is committed as well as read on demand: `docs/Workers-Builds.outline.txt` is the
+outline the app served beside the text at the pinned revision, and
+`docs/Workers-Builds.state` pins its digest in an `outline` line of its own, so a run with
+no flags holds the record's seals to the blocks the doc had, without a session to read it
+with. An outline that moved alone is refused like a record that did, since a seal cannot be
+given a block the app never listed without the digest being rewritten beside it. A command
+line that names a file is that file: `--outline` is the live read, for a doc that has moved
+past the pin, and the pinned outline is read only where the command line names none.
+
 That read is asked for rather than remembered: the state's own date is how long the pin has
 gone unread, and past `PIN_AGE_DAYS` the check warns — a GitHub `::warning` on the state's
-line and a line in the log — instead of failing, because an old pin is not evidence the
-record is wrong, only that every green run since has said nothing about the doc. The
-warning names the date and the days since and asks for the live read; a live read that
-passes says to record today's date there. A date that is not `YYYY-MM-DD`, and one dated
-after today, are refused, since neither can come due.
+line and a line in the log — because an old pin is not evidence the record is wrong, only
+that every green run since has said nothing about the doc. The warning names the date and
+the days since and asks for the live read; a live read that passes says to record today's
+date there. A warning does not stop a run, so a pin unread for `PIN_MAX_AGE_DAYS` — three
+warning intervals — is refused instead, on that same line: that refusal is what keeps a
+record nobody has read from passing every run for the rest of the year. A date that is not
+`YYYY-MM-DD`, and one dated after today, are refused, since neither can come due.
 
     python3 Tools/check-runbook-copies.py
     python3 Tools/check-runbook-copies.py --live <doc-as-served.md> --revision <n>
@@ -105,9 +117,20 @@ ROOT = Path(__file__).resolve().parent.parent
 DOC = "docs/Workers-Builds.md"
 RECORD = "docs/Workers-Builds.artifact.md"
 STATE = "docs/Workers-Builds.state"
+# The block outline the app served beside the doc at the pinned revision, written by
+# `Tools/pin-runbook.py` and pinned by its digest in the state. Every run holds the
+# record's seals to these blocks, so the check needs no session to read the doc with.
+OUTLINE = "docs/Workers-Builds.outline.txt"
 
-# One trailing line per sealed block: the app's base64 of {"id", "kind", "hash"}.
+# One trailing line per sealed block: the app's base64 of {"id", "kind", "hash"}, and,
+# where the block it kept shares its text with another, the block's "occurrence" among
+# those duplicates, which is what tells the two apart.
 SEAL = re.compile(r'^\[//\]: # "fb-suggestion: ([A-Za-z0-9+/=]+)"$')
+# The fields every seal holds, and the one the app adds for a kept block whose text another
+# block shares. The occurrence is a whole number counting from one; a seal without it is a
+# block whose text is its own, and two such seals naming one hash are still refused.
+SEAL_FIELDS = ("id", "kind", "hash")
+SEAL_OCCURRENCE = "occurrence"
 # One line of the block list `read_artifact` serves beside the doc: the block's position,
 # kind, hash, the id the app gave it where it shows one, and the start of its text.
 BLOCK = re.compile(
@@ -128,10 +151,18 @@ HUNK = re.compile(r"@@ -(?P<start>\d+)(?:,\d+)? \+\d+(?:,\d+)? @@")
 # capped, so it can say which of the lines it prints a pull request does not already name.
 MARK = "  ← no annotation"
 STATE_KEYS = ("artifact", "revision", "record", "recorded")
+# A key the state may also carry: the digest of the outline it was recorded beside. It is
+# optional, so a state written before the outline was committed still reads.
+STATE_OPTIONAL = ("outline",)
 # Days a pin may go unread before the check asks for a live read again. The pin is a claim
 # about a doc this repository cannot open, and the state says when that claim was last held
 # to one: this warning is what asks for the read, since a maintainer's memory is not a check.
 PIN_AGE_DAYS = 30
+# Days a pin may go unread before the check refuses rather than warns: three of the warning
+# intervals, so the read it asks for is asked three times before work in the tree stops. A
+# `::warning` is a level of its own and a run that carries one is green, so the warning
+# alone lets a stale record pass every run; this limit is what does not.
+PIN_MAX_AGE_DAYS = 90
 # GitHub keeps ten annotations per level per step and drops the rest of that level, so a tree
 # with more faults than a level holds counts the ones it could not annotate in the log. The
 # step writes errors of its own — the runner names this guard and the self-test that re-runs
@@ -141,12 +172,14 @@ PIN_AGE_DAYS = 30
 # counted.
 STEP_LIMIT = 10
 HEADROOM = 3
-# What is left for this guard's own errors. The pin's warning is a `::warning`, a level of its
+# What is left for this guard's own errors. The pin's warning is a `::warning`, a level of
+# its
 # own, so it takes nothing out of this: holding an error slot back for it dropped a doc line
 # the step had room for.
 ANNOTATION_BUDGET = STEP_LIMIT - HEADROOM
 # The doc lines the error budget cannot hold are annotated as notices, which GitHub counts
-# apart from errors and warnings. Nothing else in the step writes a notice, so all ten are the
+# apart from errors and warnings. Nothing else in the step writes a notice, so all ten are
+# the
 # divergent doc lines' to fill.
 NOTICE_LIMIT = 10
 # Where GitHub hands a step a file whose Markdown it shows on the run's own page.
@@ -216,7 +249,7 @@ def seals(lines):
         problems.append(message)
         faults.append(Fault(RECORD, len(lines) or 1, message))
         return body, [], problems, faults
-    ids, hashes = set(), set()
+    ids, hashes = set(), {}
     sealed = []
     for number, line in enumerate(tail, cut + 1):
         encoded = SEAL.match(line).group(1)
@@ -237,20 +270,43 @@ def seals(lines):
                 "the seal is not one JSON object holding an id, a kind and a hash",
             )
             continue
-        if not isinstance(seal, dict) or set(seal) != {"id", "kind", "hash"}:
+        if (
+            not isinstance(seal, dict)
+            or not set(SEAL_FIELDS) <= set(seal)
+            or set(seal) - set(SEAL_FIELDS) - {SEAL_OCCURRENCE}
+        ):
             refused(
                 problems, faults, RECORD, number, "the seal is not one block id, kind and hash"
             )
             continue
-        if not all(isinstance(value, str) and value for value in seal.values()):
+        if not all(isinstance(seal[name], str) and seal[name] for name in SEAL_FIELDS):
             refused(problems, faults, RECORD, number, "the seal has an empty field")
+            continue
+        occurrence = seal.get(SEAL_OCCURRENCE)
+        if SEAL_OCCURRENCE in seal and (
+            not isinstance(occurrence, int)
+            or isinstance(occurrence, bool)
+            or occurrence < 1
+        ):
+            refused(
+                problems,
+                faults,
+                RECORD,
+                number,
+                "the seal's occurrence is not a positive whole number",
+            )
             continue
         if seal["id"] in ids:
             refused(problems, faults, RECORD, number, f"block {seal['id']!r} is sealed twice")
-        if seal["hash"] in hashes:
-            refused(problems, faults, RECORD, number, f"hash {seal['hash']!r} is sealed twice")
+        # A seal without an occurrence says its block is the only one with that text, so it
+        # cannot share the hash with a seal that carries one; two occurrences of one hash
+        # are two blocks that share their text, which is what the app writes.
+        prior = hashes.setdefault(seal["hash"], set())
+        if None in prior or occurrence is None or occurrence in prior:
+            if prior:
+                refused(problems, faults, RECORD, number, f"hash {seal['hash']!r} is sealed twice")
         ids.add(seal["id"])
-        hashes.add(seal["hash"])
+        prior.add(occurrence)
         sealed.append((number, seal))
     return body, sealed, problems, faults
 
@@ -488,7 +544,7 @@ def read_state(text):
     pinned, places, problems, faults = {}, {}, [], []
     for number, line in enumerate(text.splitlines(), 1):
         fields = line.split()
-        if len(fields) != 2 or fields[0] not in STATE_KEYS:
+        if len(fields) != 2 or fields[0] not in STATE_KEYS + STATE_OPTIONAL:
             refused(problems, faults, STATE, number, f"{line!r} is not `<key> <value>`")
             continue
         if fields[0] in pinned:
@@ -536,6 +592,14 @@ def read_state(text):
             STATE,
             places["recorded"],
             f"recorded {pinned['recorded']!r} is not a date written YYYY-MM-DD",
+        )
+    if "outline" in pinned and not DIGEST.match(pinned["outline"]):
+        refused(
+            problems,
+            faults,
+            STATE,
+            places["outline"],
+            f"outline {pinned['outline']!r} is not a sha256 digest",
         )
     return pinned, places, problems, faults
 
@@ -789,7 +853,8 @@ def main(root=ROOT, live=None, revision=None, outline=None, today=None):
     doc changed on more lines than the annotations can name would otherwise say nothing about
     the rest in one run. A warning about the pin is a level of its own and costs no error
     slot. A summary of the failure is appended to `$GITHUB_STEP_SUMMARY` when the step has
-    one — for any failure, not only one with a diff to draw — since the summary is not capped.
+    one — for any failure, not only one with a diff to draw — since the summary is not
+    capped.
     A copy that cannot be read at all, and a `--live` read without its revision, are refused
     before the comparison: each is annotated on the file that has to change and summarized
     too, since such a run would otherwise show nothing at all on its page.
@@ -798,12 +863,14 @@ def main(root=ROOT, live=None, revision=None, outline=None, today=None):
     itself — the one thing this tree cannot do for itself — and the command fails when the
     doc's text or its revision has moved past them. The state's recorded date is judged
     against `today` (the wall clock where none is given), which is how the self-test holds a
-    date at the interval's edge; a pin older than `PIN_AGE_DAYS`, or a date after today, is
-    the subject of a warning or a refusal as described above. `outline` is the block list
-    the app serves beside that text, and holds each of the record's seals to the block it
-    names; it is read on its own or beside a live read.
+    date at the interval's edge; a pin older than `PIN_AGE_DAYS` is warned about and one
+    older than `PIN_MAX_AGE_DAYS` is refused, and a date after today is refused. `outline`
+    is the block list the app serves beside that text, and holds each of the record's seals
+    to the block it names; it is read on its own or beside a live read. With no `outline`
+    named, the committed outline the state pins is read instead, so every run of the check
+    holds the seals to the blocks the doc had at that revision.
     """
-    for name in (DOC, RECORD, STATE):
+    for name in (DOC, RECORD, STATE, OUTLINE):
         if (root / name).is_symlink():
             return failed(
                 f"{name} is a symlink, so what this reads is whatever it points at: "
@@ -852,7 +919,7 @@ def main(root=ROOT, live=None, revision=None, outline=None, today=None):
 
     now = date.today() if today is None else today
     day = recorded_day(pinned.get("recorded", ""))
-    stale = None
+    stale, unread = None, None
     if day is not None:
         if day > now:
             detail = (
@@ -862,8 +929,11 @@ def main(root=ROOT, live=None, revision=None, outline=None, today=None):
             )
             problems.append(detail)
             faults.append(Fault(STATE, places.get("recorded", 1), detail))
-        elif (now - day).days > PIN_AGE_DAYS:
-            stale = (now - day).days
+        else:
+            if (now - day).days > PIN_AGE_DAYS:
+                stale = (now - day).days
+            if (now - day).days > PIN_MAX_AGE_DAYS:
+                unread = (now - day).days
 
     live_problems, live_diff = [], []
     if live is not None or revision is not None:
@@ -876,13 +946,60 @@ def main(root=ROOT, live=None, revision=None, outline=None, today=None):
         live_problems, live_diff = live_read(live, revision, record, pinned)
         problems += live_problems
     outline_problems, outline_faults, sealed_checked = [], [], 0
-    if outline is not None:
-        outline_problems, outline_faults, sealed_checked = outline_read(outline, record)
+    # The outline the seals are held to: the file a command line names, or the one the state
+    # pins beside the record. The pinned digest is what makes the committed file a claim
+    # rather than a list edited in place, and a digest that does not match is a refusal, not
+    # a warning: the seals would then be held to a block list the app never served.
+    held_outline = outline
+    pinned_outline = pinned.get("outline", "")
+    if held_outline is None and DIGEST.match(pinned_outline):
+        held_outline = str(root / OUTLINE)
+        try:
+            found = hashlib.sha256((root / OUTLINE).read_bytes()).hexdigest()
+        except OSError as error:
+            held_outline = None
+            detail = (
+                f"cannot read the committed outline at {OUTLINE}: "
+                f"{error.strerror or error}, and {STATE} pins the digest of the block "
+                "list the app served beside the record"
+            )
+            problems.append(detail)
+            faults.append(Fault(OUTLINE, None, detail))
+        else:
+            if found != pinned_outline:
+                held_outline = None
+                detail = (
+                    f"{OUTLINE} is {found}, but {STATE} pins {pinned_outline}: the "
+                    "outline has moved since it was pinned, so it is an edit rather "
+                    "than the app's block list"
+                )
+                problems.append(detail)
+                faults.append(Fault(STATE, places.get("outline", 1), detail))
+    if held_outline is not None:
+        outline_problems, outline_faults, sealed_checked = outline_read(
+            held_outline, record
+        )
         problems += outline_problems
         faults += outline_faults
 
     warning = None
-    if stale is not None:
+    if unread is not None:
+        if live is not None and not live_problems:
+            detail = (
+                f"{STATE} was last recorded on {day.isoformat()}, {unread} days ago: this "
+                f"read is current, so record {now.isoformat()} there as `recorded`, and "
+                "the runs that cannot read the doc know the pin was read"
+            )
+        else:
+            detail = (
+                f"{STATE} was last recorded on {day.isoformat()}, {unread} days ago, past "
+                f"the {PIN_MAX_AGE_DAYS} days this check allows: nothing here can read "
+                "the doc, so run `--live <doc> --revision <n>` and record today's date "
+                "there"
+            )
+        problems.append(detail)
+        faults.append(Fault(STATE, places.get("recorded", 1), detail))
+    elif stale is not None:
         if live is not None and not live_problems:
             warning = (
                 f"{STATE} was last recorded on {day.isoformat()}, {stale} days ago: this "
@@ -906,8 +1023,10 @@ def main(root=ROOT, live=None, revision=None, outline=None, today=None):
     for fault in annotated:
         annotate(fault.path, fault.line, fault.message)
     # A doc line the error budget cannot hold still points at the runbook text: notices are a
-    # level of their own, so the rest go out there rather than being dropped. Only doc lines —
-    # a refused seal or a moved pin keeps its place in the log and the summary, since a notice
+    # level of their own, so the rest go out there rather than being dropped. Only doc
+    # lines —
+    # a refused seal or a moved pin keeps its place in the log and the summary, since a
+    # notice
     # would read as the milder finding it is not.
     doc_past_errors = [fault for fault in faults[len(annotated):] if fault.path == DOC]
     noticed = doc_past_errors[:NOTICE_LIMIT]
@@ -994,6 +1113,11 @@ def main(root=ROOT, live=None, revision=None, outline=None, today=None):
         f"artifact {pinned['artifact']} revision {pinned['revision']}, "
         f"record sha256 {digest[:12]}"
     )
+    if held_outline is not None:
+        print(
+            f"ok the record's {sealed_checked} seal(s) resolve to {OUTLINE}, which "
+            f"{STATE} pins: id and hash both"
+        )
     return 0
 
 

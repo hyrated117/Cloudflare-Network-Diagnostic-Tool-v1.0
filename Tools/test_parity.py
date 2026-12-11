@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Differential test: both servers must answer a randomized corpus identically.
 
-`Tools/check-conformance.py` pins 37 hand-written cases. That catches drift in the
+`Tools/check-conformance.py` pins 39 hand-written cases. That catches drift in the
 behaviour someone thought to list, and nothing else. This drives both servers with a
 seeded random corpus plus a fixed set of edge cases and fails on any difference in the
 JSON-RPC responses, so validation rules, error wording, argument defaults, protocol
@@ -144,15 +144,17 @@ DESTINATIONS = [
 
 # The corpus's traceroute: succeeds for any destination, and fails with a message on
 # stderr for the one below, so a completed trace and a failed one are both compared.
+# `--` comes first (both servers pass it), so the destination is the last argument.
 TRACE_SHIM = '''#!/bin/sh
-case "$1" in
+for last in "$@"; do :; done
+case "$last" in
   trace-fail.parity.test)
     echo "hop 1"
     echo "trace failed" >&2
     exit 1
     ;;
   *)
-    echo "traceroute to $1, 1 hop"
+    echo "traceroute to $last, 1 hop"
     exit 0
     ;;
 esac

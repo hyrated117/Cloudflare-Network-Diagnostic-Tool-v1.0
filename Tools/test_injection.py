@@ -151,6 +151,9 @@ def check_server(label, completed, trace_log, dns_log, marker):
     problems = []
     answers = responses(completed)
     argv_lines = read_json_lines(trace_log)
+    # The servers pass `--` before the destination on POSIX. Drop it before judging the
+    # payload, which must still arrive as exactly one non-flag argument.
+    argv_lines = [argv[1:] if argv[:1] == ["--"] else argv for argv in argv_lines]
     lookups = read_json_lines(dns_log)
 
     for index, (value, expectation) in enumerate(DESTINATIONS):

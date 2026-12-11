@@ -98,3 +98,16 @@ Users should verify:
 ```bash
 sha256sum -c SHA256SUMS
 ```
+
+## Test Fixtures
+
+`Tools/doh-tls-reset-key.pem` is a **private key that protects nothing**. With
+`Tools/doh-tls-reset-cert.pem` it forms a self-signed loopback certificate (`CN` and SAN
+`IP:127.0.0.1`, valid to 2126) that `Tools/check-conformance.py` serves from a throwaway
+`127.0.0.1` listener to prove both servers report a reset inside a TLS body the same way.
+Each server is told to trust that one certificate for that one session, through
+`SSL_CERT_FILE` and `NODE_EXTRA_CA_CERTS`; nothing installs it, and no server, installer or
+release artifact reads it. A secret scanner that reports the key has found a fixture, not a
+leak: `.github/secret_scanning.yml` excludes the file from GitHub secret scanning for that
+reason. It is committed, not generated, so the check needs no `openssl` on a runner that
+lacks one.

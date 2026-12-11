@@ -749,7 +749,7 @@ def parse(path):
 
 def main():
     try:
-        import yaml
+        import yaml  # noqa: F401 - the import is the check: it fails early when PyYAML is absent
     except ModuleNotFoundError:
         return (
             "check-runtimes.py needs PyYAML: python3 -m pip install pyyaml==6.0.3 "

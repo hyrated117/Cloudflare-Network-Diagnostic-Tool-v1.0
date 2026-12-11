@@ -20,21 +20,68 @@ name: Main health
 # are imported from `Tools/check-ruleset.py` rather than copied, so there is one place to
 # fix either.
 #
+# That notice has a deadline, so it does not become a line a reader learns to skip: past
+# those five commits the audit keeps walking back while each commit ran the check red, onto
+# the next page of commits when the listing it read runs out, and dates the oldest commit
+# that concluded it red; a commit that concluded it green or did not report it ends that
+# walk, and a commit whose run is still queued dates nothing and ends nothing. Once the
+# date reached is older than seven days the run prints an `escalate: ` line instead of the
+# notice. One walk dates every red check, reading each commit's runs once, and it stops
+# there or at `WALK_LIMIT` commits, so dating a streak past that deadline costs one read
+# per commit it walks rather than one per commit the repository has ever had. The pages it
+# reads are pinned to the tip this run judged rather than the branch name, so a push between
+# two of them cannot shift the history under the walk, and the walk stops at a budget
+# measured from the start of the run — `WALK_SECONDS`, seven of the ten minutes
+# `timeout-minutes` allows — so a slow API cannot leave the runner to cancel the job before
+# the audit prints its verdict. That budget
+# keeps one read's worst case, retries included, back from the end: the clock is read before
+# a read rather than during one, and the read the walk starts last can still time out and
+# retry. A check-run read that pages asks that clock before each page too, so one slow page
+# cannot spend the rest of the job on the pages behind it. A read that fails in that walk
+# keeps the notice, and warns, rather than failing a
+# run whose required checks were judged. Both the
+# notice and that line are also printed as a `::notice` or `::warning` command, which the
+# runner turns into an annotation on this job's check run: the dated notice and the
+# escalation are then read on the run's page and through the check run's annotations
+# endpoint, neither of which needs a token, where the log they also land in is the half a
+# reader has to be signed in for. The last step below turns those lines into one
+# issue, found by its title: a comment per run would file one for every slot the cron asks
+# for, and bury the one sentence a reader needs. A run that prints
+# none closes it, so an issue left behind by a check that went green does not read as
+# current — unless the walk stopped short, which the audit says in one `walk: ` line: a
+# walk that stopped on its budget or on a read that failed dated nothing past the
+# deadline, so the run's silence is not a clear and the issue stays open for a run that
+# can date the streak. It is still not a failure, for the same reason the notice never
+# was one.
+#
 # The fault is a tip and a tip moves: both of those reds cleared within the hour, one by the
 # next merge and one by a re-run, which is why the run a merge starts matters more than any
-# interval. The cron below asks for every fifteen minutes and had produced two runs when
-# this was last read, on 2026-12-04: the Actions API showed one `schedule` run at
-# 2026-12-04T13:28Z, about thirteen hours after this workflow landed, and a second at
-# 21:36Z, with all thirty-two slots between them empty. So a tip that a merge makes red is
-# judged within seconds of that merge, while a tip that goes red without one — a re-run that
-# fails, a run cancelled after its merge — waits for the next push to `main` or the next
-# scheduled run, with no interval to bound it. The cron stays declared because a scheduled
-# run judges the same tip for the same API calls and closes that gap. This is the one
-# place that records what it has produced: the tool docstrings say what a merge does and
-# leave the cron's own reading here, `CONTRIBUTING.md`'s dispatcher trial is a measurement
-# of the same dated kind — this workflow's first run recorded as a time, not as a count it
-# keeps current — and `Tools/check-audit-runs.py` prints the current count on every judged
-# run, so this paragraph is a dated reading rather than a promise.
+# interval. The cron below asks for every fifteen minutes, and GitHub had produced fifteen
+# `schedule` runs from it when this was last read, on 2026-12-10: the Actions API showed the
+# first at 2026-12-04T13:28Z, about thirteen hours after this workflow landed, and the
+# newest at 2026-12-09T15:24Z, the gaps between them ran from 5.1 to 13 hours, and not one
+# started on a minute the cron names — 3.1% of the 488 slots in those five days. GitHub
+# documents `schedule` as best effort: it delays runs under load and drops some, with no
+# upper bound and no replay, and every other cron in this repository lagged the same way.
+# So the timer that starts this run on time is outside GitHub: `infra/main-health-dispatch/`
+# is a Cloudflare Worker whose fifteen-minute cron calls the `workflow_dispatch` endpoint
+# for this workflow on `main`, and a dispatch starts in seconds. The cron below stays
+# declared as the fallback, because a run from either trigger judges the same tip for the
+# same API calls. So a tip that a merge makes red is judged within seconds of that merge,
+# while a tip that goes red without one — a re-run that fails, a run cancelled after its
+# merge — waits for the dispatcher's next run or the next push to `main`. This is the one
+# place that records what the cron has produced: the tool docstrings say what a merge does
+# and leave the cron's own reading here, `CONTRIBUTING.md`'s dispatcher trial is a
+# measurement of the same dated kind — this workflow's first run recorded as a time, not as
+# a count it keeps current — and `Tools/check-audit-runs.py` prints the current count on
+# every judged run, so this paragraph is a dated reading rather than a promise.
+# A second entry, `- cron: '13 5 * * *'`, asks for one run a day beside the quarter-hour
+# one: it is the floor for a day that the dispatcher and the cron both miss, and its hour
+# is clear of the other daily crons here. Those crons arrive eight to thirteen hours after
+# their minute, so this one will too, and it still lands once a day. Both entries stay,
+# because a daily entry alone would leave a tip that goes red without a merge unjudged for
+# up to a day, where the quarter-hourly one judges it within the quarter-hour whenever
+# GitHub places it.
 # While `main` stays red, each run
 # replaces the body of the same issue rather than adding a comment: a comment per run would
 # stack over a body that already says the same thing, and what a reader needs is the current
@@ -47,14 +94,16 @@ name: Main health
 # once the tip is older than `GRACE_MINUTES` in the script (thirty), which the commit date
 # measures because a context with no run has no timestamp of its own. It is what keeps
 # `Validate`'s `Tools/check-audit-runs.py` step green: that step fails a watched audit which
-# has not succeeded for a day and a half, and a push to `main`, a hand dispatch or the cron
-# creates a run of this workflow; the merge is still the run that refreshes it on time, as it
-# is for the pin and ruleset audits, because the cron's first run here came thirteen hours
-# after the file landed and its second twenty-one. `Tools/check-workflows.py` holds the
-# trigger to that now, including that it reaches `main`. It also keeps the tip judged from
-# the moment it lands, which is the job the cron repeats only when GitHub places it.
+# has not succeeded for a day and a half, and a push to `main`, a hand dispatch, the
+# dispatcher or the cron creates a run of this workflow; the dispatcher's four runs an hour
+# are what refresh it on time, where the cron's first run here came thirteen hours after the
+# file landed and its second twenty-one, and the merge is the run that judges a new tip
+# first. `Tools/check-workflows.py` holds the trigger to that now, including that it reaches
+# `main`. It also keeps the tip judged from the moment it lands, which the dispatcher
+# repeats every fifteen minutes and the cron only when GitHub places it.
 #
-# The job needs `checks: read` to see the check runs and `contents: read` for its
+# The job needs `checks: read` to see the check runs, `actions: read` to see which
+# workflow started the runs a pull request's head carries, and `contents: read` for its
 # checkout; `issues: write` is for the report below, because a scheduled failure is a red
 # row in a list nobody watches, so a failure is also written where it will be read: one
 # issue, opened by the first failure, refreshed by each later one and closed when the
@@ -119,6 +168,29 @@ name: Main health
 # choices and that second lookup in place, and `Tools/test_check_workflows.py` drops and
 # merges them to prove each way fails.
 #
+# The deadline step has two outcomes a settled `main` does not produce, so it carries a
+# drill of its own, with an input for each. `simulate_escalation` stages one `escalate: `
+# line in the log the step reads, which must file the deadline issue, and
+# `simulate_cut_walk` stages one `walk: incomplete` line and no escalation, whose silence
+# must leave that issue open rather than read as a clear. Both stage their log after the
+# audit and succeed, so the step runs, and both file under a drill title of their own: an
+# escalation filed under the real title would read as a check past its deadline that no
+# push can repair, and the cut walk beside it would leave that false finding open. The two
+# dispatches are run back-to-back, because the next successful run that is not a drill
+# closes the drill's issue, and a staged pass judged nothing, so the closer closes no issue
+# on either of them. `Tools/check-workflows.py` holds both inputs, both staged lines, the
+# title choice and that cleanup in place.
+#
+# The pull-request watch has two branches of its own, and neither is reachable on a settled
+# repository: a head that did not start both `ci.yml` and `pin-review.yml`, or whose gate
+# run GitHub holds for approval, is the fault, and a clear is what the next run gets after a
+# repair. So it carries a drill for each, `simulate_pr_stall` and
+# `simulate_pr_clear`, which stage the log the issue step reads, after the read and with no
+# failure, and file under a drill title of its own. Run back-to-back, the first files the
+# drill's issue and the second closes it; a later run that is not a drill closes one left
+# behind. The staged finding is prefixed with the sentence saying it was asked for, so the
+# body is not read as a head nobody fixed, and the staged clear says no head was read.
+#
 # The body those steps file is composed in `Tools/main-health-issue.sh` rather than in the
 # step, so `Tools/test_main_health_issue.py` can run its four branches against fake logs on
 # every `Tools/run-tests.py` — a dispatch is the only way to reach three of them on real
@@ -133,9 +205,13 @@ on:
   # succeeded.
   push:
     branches: [ main ]
-  # Every fifteen minutes, off the hour: GitHub starts scheduled runs late under load.
+  # Every fifteen minutes, off the hour, as a fallback, and once a day as well: GitHub
+  # starts scheduled runs late under load and skips some, so `infra/main-health-dispatch/`
+  # dispatches this workflow on its own fifteen-minute cron, and these entries cover a
+  # dispatch that fails and a day that fills with no run at all.
   schedule:
     - cron: '7,22,37,52 * * * *'
+    - cron: '13 5 * * *'
   workflow_dispatch:
     inputs:
       simulate_failure:
@@ -150,10 +226,31 @@ on:
         description: 'Drill the closer: stage a partial state instead of judging main'
         type: boolean
         default: false
+      simulate_escalation:
+        description: 'Drill the deadline issue: file a canned escalation instead of reading main'
+        type: boolean
+        default: false
+      simulate_cut_walk:
+        description: 'Drill the deadline guard: stage a cut walk, which must leave the issue open'
+        type: boolean
+        default: false
+      simulate_pr_stall:
+        description: 'Drill the pull-request issue: stage one stalled head so it files'
+        type: boolean
+        default: false
+      simulate_pr_clear:
+        description: 'Drill the pull-request closer: stage a clear so it closes the drill issue'
+        type: boolean
+        default: false
 
 permissions:
   contents: read
   checks: read
+  # The pull-request watch below lists the open pull requests, which a private
+  # repository refuses without this scope, and reads the workflow runs on each head,
+  # which needs this one; `checks: read` is what reads the runs' conclusions.
+  actions: read
+  pull-requests: read
   issues: write
 
 jobs:
@@ -171,6 +268,11 @@ jobs:
       # in, and the `simulate_partial` pass that followed closed it — ending a fault nobody
       # had fixed. Each issue step below chooses this title before it looks the issue up.
       AUDIT_DRILL_ISSUE: 'Main health: a drill of the audit issue steps (nothing was judged)'
+      # The pull-request issue is filed by a step of its own, and its two branches are the
+      # file and the close. A drill stages the log that step reads, so it files and keeps an
+      # issue of its own: under the real title a canned finding would read as a head nobody
+      # fixed, and the staged clear beside it would close that false finding.
+      PR_RUNS_DRILL_ISSUE: 'Main health: a drill of the pull-request issue step (nothing was read)'
     # No concurrency group: a dispatch, a scheduled run and a push are not three attempts
     # at one commit, and none of them should replace another while it waits.
     steps:
@@ -201,7 +303,10 @@ jobs:
           exit 1
 
       # Stdlib only, so there is nothing to install: the script asks two URLs. The output
-      # is kept for the next step, which only runs when this one fails.
+      # is kept for the next step, which only runs when this one fails. What that output
+      # carries is not only log text: each streak notice and each `escalate: ` line is also
+      # a `::notice` or `::warning` command, so the check run this step reports carries the
+      # dated notice and the escalation where a reader without a token can see them.
       - name: Judge every required check on the tip of main
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -219,6 +324,22 @@ jobs:
         run: |
           # canned main-health partial: this state is staged, not read from the tip
           printf 'state: partial (6 passed, 0 red, 2 pending, 0 missing)\n' > main-health.log
+
+      # The deadline step has two outcomes a settled `main` does not produce: an escalation
+      # that files one issue, and a walk cut short, whose silence must leave that issue
+      # open. Each drill stages the log the step reads, after the audit and with no failure,
+      # so the last step runs as it does on a real success. Nothing is read from the tip.
+      - name: Stage an escalation for the deadline issue
+        if: ${{ inputs.simulate_escalation }}
+        run: |
+          # canned main-health escalation: this line is staged, not read from the tip
+          printf 'escalate: Workers Builds: cloudflarediagnostictool-v1: GitHub Actions concluded failure on every commit of main that ran it for at least 9 day(s), back to 2026-12-01, past the 7-day deadline this audit gives a check nobody requires; this line was asked for with workflow_dispatch, so no check was judged and nothing was read from the tip\n' > main-health.log
+
+      - name: Stage a cut walk for the deadline issue
+        if: ${{ inputs.simulate_cut_walk }}
+        run: |
+          # canned main-health cut walk: this line is staged, not read from the tip
+          printf 'walk: incomplete (0 commit(s) walked before a read failed, so a streak the deadline applies to may not have been dated)\n' > main-health.log
 
       - name: Open or refresh the audit issue
         if: failure()
@@ -313,6 +434,14 @@ jobs:
           # the step would exit 0, and the issue would stay open over a fault already
           # fixed. pipefail makes that failure the step's own.
           set -o pipefail
+          # A staged deadline log judged nothing either, so this step closes nothing at all:
+          # the real audit issue and the deadline issue both stay as they are, and the next
+          # run that judged the tip decides them. Only the two deadline drills reach here
+          # with a staged log; a scheduled or pushed run carries no inputs.
+          if [ "${{ inputs.simulate_escalation }}" = 'true' ] || [ "${{ inputs.simulate_cut_walk }}" = 'true' ]; then
+            echo "::notice::the main health audit was drilled with a deadline drill: no check was judged, and this step closes no issue"
+            exit 0
+          fi
           # A staged pass judged nothing, so it closes the drill's issue and never the real
           # one: the same dispatch while `main` was red would otherwise end a fault nobody
           # had fixed. The sentence saying so is printed here, before the lookup, because
@@ -357,5 +486,185 @@ jobs:
             number=$(gh issue list --state open --limit 1000 --json number,title --jq ".[] | select(.title == \"$AUDIT_ISSUE\") | .number" | head -1)
             if [ -n "$number" ]; then
               gh issue close "$number" --comment "A drill's issue is closed by the next passing run: the main health audit passed on run $run_url, and the drill that filed this asked for a failure rather than finding one."
+            fi
+          fi
+
+      # The streak notice above is filed nowhere, and it should not be: a check nothing
+      # requires cannot gate a merge, and no push to this repository can repair a build that
+      # fails before it reads the tree. It does have a deadline, counted by the audit, so a
+      # streak past it is printed as an `escalate: ` line instead. This step turns those
+      # lines into one issue, found by its title, so a run of either cron files one
+      # issue rather than one comment per run; a run that prints none closes it, so an issue
+      # left behind by a check that went green does not read as current. A walk that stopped
+      # short is the exception, on its budget or on a read that failed: it dated nothing past
+      # the deadline, and the audit says so in one `walk: ` line, so this step leaves the
+      # issue open rather than ending a deadline over a streak it could not date. It runs on
+      # success because a run that
+      # failed already has its own issue from the step above, and one run with two issues is
+      # two places to read.
+      - name: File one issue for a non-required check past its deadline
+        if: success()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          DEADLINE_ISSUE: 'Main health: a non-required check has been red on every recent commit past its deadline'
+          # A deadline drill stages the log this step reads, so it files and keeps an issue
+          # of its own rather than the one a real deadline is reported in.
+          DEADLINE_DRILL_ISSUE: 'Main health: a drill of the deadline issue step (nothing was judged)'
+        run: |
+          set -o errexit
+          # The lookup pipes `gh` into `head`, and a pipeline reports the status of its last
+          # command: without pipefail a refused lookup reads as "no issue open" and the step
+          # exits 0 with the escalation filed nowhere.
+          set -o pipefail
+          escalated=$(grep '^escalate: ' main-health.log || true)
+          # A walk that stopped short has not dated a streak past the deadline it stopped
+          # short of, so its run printing no escalation is not a clear: the audit says so in
+          # a `walk: ` line, and only a walk that finished may close the issue.
+          walk=$(sed -n 's/^walk: \([a-z]*\).*/\1/p' main-health.log | head -1)
+          # A deadline drill stages the log this step reads, so it files and keeps an issue
+          # of its own: under the real title its escalation would read as a check past its
+          # deadline that no push can repair, and the cut walk beside it would leave that
+          # false finding open. A failed audit never reaches here, and a scheduled or
+          # pushed run carries no inputs.
+          drilled=''
+          if [ "${{ inputs.simulate_escalation }}" = 'true' ] || [ "${{ inputs.simulate_cut_walk }}" = 'true' ]; then
+            DEADLINE_ISSUE="$DEADLINE_DRILL_ISSUE"
+            drilled='true'
+          fi
+          number=$(gh issue list --state open --limit 1000 --json number,title --jq ".[] | select(.title == \"$DEADLINE_ISSUE\") | .number" | head -1)
+          run_url="${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+          if [ -n "$escalated" ]; then
+            # One issue, not one per run, and no comment on an open one: it already says
+            # this, and a second one would be the repetition the deadline exists to stop.
+            # A closed issue is a streak that cleared, so the next one files a fresh issue.
+            if [ -z "$number" ]; then
+              list=$(printf '%s\n' "$escalated" | sed 's/^escalate: /- /')
+              body=$(printf 'The main health audit on run %s found a check no merge waits on that has stayed red on every recent commit past the deadline this audit gives one. No push to this repository repairs a build that fails before it reads the tree, which is why this is one issue rather than a failing run.\n\n%s\n\nThe lines came from %s, which is where the checks behind them are read.' "$run_url" "$list" "$run_url")
+              gh issue create --title "$DEADLINE_ISSUE" --body "$body"
+            fi
+          elif [ -n "$number" ]; then
+            if [ "$walk" = 'incomplete' ]; then
+              echo "::notice::the streak walk stopped short on this run, so no escalation line here is not a clear: the deadline issue stays open for a run that can date the streak"
+            else
+              gh issue close "$number" --comment "The main health audit on run $run_url no longer finds a non-required check red past its deadline, so this issue closes. Another one that reaches the deadline files a new issue."
+            fi
+          fi
+          # A drill's issue is closed by the next successful run that is not a drill, so one
+          # left behind does not read as a deadline nobody met. The lookup is the same one,
+          # by the drill title, and this is the step's second use of it.
+          if [ -z "$drilled" ]; then
+            DEADLINE_ISSUE="$DEADLINE_DRILL_ISSUE"
+            number=$(gh issue list --state open --limit 1000 --json number,title --jq ".[] | select(.title == \"$DEADLINE_ISSUE\") | .number" | head -1)
+            if [ -n "$number" ]; then
+              gh issue close "$number" --comment "A drill's issue is closed by the next successful run that is not a drill: the main health audit on run $run_url read the deadline step for real, and the drill that filed this asked for an escalation rather than finding one. No check was judged by that drill."
+            fi
+          fi
+
+      # A required check that is never created is the one gate no red row reports: the
+      # pull request reads "Expected - waiting for status to be reported" for as long as
+      # it stays open, and nothing fails. Two heads here have done that (`584658e` and
+      # `f513254`), so this reads every open pull request's head and names one that did not
+      # start both `ci.yml` and `pin-review.yml`, or whose run waits for approval on a fork.
+      # Any other workflow's run posts check runs from the same app, so the app alone says
+      # nothing about the gate. It runs on a pass alone: a failed audit already files its
+      # own issue, and one run with two issues is two places to read. The read never fails
+      # this job — a gate waiting on a status is a fault to report, not a fault in the
+      # tree — so its last line says whether every head was read.
+      - name: Find open pull requests whose head has no run of the gate
+        if: success()
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -o pipefail
+          python3 Tools/check-pr-runs.py 2>&1 | tee pr-runs.log
+
+      # The file and close branches of the step below are the two outcomes a settled
+      # repository does not produce on demand: no open head is stalled today, and a clear is
+      # what the next run gets after a repair. Each drill stages the log that step reads,
+      # after the read above and with no failure, so the step runs as it does on a real pass
+      # and the two dispatches run back to back: the first files the drill's issue, and the
+      # second closes it. Nothing is read from a head here either.
+      - name: Stage a stalled head for the pull-request issue
+        if: ${{ inputs.simulate_pr_stall }}
+        run: |
+          # canned pull-request stall: this line is staged, not read from any head
+          printf 'stalled: pull request #0 (canned-branch) at 0000000 has no run of ci.yml or pin-review.yml 1.0h after that head landed (2026-01-01T00:00:00Z): it has no workflow run at all, so the required checks on it will wait for a status nothing sends; this line was asked for with workflow_dispatch, no head was read\nstate: complete\n' > pr-runs.log
+
+      - name: Stage a clear for the pull-request issue
+        if: ${{ inputs.simulate_pr_clear }}
+        run: |
+          # canned pull-request clear: this state is staged, not read from any head
+          printf 'state: complete\n' > pr-runs.log
+
+      # One issue, found by its title, rather than a comment per run: this workflow runs
+      # every fifteen minutes, and the finding is the same set until the heads are fixed.
+      # A run that names no head closes the issue, so one left behind does not read as
+      # current. A read that could not answer is not a clear, so `state: incomplete`
+      # leaves it open for a run that can judge every head.
+      - name: File one issue for a head with no Actions run
+        if: success()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          PR_RUNS_ISSUE: 'Main health: an open pull request has no run of ci.yml or pin-review.yml'
+        run: |
+          set -o errexit
+          # The lookup pipes `gh` into `head`, and a pipeline reports the status of its
+          # last command: without pipefail a refused lookup reads as "no issue open",
+          # the step exits 0, and the issue is filed again on the next run.
+          set -o pipefail
+          stalled=$(grep '^stalled: ' pr-runs.log || true)
+          state=$(sed -n 's/^state: \([a-z]*\).*/\1/p' pr-runs.log | head -1)
+          # A drill stages the log this step reads, so it files and keeps an issue of its
+          # own: under the real title a canned finding would read as a head nobody fixed,
+          # and the staged clear beside it would close that false finding. The choice sits
+          # before the lookup, which is what names the issue. A scheduled or pushed run
+          # carries no inputs.
+          drilled=''
+          if [ "${{ inputs.simulate_pr_stall }}" = 'true' ] || [ "${{ inputs.simulate_pr_clear }}" = 'true' ]; then
+            PR_RUNS_ISSUE="$PR_RUNS_DRILL_ISSUE"
+            drilled='true'
+          fi
+          number=$(gh issue list --state open --limit 1000 --json number,title --jq ".[] | select(.title == \"$PR_RUNS_ISSUE\") | .number" | head -1)
+          run_url="${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+          if [ -n "$stalled" ]; then
+            # One issue, not one per run, and no comment on an open one: it already says
+            # this, and the sets are read from the same read. A closed issue is a set that
+            # cleared, so the next one files a fresh issue.
+            if [ -z "$number" ]; then
+              list=$(printf '%s\n' "$stalled" | sed 's/^stalled: /- /')
+              # A staged finding judged nothing, so the sentence saying so goes first; the
+              # body is otherwise the one a real finding files, which is what the drill is
+              # for. The claim below is not replaced, only prefixed.
+              canned=''
+              if [ "$drilled" = 'true' ]; then
+                # The trailing space keeps the blank line: a command substitution strips
+                # the newlines at the end of printf's answer, so the space holds them and
+                # the line below takes it off. Without that, the canned sentence ran on
+                # into the one it introduces.
+                canned=$(printf 'The main health audit was drilled with simulate_pr_stall on run %s. No head of any pull request was read, so nothing here is known to be stalled: the line below is canned, and it is the one a real finding files.\n\n ' "$run_url")
+                canned=${canned% }
+              fi
+              body=$(printf '%sThe main health audit on run %s found an open pull request whose required checks cannot report: its head did not start both ci.yml and pin-review.yml, or GitHub holds one of those runs for approval on a fork. Every required check is a job in one of the two.\n\n%s\n\nThe lines came from %s, where the heads are read. An empty commit on the branch starts both workflows, since both trigger on pull_request; a dispatch of ci.yml on it starts that one only, because pin-review.yml has no workflow_dispatch; and a held run starts when a maintainer approves it on the Checks page of the pull request.' "$canned" "$run_url" "$list" "$run_url")
+              gh issue create --title "$PR_RUNS_ISSUE" --body "$body"
+            fi
+          elif [ -n "$number" ]; then
+            if [ "$state" = 'incomplete' ]; then
+              echo "::notice::a read could not answer on this run, so no stalled head here is not a clear: the pull-request issue stays open for a run that can judge every head"
+            elif [ "$drilled" = 'true' ]; then
+              gh issue close "$number" --comment "The main health audit was drilled with simulate_pr_clear on run $run_url: the stalled line it staged was cleared, so the drill's issue closes. No head of any pull request was read by that drill."
+            else
+              gh issue close "$number" --comment "The main health audit on run $run_url found no open pull request that is missing a run of ci.yml or pin-review.yml or waiting on an approval, so this issue closes. Another one that appears files a new issue."
+            fi
+          fi
+          # A drill's issue is closed by the next successful run that is not a drill, so one
+          # left behind does not read as a head nobody fixed. The lookup is the same one, by
+          # the drill title, and this is the step's second use of it.
+          if [ -z "$drilled" ]; then
+            PR_RUNS_ISSUE="$PR_RUNS_DRILL_ISSUE"
+            number=$(gh issue list --state open --limit 1000 --json number,title --jq ".[] | select(.title == \"$PR_RUNS_ISSUE\") | .number" | head -1)
+            if [ -n "$number" ]; then
+              gh issue close "$number" --comment "A drill's issue is closed by the next successful run that is not a drill: the main health audit on run $run_url read the pull requests for real, and the drill that filed this staged a finding rather than reading one. No head was read by that drill."
             fi
           fi

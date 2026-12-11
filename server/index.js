@@ -24,6 +24,11 @@ const MAX_DOH_JSON_DEPTH = 100;
 const DOH_TIMEOUT_MS = 5000;
 // One message, and the same string in server/index.py, for a request over its deadline.
 const dohTimeoutMessage = () => `DoH request exceeded ${DOH_TIMEOUT_MS / 1000} seconds`;
+// A body that stops before it is complete: a Content-Length it does not fill, a chunked
+// stream that ends before its last chunk, or a connection the peer resets with the body
+// unfinished. The stream leaves `complete` false for each; the shared message says what
+// happened and matches server/index.py.
+const DOH_INCOMPLETE_MESSAGE = 'DoH response ended before its body was complete';
 
 // A timer that fired, a socket the guard closed, a lookup raced against the deadline and
 // a stream destroyed by the abort all mean the same thing: the deadline ended the request,
@@ -238,7 +243,7 @@ const canonicalAddress = (address) => {
 // bound a full run well inside the timeout.
 const traceCandidates = (platform = process.platform) => (platform === 'win32'
   ? [['tracert', ['-d', '-h', '15', '-w', '300']]]
-  : [['traceroute', []], ['tracepath', []]]);
+  : [['traceroute', ['--']], ['tracepath', ['--']]]);
 
 const isDirectExecution = () => {
   const argv1 = process.argv[1];
@@ -252,7 +257,7 @@ const isDirectExecution = () => {
 
 class DiagnosticServer {
   constructor() {
-    this.version = '1.0.1';
+    this.version = '1.0.2';
     this.name = 'Cloudflare Network Diagnostic Tool';
     this.tools = {
       dns_check: {
@@ -344,7 +349,6 @@ class DiagnosticServer {
     // `new URL` already refuses a non-numeric or out-of-range port, which Python now does
     // too.
     const host = url.hostname.replace(/^\[|\]$/g, '');
-    const port = url.port ? Number(url.port) : url.protocol === 'https:' ? 443 : 80;
     const fixture = url.origin === dohTestOrigin();
     if (net.isIP(host)) {
       // A literal is judged before dialing: nothing has to connect to know where it leads,
@@ -367,8 +371,9 @@ class DiagnosticServer {
     // is returned as the result instead of being followed, so an allowed endpoint cannot
     // redirect the server at a private target; Python does the same.
     const signal = AbortSignal.timeout(DOH_TIMEOUT_MS);
+    let response;
     try {
-      const response = await requestDoh(url, fixture, signal);
+      response = await requestDoh(url, fixture, signal);
       if (response.statusCode === 101 || (response.statusCode >= 300 && response.statusCode < 400)) {
         // Report protocol switches and redirects with their status and an empty body.
         // Neither an upgraded stream nor a 3xx body can stall the request.
@@ -397,7 +402,16 @@ class DiagnosticServer {
         // The connection-time lookup failed: the shared message, not the resolver's wording.
         return { tool: 'doh_test', url: input, status: 'error', error: DNS_NO_ANSWER, timestamp: timestamp() };
       }
-      return { tool: 'doh_test', url: input, status: 'error', error: dohTimedOut(error, signal) ? dohTimeoutMessage() : error.message, timestamp: timestamp() };
+      if (dohTimedOut(error, signal)) {
+        return { tool: 'doh_test', url: input, status: 'error', error: dohTimeoutMessage(), timestamp: timestamp() };
+      }
+      // A response whose body stopped early, or whose connection was reset while the body
+      // was still arriving: the stream sees an incomplete message, so the result is a
+      // failed request rather than the stream's own error.
+      if (response && response.complete === false) {
+        return { tool: 'doh_test', url: input, status: 'error', error: DOH_INCOMPLETE_MESSAGE, timestamp: timestamp() };
+      }
+      return { tool: 'doh_test', url: input, status: 'error', error: error.message, timestamp: timestamp() };
     }
   }
 
@@ -455,7 +469,9 @@ class DiagnosticServer {
 
   async callTool(name, args) {
     if (typeof name !== 'string') throw new TypeError('tool name must be a string');
-    const tool = this.tools[name];
+    // Own keys only: `this.tools['constructor']` is Object's function, which passed the
+    // old truthiness test and then failed on `inputSchema` with an internal message.
+    const tool = Object.hasOwn(this.tools, name) ? this.tools[name] : undefined;
     if (!tool) throw new Error(`Unknown tool '${name}'`);
     if (!args || typeof args !== 'object' || Array.isArray(args)) throw new TypeError('arguments must be a JSON object');
     for (const key of tool.inputSchema.required || []) {
@@ -512,6 +528,10 @@ class DiagnosticServer {
   }
 
   async run(input = process.stdin, output = process.stdout) {
+    // Without an encoding each chunk is a Buffer, and `buffer += chunk` decodes it on its
+    // own: a multi-byte character split across two chunks became two U+FFFD. The
+    // stream's decoder carries the partial character to the next chunk.
+    if (typeof input.setEncoding === 'function') input.setEncoding('utf8');
     let buffer = '';
     for await (const chunk of input) {
       buffer += chunk;

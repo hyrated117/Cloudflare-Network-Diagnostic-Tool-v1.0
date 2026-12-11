@@ -81,7 +81,10 @@ A tool that completes but fails returns a normal result with
 
 - `403`/`429` usually means rate limiting or a provider that expects `POST`; this
   tool always sends `GET` with `Accept: application/dns-json`.
-- `status: "error"` also covers TLS failures and the 5 second timeout.
+- `status: "error"` also covers TLS failures, the 5 second timeout, and a body that
+  stops before it is complete, whether a `Content-Length` it does not fill, a chunked
+  stream without its last chunk, or a connection the peer resets mid-body (reported as
+  `DoH response ended before its body was complete`).
 - Non-JSON bodies come back as `{"raw": …}`, cut to the first 4096 characters on both
   servers. Both stop reading at 64 KiB and return
   `status: "error"` with the HTTP `statusCode` for a larger body.
@@ -125,10 +128,11 @@ A tool that completes but fails returns a normal result with
   Python a traceback — so capture stderr (`2>/dev/null` hides exactly that).
 - `PYTHONUNBUFFERED=1` (the installers set it) only affects output buffering; it
   does not enable logging. Timestamps appear inside tool results, not in logs.
-- Only three installers log, and they write `install.log` inside
-  `~/.local/cloudflare-mcp/`: `install-mcp-server.py`, `installers/cli.js` and
-  `install-mcp-unified.sh`. `install-mcp-server.sh` and both PowerShell installers
-  write no log, so `%APPDATA%\Cloudflare-MCP\install.log` never appears.
+- Only three installers log, and they write `install.log` inside the install folder,
+  `~/.local/cloudflare-mcp/` or `%APPDATA%\Cloudflare-MCP\` on Windows:
+  `install-mcp-server.py`, `installers/cli.js` and `install-mcp-unified.sh`.
+  `install-mcp-server.sh` and both PowerShell installers write no log, so a folder
+  where only those ran has none.
 
 ## Performance
 

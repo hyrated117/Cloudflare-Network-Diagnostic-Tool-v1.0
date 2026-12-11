@@ -120,7 +120,14 @@ Sends a GET request to a caller-supplied DNS-over-HTTPS endpoint.
   at most the first 4096 characters of it. A body nesting objects or arrays more than 100
   levels deep is not parsed either: it comes back as that same `raw` text, so a hostile
   endpoint cannot exhaust the parser's stack, and both servers answer such a body
-  identically.
+  identically. A body that stops before it is complete — a `Content-Length` it does not
+  fill, a chunked stream that ends before its last chunk, or a connection the peer resets
+  with the body unfinished — is a failed request rather than a short success: both servers
+  return `DoH response ended before its body was complete`, so a reset cannot surface as
+  the platform's own error on one of them. `Tools/check-conformance.py` serves a
+  `Content-Length` body and a chunked one cut short from its loopback fixture, resets both
+  from another, resets a third over TLS after a handshake the servers verify, and asserts
+  the result on each server.
 - A URL whose host is a loopback, private or link-local address is rejected with
   `url must not target a loopback, private or link-local address`. That covers
   `127.0.0.0/8`, `::1`, `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`,
@@ -179,7 +186,8 @@ connects to may match a blocked range, and redirects are not followed.
 ## trace_route
 
 Runs the platform's traceroute: `traceroute`, falling back to `tracepath` on
-Linux/macOS, and `tracert -d -h 15 -w 300` on Windows.
+Linux/macOS, passing `--` before the destination, and `tracert -d -h 15 -w 300` on
+Windows.
 
 - 20 second timeout, argv array (no shell), destination must contain no whitespace
   and must not start with `-`.

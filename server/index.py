@@ -5,7 +5,6 @@ import decimal
 import http.client
 import ipaddress
 import json
-import logging
 import math
 import os
 import socket
@@ -35,6 +34,10 @@ DNS_INVALID = "domain is not a valid hostname"
 # "no addresses" keeps the two servers' answers identical.
 DNS_NO_ANSWER = "domain does not resolve"
 DOH_BLOCKED_MESSAGE = "url must not target a loopback, private or link-local address"
+# A body that stops before it is complete: a Content-Length it does not fill, or a chunked
+# stream that ends before its last chunk. Node's stream reports both as `aborted`; one
+# message keeps the two servers' answers identical and says what happened.
+DOH_INCOMPLETE_MESSAGE = "DoH response ended before its body was complete"
 # The connect, status line, headers and body, after the name is resolved; see
 # read_with_deadline() and docs/Modules.md.
 DOH_TIMEOUT_SECONDS = 5
@@ -63,7 +66,8 @@ BLOCKED_DOH_NETWORKS = tuple(
 
 
 def doh_timeout_message():
-    """One message, and the same string in server/index.js, for a request over its deadline."""
+    """One message, and the same string in server/index.js, for a request
+    over its deadline."""
     return f"DoH request exceeded {DOH_TIMEOUT_SECONDS} seconds"
 
 
@@ -96,7 +100,8 @@ class CheckedHTTPConnection(http.client.HTTPConnection):
     guard = None
 
     def open_socket(self, timeout):
-        """A connected TCP socket: a literal dialed as itself, a name through the resolver."""
+        """A connected TCP socket: a literal dialed as itself,
+        a name through the resolver."""
         try:
             literal = ipaddress.ip_address(self.host)
         except ValueError:
@@ -187,10 +192,6 @@ class DeadlineGuard:
             self._timer = None
 
 
-logging.basicConfig(level=logging.INFO, stream=sys.stderr, format="%(asctime)s - %(name)s - %(levelname)s - %(message)s")
-logger = logging.getLogger(__name__)
-
-
 def now():
     """UTC with milliseconds and a `Z`, the exact shape `new Date().toISOString()` gives.
 
@@ -206,7 +207,9 @@ def trace_candidates():
         # Windows ships tracert rather than traceroute. -d skips reverse DNS and
         # -h/-w bound a full run well inside the 20 second timeout.
         return [("tracert", ["-d", "-h", "15", "-w", "300"])]
-    return [("traceroute", []), ("tracepath", [])]
+    # `--` ends option parsing, so the destination can never be read as a flag even if the
+    # leading-dash check above it is ever relaxed.
+    return [("traceroute", ["--"]), ("tracepath", ["--"])]
 
 
 def find_on_path(command):
@@ -389,12 +392,22 @@ def read_with_deadline(response, deadline):
     not there a read cannot be given a timeout, so it is made in a worker thread and
     waited for only as long as the deadline allows (`bounded_read`); the loop's own clock
     check also ends a body that arrives a chunk at a time.
+
+    A connection the peer resets mid-body is raised as the cut it is —
+    `http.client.IncompleteRead` — rather than as the platform's own `ConnectionResetError`,
+    so the caller answers it with the shared incomplete-body message, the way it answers a
+    body that ends short of its `Content-Length`.
     """
     read = getattr(response, "read1", None) or getattr(getattr(response, "fp", None), "read1", None)
     if read is None:
-        return bounded_read(response.read, MAX_DOH_BYTES + 1, deadline)
+        try:
+            return bounded_read(response.read, MAX_DOH_BYTES + 1, deadline)
+        except ConnectionResetError:
+            # A reset is the body stopping short, not a different answer: see the loop below.
+            raise http.client.IncompleteRead(b"") from None
     chunks = []
     remaining_bytes = MAX_DOH_BYTES + 1
+    ended = False
     while remaining_bytes > 0:
         remaining = deadline - time.monotonic()
         if remaining <= 0:
@@ -402,19 +415,32 @@ def read_with_deadline(response, deadline):
         handle = getattr(getattr(response, "fp", None), "raw", None)
         handle = getattr(handle, "_sock", None)
         size = min(65536, remaining_bytes)
-        if handle is not None:
-            try:
-                handle.settimeout(remaining)
-            except OSError:
-                pass
-            chunk = read(size)
-        else:
-            # No socket to set a timeout on: the read is bounded by the clock instead.
-            chunk = bounded_read(read, size, deadline)
+        try:
+            if handle is not None:
+                try:
+                    handle.settimeout(remaining)
+                except OSError:
+                    pass
+                chunk = read(size)
+            else:
+                # No socket to set a timeout on: the read is bounded by the clock instead.
+                chunk = bounded_read(read, size, deadline)
+        except ConnectionResetError:
+            # The peer reset the connection with the body unfinished, and the platform's
+            # error for that must not become the tool's answer: Node's stream reports the
+            # same cut as an incomplete message. Raising it as the cut the `IncompleteRead`
+            # arm in `doh_test` already answers gives both servers the shared message, with
+            # the deadline still winning when the clock closed the socket.
+            raise http.client.IncompleteRead(b"") from None
         if not chunk:
+            ended = True
             break
         chunks.append(chunk)
         remaining_bytes -= len(chunk)
+    # `read1` stops at a clean end of stream without raising, unlike `read()`: a body that
+    # ended with bytes still promised by Content-Length is the cut `read()` would raise for.
+    if ended and getattr(response, "length", None):
+        raise http.client.IncompleteRead(b"")
     return b"".join(chunks)
 
 
@@ -590,7 +616,7 @@ class DiagnosticServer:
     """MCP-style JSON-RPC stdio server with network diagnostic tools."""
 
     def __init__(self):
-        self.version = "1.0.1"
+        self.version = "1.0.2"
         self.name = "Cloudflare Network Diagnostic Tool"
         self.tools = {
             "dns_check": {
@@ -762,6 +788,14 @@ class DiagnosticServer:
             # The address that answered is one the tool must not reach. Like a refused
             # literal, that is a protocol error rather than a request that failed.
             raise
+        except http.client.IncompleteRead:
+            # The body stopped before it was complete: a Content-Length it did not fill, or a
+            # chunked stream that ended before its last chunk. Both servers report that as a
+            # failed request rather than a short success (docs/Modules.md). But when the
+            # deadline closed the socket mid-body, the cut is the clock's rather than the
+            # endpoint's, and the shared timeout message wins.
+            error = doh_timeout_message() if guard.expired else DOH_INCOMPLETE_MESSAGE
+            return {"tool": "doh_test", "url": url, "status": "error", "error": error, "timestamp": now()}
         except socket.gaierror:
             # The transport's own lookup failed — a name that stopped resolving, or one the
             # pre-flight read differently. The shared message, not the resolver's wording,
@@ -907,6 +941,13 @@ class DiagnosticServer:
         return None if notification else {"jsonrpc": "2.0", "id": msg_id, "result": result}
 
     def run(self):
+        # JSON-RPC over stdio is UTF-8. Python would otherwise use the locale's encoding:
+        # cp1252 on a Windows pipe turned `é` into `Ã©`, and under a UTF-8 locale a stray
+        # invalid byte became a lone surrogate (surrogateescape) that was written back
+        # out, where Node substitutes U+FFFD. `replace` gives both servers one answer.
+        reconfigure = getattr(sys.stdin, "reconfigure", None)
+        if reconfigure is not None:
+            reconfigure(encoding="utf-8", errors="replace")
         for raw_line in sys.stdin:
             line = raw_line.strip()
             if not line:

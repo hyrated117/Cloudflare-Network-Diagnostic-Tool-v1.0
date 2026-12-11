@@ -3,7 +3,7 @@
 unpinned code, drop half of a command without saying so, discard a command's failure, or
 cancel a run that is waiting for a runner.
 
-All 25 checks are about failures GitHub reports as nothing at all.
+All 27 checks are about failures GitHub reports as nothing at all.
 Triggers: a `branches:` filter on `pull_request` only matches a pull request whose base
 branch is listed. `main` is the only long-lived branch, so the filter looks harmless,
 but a pull request from a fork targets the fork's own branch, and the filter skips
@@ -116,8 +116,10 @@ workflow it names — every `.yml` it mentions must exist and must run that file
 `run:` block, and a reason that names no workflow fails, because a file some other
 workflow happens to mention backs no claim at all — unless it is in `NOT_IN_CI` with why
 nothing in CI can run it at all, which keeps an exception a visible line instead of a
-reason nobody can check. That table is empty: every skip's reason names a workflow that
-runs the file, so nothing in CI is excused from running it.
+reason nobody can check. That table holds one entry: `check-workers-builds.py` needs the
+commit to judge and one from before the disconnect, which only the person running Part C
+of the runbook has, so nothing in CI is excused from running anything a workflow could
+run.
 
 Unrun tools: the runner discovers the suite by two filename families, so a script in
 `Tools/` under any other name is run by nothing and reported by nothing — the same gap,
@@ -129,7 +131,8 @@ what discovers the rest.
 
 One list: the runner discovers the suite from the directory listing, so nothing may keep
 a second one. A workflow step that names a suite file with nothing after it re-runs what
-the runner already runs, and `README.md`, `CONTRIBUTING.md` or `.github/copilot-instructions.md` doing
+the runner already runs, and `README.md`, `CONTRIBUTING.md` or
+`.github/copilot-instructions.md` doing
 the same is that second list where a reader — a person, or Copilot coding agent — will follow
 it: a check that lands tomorrow is run by CI and absent from the list, with nothing to
 show it. Those documents must name the runner, and may name a suite file only when the
@@ -180,7 +183,8 @@ whether the stored ruleset still requires the checks `main` pins and still carri
 `.github/workflows/main-health-audit.yml` whether the tip of `main` currently passes those
 checks, and `.github/workflows/verify-release-audit.yml` whether every published release
 has a green `verify-release.yml` run created after it was published — the half
-`release.yml`'s dispatch cannot report, since `gh workflow run` only asks for a run. None is gated by any other run, and each asks GitHub rather than reading the tree,
+`release.yml`'s dispatch cannot report, since `gh workflow run` only asks for a run.
+None is gated by any other run, and each asks GitHub rather than reading the tree,
 so any of them can stop working
 quietly in six ways: a dropped `schedule` or `workflow_dispatch` takes away the cron or the
 hand start, which the push to `main` hides by still producing green runs, a dropped
@@ -195,7 +199,8 @@ run which keeps `Tools/check-audit-runs.py` green instead of a hand dispatch, an
 `branches:` filter that leaves `main` out or excludes it after matching it, a
 `branches-ignore:` naming it, a
 filter on tags alone, a `paths:` or `paths-ignore:` filter that runs nothing for some
-merges, or a `push:` that is neither a mapping nor null refreshes nothing. A job must keep its
+merges, or a `push:` that is neither a mapping nor null refreshes nothing. A job must
+keep its
 timeout, the step must hand the audit script (`Tools/check-pins.py`,
 `Tools/check-ruleset.py`, `Tools/check-main-health.py` and
 `Tools/check-verify-release.py`, one each) to an interpreter
@@ -294,6 +299,31 @@ interpreter rather than name it in an `echo`; set `GITHUB_TOKEN` to
 `${{ secrets.GITHUB_TOKEN }}` in the step's own env or the job's, since the unauthenticated
 quota fails every lookup with `HTTP 403`; and hold only `contents: read`, because the
 lookups need nothing else.
+
+Alert register on a pull request: `.github/workflows/security-scan.yml` compares
+`docs/Security-Alerts.md` with the code-scanning API for a pull request that changes the
+register, the checker or that workflow, report-only, because the register records what
+GitHub stores rather than what the branch changes. Its path list sits in a guard step and
+not on the trigger: a `paths:` filter scopes the whole workflow, so listing the register
+there would also stop the dependency audit running on a pull request that changes a
+lockfile. Three things make that arrangement silent when dropped — a path left out of the
+path list its `git diff --no-renames` feeds, so the pull request that edits that one file
+is compared on the merge alone, and `--report-only` missing from the interpreter line
+that runs the base branch's checker, so a branch is failed over a tab another merge can
+move. The line is held rather than the word, because the step also asks whether the base
+copy knows the flag, and a guard that only greps for it would pass with the comparison
+running for real.
+
+Base branch reads: a step that runs, tests, passes on or exports `github.base_ref` needs a
+pull request, because only a pull request has a base branch. A push, the cron and a
+dispatch leave it empty, so such a step reads nothing, or fails on an empty path, with no
+run saying which happened. The read is an expression — the `${{ }}` bodies a field holds, and
+the whole of an `if:` — so a message repeating the name reads nothing, and
+`github['base_ref']` is the same read as the dotted form. Its `if:` is held to the alert
+register's guard limit, so a disjunction, a negation, an ordering, a second event beside the
+pull request, or a comparison taken of the bracketed guard fails there too. That is why
+`security-scan.yml` compares the register in two steps: the base copy's comparison runs on a
+pull request alone, and the merge's own check needs no base.
 
 Stale-audit repair: `.github/workflows/dispatch-stale-audits.yml` starts an audit that
 `Tools/check-audit-runs.py` reports as stale, and it is held apart from the audits
@@ -485,6 +515,181 @@ REVIEW_FILTERS = ("paths", "paths-ignore")
 # `steps.<id>.outputs.<name>` in the audit step's `if:`, which is the gate the paths
 # filter became once it moved out of the trigger.
 REVIEW_GATE = re.compile(r"steps\.([\w-]+)\.outputs\.")
+# The alert register's pull-request comparison: `security-scan.yml` diffs a pull request
+# against its base branch in a guard step, because a `paths:` filter on the trigger scopes
+# the whole workflow and would stop the dependency audit running on a pull request that
+# changes a lockfile. The three paths are what the comparison is for, and `--report-only`
+# keeps a merge's verdict off the branch; a drop of either reads as "nothing to compare"
+# on every pull request, with no run saying so.
+ALERT_WORKFLOW = "security-scan.yml"
+ALERT_REGISTER = "docs/Security-Alerts.md"
+ALERT_SCRIPT = "Tools/check-security-alerts.py"
+ALERT_GUARD_PATHS = (
+    ALERT_REGISTER,
+    ALERT_SCRIPT,
+    ".github/workflows/" + ALERT_WORKFLOW,
+)
+ALERT_GUARD_DIFF = "git diff --no-renames"
+# The guard's path list: `for path in docs/... Tools/... .github/...; do`. The loop is
+# held rather than the step's text, because the step also prints those paths in the
+# summary sentence it writes when it skips, which names a path it no longer checks.
+ALERT_PATH_LOOP = re.compile(r"\bfor\s+path\s+in\s+([^;\n]+)")
+ALERT_MODE = "--report-only"
+# The interpreter line that runs the base branch's checker report-only. It is the line and
+# not the word, because the step also asks whether the base copy knows the flag: a guard
+# that greps for it would pass with the comparison running for real.
+ALERT_MODE_CALL = re.compile(
+    r"\bpython3?(?:\.\d+)?\b[^\n;&|]*"
+    + re.escape(ALERT_SCRIPT)
+    + r"\b[^\n;&|]*"
+    + re.escape(ALERT_MODE)
+)
+# The guard's own `if:` must stay limited to a pull request. A push, the cron and a
+# dispatch carry no base branch, so `github.base_ref` is empty and the three-dot diff
+# names an empty base: the job would fail on the merge that changed the register instead
+# of comparing it, and nobody would read that as the guard having moved.
+# A disjunction adds a way in: `github.event_name == 'pull_request' || true` still names
+# the pull request and no longer limits the step to one.
+ALERT_WIDENING = "||"
+# The event compared with a value, on either side of the operator, and a group may hold
+# either operand, so `github.event_name == ('push')` is still a comparison with a push.
+EVENT_GUARD_COMPARISON = (
+    r"(?:github\.event_name\s*(?:==|!=|>=|<=|>|<)"
+    r"|(?:==|!=|>=|<=|>|<)\s*github\.event_name\b)"
+)
+# So does a negation around the comparison: `!(github.event_name == 'pull_request')` names
+# the pull request inside the brackets and runs on every event outside them, and another
+# operand in the brackets does not help: `!(true && github.event_name == 'pull_request')`
+# runs on a push. An inequality holds a `!` of its own, so the lookahead passes one by.
+ALERT_GUARD_NEGATION = re.compile(
+    r"!(?!=)\s*\(\s*(?:[^()]|\([^()]*\))*"
+    + EVENT_GUARD_COMPARISON
+    + r"|!(?!=)\s*\(*\s*(?:github\.event_name\b|'pull_request')"
+)
+# And a bracket is a value of its own: `(github.event_name == 'pull_request') == false`
+# names the pull request inside it and runs on every event the brackets leave out, and the
+# same comparison the other way round does too. The brackets have to hold the comparison for
+# this to be the fault, so a grouped value compared with the event, `('pull_request') ==
+# github.event_name`, is left to the rule that decides what the comparison names.
+ALERT_GUARD_RESULT_COMPARISON = re.compile(
+    r"\(\s*(?:[^()]|\([^()]*\))*"
+    + EVENT_GUARD_COMPARISON
+    + r"(?:[^()]|\([^()]*\))*\)\s*(?:==|!=|>=|<=|>|<)"
+    r"|(?:==|!=|>=|<=|>|<)\s*\(\s*(?:[^()]|\([^()]*\))*"
+    + EVENT_GUARD_COMPARISON
+    + r"(?:[^()]|\([^()]*\))*\)"
+)
+# And a conjunction can add one just as quietly: `github.event_name == 'pull_request' &&
+# github.event_name == 'push'` names the pull request and runs on a push as well. Every
+# comparison the `if:` makes against the event is read, on either side of the operator, so
+# the event named beside `github.event_name` has to be the pull request each time. The
+# operator is read too: a `!=` admits every event it does not exclude, and `>`, `<`, `>=`
+# and `<=` order two strings without asking which event this is. The value is a quoted
+# string or a bare word, and a group around the value is read through.
+EVENT_VALUE = r"\(*\s*(?:'[^']*'|[A-Za-z0-9_.\-]+)\s*\)*"
+ALERT_EVENT_COMPARISON = re.compile(
+    r"\bgithub\.event_name\s*(?P<op_after>==|!=|>=|<=|>|<)\s*(?P<after>"
+    + EVENT_VALUE
+    + r")"
+    r"|(?P<before>"
+    + EVENT_VALUE
+    + r")\s*(?P<op_before>==|!=|>=|<=|>|<)\s*github\.event_name\b"
+)
+# An expression holds no double-quoted string, so only the single-quoted event is read.
+ALERT_EVENT_ALLOWED = ("'pull_request'",)
+# A step that runs, tests, passes on or exports `github.base_ref` needs a base branch, and
+# only a pull request has one: a push, the cron and a dispatch leave it empty, so the step
+# reads nothing or fails on an empty path, and no run says which. The limit asked of its
+# `if:` is the alert register's guard limit, asked here once for both rules.
+BASE_REF = "github.base_ref"
+BASE_REF_READ = re.compile(r"github\.base_ref\b|github\s*\[\s*['\"]base_ref['\"]\s*\]")
+BASE_REF_FIELDS = ("run", "if", "with", "env")
+# The read is an expression: a message that says the name is empty on a push reads nothing,
+# and neither does a comment naming it. An `if:` is an expression from end to end, and every
+# other field holds one only inside `${{ }}`. The index form names the same value. An
+# expression ends at its own `}}`, not at one a quoted string holds. Finding that end is a
+# walk rather than a pattern: a pattern that skipped a quoted run backtracked on a long run
+# of quotes, which CodeQL reads as a way to stall the check.
+def expression_bodies(text):
+    """The `${{ }}` bodies a field holds, each ended at the `}}` outside its quotes."""
+    bodies = []
+    index = text.find("${{")
+    while index >= 0:
+        start = index + 3
+        cursor = start
+        quoted = False
+        end = -1
+        while cursor < len(text):
+            char = text[cursor]
+            if quoted:
+                if char == "'":
+                    if text[cursor + 1 : cursor + 2] == "'":
+                        cursor += 1
+                    else:
+                        quoted = False
+            elif char == "'":
+                quoted = True
+            elif text.startswith("}}", cursor):
+                end = cursor
+                break
+            cursor += 1
+        if end < 0:
+            break
+        bodies.append(text[start:end])
+        index = text.find("${{", end + 2)
+    return bodies
+
+
+def reads_base_ref(step):
+    """Whether a step reads the base branch in an expression it runs, tests or passes on."""
+    for field in BASE_REF_FIELDS:
+        value = step.get(field)
+        texts = value.values() if isinstance(value, dict) else (value,)
+        for text in texts:
+            text = str(text or "")
+            bodies = (text,) if field == "if" else expression_bodies(text)
+            if any(BASE_REF_READ.search(body) for body in bodies):
+                return True
+    return False
+
+
+def pull_request_limit(limit):
+    """The clause saying why an `if:` admits an event that is not a pull request, or None.
+
+    The question has five parts: the `if:` names the pull request, every comparison against
+    `github.event_name` is an equality against it, no disjunction wraps the comparison, no
+    negation does, and no operator is taken of the bracketed comparison, since `(...) ==
+    false` is the negation written another way. The answer is the finished clause both rules
+    print after a subject of their own, so the two cannot word one fault two ways.
+    """
+    if ALERT_WIDENING in limit:
+        return "holds a `||`, so the other side can admit the step"
+    if ALERT_GUARD_NEGATION.search(limit):
+        return "negates the comparison, so every event the brackets leave out runs it"
+    if ALERT_GUARD_RESULT_COMPARISON.search(limit):
+        return (
+            "compares the bracketed comparison, so `== false` runs the step on every "
+            "event the brackets leave out"
+        )
+    saw = False
+    for match in ALERT_EVENT_COMPARISON.finditer(limit):
+        named = (match.group("after") or match.group("before") or "").strip()
+        named = named.strip("() ").strip()
+        operator = match.group("op_after") or match.group("op_before")
+        if operator != "==":
+            return (
+                f"compares github.event_name with {operator}, which admits every event "
+                "the value leaves out"
+            )
+        if named not in ALERT_EVENT_ALLOWED:
+            return (
+                f"names {named} beside github.event_name, so an event that is not a "
+                "pull request runs it"
+            )
+        saw = True
+    if saw:
+        return None
+    return "never names a pull request"
 
 
 def audit_invocation(script):
@@ -810,6 +1015,41 @@ SCHEDULED_AUDITS = (
                 "honest": "was drilled with simulate_partial",
                 "never": "the closer's weaker sentence is never exercised",
             },
+            # The deadline step has two outcomes a settled `main` does not produce: an
+            # escalation that files one issue, and a walk cut short, whose silence must
+            # leave that issue open. Two staged drills reach them: `file` writes one
+            # `escalate: ` line so the step files, and `cut` writes one `walk: incomplete`
+            # line and no escalation, so the step must keep the issue open. Each is silent
+            # in its own way: dropped, that arm runs only on a real deadline; gated on
+            # nothing, every run files or holds a deadline issue no check earned; failing
+            # the job, the step that reads the log never runs; writing no log or no line,
+            # the step reads the audit's own verdict; staged before the audit, the tip's
+            # judgment overwrites it. `title` is the drill's own issue, because a staged
+            # escalation under the real title would read as a check past its deadline that
+            # no push repairs, and the `cut` run would leave that finding open.
+            "deadline": {
+                "title": "DEADLINE_DRILL_ISSUE",
+                "never": (
+                    "the deadline step's filing and its cut-walk guard are only ever "
+                    "reached by a real deadline"
+                ),
+                "file": {
+                    "input": "simulate_escalation",
+                    "marker": "canned main-health escalation",
+                    "log": "main-health.log",
+                    "line": "escalate: ",
+                    "never": "the step that files a deadline issue is never exercised",
+                },
+                "cut": {
+                    "input": "simulate_cut_walk",
+                    "marker": "canned main-health cut walk",
+                    "log": "main-health.log",
+                    "line": "walk: incomplete",
+                    "never": (
+                        "the guard that keeps the deadline issue open is never exercised"
+                    ),
+                },
+            },
         },
         # A drill exercises the issue steps rather than a fault, so it files and closes an
         # issue of its own. With one title for both, a drill run while `main` was red
@@ -829,6 +1069,26 @@ SCHEDULED_AUDITS = (
         # own last line says it judged them all. `state` is the branch that selects the
         # stronger sentence, `log` the file that state is read from, and `never` names what
         # goes wrong when the stronger sentence escapes that branch.
+        # The deadline a check nobody requires is given: past it the audit prints one
+        # `escalate: ` line instead of the notice, and this step turns those lines into one
+        # issue. `marker` is the prefix the audit prints, `log` the file the step reads,
+        # `title` the job variable naming the issue, and `never` what is lost when the step
+        # is dropped: the deadline becomes a log line nobody reads.
+        "escalation": {
+            "marker": "escalate: ",
+            "walk": "walk: ",
+            "log": "main-health.log",
+            "title": "DEADLINE_ISSUE",
+            # The title a staged deadline drill files under, and the inputs its branch
+            # reads. A drill's escalation must not be filed under the real title, or it
+            # reads as a check past its deadline nobody can repair.
+            "drill_title": "DEADLINE_DRILL_ISSUE",
+            "drill_inputs": ("simulate_escalation", "simulate_cut_walk"),
+            "never": (
+                "a check red past its deadline would be reported nowhere but a log line "
+                "nobody reads"
+            ),
+        },
         "closer": {
             "log": "main-health.log",
             "state": '"$state" = \'complete\'',
@@ -976,7 +1236,8 @@ ISSUE_LOOKUP = (
 # width, and says what it left out, because a body past 65,536 characters is refused with a
 # 422 and `gh issue create` then files nothing at all. The guard is part of the pin: a
 # failed checkout leaves no script, and the step that reports that failure must still file a
-# body. The ruleset and main-health audits' bodies are composed in `Tools/ruleset-audit-issue.sh`
+# body. The ruleset and main-health audits' bodies are composed in
+# `Tools/ruleset-audit-issue.sh`
 # and `Tools/main-health-issue.sh`, which apply the same cap, and their self-tests hold them
 # there.
 ISSUE_CAP = "Tools/cap-issue-body.sh"
@@ -1709,7 +1970,8 @@ def runs_without_errexit(keyword):
 
 
 def segment_words(segment):
-    """The words a pipeline segment runs, without its `VAR=` and `$(`, `(` or `!` prefixes."""
+    """The words a pipeline segment runs, without its `VAR=` and `$(`, `(` or `!`
+    prefixes."""
     text = segment
     while True:
         text = text.lstrip()
@@ -2040,7 +2302,8 @@ def check_verify_report(label, data):
     and the digest the served archive actually hashes to against the one `SHA256SUMS`
     records: where the bytes diverged. Every way of losing that is silent — no reporter at
     all; one a job with `needs` never reaches, since it runs only when the verifications
-    pass;     one that starts before they finish; one whose guards read `failure()` and `success()`,
+    pass;     one that starts before they finish; one whose guards read `failure()` and
+    `success()`,
     which report the report job's own status and so stay green under `if: always()` — the
     filing step is skipped on the run it exists for and the closer runs instead, which the
     first drill against a published tag showed, so each step is held to reading the
@@ -3064,7 +3327,8 @@ def check_scheduled_audit(label, data, audit, sources=None):
     effort — and the fault each
     exists to catch — a release tag re-pointed under a commit that already passed, a
     stored ruleset edited so a check no longer blocks, or a required check that concluded
-    red on the tip of `main` — changes nothing in the tree, so no other check can see it. Without `GITHUB_TOKEN` the requests fall back to the
+    red on the tip of `main` — changes nothing in the tree, so no other check can see
+    it. Without `GITHUB_TOKEN` the requests fall back to the
     unauthenticated quota, where a refusal reads like a stale pin or a missing ruleset
     rather than a missing token. Without a step that runs on failure and writes to an
     issue, a failed run is a red row in a tab nobody opens, so the one check that can
@@ -3091,7 +3355,8 @@ past 65,536 characters is refused with a 422 that files nothing.
     An audit whose entry declares `nopush` must also keep the push trigger a merge to
     `main` fires: that merge is the run which keeps the required
     `Tools/check-audit-runs.py` step green instead of a hand dispatch. The trigger has to
-    reach `main`, read through GitHub's own    filter syntax: a `branches:` list keeps the last pattern that matches, so
+    reach `main`, read through GitHub's own    filter syntax: a `branches:` list keeps
+    the last pattern that matches, so
     `["*", "!main"]` refreshes nothing while `["*", "!main", "main"]` does; a
     `branches-ignore:` naming `main` does not; and a mapping that filters only tags runs no
     branch push at all. A bare `push:` and one with no branch filter reach every branch and
@@ -3129,6 +3394,14 @@ past 65,536 characters is refused with a 422 that files nothing.
     sentence saying the failure was asked for *inside* that branch, since one in the claim
     branch still reads as a fault on a real run.
 
+    The deadline step's two outcomes are staged the same way, because a settled `main`
+    produces neither: one drill writes an `escalate: ` line so the step files its issue,
+    and one writes a `walk: incomplete` line with no escalation, so the step must leave
+    that issue open rather than read the silence as a clear. Each is held to writing the
+    log the step reads, to succeeding beside the audit rather than failing, and to sitting
+    after the audit; the audit step must stay ungated on either input, or asking for the
+    drill would skip the read.
+
     An audit whose body is composed in a Tools script (`drill["body"]`) is held through
     that script instead of the step: the step has to run it and pass every drill input
     unchanged, the script has to have a branch per drill with that drill's sentence inside
@@ -3151,6 +3424,20 @@ past 65,536 characters is refused with a 422 that files nothing.
     closer chooses the title a second time for a pass that is not a drill, so a failure
     drill's issue does not outlive its drill; that is the one place a step may have two
     lookups, and both are the same pinned line.
+
+    An audit whose entry declares `escalation` carries the step that files the deadline the
+    notice has: past seven days a non-required check red on every recent commit is printed
+    as one `escalate: ` line, and the step turns those lines into one issue. It is held to
+    what makes that once rather than per run — a lookup with `--limit 1000` under the title
+    the step names, a create only when no issue is open, a close when a run prints none —
+    and to running on a pass alone, since a failed audit files its own issue and must not
+    close this one over a red tip.
+
+    A deadline drill stages the log that step reads, so it files under a title of its own:
+    with the real title a staged escalation would read as a check past its deadline nobody
+    can repair, and the cut walk beside it would leave that false finding open. The title
+    is chosen inside a branch on both drill inputs and before the lookup, and a run that
+    is not a drill closes the drill's issue again, so it does not outlive the drill.
 
     Every reporter also has to name the repository for `gh` in its own env, whatever
     composes its body: a failed checkout leaves no `origin` for `gh` to infer, and the step
@@ -3507,6 +3794,76 @@ past 65,536 characters is refused with a 422 that files nothing.
                         f"inputs.{partial_input}, so asking for the closer drill would skip "
                         "the read instead of failing beside it"
                     )
+        # The deadline step's two outcomes are staged the same way: one drill writes an
+        # `escalate: ` line so the step files its issue, and one writes a `walk: incomplete`
+        # line and no escalation, so the step must leave that issue open. Both run after the
+        # audit and succeed, so the last step runs as it does on a real success, and the
+        # audit step must stay ungated on either input.
+        deadline = drill.get("deadline")
+        if deadline and drills:
+            for staged in (deadline["file"], deadline["cut"]):
+                staged_input = staged["input"]
+                staged_guard = re.compile(r"\binputs\." + re.escape(staged_input) + r"\b")
+                staged_steps = [
+                    step for step in steps if staged["marker"] in str(step.get("run") or "")
+                ]
+                if not staged_steps:
+                    fail(
+                        f"{label}: no step stages the canned {staged['marker']!r} state, "
+                        f"so {staged['never']}"
+                    )
+                    continue
+                for step in staged_steps:
+                    run = str(step.get("run") or "")
+                    name = step.get("name")
+                    where = "the deadline drill step" + (f" {name!r}" if name else "")
+                    if not staged_guard.search(str(step.get("if") or "")):
+                        fail(
+                            f"{label}: {where} is not gated on inputs.{staged_input}, so "
+                            "a scheduled or pushed run would stage it and file or keep a "
+                            "deadline issue no check earned"
+                        )
+                    if "exit 1" in run:
+                        fail(
+                            f"{label}: {where} fails the job, so the step that reads the "
+                            "deadline issue never runs and the arm this drill is for goes "
+                            "untested"
+                        )
+                    if staged["log"] not in run:
+                        fail(
+                            f"{label}: {where} does not write {staged['log']}, the log the "
+                            "deadline step reads, so it would read the audit's own verdict"
+                        )
+                    if staged["line"] not in run:
+                        fail(
+                            f"{label}: {where} writes no `{staged['line']}` line, so the "
+                            "deadline step reads the audit's own verdict instead of the "
+                            "staged one"
+                        )
+                audit_step = next(
+                    (
+                        index
+                        for index, step in enumerate(steps)
+                        if invocation.search(str(step.get("run") or ""))
+                    ),
+                    None,
+                )
+                staged_at = [steps.index(step) for step in staged_steps]
+                if audit_step is not None and staged_at and min(staged_at) < audit_step:
+                    fail(
+                        f"{label}: the deadline drill stages its state before the step "
+                        f"running {audit['script']}, which overwrites the log with the "
+                        "tip's real judgment, so the deadline step never reads it"
+                    )
+                for step in steps:
+                    if invocation.search(
+                        str(step.get("run") or "")
+                    ) and staged_guard.search(str(step.get("if") or "")):
+                        fail(
+                            f"{label}: the step running {audit['script']} is gated on "
+                            f"inputs.{staged_input}, so asking for the deadline drill would "
+                            "skip the read instead of staging beside it"
+                        )
         # The last two drills reach the branches a fault-shaped failure cannot: one where the
         # run left no log, one where it left output naming no check. Neither is reachable
         # from a dispatch — the first is a failure ahead of the audit, the second an
@@ -3599,6 +3956,9 @@ past 65,536 characters is refused with a 422 that files nothing.
             )
         if partial and drills:
             asked_for.append((partial["input"], "the closer drill", partial["never"]))
+        if deadline and drills:
+            asked_for.append((deadline["file"]["input"], "the deadline filing drill", deadline["file"]["never"]))
+            asked_for.append((deadline["cut"]["input"], "the cut-walk drill", deadline["cut"]["never"]))
         if drills:
             for shape in (drill.get("shapes") or {}).values():
                 asked_for.append((shape["input"], f"the {shape['what']}", shape["never"]))
@@ -3991,6 +4351,169 @@ past 65,536 characters is refused with a 422 that files nothing.
                             f"closes the drill's issue — `{DRILL_PASS_CLAIM}` — so a reader "
                             "is left without what closes it"
                         )
+
+    # A check nobody requires is noticed on every run, and a notice repeated forever is a
+    # line readers learn to skip. The audit dates a streak and, past its deadline, prints
+    # one `escalate: ` line instead, so an entry that declares `escalation` must carry the
+    # step that turns those lines into one issue. Every way that step can be lost is
+    # silent: dropped, the escalation is a log line nobody reads; filed per run, it is the
+    # ninety-six issues a day the deadline exists to stop; run on a failed audit, it can
+    # close the issue while the tip is red; and without the close, an issue over a check
+    # that went green outlives the fault it names.
+    escalation = audit.get("escalation")
+    if escalation:
+        title = escalation["title"]
+        steps_now = [
+            step
+            for job in jobs.values()
+            if isinstance(job, dict)
+            for step in job.get("steps") or []
+            if isinstance(step, dict)
+        ]
+        escalators = [
+            step
+            for step in steps_now
+            if "issue create" in str(step.get("run") or "")
+            and "issue close" in str(step.get("run") or "")
+            and escalation["log"] in str(step.get("run") or "")
+        ]
+        if not escalators:
+            fail(
+                f"{label}: no step files the escalation a non-required check past its "
+                f"deadline earns, so {escalation['never']}"
+            )
+        else:
+            step = escalators[0]
+            escalating = str(step.get("run") or "")
+            escalating_env = (
+                step.get("env") if isinstance(step.get("env"), dict) else {}
+            )
+            guard = str(step.get("if") or "")
+            if "success" not in guard:
+                fail(
+                    f"{label}: the step that files the escalation is guarded by "
+                    f"{guard.strip()!r} instead of `if: success()`, so it also runs on a "
+                    "tip the audit found red and can close the escalation issue over it"
+                )
+            if str(escalating_env.get("GH_TOKEN", "")).strip() != AUDIT_TOKEN:
+                fail(
+                    f"{label}: the step that files the escalation does not set "
+                    f"`GH_TOKEN: {AUDIT_TOKEN}`, so `gh` refuses the write and the "
+                    "deadline is reported nowhere"
+                )
+            if str(escalating_env.get("GH_REPO", "")).strip() != REPO_CONTEXT:
+                fail(
+                    f"{label}: the step that files the escalation does not set `GH_REPO: "
+                    f"{REPO_CONTEXT}`, so `gh` has no repository to file it in"
+                )
+            if not PIPEFAIL_SET.search(escalating):
+                fail(
+                    f"{label}: the step that files the escalation does not run under "
+                    "`set -o pipefail`, so a failed `gh issue list` piped into `head` "
+                    "reads as \"no issue open\" and a second issue is filed"
+                )
+            if f"grep '^{escalation['marker']}'" not in escalating:
+                fail(
+                    f"{label}: the step that files the escalation does not read the "
+                    f"`{escalation['marker']}` lines the audit prints, so it either files "
+                    "nothing or files on a run that escalated nothing"
+                )
+            if not str(escalating_env.get(title, "")).strip():
+                fail(
+                    f"{label}: the step that files the escalation sets no {title}, so "
+                    "its lookup and its create name different issues and every run files "
+                    "a new one"
+                )
+            elif "$" + title not in escalating:
+                fail(
+                    f"{label}: the step that files the escalation never reads ${title}, "
+                    "so the issue it looks up is not the one it files"
+                )
+            elif "--limit 1000" not in escalating:
+                fail(
+                    f"{label}: the escalation lookup does not pass `--limit 1000`, so a "
+                    "full issue list reads as \"no issue open\" and the escalation is "
+                    "filed again on every run"
+                )
+            if 'if [ -z "$number" ]; then' not in escalating:
+                fail(
+                    f"{label}: the escalation step files without first checking that no "
+                    "issue is open, so a run every fifteen minutes files ninety-six "
+                    "issues a day — the repetition the deadline exists to end"
+                )
+            if 'elif [ -n "$number" ]; then' not in escalating:
+                fail(
+                    f"{label}: the escalation step never closes its issue when a run "
+                    "prints no escalation, so an issue over a check that went green "
+                    "outlives the fault it names"
+                )
+            # A walk that stopped on its budget dated nothing past the deadline it stopped
+            # short of, and the audit says so in one line. Closing on that run's silence
+            # ends a deadline over a streak nobody dated, and the next run slow enough to
+            # stop again reads the closed issue as current.
+            walk = escalation["walk"]
+            if f"s/^{walk}" not in escalating:
+                fail(
+                    f"{label}: the escalation step does not read the `{walk}` line the "
+                    "audit prints when its walk stops on the budget, so a run too slow "
+                    "to date a streak would close the deadline issue it could not judge"
+                )
+            elif '"$walk" = \'incomplete\'' not in escalating:
+                fail(
+                    f"{label}: the escalation step closes its issue on a run whose walk "
+                    "stopped on the budget, so a deadline no push fixed is ended by a "
+                    "run that could not date the streak"
+                )
+            # A deadline drill stages the log this step reads, so it files and keeps an
+            # issue of its own: under the real title its staged escalation would read as a
+            # check past its deadline nobody can repair, and the cut walk beside it would
+            # leave that false finding open. The title is chosen inside a branch on both
+            # drill inputs and before the lookup, and a run that is not a drill closes the
+            # drill's issue again, or it outlives the drill that filed it.
+            drill_title = escalation.get("drill_title")
+            if drill_title:
+                chosen = f'{title}="${drill_title}"'
+                inputs_now = escalation.get("drill_inputs") or ()
+                lookup_at = escalating.find("gh issue list")
+                before = escalating[:lookup_at] if lookup_at >= 0 else escalating
+                if not str(escalating_env.get(drill_title, "")).strip():
+                    fail(
+                        f"{label}: the step that files the escalation sets no "
+                        f"{drill_title}, so a drill's escalation is filed under the real "
+                        "title and reads as a check past its deadline nobody can repair"
+                    )
+                elif chosen not in before:
+                    fail(
+                        f"{label}: the step that files the escalation does not choose "
+                        f"{drill_title} before it looks the issue up, so a deadline drill "
+                        "files or keeps the issue a real deadline is reported in"
+                    )
+                elif not all(f"inputs.{name}" in before for name in inputs_now):
+                    fail(
+                        f"{label}: the step that files the escalation chooses "
+                        f"{drill_title} without a branch on the drill inputs, so every "
+                        "scheduled or pushed run files a drill's issue"
+                    )
+                elif escalating.count(chosen) < 2:
+                    fail(
+                        f"{label}: the step that files the escalation chooses "
+                        f"{drill_title} once, so a deadline drill's issue is left open "
+                        "after the drill that filed it"
+                    )
+                elif escalating.rindex(chosen) > escalating.rindex("gh issue close"):
+                    fail(
+                        f"{label}: the step that files the escalation chooses "
+                        f"{drill_title} last without closing it, so a drill's deadline "
+                        "issue outlives the drill that filed it"
+                    )
+                elif 'if [ -z "$drilled" ]' not in escalating[
+                    escalating.index(chosen) : escalating.rindex(chosen)
+                ]:
+                    fail(
+                        f"{label}: the step that files the escalation closes its drill's "
+                        "issue without a branch that keeps a drill run out, so one "
+                        "dispatch ends the issue the other has to leave open"
+                    )
 
     # `gh` with no token refuses the write, so a step that omits it announces nothing and
     # the failure it exists to report never reaches the issue list.
@@ -4664,6 +5187,142 @@ def check_pin_review(label, data):
         )
 
 
+def check_alert_register(label, data):
+    """The register's pull-request comparison must name its three files and report only.
+
+    `security-scan.yml` decides in a step whether a pull request touches the register, the
+    checker or the workflow, because a `paths:` filter on the trigger would also stop the
+    dependency audit on a pull request that changes a lockfile. Both halves of that
+    decision are invisible when dropped: a path left out of the diff leaves the pull
+    request that edits that file compared on the merge alone, and a comparison run
+    without `--report-only` fails a branch over a tab another merge can move. The checker
+    compared is the base branch's, so the line held is the one that runs it with the flag,
+    not any mention of the flag. The guard also runs on a pull request alone: a push, the
+    cron and a dispatch have no base branch, so the diff would name an empty base and fail
+    the merge that changed the register instead of comparing it. Every comparison in that
+    `if:` names the pull request and is a bare equality, so neither a conjunction beside
+    it, a negation around it nor an ordering can carry another event in.
+    """
+    if data is None:
+        return fail(
+            f"{label} is missing; a pull request would no longer compare the register "
+            "with the code-scanning API before merge"
+        )
+
+    before = len(problems)
+    jobs = data.get("jobs")
+    if not isinstance(jobs, dict) or not jobs:
+        return fail(f"{label} has no jobs mapping, so the comparison cannot run")
+
+    steps = [
+        step
+        for job in jobs.values()
+        if isinstance(job, dict)
+        for step in job.get("steps") or []
+        if isinstance(step, dict)
+    ]
+
+    guard = next(
+        (step for step in steps if ALERT_GUARD_DIFF in str(step.get("run") or "")),
+        None,
+    )
+    if guard is None:
+        fail(
+            f"{label} has no step running `{ALERT_GUARD_DIFF}`, so nothing limits the "
+            "comparison to a pull request that changes the register, the checker or "
+            "this workflow"
+        )
+    else:
+        script = str(guard.get("run") or "")
+        limit = str(guard.get("if") or "")
+        clause = pull_request_limit(limit)
+        if clause is not None:
+            fail(
+                f"{label}: the step that decides whether to compare the register "
+                f"runs outside a pull request: its `if:` {clause}; a push carries no "
+                "base branch and the diff would name an empty one"
+            )
+        loop = ALERT_PATH_LOOP.search(script)
+        listed = loop.group(1).split() if loop else []
+        if not listed:
+            fail(
+                f"{label}: the step that decides whether to compare the register has "
+                "no `for path in` loop over the files it diffs, so nothing reads the "
+                "paths the diff returned"
+            )
+        else:
+            for path in ALERT_GUARD_PATHS:
+                if path not in listed:
+                    fail(
+                        f"{label}: the loop the guard's diff feeds never names {path!r}, "
+                        "so a pull request that changes only that file is compared on "
+                        "the merge alone"
+                    )
+
+    invocation = audit_invocation(ALERT_SCRIPT)
+    comparing = [
+        step for step in steps if invocation.search(str(step.get("run") or ""))
+    ]
+    if not comparing:
+        fail(
+            f"{label} has no step running {ALERT_SCRIPT}, so nothing compares the "
+            "register with the code-scanning API"
+        )
+    elif not any(
+        ALERT_MODE_CALL.search(str(step.get("run") or "")) for step in comparing
+    ):
+        fail(
+            f"{label}: no step runs {ALERT_SCRIPT} with {ALERT_MODE}, so a pull request "
+            "is failed over a register another merge can move instead of warned"
+        )
+
+    if len(problems) == before:
+        print(
+            f"ok {label}: compares the register on a pull request that changes one of "
+            "its three files, report-only"
+        )
+
+
+def check_base_ref(loaded):
+    """A step that reads `github.base_ref` must run on a pull request alone.
+
+    Only a pull request has a base branch, so a push, the cron and a dispatch leave
+    `github.base_ref` empty: a step that builds a path from it reads nothing, or fails on an
+    empty one, and no run says which of the two happened. The read is the value a step
+    runs, tests, passes on or exports, and its `if:` is held to the alert register's guard
+    limit, so a disjunction, a negation, an ordering and a second event beside the pull
+    request all fail here as they do there.
+    """
+    before = len(problems)
+    reads = 0
+    for workflow, data in sorted(loaded.items()):
+        if not isinstance(data, dict):
+            continue
+        label = f".github/workflows/{workflow}"
+        for job_name, job in (data.get("jobs") or {}).items():
+            if not isinstance(job, dict):
+                continue
+            for number, step in enumerate(job.get("steps") or [], 1):
+                if not isinstance(step, dict) or not reads_base_ref(step):
+                    continue
+                reads += 1
+                where = f"job {job_name!r} step {number}"
+                if step.get("name"):
+                    where = f"{where} ({step['name']!r})"
+                clause = pull_request_limit(str(step.get("if") or ""))
+                if clause is None:
+                    continue
+                fail(
+                    f"{label}: {where} reads {BASE_REF}, which a push, the cron and a "
+                    f"dispatch leave empty, and its `if:` {clause}"
+                )
+    if len(problems) == before:
+        print(
+            f"ok {reads} step(s) reading {BASE_REF}: every one runs on a pull request "
+            "alone"
+        )
+
+
 RUNNER = "run-tests.py"
 # The documents that tell a reader how to run the checks. Each must point at the runner
 # rather than list the suite: that list is the one a check added tomorrow is missing from,
@@ -4682,11 +5341,18 @@ RECHECKS = {
     "release.yml": {"check-version.py": "re-checks the version on the tag it publishes"}
 }
 # A file no workflow can run: the skip is a decision rather than a claim about a step
-# somewhere else, so it is written here once, with what that decision costs. It is empty:
-# every file in Tools/ is run by a workflow, the ones that need the network included. The
-# table stays as the one place such an exception can be written, and
-# `check_skipped_are_run` fails when an entry outlives it.
-NOT_IN_CI = {}
+# somewhere else, so it is written here once, with what that decision costs. The network
+# alone is not enough to land here: the audits that ask GitHub have workflows of their own.
+# This one takes two arguments a workflow has no source for — the commit a reader is
+# judging and the floor Part C of `docs/Workers-Builds.md` records — so the suite leaves
+# it to that reader. `check_skipped_are_run` fails when an entry outlives it.
+NOT_IN_CI = {
+    "check-workers-builds.py": (
+        "reads one commit's check list from the GitHub API and takes the commit to judge "
+        "and one from before the disconnect from the person running Part C of "
+        "docs/Workers-Builds.md; a workflow has neither ref"
+    ),
+}
 # A file named in a `run:` block, after masking, so a comment beside a step does not count.
 SUITE_FILE_MENTION = re.compile(r"Tools/([A-Za-z0-9_.-]+\.py)")
 # A workflow a skip's reason names: `core-checks.yml`, `pin-audit.yml`, and a path form.
@@ -4694,9 +5360,17 @@ WORKFLOW_MENTION = re.compile(r"([A-Za-z0-9_.-]+\.ya?ml)\b")
 # Python in `Tools/` that is not a check. Each is named once with what it is instead,
 # because a script outside both families is run by nothing and nothing else says so.
 NOT_CHECKS = {
+    "pre-push.py": (
+        "reads the branch checked out here and says what pushing it would do; a "
+        "workflow has no branch of its own to judge, and the read writes nothing"
+    ),
     "stamp-version.py": (
         "writes a version bump into the tree; the release procedure runs it by hand, "
         "and a workflow that ran it would rewrite files instead of checking them"
+    ),
+    "pin-runbook.py": (
+        "writes the runbook's two copies and its pin from a read of the Freebuff doc; "
+        "no workflow can open that doc, and the read the guard checks is a person's"
     ),
     "version_sites.py": (
         "a module `check-version.py` and `stamp-version.py` import, not a script"
@@ -4770,7 +5444,8 @@ def check_suite_runner(loaded, root=None):
     step to call the runner, and fails when a workflow names a file the runner already runs
     with no argument of its own: that step is a second list of the suite, and a second list
     is the one that drifts. `README.md`, `CONTRIBUTING.md` and the Copilot instructions are
-    held to the same shape: each must point at the runner, because a list of checks kept for a
+    held to the same shape: each must point at the runner, because a list of checks kept
+    for a
     reader is exactly where a check added tomorrow goes missing, and a suite file a command
     names with nothing after it is that second list again, unless the runner leaves the file
     elsewhere or the command passes an argument of its own.
@@ -4902,10 +5577,10 @@ def check_strict_locale(label, data):
     before = len(problems)
     runner = False
     covered = set()
-    for job_name, job in (data.get("jobs") or {}).items():
+    for job in (data.get("jobs") or {}).values():
         if not isinstance(job, dict):
             continue
-        for number, step in enumerate(job.get("steps") or [], 1):
+        for step in job.get("steps") or []:
             if not isinstance(step, dict) or not isinstance(step.get("run"), str):
                 continue
             if not strict_locale_env(step):
@@ -5279,6 +5954,13 @@ def main():
     elif REVIEW_WORKFLOW in loaded:
         check_pin_review(f".github/workflows/{REVIEW_WORKFLOW}", loaded[REVIEW_WORKFLOW])
 
+    if ALERT_WORKFLOW not in present:
+        check_alert_register(f".github/workflows/{ALERT_WORKFLOW}", None)
+    elif ALERT_WORKFLOW in loaded:
+        check_alert_register(
+            f".github/workflows/{ALERT_WORKFLOW}", loaded[ALERT_WORKFLOW]
+        )
+
     if DISPATCH_WORKFLOW not in present:
         fail(f".github/workflows/{DISPATCH_WORKFLOW} is missing")
     else:
@@ -5288,6 +5970,7 @@ def main():
             loaded,
         )
 
+    check_base_ref(loaded)
     check_suite_runner(loaded)
     if CI_WORKFLOW in loaded:
         check_strict_locale(f".github/workflows/{CI_WORKFLOW}", loaded[CI_WORKFLOW])
@@ -5304,7 +5987,9 @@ def main():
             "action the allow-list refuses, continuations, piped statuses, concurrency, "
             "Copilot setup steps, scheduled "
             "macOS checks, macOS calls in a gate, the release's dispatch of the "
-            "verifier, the report a failed verification files, the shared checks "
+            "verifier, the report a failed verification files, the alert register's "
+            "pull-request comparison, a step that reads the base branch where there is "
+            "none, the shared checks "
             "workflow, the scheduled audits, the daily run "
             "that judges a quiet tip of main, the weekly CodeQL cron the watch ages, "
             "the suite "

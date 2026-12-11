@@ -8,24 +8,34 @@ import { fileURLToPath } from 'node:url';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
-const VERSION = '1.0.1';
+const VERSION = '1.0.2';
 const PROJECT_NAME = 'Cloudflare Network Diagnostic Tool';
+
+// The PowerShell installers write under %APPDATA%\Cloudflare-MCP on Windows, and
+// `status` reads this path, so a CLI run there must look in the same folder.
+function defaultInstallDir() {
+  if (process.platform === 'win32') {
+    if (!process.env.APPDATA) throw new Error('APPDATA is not set, so the install folder is unknown');
+    return path.join(process.env.APPDATA, 'Cloudflare-MCP');
+  }
+  const homeDir = process.env.HOME || os.homedir();
+  if (!homeDir) throw new Error('Unable to determine the user home directory');
+  return path.join(homeDir, '.local', 'cloudflare-mcp');
+}
 
 class MCPServerCLI {
   constructor() {
-    const homeDir = process.env.HOME || process.env.USERPROFILE || os.homedir();
-    if (!homeDir) throw new Error('Unable to determine the user home directory');
-    this.homeDir = homeDir;
-    this.installDir = path.join(homeDir, '.local', 'cloudflare-mcp');
+    this.installDir = defaultInstallDir();
     this.serverDir = path.join(this.installDir, 'server');
     this.configDir = path.join(this.installDir, 'config');
     this.logFile = path.join(this.installDir, 'install.log');
+    this.out = console.log;
   }
 
   log(message, level = 'INFO') {
     const timestamp = new Date().toISOString().slice(0, 19).replace('T', ' ');
     const msg = `[${timestamp}] [${level}] ${message}`;
-    console.log(msg);
+    this.out(msg);
     fs.mkdirSync(this.installDir, { recursive: true });
     fs.appendFileSync(this.logFile, `${msg}\n`, 'utf8');
   }
@@ -56,15 +66,24 @@ class MCPServerCLI {
         `${JSON.stringify({ type: 'module' }, null, 2)}\n`,
         'utf8',
       );
+      // Both config files are written from this one entry, so they cannot name
+      // different servers after a second install overwrites them.
+      const entry = { command: process.execPath, args: [installedServer] };
       const config = {
         name: 'Cloudflare Network Diagnostic Tool',
         version: VERSION,
         description: 'Node.js MCP server for Cloudflare network diagnostics',
         type: 'stdio',
-        command: process.execPath,
-        args: [installedServer],
+        ...entry,
       };
       fs.writeFileSync(path.join(this.configDir, 'mcp-server.json'), `${JSON.stringify(config, null, 2)}\n`, 'utf8');
+      const clientConfig = {
+        name: 'Cloudflare Diagnostic Client',
+        version: VERSION,
+        description: 'MCP Client configuration for Cloudflare Network Diagnostic Tool',
+        servers: { 'cloudflare-diagnostics': { ...entry } },
+      };
+      fs.writeFileSync(path.join(this.configDir, 'mcp-client.json'), `${JSON.stringify(clientConfig, null, 2)}\n`, 'utf8');
       this.log(`Installed Node.js MCP server to ${installedServer}`);
       return true;
     } catch (error) {
@@ -90,19 +109,45 @@ Commands:
   --help        Show this help message`);
   }
 
+  readConfigEntry(file) {
+    const data = JSON.parse(fs.readFileSync(file, 'utf8'));
+    const entry = data.servers ? data.servers['cloudflare-diagnostics'] : data;
+    if (!entry || !entry.command || !entry.args) throw new Error(`${path.basename(file)} has no server entry`);
+    return { command: entry.command, args: entry.args };
+  }
+
   checkInstallation() {
     const serverFile = path.join(this.serverDir, 'index.js');
-    const configFile = path.join(this.configDir, 'mcp-server.json');
-    const installed = fs.existsSync(serverFile) && fs.existsSync(configFile);
-    if (installed) {
-      this.log('Installation is complete');
-    } else {
-      this.warning('Installation appears incomplete; run `cloudflare-mcp install`');
+    const serverConfig = path.join(this.configDir, 'mcp-server.json');
+    const clientConfig = path.join(this.configDir, 'mcp-client.json');
+    const missing = [serverFile, serverConfig, clientConfig].filter((file) => !fs.existsSync(file));
+    if (missing.length > 0) {
+      this.warning(`Installation appears incomplete; run \`cloudflare-mcp install\` (missing ${missing.join(', ')})`);
+      return false;
     }
-    return installed;
+
+    let server;
+    let client;
+    try {
+      server = this.readConfigEntry(serverConfig);
+      client = this.readConfigEntry(clientConfig);
+    } catch (error) {
+      this.warning(`Cannot read the config files: ${error.message}`);
+      return false;
+    }
+    if (JSON.stringify(server) !== JSON.stringify(client)) {
+      this.warning('The two config files name different servers; run `cloudflare-mcp install` again');
+      return false;
+    }
+
+    this.log('Installation is complete');
+    return true;
   }
 
   startServer() {
+    // The child inherits stdout and speaks JSON-RPC on it, so every line this process
+    // prints from here on would reach the MCP client as a malformed message.
+    this.out = console.error;
     const serverFile = path.join(this.serverDir, 'index.js');
     if (!fs.existsSync(serverFile)) {
       this.error(`Server file not found: ${serverFile}. Run 'cloudflare-mcp install' first.`);

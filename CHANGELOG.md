@@ -13,6 +13,16 @@ entries have been removed. The first version in this repository is `1.0.0`.
 
 ## [Unreleased]
 
+### Added
+- `docs/Workers-Builds.outline.txt` is the block outline the app served beside the runbook
+  at the pinned revision, and `docs/Workers-Builds.state` pins its digest in an `outline`
+  line. `Tools/check-runbook-copies.py` reads it on every run with no flags — the run the
+  required `Validate` job makes — and holds the record's 60 seals to the blocks it lists, so
+  a seal naming a block, or a hash, the app never served fails there instead of waiting for
+  a live read. An outline that moved alone is refused like a record that did, on the
+  state's own line. `Tools/pin-runbook.py` writes the file and the digest with the copies,
+  so one read of the doc re-pins all four.
+
 ## [1.0.2] - 2026-12-10
 
 ### Added

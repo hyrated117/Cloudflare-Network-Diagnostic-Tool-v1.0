@@ -1417,7 +1417,6 @@ under **Reading, 2026-12-09 (after #308): `83cf9a8`, read at 15:26Z** above. The
 the sub-second failures stays unconfirmed for the second Worker, whose build log the token
 here cannot read.
 
-
 ## Reading, 2026-12-10 (after #357): `a63750b`, read at 23:19Z
 
 Read at 23:19Z on 2026-12-10, on `a63750b` — the squash merge of PR #357, the commit that
@@ -1460,6 +1459,7 @@ The live hostnames were not re-read for this entry; the last read of them is the
 under **Reading, 2026-12-09 (after #308): `83cf9a8`, read at 15:26Z** above. The error behind
 these same-second failures stays unconfirmed for the second Worker, whose build log the token
 here cannot read.
+
 
 [//]: # "fb-suggestion: eyJpZCI6ImItMW50cDN3NCIsImtpbmQiOiJpZCIsImhhc2giOiIwaGEzY2MyIn0"
 [//]: # "fb-suggestion: eyJpZCI6ImItMG9jeTRkYSIsImtpbmQiOiJpZCIsImhhc2giOiIwZ2xqbjU5In0"

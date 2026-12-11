@@ -38,12 +38,13 @@ on merge is recreated by an ordinary push with nothing but a `* [new branch]` li
 it, and the change it duplicates is then on `main` with its pull request closed.
 
 Whether the work is already in `main` is read three ways, because this repository
-squash-merges. The branch's commits may be ancestors of `main`. Or `git cherry` may mark
-every one of them `-`, which says a commit on `main` already carries that patch. Or — a
-pull request of several commits merged with one squash commit — no commit's own patch is
-in `main` at all, and the branch's whole change, read as one patch id from the point it
-and `main` diverged, is the squash commit's patch. A branch carrying one change that never
-landed still reads as work to push, because no read finds its change in `main`.
+squash-merges. The branch's tip may be an ancestor of `main`. Or `git cherry` may mark
+every commit on it `-`, which says `main` already carries that patch. Or — a pull request
+of several commits merged as one squash commit — no commit's own patch is in `main`, and
+`git patch-id` over the branch's whole change, from where it and `main` diverged, equals
+the patch id of a commit on `main` since then that touched those files: the squash commit.
+A branch carrying one change that never landed still reads as work to push, because no
+read finds its change in `main`.
 
 It reads refs and writes none, and it takes the remote column from
 the last fetch unless `--live` asks `origin` itself, so it runs with no network. Exit 1

@@ -100,10 +100,10 @@ entries have been removed. The first version in this repository is `1.0.0`.
   they were and writes one commit carrying their changes: by ancestry, by `git cherry`,
   and — where a pull request of several commits was merged as one squash commit, so that
   no branch commit's own patch is on `main` — by the branch's whole change read as one
-  patch and matched against each commit on `main` that touched those files. Without those
-  reads the case the tool exists for would report as work to push. A
-  shallow checkout is refused rather than answered: a count or an ancestry test that stops
-  at the shallow boundary is a guess, so the refusal names `git fetch --unshallow` and
+  patch and matched against each commit on `main` since the branch diverged that touched
+  those files. Without those reads the case the tool exists for would report as work to
+  push. A shallow checkout is refused rather than answered: a count or an ancestry test
+  that stops at the shallow boundary is a guess, so the refusal names `git fetch --unshallow`
   fetches nothing itself. A branch the merge retired is still read as retired when a commit
   has been added locally afterwards, because the last fetch's tracking ref is evidence that
   the name existed and that the work on it landed. `Tools/test_pre_push.py` builds

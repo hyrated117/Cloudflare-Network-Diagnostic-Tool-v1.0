@@ -120,11 +120,26 @@ def git_lines(*args, cwd=ROOT):
     return done.stdout.splitlines() if done.returncode == 0 else []
 
 
+def git_paths(*args, cwd=ROOT):
+    """Every path one read-only git command printed, NUL-delimited and left as bytes.
+
+    `--name-only` quotes and escapes a name it cannot print as plain ASCII, so a newline
+    read would hand `rev-list` a pathspec that names no file. `-z` prints each name as it
+    is, which is also the form the pathspec and the diff below need.
+    """
+    done = subprocess.run(["git", *args], cwd=str(cwd), capture_output=True)
+    if done.returncode != 0:
+        return []
+    return [path for path in done.stdout.split(b"\0") if path]
+
+
 def patch_id(*args, cwd=ROOT):
-    """The stable patch id of the change one read-only command printed, None when no diff."""
-    read = subprocess.run(
-        ["git", *args], cwd=str(cwd), capture_output=True, text=True, encoding="utf-8"
-    )
+    """The stable patch id of the change one read-only command printed, None when no diff.
+
+    Git prints a file's own bytes, and a Latin-1 line is not UTF-8: the patch travels as
+    bytes between the two commands, and only the ASCII id they end with is decoded.
+    """
+    read = subprocess.run(["git", *args], cwd=str(cwd), capture_output=True)
     if read.returncode != 0 or not read.stdout.strip():
         return None
     done = subprocess.run(
@@ -132,11 +147,9 @@ def patch_id(*args, cwd=ROOT):
         cwd=str(cwd),
         input=read.stdout,
         capture_output=True,
-        text=True,
-        encoding="utf-8",
     )
     said = done.stdout.split()
-    return said[0] if done.returncode == 0 and said else None
+    return said[0].decode("ascii") if done.returncode == 0 and said else None
 
 
 def carried_as_one_patch(base_tip, tip, cwd=ROOT):
@@ -151,7 +164,7 @@ def carried_as_one_patch(base_tip, tip, cwd=ROOT):
     status, shared = git("merge-base", base_tip, tip, cwd=cwd)
     if status != 0:
         return False
-    paths = git_lines("diff", "--name-only", shared, tip, cwd=cwd)
+    paths = git_paths("diff", "--name-only", "-z", shared, tip, cwd=cwd)
     whole = patch_id("diff", shared, tip, cwd=cwd) if paths else None
     if whole is None:
         return False

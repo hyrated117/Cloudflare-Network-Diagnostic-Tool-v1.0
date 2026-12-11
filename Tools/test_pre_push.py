@@ -158,6 +158,51 @@ class Judging(Repository):
         self.assertEqual(lines[0][0], "warn", lines)
         self.assertIn("every commit on feature is already in origin/main", lines[0][1])
 
+    def test_a_latin_1_file_still_reads_as_one_patch(self):
+        # Git prints the file's bytes, not UTF-8: a diff read as text raises and the hook
+        # then blocks a branch that landed. The patch travels as bytes, and only the id
+        # the two commands end with is text.
+        self.at(BASE, self.commit())
+        (self.root / "latin.txt").write_bytes(b"caf\xe9\n")
+        self.git("add", "-A")
+        self.git("commit", "-qm", "add latin.txt")
+        self.commit("two.txt", "two\n")
+        first, tip = self.git("rev-parse", "HEAD~1"), self.git("rev-parse", "HEAD")
+        self.git("checkout", "-q", "-b", "squashed", BASE)
+        self.git("cherry-pick", "--no-commit", first, tip)
+        self.git("commit", "-qm", "Add latin.txt and two.txt (#3)")
+        merged = self.git("rev-parse", "HEAD")
+        self.git("checkout", "-q", "feature")
+        self.at(BASE, merged)
+        self.assertTrue(
+            all(line.startswith("+") for line in self.git("cherry", BASE, "feature").splitlines())
+        )
+        lines = self.verdicts()
+        self.assertEqual(lines[0][0], "warn", lines)
+
+    def test_a_quoted_filename_still_reads_as_one_patch(self):
+        # `--name-only` writes a name it cannot print as ASCII quoted and escaped, and that
+        # string names no file to `rev-list`. The names are read NUL-delimited instead.
+        self.git("config", "core.quotePath", "true")
+        self.at(BASE, self.commit("start.txt", "start\n"))
+        (self.root / "caf\u00e9.txt").write_text("one\n", encoding="utf-8")
+        self.git("add", "-A")
+        self.git("commit", "-qm", "add caf\u00e9.txt")
+        (self.root / "na\u00efve.txt").write_text("two\n", encoding="utf-8")
+        self.git("add", "-A")
+        self.git("commit", "-qm", "add na\u00efve.txt")
+        first, tip = self.git("rev-parse", "HEAD~1"), self.git("rev-parse", "HEAD")
+        self.git("checkout", "-q", "-b", "squashed", BASE)
+        self.git("cherry-pick", "--no-commit", first, tip)
+        self.git("commit", "-qm", "Add both names (#4)")
+        merged = self.git("rev-parse", "HEAD")
+        self.git("checkout", "-q", "feature")
+        self.at(BASE, merged)
+        self.assertIn('"caf', self.git("diff", "--name-only", "HEAD~2", "HEAD"))
+        self.assertIn('"na', self.git("diff", "--name-only", "HEAD~2", "HEAD"))
+        lines = self.verdicts()
+        self.assertEqual(lines[0][0], "warn", lines)
+
     def test_a_commit_added_after_a_squash_merge_reads_as_work_to_push(self):
         # The combined patch is the branch's, not the squash commit's alone: one change
         # that never landed keeps the branch reading as work to push.

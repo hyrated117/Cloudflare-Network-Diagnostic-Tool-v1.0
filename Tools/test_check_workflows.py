@@ -65,7 +65,12 @@ creates no run at all for a pull request that changes anything else, while the f
 inside the job — a step output the audit is gated on, in a job named for the required
 check — passes, and a `security-scan.yml` whose guard step stops naming one of the three
 files it diffs, or whose comparison runs the base branch's checker without
-`--report-only`, each fail, while the shipped workflow passes, and the checks `main`
+`--report-only`, each fail, while the shipped workflow passes, and a step that reads `github.base_ref` whose
+`if:` does not hold it to a pull request — no limit at all, a disjunction, a negation, an
+ordering, a second event beside the pull request, a comparison taken of the bracketed
+guard, a read in `with:` or one in the `if:` — while a step limited to a pull request, one
+with the comparison reversed, one that reads it by index, one naming it only in a message
+and every shipped workflow pass, and the checks `main`
 requires from `ci.yml`: a `paths`,
 `paths-ignore` or `types` filter on its trigger, a matrix leg renamed, dropped or added, a
 required job renamed or removed, a job that gained an `if:` and a renamed job in
@@ -5927,7 +5932,9 @@ class PinReviewRule(unittest.TestCase):
 
 
 class AlertRegisterRule(unittest.TestCase):
-    """The register's pull-request comparison must name its three files and report only."""
+    """The register's comparison must name its three files, report only, and stay on a pull
+    request, with no other event named beside it and no comparison negated.
+    """
 
     def setUp(self):
         check_workflows.problems.clear()
@@ -5964,7 +5971,11 @@ class AlertRegisterRule(unittest.TestCase):
                     "runs-on": "ubuntu-latest",
                     "timeout-minutes": 10,
                     "steps": [
-                        {"id": "register", "run": guard},
+                        {
+                            "id": "register",
+                            "if": "github.event_name == 'pull_request'",
+                            "run": guard,
+                        },
                         {
                             "if": "steps.register.outputs.changed == 'true'",
                             "run": compare,
@@ -6037,6 +6048,148 @@ class AlertRegisterRule(unittest.TestCase):
         )
         self.assert_fails(data, "never names 'docs/Security-Alerts.md'")
 
+    def test_a_guard_without_the_pull_request_limit_fails(self):
+        data = self.workflow()
+        del self.steps(data)[0]["if"]
+        self.assert_fails(data, "outside a pull request")
+
+    def test_a_guard_limited_to_a_push_fails(self):
+        data = self.workflow()
+        self.steps(data)[0]["if"] = "github.event_name == 'push'"
+        self.assert_fails(data, "outside a pull request")
+
+    def test_a_guard_widened_past_the_pull_request_fails(self):
+        data = self.workflow()
+        self.steps(data)[0]["if"] = (
+            "github.event_name == 'pull_request' || github.event_name == 'push'"
+        )
+        self.assert_fails(data, "outside a pull request")
+
+    def test_the_limit_may_name_the_event_second(self):
+        data = self.workflow()
+        self.steps(data)[0]["if"] = "'pull_request' == github.event_name"
+        self.assertEqual(self.failures(data), [])
+
+    def test_a_conjunction_that_also_names_a_push_fails(self):
+        data = self.workflow()
+        self.steps(data)[0]["if"] = (
+            "github.event_name == 'pull_request' && github.event_name == 'push'"
+        )
+        self.assert_fails(data, "names 'push' beside github.event_name")
+
+    def test_a_conjunction_that_also_names_the_cron_fails(self):
+        data = self.workflow()
+        self.steps(data)[0]["if"] = (
+            "github.event_name == 'pull_request' && github.event_name == 'schedule'"
+        )
+        self.assert_fails(data, "names 'schedule' beside github.event_name")
+
+    def test_a_conjunction_naming_the_event_second_twice_passes(self):
+        data = self.workflow()
+        self.steps(data)[0]["if"] = (
+            "github.event_name == 'pull_request' && 'pull_request' == github.event_name"
+        )
+        self.assertEqual(self.failures(data), [])
+
+    def test_a_negation_of_a_push_fails(self):
+        data = self.workflow()
+        self.steps(data)[0]["if"] = (
+            "github.event_name == 'pull_request' && github.event_name != 'push'"
+        )
+        self.assert_fails(data, "admits every event the value leaves out")
+
+    def test_a_negation_of_the_pull_request_fails(self):
+        data = self.workflow()
+        self.steps(data)[0]["if"] = (
+            "github.event_name == 'pull_request' && github.event_name != 'pull_request'"
+        )
+        self.assert_fails(data, "admits every event the value leaves out")
+
+    def test_a_negation_of_the_event_second_fails(self):
+        data = self.workflow()
+        self.steps(data)[0]["if"] = (
+            "'pull_request' != github.event_name && github.event_name == 'pull_request'"
+        )
+        self.assert_fails(data, "admits every event the value leaves out")
+
+    def test_a_negation_around_the_limit_fails(self):
+        data = self.workflow()
+        self.steps(data)[0]["if"] = "!(github.event_name == 'pull_request')"
+        self.assert_fails(data, "outside a pull request")
+
+    def test_a_negation_around_a_second_comparison_fails(self):
+        data = self.workflow()
+        self.steps(data)[0]["if"] = (
+            "github.event_name == 'pull_request' && !(github.event_name == 'push')"
+        )
+        self.assert_fails(data, "outside a pull request")
+
+    def test_an_ordering_of_the_events_fails(self):
+        data = self.workflow()
+        self.steps(data)[0]["if"] = (
+            "github.event_name == 'pull_request' && github.event_name >= 'schedule'"
+        )
+        self.assert_fails(data, "admits every event the value leaves out")
+
+    def test_an_ordering_of_the_event_second_fails(self):
+        data = self.workflow()
+        self.steps(data)[0]["if"] = (
+            "'push' < github.event_name && github.event_name == 'pull_request'"
+        )
+        self.assert_fails(data, "admits every event the value leaves out")
+
+    def test_a_bracketed_reversal_passes(self):
+        data = self.workflow()
+        self.steps(data)[0]["if"] = "('pull_request' == github.event_name)"
+        self.assertEqual(self.failures(data), [])
+
+    def test_a_grouped_value_beside_the_pull_request_fails(self):
+        data = self.workflow()
+        self.steps(data)[0]["if"] = (
+            "github.event_name == 'pull_request' && github.event_name == ('push')"
+        )
+        self.assert_fails(data, "names 'push'")
+
+    def test_a_grouped_value_on_the_left_fails(self):
+        data = self.workflow()
+        self.steps(data)[0]["if"] = (
+            "github.event_name == 'pull_request' && ('push') == github.event_name"
+        )
+        self.assert_fails(data, "names 'push'")
+
+    def test_a_grouped_pull_request_passes(self):
+        data = self.workflow()
+        self.steps(data)[0]["if"] = "github.event_name == ('pull_request')"
+        self.assertEqual(self.failures(data), [])
+
+    def test_a_negated_conjunction_fails(self):
+        data = self.workflow()
+        self.steps(data)[0]["if"] = "!(true && github.event_name == 'pull_request')"
+        self.assert_fails(data, "negates the comparison")
+
+    def test_a_grouped_reversal_compared_with_false_fails(self):
+        data = self.workflow()
+        self.steps(data)[0]["if"] = "('pull_request' == github.event_name) == false"
+        self.assert_fails(data, "compares the bracketed comparison")
+
+    def test_a_double_quote_around_the_value_fails(self):
+        data = self.workflow()
+        self.steps(data)[0]["if"] = 'github.event_name == "pull_request"'
+        self.assert_fails(data, "outside a pull request")
+
+    @unittest.skipUnless(HAVE_YAML, "the scalar is parsed from YAML")
+    def test_a_double_quoted_yaml_scalar_passes(self):
+        import yaml
+
+        data = self.workflow()
+        self.steps(data)[0]["if"] = yaml.safe_load(
+            "\"github.event_name == 'pull_request'\""
+        )
+        self.assertEqual(
+            self.steps(data)[0]["if"], "github.event_name == 'pull_request'"
+        )
+        self.assertEqual(self.failures(data), [])
+
     def test_a_comparison_without_the_mode_fails(self):
         data = self.workflow()
         self.steps(data)[1]["run"] = self.steps(data)[1]["run"].replace(
@@ -6071,6 +6224,134 @@ class AlertRegisterRule(unittest.TestCase):
         )
         data = yaml.safe_load(path.read_text(encoding="utf-8"))
         self.assertEqual(self.failures(data), [])
+
+
+class BaseRefRule(unittest.TestCase):
+    """A step that reads the base branch must run on a pull request alone.
+
+    Only a pull request has a base branch: a push, the cron and a dispatch leave
+    `github.base_ref` empty, so a step that builds a path from it fails on an empty one, or
+    reads nothing and says so nowhere.
+    """
+
+    def setUp(self):
+        check_workflows.problems.clear()
+
+    def failures(self, data):
+        quiet(check_workflows.check_base_ref, {"deploy.yml": data})
+        return check_workflows.problems
+
+    def workflow(self):
+        return {
+            "on": {"pull_request": None, "push": {"branches": ["main"]}},
+            "jobs": {
+                "compare": {
+                    "runs-on": "ubuntu-latest",
+                    "steps": [
+                        {
+                            "name": "Diff the branch against its base",
+                            "if": "github.event_name == 'pull_request'",
+                            "env": {"BASE": "${{ github.base_ref }}"},
+                            "run": 'git diff "origin/${BASE}...HEAD"\n',
+                        },
+                        {"name": "Report", "run": "python3 Tools/check-links.py\n"},
+                    ],
+                }
+            },
+        }
+
+    def guard(self, data):
+        return data["jobs"]["compare"]["steps"][0]
+
+    def assert_fails(self, data, expected):
+        problems = self.failures(data)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn(expected, problems[0])
+
+    def test_the_shipped_shape_passes(self):
+        self.assertEqual(self.failures(self.workflow()), [])
+
+    def test_a_read_with_no_limit_fails(self):
+        data = self.workflow()
+        self.guard(data).pop("if")
+        self.assert_fails(data, "never names a pull request")
+
+    def test_a_read_in_a_with_fails(self):
+        data = self.workflow()
+        self.guard(data).pop("env")
+        self.guard(data).pop("if")
+        self.guard(data)["with"] = {"base": "${{ github.base_ref }}"}
+        self.assert_fails(data, "job 'compare' step 1")
+
+    def test_a_read_in_the_if_fails(self):
+        data = self.workflow()
+        self.guard(data).pop("env")
+        self.guard(data)["run"] = "true\n"
+        self.guard(data)["if"] = "contains(github.base_ref, 'main')"
+        self.assert_fails(data, "never names a pull request")
+
+    def test_a_reversed_limit_passes(self):
+        data = self.workflow()
+        self.guard(data)["if"] = "'pull_request' == github.event_name"
+        self.assertEqual(self.failures(data), [])
+
+    def test_the_bracketed_guard_compared_with_false_fails(self):
+        data = self.workflow()
+        self.guard(data)["if"] = "(github.event_name == 'pull_request') == false"
+        self.assert_fails(data, "compares the bracketed comparison")
+
+    def test_the_bracketed_guard_compared_with_false_the_other_way_fails(self):
+        data = self.workflow()
+        self.guard(data)["if"] = "false == (github.event_name == 'pull_request')"
+        self.assert_fails(data, "compares the bracketed comparison")
+
+    def test_a_bracketed_guard_passes(self):
+        data = self.workflow()
+        self.guard(data)["if"] = "('pull_request' == github.event_name)"
+        self.assertEqual(self.failures(data), [])
+
+    def test_a_quoted_brace_does_not_end_the_expression(self):
+        data = self.workflow()
+        self.guard(data).pop("if")
+        self.guard(data)["env"] = {
+            "BASE": "${{ format('{{\"base\":\"{0}\"}}', github.base_ref) }}"
+        }
+        self.assert_fails(data, "never names a pull request")
+
+    def test_an_indexed_read_fails(self):
+        data = self.workflow()
+        self.guard(data).pop("if")
+        self.guard(data)["env"] = {"BASE": "${{ github['base_ref'] }}"}
+        self.assert_fails(data, "never names a pull request")
+
+    def test_an_indexed_read_under_the_limit_passes(self):
+        data = self.workflow()
+        self.guard(data)["env"] = {"BASE": "${{ github['base_ref'] }}"}
+        self.assertEqual(self.failures(data), [])
+
+    def test_a_message_that_names_the_base_passes(self):
+        data = self.workflow()
+        self.guard(data).pop("if")
+        self.guard(data).pop("env")
+        self.guard(data)["run"] = "echo 'github.base_ref is empty on a push'\n"
+        self.assertEqual(self.failures(data), [])
+
+    def test_a_step_that_reads_no_base_passes(self):
+        data = self.workflow()
+        self.guard(data).pop("if")
+        self.guard(data)["env"] = {"BASE": "${{ github.sha }}"}
+        self.assertEqual(self.failures(data), [])
+
+    @unittest.skipUnless(HAVE_YAML, "the shipped workflows are parsed from disk")
+    def test_the_shipped_workflows_pass(self):
+        import yaml
+
+        root = pathlib.Path(__file__).resolve().parent.parent
+        loaded = {}
+        for path in sorted((root / ".github" / "workflows").glob("*.y*ml")):
+            loaded[path.name] = yaml.safe_load(path.read_text(encoding="utf-8"))
+        quiet(check_workflows.check_base_ref, loaded)
+        self.assertEqual(check_workflows.problems, [])
 
 
 class ScriptOnACopy(unittest.TestCase):

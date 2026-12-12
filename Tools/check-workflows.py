@@ -226,6 +226,9 @@ guarded by `if: success()` must close it
 again, or the issue outlives the fault it describes. Both steps find the issue by one
 title, kept in a job-level `AUDIT_ISSUE` each step must read: a copy in a step is a second
 place to edit, and one character apart leaves the closer looking for an issue nobody filed.
+The lookup takes the author as well — `github-actions[bot]`, the account both steps write as
+— because a participant can file an issue with the audit's title, and a title alone would
+hand that issue the report, or close it as the audit's own.
 Both steps must also set `GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}` in their own env, since
 `gh` with no token refuses the write and the failure it exists to report reaches nobody,
 and the reporter must name `GH_REPO: ${{ github.repository }}` as well, since a failed
@@ -292,7 +295,7 @@ sentence inside it and the claim still printed, while
 `Tools/test_ruleset_audit_issue.py` and `Tools/test_main_health_issue.py` feed each script a
 log per shape on every `Tools/run-tests.py` run. The cap they apply to what the body quotes
 is `Tools/cap-issue-body.sh`, the same script the pin and main-health reporters run, so the
-four cannot cut differently.
+five cannot cut differently.
 
 The dispatcher watch's issue step is held the same way, in `Tools/dispatcher-issue.sh` and
 `Tools/test_dispatcher_issue.py`. Its timer is a Worker outside this repository, so nothing
@@ -371,7 +374,7 @@ shares it and takes turns, because the dedupe lookup is a read and the dispatch 
 write: two presses that overlap both see no run queued and both post, while a second press
 that waits finds the first one's runs still queued or working and skips those, though one
 that concluded while it waited is started again. `cancel-in-progress`
-stays false, since a press stopped midway would leave some of the four audits started and
+stays false, since a press stopped midway would leave some of the five audits started and
 the rest stale.
 
 Shared checks: `core-checks.yml` is the one copy of the six commands, called by the Linux
@@ -503,7 +506,8 @@ STEP_KEYS = (
 EVENTS = (
     "branch_protection_rule", "check_run", "check_suite", "create", "delete",
     "deployment", "deployment_status", "discussion", "discussion_comment", "fork",
-    "gollum", "image_version", "issue_comment", "issues", "label", "merge_group",
+    "gollum", "image_version", "interactive_component", "issue_comment", "issues",
+    "label", "member", "merge_group",
     "milestone", "page_build", "project", "project_card", "project_column", "public",
     "pull_request", "pull_request_comment", "pull_request_review",
     "pull_request_review_comment", "pull_request_target", "push", "registry_package",
@@ -518,26 +522,43 @@ EVENT_KEYS = {
         "branches-ignore",
         "paths",
         "paths-ignore",
+        "reuse-previous-outcome",
         "tags",
         "tags-ignore",
     ),
-    "pull_request": ("branches", "branches-ignore", "paths", "paths-ignore", "types"),
+    "pull_request": (
+        "branches",
+        "branches-ignore",
+        "paths",
+        "paths-ignore",
+        "reuse-previous-outcome",
+        "types",
+    ),
     "pull_request_target": (
         "branches",
         "branches-ignore",
         "paths",
         "paths-ignore",
+        "reuse-previous-outcome",
         "types",
     ),
-    "merge_group": ("types",),
-    "workflow_run": ("branches", "branches-ignore", "types", "workflows"),
-    "image_version": ("names", "types", "versions"),
-    "workflow_dispatch": ("inputs",),
-    "workflow_call": ("inputs", "outputs", "secrets"),
+    "merge_group": ("reuse-previous-outcome", "types"),
+    "workflow_run": (
+        "branches",
+        "branches-ignore",
+        "reuse-previous-outcome",
+        "types",
+        "workflows",
+    ),
+    "image_version": ("names", "reuse-previous-outcome", "types", "versions"),
+    "workflow_dispatch": ("inputs", "reuse-previous-outcome"),
+    "workflow_call": ("inputs", "outputs", "reuse-previous-outcome", "secrets"),
     "schedule": (),
 }
-# Every event not named above reads `types` and nothing else.
-EVENT_DEFAULT_KEYS = ("types",)
+# Every event not named above reads `types` and nothing else, and `reuse-previous-outcome`
+# beside it: the schema's own union of event filters holds that key for every event config,
+# so it is accepted beside any event rather than failed as one GitHub drops.
+EVENT_DEFAULT_KEYS = ("reuse-previous-outcome", "types")
 # The three entry kinds a `workflow_dispatch` or `workflow_call` block holds, and the keys
 # GitHub reads in each entry. A dispatch input reads `options` and a called-workflow input
 # does not; one set covers both, since the wider set never fails a key GitHub reads.
@@ -622,6 +643,11 @@ AUDIT_SCRIPT = "Tools/check-pins.py"
 # The other scheduled audit, held to the same triggers, token and issue as the pin one.
 RULESET_AUDIT_WORKFLOW = "ruleset-audit.yml"
 RULESET_AUDIT_SCRIPT = "Tools/check-ruleset.py"
+# The audit that reads `actions/runner`'s workflow schema and holds the key sets below to
+# it: a key GitHub adds reaches a valid workflow without anything here changing, so the
+# copies need one check that asks the schema rather than the tree.
+KEY_AUDIT_WORKFLOW = "key-drift-audit.yml"
+KEY_AUDIT_SCRIPT = "Tools/check-workflow-keys.py"
 # The third scheduled audit: the checks required on `main`, judged against its tip, which
 # no other run watches once a pull request has merged.
 MAIN_HEALTH_WORKFLOW = "main-health-audit.yml"
@@ -847,6 +873,27 @@ DRILL_TITLE = "AUDIT_DRILL_ISSUE"
 # main-health's staged pass closes the drill's issue, and it carries an input of its own, so
 # a body that promises a run "without the input" closes it names a run that may never come.
 DRILL_PASS_CLAIM = "A run that passes closes this issue."
+# A pass proves only its own checkout: an older run can finish after a newer one has
+# already reported a failure, and a closer that closes there takes the newer report away.
+# Every step that closes an issue therefore reads the newest run the issue's body and
+# comments name, and closes only when that run is not newer than its own — main-health's
+# four closing steps as well as each audit's pass closer. `unread` is what goes wrong
+# without the read, `uncompared` without an id to compare against, and `unguarded` without
+# the comparison itself.
+NEWEST_RUN = {
+    "unread": (
+        "does not read the newest run the issue's body and comments name, so it cannot "
+        "tell a fault it repaired from one a newer run reported"
+    ),
+    "uncompared": (
+        "compares the newest report with no id of its own, so the guard reads an empty "
+        "value and every numeric test against it fails"
+    ),
+    "unguarded": (
+        "closes the issue without comparing that run with this one, so a run that "
+        "finished after a newer revision reported takes that report away"
+    ),
+}
 # The scheduled audits: each asks GitHub what it stores, nothing gates on any of them, so
 # each must keep its triggers, its timeout, its token, its command and — since a red
 # scheduled row is read by nobody — one issue that its failures open, refresh and close.
@@ -912,6 +959,9 @@ SCHEDULED_AUDITS = (
                 "canned output"
             ),
         },
+        # The pass closes only an issue no newer run has written on, so an older run that
+        # finishes late cannot take a newer report away.
+        "newest": NEWEST_RUN,
         "drill": {
             "input": "simulate_failure",
             "marker": "canned pin-audit drill",
@@ -965,7 +1015,7 @@ SCHEDULED_AUDITS = (
         # that writes the canned failure, and `log` is the file the reporter reads, which
         # the drill must write so the issue carries its line instead of "no output".
         #
-        # All four drills share the reporter a fault reaches, so all four are held out of
+        # All five drills share the reporter a fault reaches, so all five are held out of
         # the finding's issue: one that was not would comment canned output into the thread
         # a real drift lives in, which is the record someone repairs from.
         "drill_issue": {
@@ -975,6 +1025,9 @@ SCHEDULED_AUDITS = (
                 "canned output"
             ),
         },
+        # The pass closes only an issue no newer run has written on, so an older run that
+        # finishes late cannot take a newer report away.
+        "newest": NEWEST_RUN,
         "drill": {
             "input": "simulate_failure",
             "marker": "canned ruleset-audit drill",
@@ -1203,6 +1256,10 @@ SCHEDULED_AUDITS = (
                 "and a staged pass would close it"
             ),
         },
+        # The pass closes only an issue no newer run has written on, so an older run that
+        # finishes late cannot take a newer report away. Every step of this audit that
+        # closes an issue reads it the same way.
+        "newest": NEWEST_RUN,
         # What the closer may say. A passing run has not necessarily judged every check:
         # the grace window lets it exit 0 with a required context still queued or not
         # reported at all, so "every required check passed" is only true when the audit's
@@ -1305,11 +1362,72 @@ SCHEDULED_AUDITS = (
                 "canned output"
             ),
         },
+        # The pass closes only an issue no newer run has written on, so an older run that
+        # finishes late cannot take a newer report away.
+        "newest": NEWEST_RUN,
         "drill": {
             "input": "simulate_failure",
             "marker": "canned verify-release-audit drill",
             "log": "verify-release-audit.log",
             "claim": "verify release audit failed",
+        },
+    },
+    {
+        "workflow": KEY_AUDIT_WORKFLOW,
+        "script": KEY_AUDIT_SCRIPT,
+        "request": "read",
+        "missing": (
+            "nothing would read the workflow schema, and every key set here could fall "
+            "behind GitHub while every run stayed green"
+        ),
+        "unscheduled": (
+            "a key GitHub added goes unnoticed until the next merge to `main` or a "
+            "hand dispatch"
+        ),
+        "not_daily": "so a key added by GitHub could go unnoticed until the next run",
+        "undispatched": (
+            "a key GitHub added goes unnoticed until the next scheduled run or a merge "
+            "to `main`"
+        ),
+        "nopush": (
+            "so merges would not refresh it and the watchdog in `Validate` would go red "
+            "on a slot GitHub dropped"
+        ),
+        "no_token": (
+            "so the one request shares the unauthenticated quota and a refused read "
+            "looks like a schema that moved"
+        ),
+        "unchecked": "the job audits nothing and every key set would go unchecked",
+        "resolves": "every key the schema lists is one the rule reads",
+        "summary": "audits the four key sets daily, on a merge to `main` and on demand",
+        # As for the pin audit: a comment per failure keeps the earlier findings.
+        "refresh": "comment",
+        "unrefreshed": (
+            "every later failure would stack another issue instead of being reported "
+            "where the first one is"
+        ),
+        "restacked": (
+            "so the issue body is replaced and the record of the failures before this run "
+            "is lost"
+        ),
+        # The dispatch-only drill for the issue steps, which a passing run never reaches: a
+        # key the rule lacks is the fault itself, so it is not a thing to stage. The
+        # markers are the pin audit's, under this audit's own names.
+        "drill_issue": {
+            "title": DRILL_TITLE,
+            "never": (
+                "a drill would comment its canned body onto the issue a real finding is "
+                "reported in"
+            ),
+        },
+        # The pass closes only an issue no newer run has written on, so an older run that
+        # finishes late cannot take a newer report away.
+        "newest": NEWEST_RUN,
+        "drill": {
+            "input": "simulate_failure",
+            "marker": "canned key-audit drill",
+            "log": "key-audit.log",
+            "claim": "key audit failed",
         },
     },
 )
@@ -1368,11 +1486,40 @@ ERREXIT = re.compile(r"(?:^|\s)(?:-[A-Za-z]*e[A-Za-z]*|-o\s+errexit|--errexit)\b
 # repository is likely to hold. The line is pinned instead of searched for, because a rule
 # that stripped comments and split commands read prose as code; here every line of a step
 # that names the command must be this line, so a comment cannot stand in for it and a second
-# lookup is never covered by the first one's arguments.
+# lookup is never covered by the first one's arguments. The lookup also takes the author:
+# `github-actions[bot]` is the account both steps write as, and a participant can file an
+# issue with the audit's own title, so a title alone would hand that issue the report — or
+# close it as the audit's. The author is part of the pinned line, so a step that reads the
+# title alone does not carry the lookup the rule judged.
 ISSUE_LOOKUP = (
-    "number=$(gh issue list --state open --limit 1000 --json number,title "
-    '--jq ".[] | select(.title == \\"$AUDIT_ISSUE\\") | .number" | head -1)'
+    "number=$(gh issue list --state open --limit 1000 --json number,title,author "
+    '--jq ".[] | select(.title == \\"$AUDIT_ISSUE\\" and .author.login == '
+    '\\"github-actions[bot]\\") | .number" | head -1)'
 )
+# A pass closes the issue only when no newer run has written on it. An older run can finish
+# after a newer revision has already reported a failure, and closing there would take that
+# report away: every body and comment the audits write names the run that wrote it, and a
+# run id only grows, so the newest id the issue names says whether anything was written
+# since this run started. The read and the guard it feeds are pinned whole, because a
+# closer that dropped either would close a report it never read.
+ISSUE_LAST_RUN = (
+    "reported=$(printf '%s\\n%s\\n' \"$body\" \"$comments\" | grep -o "
+    "'actions/runs/[0-9]*' | awk -F/ '{print $NF}' | sort -n | tail -1 || true)"
+)
+# The same read for a step that writes a body of its own: main-health's deadline,
+# pull-request and dispatcher steps compose the text they file in `$body`, so their read
+# keeps the issue's words in `issue_body` and `issue_comments` and leaves that body alone.
+# One read or the other, never neither: both name the newest run the same way.
+ISSUE_LAST_RUN_KEPT = (
+    "reported=$(printf '%s\\n%s\\n' \"$issue_body\" \"$issue_comments\" | grep -o "
+    "'actions/runs/[0-9]*' | awk -F/ '{print $NF}' | sort -n | tail -1 || true)"
+)
+ISSUE_LAST_RUN_FORMS = (ISSUE_LAST_RUN, ISSUE_LAST_RUN_KEPT)
+# The id that guard compares against, kept in a shell variable: compared as the expression
+# itself, the value is what shellcheck reads as an invalid number, and an unquoted expansion
+# there is the one place the step could compare the wrong thing.
+ISSUE_RUN_ID = "run_id=${{ github.run_id }}"
+ISSUE_NEWER_REPORT = 'if [ -n "$reported" ] && [ "$reported" -gt "$run_id" ]; then'
 # The cap a reporter that writes its own body applies to what it quotes, pinned as the three
 # lines it is. `Tools/cap-issue-body.sh` keeps the first lines of the output, each cut to a
 # width, and says what it left out, because a body past 65,536 characters is refused with a
@@ -3761,9 +3908,12 @@ def check_scheduled_audit(label, data, audit, sources=None):
     issue, a failed run is a red row in a tab nobody opens, so the one check that can
     notice the drift is also the one that never gets read; without a step that closes the
     issue on a pass, the report of a fixed fault stays open and is read as current; and
-    since both steps find the issue by title alone, that title lives once in the job-level
-    `AUDIT_ISSUE`, which each step must read, so neither can carry its own copy a character
-    away from the other's; and each must set `GH_TOKEN` to `${{ secrets.GITHUB_TOKEN }}`,
+    since both steps find the issue by its title and by the account that filed it, that
+    title lives once in the job-level `AUDIT_ISSUE`, which each step must read, so neither
+    can carry its own copy a character away from the other's; the account is
+    `github-actions[bot]`, the one both steps write as, because a participant can file an
+    issue with the audit's title and a lookup that read the title alone would write to it;
+    and each must set `GH_TOKEN` to `${{ secrets.GITHUB_TOKEN }}`,
     because an unauthenticated `gh` refuses the write and the issue is never filed or never
     closed; and each must run under `set -o pipefail`, since both read the issue number out
 of `gh issue list | head -1`, whose status is `head`'s alone: a failed `gh` would read
@@ -3968,7 +4118,14 @@ past 65,536 characters is refused with a 422 that files nothing.
             condition = str(step.get("if") or "")
             step_env = step.get("env") if isinstance(step.get("env"), dict) else {}
             if "gh issue" in script:
-                reports.append({"script": script, "condition": condition, "env": step_env})
+                reports.append(
+                    {
+                        "script": script,
+                        "condition": condition,
+                        "env": step_env,
+                        "name": str(step.get("name") or ""),
+                    }
+                )
             if not invocation.search(script):
                 continue
             auditing += 1
@@ -5068,9 +5225,11 @@ past 65,536 characters is refused with a 422 that files nothing.
 
     # Both steps find the issue through one lookup, pinned whole in `ISSUE_LOOKUP`: the
     # command's `--limit 1000` is what stops the 30-newest page from hiding the audit issue,
-    # and a comment or a second lookup beside it cannot stand in for the line itself. A
-    # lookup without that limit reads "no issue open" once the list fills, and the step then
-    # files a second issue, or closes nothing, while exiting 0.
+    # the author it reads is what keeps a participant's issue with the same title out, and a
+    # comment or a second lookup beside it cannot stand in for the line itself. A lookup
+    # without that limit reads "no issue open" once the list fills, and the step then files
+    # a second issue, or closes nothing, while exiting 0; one without the author writes to
+    # whichever issue took the title.
     for when, entry in pair:
         lookups = [
             line.strip()
@@ -5095,8 +5254,33 @@ past 65,536 characters is refused with a 422 that files nothing.
                 f"and its script has {len(lookups)} line(s) naming it instead: `gh` "
                 "answers with the 30 newest issues by default, so a lookup that reads that "
                 "page misses the audit issue — open since the first failure — and the step "
-                "files a second issue, or closes nothing, while exiting 0"
+                "files a second issue, or closes nothing, while exiting 0; and the pinned "
+                "line names the author, so a lookup that reads the title alone can write to "
+                "an issue a participant filed under the audit's title"
             )
+
+    # A pass proves only its own checkout. An older run can finish after a newer one has
+    # reported a failure, and a closer that closes there takes the newer report away. An
+    # audit whose entry declares `newest` reads the run every body and comment names, and
+    # closes only when its own run is the newest. Every step that closes an issue is held
+    # to it, not only the pass closer: main-health closes four issues, and a close in any
+    # of them can lose a report a newer run wrote.
+    newest = audit.get("newest")
+    if newest:
+        for entry in closers:
+            script = entry["script"]
+            who = (
+                f"the step {entry['name']!r}"
+                if entry.get("name")
+                else "a step that closes an issue"
+            )
+            for forms, lost in (
+                (ISSUE_LAST_RUN_FORMS, newest["unread"]),
+                ((ISSUE_RUN_ID,), newest["uncompared"]),
+                ((ISSUE_NEWER_REPORT,), newest["unguarded"]),
+            ):
+                if not any(form in script for form in forms):
+                    fail(f"{label}: {who} {lost}")
     if len(problems) == before:
         print(
             f"ok {label}: {audit['summary']}, with its own token, reporting its "
@@ -5300,7 +5484,7 @@ def check_dispatch_stale(label, data, loaded):
     `Tools/check-audit-runs.py` declares, read from the file rather than copied here, so
     the rule cannot agree with a literal the script has left behind.
 
-    The `0` that proves those requests also pays for them: all four audits are started,
+    The `0` that proves those requests also pays for them: all five audits are started,
     and each success is a fresh success to the watchdog, so a real fault in the following
     36 hours waits for the drill's successes to age past the bound.
     `Tools/check-audit-runs.py` therefore refuses a press below its own bound while an
@@ -5410,7 +5594,7 @@ def check_dispatch_stale(label, data, loaded):
         if cancel:
             fail(
                 f"{label}: concurrency.cancel-in-progress cancels the press that is "
-                "running, so a click arrives while some of the four audits are already "
+                "running, so a click arrives while some of the five audits are already "
                 "dispatched and the rest are not"
             )
     else:

@@ -32,6 +32,17 @@ entries have been removed. The first version in this repository is `1.0.0`.
   launch it. The timer is a Worker outside this repository, so a step that stopped calling
   the script would file nothing, and nothing in the tree would say why. Each piece moved
   out is a case in `Tools/test_check_workflows.py`.
+- `Tools/check-workflow-keys.py` reads `actions/runner`'s `workflow-v1.0.json` at a pinned
+  commit and compares its events, filters, entries and strategy keys with the four sets
+  `Tools/check-workflows.py` holds by hand, so a key GitHub adds later is caught before it
+  fails a valid workflow and blocks a merge. The reading lives in
+  `docs/Workflow-Keys.state`, `Tools/test_check_workflow_keys.py` holds the rule to it
+  offline in `Validate`, and `.github/workflows/key-drift-audit.yml` runs it daily and on
+  demand and files a difference as an issue. The first reading named three keys the rule
+  was missing: `member` and `interactive_component` in the schema's event list, and
+  `reuse-previous-outcome` in its relaxed event settings. The docs' event list names none
+  of the three, so `Tools/check-workflows.py` accepts them on the schema's word alone, and
+  a workflow that writes one does not fail.
 - `Tools/check-workflows.py` fails a workflow that writes a key GitHub does not read at
   the level it sits: at the top level, in a job or in a step. A top-level `steps:` list
   parses, looks exactly like the steps every job has, and no job reads it, so the run is
@@ -57,6 +68,37 @@ entries have been removed. The first version in this repository is `1.0.0`.
   so one read of the doc re-pins all four.
 
 ### Changed
+- Every audit's issue lookup now takes the author as well as the title: the pinned
+  `ISSUE_LOOKUP` reads `--json number,title,author` and keeps the issue that
+  `github-actions[bot]` filed, so an issue a participant files under an audit's title is
+  neither commented on nor closed as the audit's own, and all six workflows' steps carry
+  the line. The key audit's closer also leaves an open issue alone when a newer run has
+  written on it, since an older run can finish after a newer one reported a failure: it
+  reads the newest run id the issue's body and comments name, paging through the comments
+  so a long thread's last report is read too, and closes only when that run is not newer
+  than itself. `ISSUE_LAST_RUN`, `ISSUE_RUN_ID` and `ISSUE_NEWER_REPORT` pin the read, the
+  id it compares against and the guard, and `Tools/test_check_workflows.py` covers a lookup
+  without the author and a closer missing any of those lines.
+- The other four audits' closers now leave an issue open when a newer run wrote on it, as
+  the key audit's closer already did: `pin-audit.yml`, `ruleset-audit.yml`,
+  `verify-release-audit.yml` and each of `main-health-audit.yml`'s four closing steps read
+  the newest run id the issue's body and comments name, paging through the comments, and
+  close only when that run is not newer than this one. An older run can finish after a
+  newer one has reported a failure, and a close there took that report away. Main-health's
+  read sits in every step that closes an issue, because a close in any of them can lose a
+  newer report.
+- `Tools/check-workflows.py` holds every step that can close an issue to that guard, not
+  only each audit's pass closer: `main-health-audit.yml`'s other three closing steps
+  carried the read and the comparison, and no rule in the repository judged them, so a
+  line dropped from one of them would have closed a newer report unnoticed. The rule finds
+  every step whose script runs `gh issue close`, takes either the pass closer's read or the
+  `issue_body`/`issue_comments` read the three steps that compose a body of their own use,
+  and names the step that lost a line. The read, the run id and the comparison are one
+  `NEWEST_RUN` dict that all five `SCHEDULED_AUDITS` entries declare as `newest`, so an
+  audit added without it fails `Validate` instead of closing a newer report.
+  `Tools/test_check_workflows.py` pins all five declarations, gives its shared closer
+  fixture the same three lines, and drops each of the four main-health steps' three lines
+  in turn, which is 6 new cases beside the 4 that cover the rule itself.
 - `Tools/check-workflows.py` now holds a `body_compare` reporter's write inside the
   comparison: `gh issue edit` has to sit in the branch `if [ "$open" != "$findings" ]`
   opens, not only somewhere in the step, because a step can keep the comparison, leave its
@@ -108,7 +150,23 @@ entries have been removed. The first version in this repository is `1.0.0`.
   `Tools/test_dispatcher_issue.py` runs all three branches on every `Tools/run-tests.py`
   run. The step keeps only the `gh` calls. Before this, the filing branch ran only when a
   real timer stopped, which a settled repository cannot stage.
-
+- `Tools/check-audit-runs.py` no longer fails an audit the tree adds. A workflow that is
+  only on a branch under review has no success on `main` to age and no run at its tip, so
+  the pull request adding an audit could not pass the required `Validate` job: the merge is
+  what creates its first run. One contents lookup asks whether GitHub holds the file at the
+  commit being judged, asked only for an audit with no success on `main`, and a 404 makes it
+  `waiting` with the merge named as what starts it. The answer is kept per commit, because
+  the tip can move while the run judges it, and an audit that has succeeded before is never
+  excused by it: its missing run at the tip is the fault this reports. The file lookup needs
+  that success history to decide whether the audit belongs at the tip, so a read that fails
+  leaves a confirmed missing run `unknown` rather than red, unless the file is at the tip:
+  an unreadable answer is never a failure of the required check.
+- `Tools/check-audit-runs.py --dispatch-stale` starts an audit whose file `main` does not
+  carry when it has run on the ref being repaired. GitHub dispatches a workflow on a branch
+  it has run on, whatever the default branch holds, so one run lookup on that ref decides it
+  before the press skips the audit; the watchdog reads the same answer, so a red run there
+  is reported instead of waiting, and the lowered-bound drill refuses a press that would
+  start it rather than quietly starting nothing.
 - `.github/FUNDING.yml` gives the funding button a real link, the Stripe payment page
   `https://buy.stripe.com/3cIcN70L1fjUcmG8jC5AQ04`, where the file held the placeholder
   `https://your-donation-link.com`. The other entries stay commented out.

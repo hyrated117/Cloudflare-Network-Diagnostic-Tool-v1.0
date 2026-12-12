@@ -131,7 +131,7 @@ fail the run, and a scheduled run appearing is not a failure at all.
 A last success is not the whole story, because the run a *merge* creates is the other
 half. Each audit carries a push-to-`main` trigger, and the merge is what keeps it fresh
 where a cron never fires; but GitHub creates no run at all for a commit whose message
-carries the skip token, so a squash merge can land with none of the four asked and
+carries the skip token, so a squash merge can land with none of the five asked and
 nothing in the Actions tab to say so. The newest success cannot see that: the success
 from before the merge is still a day and a half young. So this also reads the tip of
 `main` and asks each audit for a run at it — any event, because a hand dispatch at that
@@ -141,8 +141,8 @@ That judges the *tip* rather than a window of commits, and the reason is the rep
 run cannot be created for an old commit after the fact: the only thing that can cover one
 is a later run, and once that exists the gap is covered, since the audits read GitHub's
 current state rather than the commit. What is still open is the tip a skipped merge left
-behind, and dispatching the four audits at it closes that. The run that is *itself* that
-push is not judged: `GITHUB_SHA` names the tip and the four runs are still being created
+behind, and dispatching the five audits at it closes that. The run that is *itself* that
+push is not judged: `GITHUB_SHA` names the tip and the five runs are still being created
 for it, so reading the API first would call a merge skipped for finishing second. Neither
 is a tag build, which here means `release.yml` calling `ci.yml`: a called workflow gets
 its caller's event and ref, so `release.yml`'s tag push arrives looking like a push, and
@@ -153,6 +153,25 @@ request — which are the runs that would report a merge nothing was created for
 and a missing run at the tip is not something it can dispatch, so failing it there would
 report a fault with no repair on that path.
 
+The audit a change *adds* is the one case this cannot judge, and judging it is a fault
+about the change rather than about `main`. A workflow that is only in the tree under review
+has no success on `main` to age and no run at the tip to find, so the pull request adding it
+could never pass this step: the merge landing it is what creates its first run. So one
+lookup asks GitHub whether the workflow file is on `main` at all. It is asked at the commit
+this run judges, so an answer read at an earlier tip cannot excuse a tip that carries the
+file, and only for an audit with no success on `main` at all: one that has succeeded before
+and has no run at this tip is the merge this exists to report, even when its file has since
+left the branch. A 404 says the file is not at that commit, and the audit is `waiting`
+instead: the line says the merge landing it creates its first run and this check judges it
+from then on. A workflow that has run on `main` before is not excused that way even with no
+file there, because GitHub dispatches it there whatever the default branch carries: one
+more lookup asks whether it has, and a red run on `main` is judged rather than waited on.
+An answer that cannot be read is no answer, so an outage cannot turn a silent audit into a
+waiting one, and the order of requests is unchanged for a repository whose audits all run.
+When the success history that decides whether the file matters cannot be read, a tip with no
+run for the audit is `unknown` rather than red, unless the file is at the tip: an unreadable
+answer is never a failure.
+
 A failing judgment is read twice: if `main` advanced between reading its tip and reading
 the audits' runs there, the newer commit's run is the one that covers the merge, so the
 tip is read again and judged once more before this fails. That is one request more, and
@@ -161,7 +180,7 @@ answered, the audits are `unknown` rather than red, for the same reason every ot
 unanswerable request is.
 
 A merge that landed a moment ago is the other way this can be wrong about itself. GitHub
-writes the four audit runs a moment after the push that triggers them, and another
+writes the five audit runs a moment after the push that triggers them, and another
 `Validate` can read the new tip in the gap before those rows exist: the commit is real but
 its runs are not written yet, and failing there would be this check racing GitHub. So the
 tip's own committer date is read, and a merge younger than `--grace-minutes` (5 by
@@ -189,8 +208,10 @@ the runs `schedule` created and its run at the tip, filtered by that tip's sha r
 listed and scanned so a page of newer runs cannot hide it, plus one for the nightly, one
 for the weekly scan and one for each other scheduled workflow (`macos.yml` and
 `security-scan.yml` today) — on each of the two `Validate` legs, plus one more when a
-failure is being confirmed and one for the repository's other scheduled runs while the
-nightly's `schedule` has never produced one. `--dispatch-stale` skips the counts, the
+failure is being confirmed, one when that confirmation cannot read the success history it
+would excuse the audit with, one per audit the file lookup says `main` does not carry, and
+one for the repository's other scheduled runs while the nightly's `schedule` has never
+produced one. `--dispatch-stale` skips the counts, the
 nightly and the tip, and it reads a schedule's
 newest run to start the workflow behind it rather than to age or count it. Its own
 requests are two per audit — its last success, then the runs already on their way to the
@@ -222,7 +243,7 @@ has stopped, would be spent for the next day and a half. The runs cannot be told
 afterwards: a drill's audit run and a repair's are the same `workflow_dispatch` of the same
 workflow on the same ref by the same bot, and the inputs a dispatch carries are not on the
 run it creates, so leaving the drill's rows out of the last-success lookup would need a
-`run-name` in each of the four audits naming an input the dispatcher passes — every run's
+`run-name` in each of the five audits naming an input the dispatcher passes — every run's
 name on GitHub changed, and a rule over three more workflows, to hide one press's rows.
 The drill therefore runs only on a tree the watchdog calls fresh, and the default bound is
 what repairs one it does not. Each audit a press does start is
@@ -250,7 +271,7 @@ reaches it from the required check is handed the repair rather than an instructi
 dispatch something by hand and work out which file that means.
 
 A red line from `macos.yml`, `security-scan.yml` or `codeql.yml` was that same report with
-no repair behind it: this mode started the four audits and nothing else, so a schedule one
+no repair behind it: this mode started the five audits and nothing else, so a schedule one
 of those lines reported could only be cleared from the Actions tab. So the press judges
 those too — `codeql.yml`'s weekly scan and every other workflow the tree schedules, which is
 `other_scheduled()` rather than a list, so a cron that lands tomorrow is here without a name
@@ -1415,6 +1436,22 @@ def runs_at_url(repo, workflow, sha, branch=MAIN):
     )
 
 
+def contents_url(repo, workflow, ref=MAIN):
+    """Whether one workflow file is at a ref, asked only for an audit with no success.
+
+    `ref` is the commit being judged in the tip check, so the answer is about that commit
+    rather than about wherever `main` pointed when the run started, and `main` itself in the
+    repair mode, which dispatches there. A 404 is the answer this reads for: the file is not
+    at that ref, so the audit has no run there and the merge landing it creates the first —
+    the one case where a fault about a missing success or a missing run at the tip is a
+    fault about a change that has not landed yet.
+    """
+    return (
+        f"https://api.github.com/repos/{repo}/contents/"
+        f".github/workflows/{workflow}?ref={ref}"
+    )
+
+
 def tip_of(body):
     """(sha, moment) for the newest commit on the branch, or None when unreadable.
 
@@ -1484,6 +1521,19 @@ def runs_url(repo, workflow, ref):
     return (
         f"https://api.github.com/repos/{repo}/actions/workflows/{workflow}/runs"
         f"?branch={ref}&status=success&per_page=1"
+    )
+
+
+def any_runs_url(repo, workflow, ref):
+    """The one-request lookup for a workflow's newest run on `ref`, whatever it concluded.
+
+    A run that failed is still a run for the question this answers: GitHub dispatches a
+    workflow on a branch it has run on, whether or not `main` carries the file, so a press
+    that skipped on the file lookup alone would leave such an audit stale.
+    """
+    return (
+        f"https://api.github.com/repos/{repo}/actions/workflows/{workflow}/runs"
+        f"?branch={ref}&per_page=1"
     )
 
 
@@ -1593,7 +1643,7 @@ def dispatch_url(repo, workflow):
 def open_runs(body):
     """Every run of a workflow that is waiting or working, newest first as listed.
 
-    A dispatch beside one is another run of the same audit: none of the four carries a
+    A dispatch beside one is another run of the same audit: none of the five carries a
     `concurrency:` group, so both conclude, and both report on the one issue — the record
     of how long a fault lasted, doubled. The newest few are read rather than only the
     first, because a run that queued behind one that has since finished will still
@@ -1928,6 +1978,11 @@ def main(argv=None, request=None, send=None, now=None, pause=None):
     token = os.environ.get("GITHUB_TOKEN") or None
     moment_now = now or datetime.now(timezone.utc)
     fresh = stale = unknown = dispatched = queued = missed = 0
+    # The audits this tree adds and `main` does not carry yet, so nothing about them is
+    # judged: counted once each, and named in the summary. `not_yet` is the ones the tip
+    # could not be judged for, so the summary says that rather than claiming every audit ran.
+    added = 0
+    not_yet = []
     # The schedules the audits' lines do not cover, which the press starts as well.
     sched_started = sched_stale = sched_held = sched_unknown = sched_waiting = 0
 
@@ -1971,6 +2026,48 @@ def main(argv=None, request=None, send=None, now=None, pause=None):
         press.append(message)
         print(message, file=sys.stderr if problem else sys.stdout)
 
+    # Whether an audit's workflow file is at the commit being judged, asked once per audit
+    # and commit and only when there is no success to judge: that is the shape of a workflow
+    # the tree under review adds, which has no run on `main` to age or to find at the tip.
+    # Both faults would then be reported against a change that has not landed, so the audit
+    # waits instead, from the merge that lands it. The answer is kept per commit because the
+    # tip can move between the read and this lookup, and a 404 read at one commit must not
+    # excuse the next. Zero requests are spent on a repository whose audits all run, and an
+    # answer this cannot read is no answer, so an outage cannot excuse a silent audit.
+    on_main = {}
+
+    def here(name, ref):
+        if (name, ref) not in on_main:
+            body, problem = (request or ask)(contents_url(args.repo, name, ref), token)
+            if problem is None and not (isinstance(body, dict) and body.get("path")):
+                problem = "api.github.com returned something this cannot read (not a file)"
+            if problem is None:
+                on_main[(name, ref)] = True
+            elif "HTTP 404" in problem:
+                on_main[(name, ref)] = False
+            else:
+                on_main[(name, ref)] = None
+        return on_main[(name, ref)]
+
+    # Whether an audit has ever run on the ref being judged, whatever conclusion that run
+    # reached. GitHub dispatches a workflow on a branch it has run on even when the file has
+    # left the default branch, so the file lookup alone is not what decides that a press has
+    # nothing to start. Asked once per audit and ref, and only where the file lookup says
+    # `main` does not carry the audit: a repository whose audits all run there spends
+    # nothing on it.
+    ran = {}
+
+    def has_run(name, ref):
+        if (name, ref) not in ran:
+            body, problem = (request or ask)(any_runs_url(args.repo, name, ref), token)
+            if problem is None and not isinstance(body, dict):
+                problem = "api.github.com returned something this cannot read (not a JSON object)"
+            if problem is None:
+                ran[(name, ref)] = newest_run(body) is not None
+            else:
+                ran[(name, ref)] = None
+        return ran[(name, ref)]
+
     # A recorded start dates the cron that landed with it, and the wait a schedule with no
     # run is given is measured from that moment, so an edit to either half alone leaves a
     # wait that certifies nothing. Read once, before either mode judges anything: both age
@@ -1995,7 +2092,17 @@ def main(argv=None, request=None, send=None, now=None, pause=None):
         for name in names:
             body, problem = success(name)
             if problem is None:
-                state, _ = verdict(name, newest_success(body), moment_now, MAX_AGE_HOURS)
+                run = newest_success(body)
+                if (
+                    run is None
+                    and here(name, MAIN) is False
+                    and has_run(name, args.ref) is False
+                ):
+                    # A workflow `main` does not carry can be dispatched on this ref only
+                    # when it has run there, so a press that would start it has something
+                    # to offer this audit then, and nothing when it never ran on the ref.
+                    continue
+                state, _ = verdict(name, run, moment_now, MAX_AGE_HOURS)
                 if state is False:
                     overdue.append(name)
         if overdue:
@@ -2022,6 +2129,16 @@ def main(argv=None, request=None, send=None, now=None, pause=None):
         if problem:
             state = None
             message = f"{name}: {problem}, so nothing is known about it"
+        elif (
+            newest_success(body) is None
+            and here(name, MAIN) is False
+            and has_run(name, args.ref) is False
+        ):
+            state = "new"
+            message = (
+                f"{name} is not on {MAIN} yet, so it has never run there: the merge that "
+                "lands it creates its first run, and this check judges it from then on"
+            )
         else:
             state, message = verdict(
                 name, newest_success(body), moment_now, args.max_age_hours
@@ -2036,7 +2153,10 @@ def main(argv=None, request=None, send=None, now=None, pause=None):
                 schedule_runs_url(args.repo, name), token
             )
             print(f"record {scheduled_note(name, counted, trouble)}")
-        if state is None:
+        if state == "new":
+            added += 1
+            say(f"waiting {message}")
+        elif state is None:
             unknown += 1
             say(f"unknown {message}")
         elif state:
@@ -2478,7 +2598,7 @@ def main(argv=None, request=None, send=None, now=None, pause=None):
         others_clause = "; ".join(clauses)
 
     # The other half: the merge to `main` that no audit was created for. The tip is read
-    # once for all four, because it is the branch's own and each audit asks the same
+    # once for all five, because it is the branch's own and each audit asks the same
     # question of it, and `--dispatch-stale` does not judge it: that mode repairs stale
     # audits, and a missing run at the tip is not one it can dispatch.
     uncovered = unjudged = 0
@@ -2519,7 +2639,7 @@ def main(argv=None, request=None, send=None, now=None, pause=None):
             if off_branch or running_as_tip:
                 break
             # A merge that landed a moment ago is the case this must not call skipped:
-            # GitHub writes the four audit runs shortly after the push, and this step can
+            # GitHub writes the five audit runs shortly after the push, and this step can
             # read the new tip in the gap before they exist. The commit then does not move,
             # so a later run judges it with the runs present. That is measured on the
             # second attempt too, because the tip it judges may be one that landed since
@@ -2555,7 +2675,34 @@ def main(argv=None, request=None, send=None, now=None, pause=None):
                         f"{name}: {problem}, so its runs there are not judged",
                     )
                 else:
-                    judgements[name] = coverage(name, tip, shas)
+                    state, message = coverage(name, tip, shas)
+                    if state is False:
+                        # The excuse is for a workflow `main` does not carry at all. An
+                        # audit that has succeeded before and has no run at this tip is
+                        # the merge this exists to report, even when its file has since
+                        # left the branch, so the success is read before the lookup.
+                        served, trouble = success(name)
+                        if trouble is None and newest_success(served) is None:
+                            if here(name, tip["sha"]) is False:
+                                state = "new"
+                                message = (
+                                    f"{name} is not on {MAIN} yet, so it has no run at "
+                                    f"{tip['sha'][:7]} to judge: the merge that lands it "
+                                    "creates its first run there"
+                                )
+                        elif trouble is not None and here(name, tip["sha"]) is not True:
+                            # The success history is what says whether the file matters, and
+                            # it could not be read: whether this audit ran before is
+                            # unknown, so a tip with no run for it is unknown too. A file
+                            # at the tip is the one other answer that says the audit
+                            # belongs there, and that keeps the failure.
+                            state = None
+                            message = (
+                                f"{name} has no run at {tip['sha'][:7]}, and the success "
+                                f"history that would excuse it on {MAIN} could not be "
+                                f"read ({trouble}), so its coverage is unknown"
+                            )
+                    judgements[name] = (state, message)
             if not any(state is False for state, _ in judgements.values()):
                 break
             if attempt == 2:
@@ -2597,7 +2744,10 @@ def main(argv=None, request=None, send=None, now=None, pause=None):
             if name not in judgements:
                 break
             state, message = judgements[name]
-            if state is None:
+            if state == "new":
+                not_yet.append(name)
+                print(f"waiting {message}")
+            elif state is None:
                 if young is not None:
                     print(f"waiting {message}")
                     continue
@@ -2612,6 +2762,11 @@ def main(argv=None, request=None, send=None, now=None, pause=None):
 
         if uncovered:
             pushes = f"{uncovered} audit(s) with no run at the tip of {MAIN}"
+        elif not_yet and not unjudged:
+            pushes = (
+                f"{len(not_yet)} audit(s) are not on {MAIN} yet, so the tip could not be "
+                "judged for them"
+            )
         elif young is not None:
             pushes = (
                 f"the tip of {MAIN} was not judged, because its merge is {age_note(young)} "
@@ -2640,6 +2795,7 @@ def main(argv=None, request=None, send=None, now=None, pause=None):
         say(
             f"on {args.ref}: {fresh} of {len(names)} audit(s) fresh, {stale} left stale, "
             f"{dispatched} dispatched, {queued} held by a run, {unknown} unknown"
+            + (f", {added} not on {MAIN} yet" if added else "")
             + (
                 f", and {drifted} recorded start(s) no longer date their cron"
                 if drifted
@@ -2654,7 +2810,9 @@ def main(argv=None, request=None, send=None, now=None, pause=None):
                 f"{drifted} recorded start(s) no longer date the cron their file carries"
             )
         print(
-            f"{fresh} of {len(names)} audit(s) fresh, {stale} stale, {unknown} unknown; "
+            f"{fresh} of {len(names)} audit(s) fresh, {stale} stale, {unknown} unknown"
+            + (f", {added} not on {MAIN} yet" if added else "")
+            + "; "
             + "; ".join(clause for clause in clauses if clause)
         )
     return 1 if stale or uncovered or missed or sched_stale or drifted else 0

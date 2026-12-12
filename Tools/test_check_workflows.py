@@ -65,7 +65,8 @@ creates no run at all for a pull request that changes anything else, while the f
 inside the job — a step output the audit is gated on, in a job named for the required
 check — passes, and a `security-scan.yml` whose guard step stops naming one of the three
 files it diffs, or whose comparison runs the base branch's checker without
-`--report-only`, each fail, while the shipped workflow passes, and a step that reads `github.base_ref` whose
+`--report-only`, each fail, while the shipped workflow passes, and a step that reads
+`github.base_ref` whose
 `if:` does not hold it to a pull request — no limit at all, a disjunction, a negation, an
 ordering, a second event beside the pull request, a comparison taken of the bracketed
 guard, a read in `with:` or one in the `if:` — while a step limited to a pull request, one

@@ -56,14 +56,20 @@ If the dashboard save does not stick, run these from this directory:
 
 ```sh
 npx wrangler login
+npx wrangler whoami
 npx wrangler secret put GITHUB_DISPATCH_TOKEN
 npx wrangler secret list
-npx wrangler deploy
 ```
 
+`wrangler.toml` sets no `account_id`, so a login that picked another account sets the
+secret on the wrong Worker. Check the account `npx wrangler whoami` names against the
+account in step 1 first, or export `CLOUDFLARE_ACCOUNT_ID` as that account id.
+
 `npx wrangler secret put` asks for the value on stdin, so the token does not enter your
-shell history. `npx wrangler secret list` must show `GITHUB_DISPATCH_TOKEN`. Deploy after
-the secret only if you also changed code or settings; a secret survives `wrangler deploy`.
+shell history, and it uploads a new version of the Worker, so the secret is live at once.
+`npx wrangler secret list` must show `GITHUB_DISPATCH_TOKEN`. Run `npx wrangler deploy`
+only if you also changed code or settings: a secret survives a deploy, and a deploy from an
+older checkout puts that checkout's code back on the Worker.
 
 ## Logs
 
@@ -75,9 +81,9 @@ settings hold it, and both must stay:
   `npx wrangler deploy`.
 - The Worker's settings show `observability.enabled: true` and `logpush: false`.
 
-Each cron writes two rows: the error, and a `scheduled` row with the cron and the outcome.
-A failed token check shows `outcome: exception` with `GITHUB_DISPATCH_TOKEN is not set`. A
-started run shows the `dispatched main-health-audit.yml on main at …` line.
+Each run writes a `scheduled` row with the cron and its outcome. A good one follows it with
+the `dispatched main-health-audit.yml on main at …` line and writes no error row. A failed
+token check shows `outcome: exception` with `GITHUB_DISPATCH_TOKEN is not set`.
 
 ## Check
 

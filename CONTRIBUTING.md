@@ -805,7 +805,12 @@ no run at all for that commit. A dispatch of the five audits at that tip closes 
 that landed the tip is not judged, since it is still creating the five runs the check looks
 for, and neither is a tag build — `release.yml` calls `ci.yml`, a called workflow receives
 its caller's event, so that arrives as a push on a tag ref and only the ref says the commit
-being released is not `main`'s tip. A failure is confirmed from a second read of `main`, so a
+being released is not `main`'s tip. The one audit the check does not fail is the one the tree
+adds: `main` has no run of it to age and none at the tip, so the pull request adding an audit
+would fail a required check it cannot pass. One contents lookup asks whether GitHub holds
+the workflow file on `main`, asked only for an audit with no success there, and a 404 makes
+it `waiting`: the merge that lands it creates its first run, and the check judges it from
+then on. A failure is confirmed from a second read of `main`, so a
 tip that advances mid-check cannot fail it, and a tip whose own merge is younger than five
 minutes (`--grace-minutes`) is not judged at all: GitHub writes the audit runs just after the
 push, so a `Validate` that reads the new tip in that gap would be racing the runs it looks

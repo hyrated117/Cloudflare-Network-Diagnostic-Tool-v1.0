@@ -153,6 +153,17 @@ request — which are the runs that would report a merge nothing was created for
 and a missing run at the tip is not something it can dispatch, so failing it there would
 report a fault with no repair on that path.
 
+The audit a change *adds* is the one case this cannot judge, and judging it is a fault
+about the change rather than about `main`. A workflow that is only in the tree under review
+has no success on `main` to age and no run at the tip to find, so the pull request adding it
+could never pass this step: the merge landing it is what creates its first run. So one
+lookup asks GitHub whether the workflow file is on `main` at all, and it is asked only for
+an audit with no success there, which is the only shape that case has. A 404 says the file
+is not on the branch, and the audit is `waiting` instead: the line says the merge landing it
+creates its first run and this check judges it from then on. An answer that cannot be read
+is no answer, so an outage cannot turn a silent audit into a waiting one, and the order of
+requests is unchanged for a repository whose audits all run.
+
 A failing judgment is read twice: if `main` advanced between reading its tip and reading
 the audits' runs there, the newer commit's run is the one that covers the merge, so the
 tip is read again and judged once more before this fails. That is one request more, and
@@ -1415,6 +1426,20 @@ def runs_at_url(repo, workflow, sha, branch=MAIN):
     )
 
 
+def contents_url(repo, workflow, branch=MAIN):
+    """Whether one workflow file is on the branch, asked only for an audit that never ran.
+
+    A 404 is the answer this reads for: the file is not on the branch, so the audit has no
+    run there and the merge landing it creates the first — the one case where a fault about
+    a missing success or a missing run at the tip is a fault about a change that has not
+    landed yet.
+    """
+    return (
+        f"https://api.github.com/repos/{repo}/contents/"
+        f".github/workflows/{workflow}?ref={branch}"
+    )
+
+
 def tip_of(body):
     """(sha, moment) for the newest commit on the branch, or None when unreadable.
 
@@ -1928,6 +1953,11 @@ def main(argv=None, request=None, send=None, now=None, pause=None):
     token = os.environ.get("GITHUB_TOKEN") or None
     moment_now = now or datetime.now(timezone.utc)
     fresh = stale = unknown = dispatched = queued = missed = 0
+    # The audits this tree adds and `main` does not carry yet, so nothing about them is
+    # judged: counted once each, and named in the summary. `not_yet` is the ones the tip
+    # could not be judged for, so the summary says that rather than claiming every audit ran.
+    added = 0
+    not_yet = []
     # The schedules the audits' lines do not cover, which the press starts as well.
     sched_started = sched_stale = sched_held = sched_unknown = sched_waiting = 0
 
@@ -1971,6 +2001,27 @@ def main(argv=None, request=None, send=None, now=None, pause=None):
         press.append(message)
         print(message, file=sys.stderr if problem else sys.stdout)
 
+    # Whether an audit is on `main` at all, asked once per audit and only when there is no
+    # success to judge: that is the shape of a workflow the tree under review adds, which has
+    # no run on `main` to age or to find at the tip. Both faults would then be reported
+    # against a change that has not landed, so the audit waits instead, from the merge that
+    # lands it. Zero requests are spent on a repository whose audits all run, and an answer
+    # this cannot read is no answer, so an outage cannot excuse a silent audit.
+    on_main = {}
+
+    def here(name):
+        if name not in on_main:
+            body, problem = (request or ask)(contents_url(args.repo, name), token)
+            if problem is None and not (isinstance(body, dict) and body.get("path")):
+                problem = "api.github.com returned something this cannot read (not a file)"
+            if problem is None:
+                on_main[name] = True
+            elif "HTTP 404" in problem:
+                on_main[name] = False
+            else:
+                on_main[name] = None
+        return on_main[name]
+
     # A recorded start dates the cron that landed with it, and the wait a schedule with no
     # run is given is measured from that moment, so an edit to either half alone leaves a
     # wait that certifies nothing. Read once, before either mode judges anything: both age
@@ -1995,7 +2046,12 @@ def main(argv=None, request=None, send=None, now=None, pause=None):
         for name in names:
             body, problem = success(name)
             if problem is None:
-                state, _ = verdict(name, newest_success(body), moment_now, MAX_AGE_HOURS)
+                run = newest_success(body)
+                if run is None and here(name) is False:
+                    # A workflow `main` does not carry cannot be dispatched there, so a
+                    # press that would start it has nothing to offer this audit.
+                    continue
+                state, _ = verdict(name, run, moment_now, MAX_AGE_HOURS)
                 if state is False:
                     overdue.append(name)
         if overdue:
@@ -2022,6 +2078,12 @@ def main(argv=None, request=None, send=None, now=None, pause=None):
         if problem:
             state = None
             message = f"{name}: {problem}, so nothing is known about it"
+        elif newest_success(body) is None and here(name) is False:
+            state = "new"
+            message = (
+                f"{name} is not on {MAIN} yet, so it has never run there: the merge that "
+                "lands it creates its first run, and this check judges it from then on"
+            )
         else:
             state, message = verdict(
                 name, newest_success(body), moment_now, args.max_age_hours
@@ -2036,7 +2098,10 @@ def main(argv=None, request=None, send=None, now=None, pause=None):
                 schedule_runs_url(args.repo, name), token
             )
             print(f"record {scheduled_note(name, counted, trouble)}")
-        if state is None:
+        if state == "new":
+            added += 1
+            say(f"waiting {message}")
+        elif state is None:
             unknown += 1
             say(f"unknown {message}")
         elif state:
@@ -2555,7 +2620,15 @@ def main(argv=None, request=None, send=None, now=None, pause=None):
                         f"{name}: {problem}, so its runs there are not judged",
                     )
                 else:
-                    judgements[name] = coverage(name, tip, shas)
+                    state, message = coverage(name, tip, shas)
+                    if state is False and here(name) is False:
+                        state = "new"
+                        message = (
+                            f"{name} is not on {MAIN} yet, so it has no run at "
+                            f"{tip['sha'][:7]} to judge: the merge that lands it creates "
+                            "its first run there"
+                        )
+                    judgements[name] = (state, message)
             if not any(state is False for state, _ in judgements.values()):
                 break
             if attempt == 2:
@@ -2597,7 +2670,10 @@ def main(argv=None, request=None, send=None, now=None, pause=None):
             if name not in judgements:
                 break
             state, message = judgements[name]
-            if state is None:
+            if state == "new":
+                not_yet.append(name)
+                print(f"waiting {message}")
+            elif state is None:
                 if young is not None:
                     print(f"waiting {message}")
                     continue
@@ -2612,6 +2688,11 @@ def main(argv=None, request=None, send=None, now=None, pause=None):
 
         if uncovered:
             pushes = f"{uncovered} audit(s) with no run at the tip of {MAIN}"
+        elif not_yet and not unjudged:
+            pushes = (
+                f"{len(not_yet)} audit(s) are not on {MAIN} yet, so the tip could not be "
+                "judged for them"
+            )
         elif young is not None:
             pushes = (
                 f"the tip of {MAIN} was not judged, because its merge is {age_note(young)} "
@@ -2640,6 +2721,7 @@ def main(argv=None, request=None, send=None, now=None, pause=None):
         say(
             f"on {args.ref}: {fresh} of {len(names)} audit(s) fresh, {stale} left stale, "
             f"{dispatched} dispatched, {queued} held by a run, {unknown} unknown"
+            + (f", {added} not on {MAIN} yet" if added else "")
             + (
                 f", and {drifted} recorded start(s) no longer date their cron"
                 if drifted
@@ -2654,7 +2736,9 @@ def main(argv=None, request=None, send=None, now=None, pause=None):
                 f"{drifted} recorded start(s) no longer date the cron their file carries"
             )
         print(
-            f"{fresh} of {len(names)} audit(s) fresh, {stale} stale, {unknown} unknown; "
+            f"{fresh} of {len(names)} audit(s) fresh, {stale} stale, {unknown} unknown"
+            + (f", {added} not on {MAIN} yet" if added else "")
+            + "; "
             + "; ".join(clause for clause in clauses if clause)
         )
     return 1 if stale or uncovered or missed or sched_stale or drifted else 0

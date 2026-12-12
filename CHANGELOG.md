@@ -50,6 +50,14 @@ entries have been removed. The first version in this repository is `1.0.0`.
   so one read of the doc re-pins all four.
 
 ### Changed
+- `Tools/check-audit-runs.py` no longer fails an audit the tree adds. A workflow that is
+  only on a branch under review has no success on `main` to age and no run at its tip, so
+  the pull request adding an audit could not pass the required `Validate` job: the merge is
+  what creates its first run. One contents lookup asks whether GitHub holds the file on
+  `main`, asked only for an audit with no success there, and a 404 makes it `waiting` with
+  the merge named as what starts it. `Tools/test_check_audit_runs.py` pins that, and the
+  two answers that still fail: the file on `main` with no green run, and a lookup that
+  cannot be read.
 - `.github/FUNDING.yml` gives the funding button a real link, the Stripe payment page
   `https://buy.stripe.com/3cIcN70L1fjUcmG8jC5AQ04`, where the file held the placeholder
   `https://your-donation-link.com`. The other entries stay commented out.

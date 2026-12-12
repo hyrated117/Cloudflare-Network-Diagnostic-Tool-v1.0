@@ -39,6 +39,13 @@ unreadable tip or run-list answer is `unknown` and does not fail the run, for th
 reason the success lookup's failures do not, and `--dispatch-stale` does not judge the
 tip at all, since a missing run there is not a stale audit it can dispatch.
 
+The audit a change *adds* is the one it cannot judge, and judging it would be a fault about
+the change rather than about `main`: the file is only in the tree under review, so there is
+no success to age and no run at the tip, and the merge is what creates the first. Pinned
+here: a contents lookup answering 404 makes that audit `waiting` in both places and the run
+passes, the same file on `main` with no green run still fails, and a lookup that cannot be
+read excuses nothing.
+
 The window is pinned too. A tip whose merge landed seconds ago is passed over as
 `waiting`, because GitHub writes the four audit runs just after the push and another
 `Validate` can read the new tip before they exist; the same tip is judged once it is older
@@ -477,11 +484,19 @@ def counted(number):
     return {"total_count": number, "workflow_runs": []}
 
 
+def carried(name):
+    """The contents answer for a workflow file `main` holds: it is there, not a 404."""
+    return {"type": "file", "path": f".github/workflows/{name}"}
+
+
 def healthy(**overrides):
     """A passing run's answers: a merge on main, every audit at its tip, and a nightly."""
     answers = {
         "runs?branch=main&head_sha": (runs(TIP), None),
         "commits?sha=main": (commits((TIP, 1.0)), None),
+        # Every audit in the fixture is on `main`, which is the shape a repository of
+        # running audits has: the lookup is asked only for one with no success there.
+        "/contents/.github/workflows/": (carried("any-audit.yml"), None),
         "ci.yml/runs?event=schedule": (answer(2), None),
         "codeql.yml/runs?event=schedule": (answer(100), None),
         "macos.yml/runs?event=schedule": (answer(3), None),
@@ -497,6 +512,10 @@ def healthy(**overrides):
     # workflow name, so a per-audit run answer has to be looked for first, then the one
     # every audit shares, and only then the plain name.
     def rank(needle):
+        if "/contents/" in needle:
+            # A contents URL carries a workflow name too, so it has to be looked for
+            # before the name-only needle or a fixture would answer it with a run list.
+            return 0
         if "head_sha" in needle:
             return 0
         if needle.startswith("runs?branch"):
@@ -509,11 +528,15 @@ def healthy(**overrides):
             return 3
         return 4
 
-    # The name breaks ties, so a per-audit answer to the tip lookup is asked before the one
-    # every audit shares; `sorted` alone would keep the order they were inserted in.
+    # The longest needle breaks ties, so a per-audit answer to the tip lookup, or to the
+    # contents lookup that says whether the file is on `main`, is asked before the one every
+    # audit shares; the name breaks what length leaves equal. `sorted` alone would keep the
+    # order they were inserted in.
     return {
         needle: answers[needle]
-        for needle in sorted(answers, key=lambda needle: (rank(needle), needle))
+        for needle in sorted(
+            answers, key=lambda needle: (rank(needle), -len(needle), needle)
+        )
     }
 
 
@@ -2746,6 +2769,7 @@ class Dispatching(unittest.TestCase):
         started_by_name=None,
         open_by_ref=None,
         open_by_name=None,
+        not_carried=None,
         argv=(),
         summary=None,
     ):
@@ -2770,11 +2794,15 @@ class Dispatching(unittest.TestCase):
         answers every listing read for the run a dispatch created, and `started_by_name`
         answers it per `(name, ref)` instead, so a run that starts two things can name each
         of the runs it created. `asked` is every lookup the press made, in order, so a case
-        can pin what a press spends on the API; the dispatch itself is in `sent`.
+        can pin what a press spends on the API; the dispatch itself is in `sent`. Every
+        audit's workflow file is on `main` — the contents lookup answers that it is there —
+        and `not_carried` names a file `main` does not hold, which the API answers with a
+        404, so a press can be pinned on a tree adding an audit it must not dispatch.
         """
         ages = dict(self.AGES if ages is None else ages)
         for name in check_audit_runs.audits():
             ages.setdefault(name, 1.0)
+        not_carried = set(not_carried or ())
         sched_ages = dict(self.SCHEDULES)
         sched_ages.update(schedule_ages or {})
         sched_bodies = dict(schedule_bodies or {})
@@ -2817,6 +2845,13 @@ class Dispatching(unittest.TestCase):
                 if hours is None:
                     return {"total_count": 0, "workflow_runs": []}, None
                 return answer(hours), None
+            if "/contents/" in parsed.path:
+                # Whether `main` holds the audit's file at all, asked only for one that has
+                # never succeeded there: a 404 is the API saying the tree adds it.
+                carried = parsed.path.split("/contents/")[-1]
+                if carried in not_carried:
+                    return None, "api.github.com answered HTTP 404"
+                return {"type": "file", "path": carried}, None
             if query.get("per_page") == ["10"]:
                 opens.append(url)
                 if open_trouble:
@@ -3936,6 +3971,52 @@ class Dispatching(unittest.TestCase):
 
 class Merges(unittest.TestCase):
     """The merge to `main` that no audit was created for."""
+
+    def test_an_audit_the_tree_adds_waits_for_the_merge_that_lands_it(self):
+        # The one change this cannot judge is the one adding an audit: `main` has no run of
+        # it to age and none at its tip, and the merge landing it is what creates both. A
+        # 404 from the contents lookup is how the API says the file is not there yet.
+        status, out, err = run_main(
+            request=replies(healthy(**{
+                "key-drift-audit.yml": (counted(0), None),
+                "key-drift-audit.yml/runs?branch=main&head_sha": (runs(), None),
+                "/contents/.github/workflows/key-drift-audit.yml": (
+                    None, "api.github.com answered HTTP 404"
+                ),
+            }))
+        )
+        self.assertEqual(status, 0, err)
+        self.assertEqual(err, "")
+        self.assertIn(
+            "waiting key-drift-audit.yml is not on main yet, so it has never run there", out
+        )
+        self.assertIn("the merge that lands it creates its first run", out)
+        self.assertIn(
+            "waiting key-drift-audit.yml is not on main yet, so it has no run at", out
+        )
+        self.assertIn("4 of 5 audit(s) fresh, 0 stale, 0 unknown, 1 not on main yet", out)
+        self.assertIn("1 audit(s) are not on main yet", out)
+
+    def test_an_audit_on_main_that_never_succeeded_still_fails(self):
+        # The same shape of answer, with the file on `main`: no green run there is the fault
+        # the audit exists to report, and the contents lookup must not excuse it.
+        status, _, err = run_main(
+            request=replies(healthy(**{"key-drift-audit.yml": (counted(0), None)}))
+        )
+        self.assertEqual(status, 1)
+        self.assertIn("key-drift-audit.yml has no successful run at all", err)
+
+    def test_a_contents_answer_that_cannot_be_read_does_not_excuse_it(self):
+        status, _, err = run_main(
+            request=replies(healthy(**{
+                "key-drift-audit.yml": (counted(0), None),
+                "/contents/.github/workflows/key-drift-audit.yml": (
+                    None, "api.github.com answered HTTP 403"
+                ),
+            }))
+        )
+        self.assertEqual(status, 1)
+        self.assertIn("key-drift-audit.yml has no successful run at all", err)
 
     def test_the_tip_an_audit_has_no_run_at_fails_and_names_it(self):
         status, out, err = run_main(

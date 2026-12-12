@@ -31,6 +31,15 @@ entries have been removed. The first version in this repository is `1.0.0`.
   so one read of the doc re-pins all four.
 
 ### Changed
+- `.github/workflows/pin-audit.yml`, `ruleset-audit.yml` and `verify-release-audit.yml`
+  now replace an open issue's body instead of commenting below it. Each body named the
+  pins, the ruleset drift or the releases the first failure found, and every later run
+  added its finding as a comment, so a second one was never in the body a reader arrives
+  at. Each step reads the lines its body quotes and the open body's own, and writes only
+  when the two differ, because the opening line names the run and an edit per run would
+  rewrite the same set. `Tools/check-workflows.py` holds those three entries to
+  `refresh: edit` and to that comparison, with 10 new tests in
+  `Tools/test_check_workflows.py`.
 - `.github/FUNDING.yml` gives the funding button a real link, the Stripe payment page
   `https://buy.stripe.com/3cIcN70L1fjUcmG8jC5AQ04`, where the file held the placeholder
   `https://your-donation-link.com`. The other entries stay commented out.

@@ -24,11 +24,11 @@ name: Verify release audit
 # A scheduled run that fails is a red row in that same list, so a failure is also written
 # where it will be read: one issue, kept open and refreshed with each new failure rather than
 # a fresh issue per run, carrying the `FAIL` lines the audit printed. That is why this
-# workflow asks for `issues: write` alongside a read-only checkout. A later failure comments
-# instead of replacing the body, because this audit runs a few times a day at most — a
-# merge, the cron, a hand dispatch — so the record of earlier releases is worth keeping,
-# unlike the main-health audit, whose body is replaced because merges run it dozens of times
-# a day over a tip that has already moved.
+# workflow asks for `issues: write` alongside a read-only checkout. A later failure replaces
+# the body instead of commenting below it, because a comment per run leaves the body naming
+# the release that filed it while every release published since is read in the thread under
+# it. The body is written only when the lines it quotes differ from the open body's own,
+# since the opening line names the run and an edit per run would rewrite the same set.
 #
 # The issue names how the run that filed it was started — a merge, the schedule, or a hand
 # dispatch — rather than calling all three scheduled: a push to `main` and a dispatch file
@@ -131,7 +131,7 @@ jobs:
           set -o errexit
           # The issue lookup below pipes `gh` into `head`, and a pipeline reports the status
           # of its last command: without pipefail a failed lookup reads as "no issue", so
-          # this step would file a second issue instead of commenting on one.
+          # this step would file a second issue instead of rewriting one.
           set -o pipefail
           # The listing answers with the 30 newest issues unless it is told otherwise, so
           # the audit issue — open since the first failure — is the first to fall off that
@@ -190,17 +190,27 @@ jobs:
             printf '\n%s\n' "$closing"
           } > verify-release-audit-issue.md
           # A drill is not a fault, and this step is the one a fault reaches: a drilled run
-          # looks the drill's issue up instead, so it never adds its canned body to the
-          # issue a real finding is reported in. The input is empty on a scheduled or
+          # looks the drill's issue up instead, so it never replaces the body a real finding
+          # is reported in. The input is empty on a scheduled or
           # pushed run, so the real title is the only one those can choose.
           if [ "${{ inputs.simulate_failure }}" = 'true' ]; then
             AUDIT_ISSUE="$AUDIT_DRILL_ISSUE"
           fi
+          # The body quotes what this run read, and a later run never rewrote it: the
+          # release the first failure named stayed the only one in the body, while the
+          # next run's finding was appended as a comment the reader had to find. The
+          # quoted lines are the findings, so the body is replaced when they differ and
+          # left alone when they do not — one issue that names the current set, and no
+          # comment per run.
+          findings=$(sed -n 's/^    //p' verify-release-audit-issue.md)
           number=$(gh issue list --state open --limit 1000 --json number,title --jq ".[] | select(.title == \"$AUDIT_ISSUE\") | .number" | head -1)
-          if [ -n "$number" ]; then
-            gh issue comment "$number" --body-file verify-release-audit-issue.md
-          else
+          if [ -z "$number" ]; then
             gh issue create --title "$AUDIT_ISSUE" --body-file verify-release-audit-issue.md
+          else
+            open=$(gh issue view "$number" --json body --jq '.body' | sed -n 's/^    //p')
+            if [ "$open" != "$findings" ]; then
+              gh issue edit "$number" --body-file verify-release-audit-issue.md
+            fi
           fi
 
       # An issue that outlives its fault is noise nobody re-reads, so a passing run closes

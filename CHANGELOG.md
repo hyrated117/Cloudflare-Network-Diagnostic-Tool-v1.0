@@ -39,6 +39,15 @@ entries have been removed. The first version in this repository is `1.0.0`.
   so one read of the doc re-pins all four.
 
 ### Changed
+- `.github/workflows/pin-audit.yml`, `ruleset-audit.yml` and `verify-release-audit.yml`
+  now replace an open issue's body instead of commenting below it. Each body named the
+  pins, the ruleset drift or the releases the first failure found, and every later run
+  added its finding as a comment, so a second one was never in the body a reader arrives
+  at. Each step reads the lines its body quotes and the open body's own, and writes only
+  when the two differ, because the opening line names the run and an edit per run would
+  rewrite the same set. `Tools/check-workflows.py` holds those three entries to
+  `refresh: edit` and to that comparison, with 10 new tests in
+  `Tools/test_check_workflows.py`.
 - `ci.yml`'s `Validate Windows installers` job now runs `Tools/test_pre_push.py` on
   Windows, so the read this repository ships is judged on the platform its `os.fsdecode`
   fix was written for, rather than only on Linux where a bytes argument to git happens to

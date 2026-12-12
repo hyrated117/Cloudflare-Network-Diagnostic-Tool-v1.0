@@ -30,6 +30,64 @@ npx wrangler secret put GITHUB_DISPATCH_TOKEN
 The token is not in this repository and is not written to it. GitHub shows it once; give
 it an expiry you will renew, because an expired token makes every dispatch fail.
 
+### Set the secret in the dashboard
+
+The dashboard is the second way to set the same secret. It does not need the CLI or an
+account API token on your machine.
+
+1. Open the Cloudflare dashboard and select the account that holds **main-health-dispatch**.
+   **[unconfirmed: that this Worker is in account `28812e930e353da2e817e82da88582f1`, the
+   account `docs/Workers-Builds.md` ties to `cloudflarediagnostictool-v1`]** Confirm the
+   account id in the address bar is the one you want before the next step.
+2. Go to **Workers & Pages**.
+3. Open the Worker **main-health-dispatch**.
+4. Open **Settings**.
+5. Find **Variables and Secrets**. Some dashboard versions call this section **Variables**
+   or **Environment Variables**.
+6. Select **Add**, then choose type **Secret**.
+7. Set the name to `GITHUB_DISPATCH_TOKEN` (exact spelling, all caps) and paste the token.
+8. Select **Save** or **Deploy**. The secret is live only after this step.
+
+Reload the page after the save and confirm the name is listed as type **Secret**. A secret
+that is not in that list is not on the Worker, and each cron throws the error
+`GITHUB_DISPATCH_TOKEN is not set`. `npx wrangler secret list` shows the same list from
+the command line.
+
+### Set the secret from your machine
+
+If the dashboard save does not stick, run these from this directory:
+
+```sh
+npx wrangler login
+npx wrangler whoami
+npx wrangler secret put GITHUB_DISPATCH_TOKEN
+npx wrangler secret list
+```
+
+`wrangler.toml` sets no `account_id`, so a login that picked another account sets the
+secret on the wrong Worker. Check the account `npx wrangler whoami` names against the
+account in step 1 first, or export `CLOUDFLARE_ACCOUNT_ID` as that account id.
+
+`npx wrangler secret put` asks for the value on stdin, so the token does not enter your
+shell history, and it uploads a new version of the Worker, so the secret is live at once.
+`npx wrangler secret list` must show `GITHUB_DISPATCH_TOKEN`. Run `npx wrangler deploy`
+only if you also changed code or settings: a secret survives a deploy, and a deploy from an
+older checkout puts that checkout's code back on the Worker.
+
+## Logs
+
+Workers Logs is on, so a cron that throws leaves a row you can read after the fact. Two
+settings hold it, and both must stay:
+
+- `wrangler.toml` has `[observability]` with `enabled = true` after `workers_dev = false`.
+  A deploy takes this from the file, so an edit in the dashboard alone is lost on the next
+  `npx wrangler deploy`.
+- The Worker's settings show `observability.enabled: true` and `logpush: false`.
+
+Each run writes a `scheduled` row with the cron and its outcome. A good one follows it with
+the `dispatched main-health-audit.yml on main at …` line and writes no error row. A failed
+token check shows `outcome: exception` with `GITHUB_DISPATCH_TOKEN is not set`.
+
 ## Check
 
 ```sh

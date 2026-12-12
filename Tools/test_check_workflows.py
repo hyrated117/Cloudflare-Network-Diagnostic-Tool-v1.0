@@ -7648,6 +7648,152 @@ class DuplicateKeyRule(unittest.TestCase):
             self.assertEqual(self.failures(text), [], path.name)
 
 
+class DispatcherIssueRule(unittest.TestCase):
+    """The dispatcher issue step, held to the script it runs and the self-test beside it.
+
+    The timer is a Worker outside this repository, so a step that stopped calling the
+    script would file nothing and the only sign would be a timer that stayed stopped. Each
+    case here moves one piece out of the shipped step or the shipped test and asks for the
+    failure, so a rule that read something else would go red rather than pass by finding
+    nothing.
+    """
+
+    LABEL = ".github/workflows/main-health-audit.yml"
+    SCRIPT = check_workflows.DISPATCHER_ISSUE_SCRIPT
+    TEST = check_workflows.DISPATCHER_ISSUE_TEST
+
+    def setUp(self):
+        check_workflows.problems.clear()
+
+    def here(self, name):
+        return (pathlib.Path(__file__).resolve().parent / name).read_text(
+            encoding="utf-8"
+        )
+
+    def sources(self, script=None, test=None):
+        """The shipped script and self-test, or mutated text the rule reads instead."""
+        return {
+            self.SCRIPT: self.here("dispatcher-issue.sh") if script is None else script,
+            self.TEST: self.here("test_dispatcher_issue.py") if test is None else test,
+        }
+
+    def failures(self, data, **sources):
+        quiet(
+            check_workflows.check_dispatcher_issue,
+            self.LABEL,
+            data,
+            sources=self.sources(**sources),
+        )
+        return check_workflows.problems
+
+    def shipped(self):
+        import yaml
+
+        path = pathlib.Path(__file__).resolve().parent.parent / self.LABEL
+        data = yaml.safe_load(path.read_text(encoding="utf-8"))
+        if True in data:  # PyYAML resolves the bare key `on` as the boolean True.
+            data["on"] = data.pop(True)
+        return data
+
+    def step(self, data):
+        return next(
+            step
+            for job in data["jobs"].values()
+            for step in job.get("steps") or []
+            if "dispatcher-issue.sh" in str(step.get("run") or "")
+        )
+
+    def without(self, data, fragment):
+        """The shipped workflow with the one line naming `fragment` taken out."""
+        step = self.step(data)
+        step["run"] = "\n".join(
+            line for line in step["run"].splitlines() if fragment not in line
+        )
+        return data
+
+    def test_the_shipped_step_passes(self):
+        self.assertEqual(self.failures(self.shipped()), [])
+
+    def test_a_step_that_does_not_run_the_script_fails(self):
+        data = self.shipped()
+        step = self.step(data)
+        step["run"] = step["run"].replace(
+            "plan=$(sh Tools/dispatcher-issue.sh", "plan=$(echo Tools/dispatcher-issue.sh"
+        )
+        problems = self.failures(data)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("no step runs Tools/dispatcher-issue.sh through sh", problems[0])
+
+    def test_a_step_that_drops_the_log_fails(self):
+        problems = self.failures(self.without(self.shipped(), "--log"))
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("never passes --log", problems[0])
+
+    def test_a_step_that_drops_the_run_url_fails(self):
+        problems = self.failures(self.without(self.shipped(), "--run-url"))
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("never passes --run-url", problems[0])
+
+    def test_a_drill_passed_as_a_literal_fails(self):
+        # The input is the only thing that makes a run a drill: a literal `false` would go
+        # out on the run that asked for one, and a literal `true` would drill every run.
+        data = self.shipped()
+        step = self.step(data)
+        step["run"] = step["run"].replace(
+            '--drill "${{ inputs.%s }}"' % check_workflows.DISPATCHER_ISSUE_INPUT,
+            '--drill "false"',
+        )
+        problems = self.failures(data)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("does not pass inputs.simulate_dispatcher", problems[0])
+
+    def test_a_drill_read_from_another_input_fails(self):
+        data = self.shipped()
+        step = self.step(data)
+        step["run"] = step["run"].replace(
+            "inputs.%s" % check_workflows.DISPATCHER_ISSUE_INPUT, "inputs.simulate_pr_stall"
+        )
+        problems = self.failures(data)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("does not pass inputs.simulate_dispatcher", problems[0])
+
+    def test_a_step_that_drops_an_output_file_fails(self):
+        # Each flag names a file the plan's action reads back, and a flag dropped here
+        # leaves the step reading a name no run wrote.
+        for argument in check_workflows.DISPATCHER_ISSUE_OUTPUTS:
+            with self.subTest(argument=argument):
+                check_workflows.problems.clear()
+                problems = self.failures(self.without(self.shipped(), argument))
+                self.assertEqual(len(problems), 1, problems)
+                self.assertIn(f"never passes {argument} a path", problems[0])
+
+    def test_a_missing_script_fails(self):
+        problems = self.failures(self.shipped(), script="")
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("Tools/dispatcher-issue.sh is missing or empty", problems[0])
+
+    def test_a_missing_self_test_fails(self):
+        problems = self.failures(self.shipped(), test="")
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("Tools/test_dispatcher_issue.py is missing or empty", problems[0])
+
+    def test_a_self_test_that_never_names_the_script_fails(self):
+        test = self.here("test_dispatcher_issue.py").replace(
+            "dispatcher-issue.sh", "the issue script"
+        )
+        problems = self.failures(self.shipped(), test=test)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("never names dispatcher-issue.sh", problems[0])
+
+    def test_a_self_test_that_never_launches_the_script_fails(self):
+        # Naming the script is not running it: a test that stopped calling it would stay
+        # green while every branch of the script went unexercised.
+        test = self.here("test_dispatcher_issue.py").replace("subprocess", "launcher")
+        problems = self.failures(self.shipped(), test=test)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("never launches it with subprocess", problems[0])
+
+
 class Wiring(unittest.TestCase):
     def test_guarded_workflows_are_the_three_that_can_repeat(self):
         self.assertEqual(

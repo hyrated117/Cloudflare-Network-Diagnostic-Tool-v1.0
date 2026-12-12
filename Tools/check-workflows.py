@@ -3,7 +3,7 @@
 unpinned code, drop half of a command without saying so, discard a command's failure,
 cancel a run that is waiting for a runner, or hold a step no job reads.
 
-All 29 checks are about failures GitHub reports as nothing at all.
+All 30 checks are about failures GitHub reports as nothing at all.
 Keys: a workflow file is a set of mappings — the top level, each job, each step, the
 filter under each `on` event and a job's `strategy` — and GitHub reads a fixed set of keys
 in each. A key outside that set is not a syntax error: the file parses, the workflow
@@ -292,6 +292,15 @@ sentence inside it and the claim still printed, while
 log per shape on every `Tools/run-tests.py` run. The cap they apply to what the body quotes
 is `Tools/cap-issue-body.sh`, the same script the pin and main-health reporters run, so the
 four cannot cut differently.
+
+The dispatcher watch's issue step is held the same way, in `Tools/dispatcher-issue.sh` and
+`Tools/test_dispatcher_issue.py`. Its timer is a Worker outside this repository, so nothing
+in the tree records a stop, and every branch of the step is one a real stop or a real
+read failure is otherwise the only way to reach. The rule holds the step to running the
+script as a command of its own and to handing it `--log`, `--run-url`, the
+`simulate_dispatcher` input and the three files it writes, and the self-test to naming the
+script and launching it, so a step that stopped calling it fails the pull request rather
+than waiting for a timer to stop.
 
 Pin review: `.github/workflows/pin-review.yml` runs the same audit on pull requests that
 change a workflow, because the daily run answers at 06:43 and a pin merged before it would
@@ -616,6 +625,18 @@ RULESET_AUDIT_SCRIPT = "Tools/check-ruleset.py"
 # no other run watches once a pull request has merged.
 MAIN_HEALTH_WORKFLOW = "main-health-audit.yml"
 MAIN_HEALTH_SCRIPT = "Tools/check-main-health.py"
+# The dispatcher watch's issue step, held through the Tools script that composes it. The
+# timer is a Cloudflare Worker outside this repository, so a timer that stopped leaves
+# nothing in the tree to read: this step is the only thing that says so, and its body is
+# composed in a script for the reason the audits' bodies are.
+DISPATCHER_ISSUE_SCRIPT = "Tools/dispatcher-issue.sh"
+DISPATCHER_ISSUE_TEST = "Tools/test_dispatcher_issue.py"
+DISPATCHER_ISSUE_INPUT = "simulate_dispatcher"
+# The three files the script writes, each with the flag the step hands it: the body, the
+# comment a clear closes with, and the comment that closes an issue a drill left behind.
+# `gh issue close` takes no body file, so the step reads them back with `cat`, and a flag
+# dropped here names a file nothing wrote.
+DISPATCHER_ISSUE_OUTPUTS = ("--body", "--comment", "--cleanup")
 # The pull-request review of a changed pin, and the only directory one can change in.
 REVIEW_WORKFLOW = "pin-review.yml"
 REVIEW_PATHS = ".github/workflows/**"
@@ -3600,6 +3621,116 @@ def audit_body_script(label, body, entry, drill, drift, sources):
             )
 
 
+def check_dispatcher_issue(label, data, sources=None):
+    """The dispatcher watch's issue step, held through the script that composes it.
+
+    The timer that starts `main-health-audit.yml` on time is a Cloudflare Worker outside
+    this repository, so a timer that stopped leaves nothing in the tree to read: this step
+    is the only thing that says so, and every way it can go silent is quiet. A step that no
+    longer runs the script files nothing and closes nothing; one that stops passing
+    `--log` hands the script a file it will not read, so the run reads as a timer nothing
+    could judge; one that stops passing `--run-url` composes a body naming no run; and one
+    that stops passing `--drill` refuses the value instead of guessing, since reading it as
+    off would file a drilled run's issue as a real fault. The three output flags are held
+    for the same reason: the plan names an action whose file nothing wrote, so `gh issue
+    edit` reads a name that is not there.
+
+    The script's branches are reached on real GitHub only by a stop or a failed read,
+    neither of which can be staged, so its self-test runs them against fake logs on every
+    `Tools/run-tests.py`. The file must be there, name the script, and launch it with
+    `subprocess`: a test that only mentions it leaves the branches green whatever the
+    script does.
+    """
+    if data is None:
+        return
+    steps = [
+        step
+        for job in (data.get("jobs") or {}).values()
+        if isinstance(job, dict)
+        for step in (job.get("steps") or [])
+        if isinstance(step, dict)
+    ]
+    # The step keeps the plan the script prints, so the call sits inside a command
+    # substitution: `plan=$(sh Tools/...` is the same command as one that starts the line,
+    # and an `echo` that names it is not, since only an assignment may come first.
+    runner = re.compile(
+        r"(?m)^\s*(?:[A-Za-z_][A-Za-z0-9_]*=\$\()?\s*(?:sh|bash|dash)\s+"
+        + re.escape(DISPATCHER_ISSUE_SCRIPT)
+        + r"(?=\s|$)"
+    )
+    call = next(
+        (step for step in steps if runner.search(str(step.get("run") or ""))), None
+    )
+    if call is None:
+        fail(
+            f"{label}: no step runs {DISPATCHER_ISSUE_SCRIPT} through sh as a command of "
+            "its own, so a timer that stopped would file no issue, and the script's "
+            "branches are only ever exercised by a dispatch"
+        )
+        return
+    reporter = str(call.get("run") or "")
+    # The invocation and the continuations it is broken across, so an argument named in a
+    # comment is not read as one of the step's.
+    block = ""
+    found = runner.search(reporter)
+    if found:
+        lines = reporter[found.start() :].splitlines()
+        kept = [lines[0]]
+        for line in lines[1:]:
+            if not kept[-1].rstrip().endswith("\\"):
+                break
+            kept.append(line)
+        block = "\n".join(kept)
+    for argument, what in (
+        ("--log", "the log the run wrote, so nothing is judged at all"),
+        ("--run-url", "the run, so the body names no run"),
+    ):
+        if not passes_argument(block, argument):
+            fail(
+                f"{label}: the step that reports a stopped dispatcher never passes "
+                f"{argument} to {DISPATCHER_ISSUE_SCRIPT}, which refuses to compose a "
+                f"body without it: it drops {what}"
+            )
+    if not passes_flag(block, "--drill", DISPATCHER_ISSUE_INPUT):
+        fail(
+            f"{label}: the step that reports a stopped dispatcher does not pass "
+            f"inputs.{DISPATCHER_ISSUE_INPUT} to {DISPATCHER_ISSUE_SCRIPT} as --drill, "
+            "so a drilled run is filed as a real stop or refused by the script"
+        )
+    for argument in DISPATCHER_ISSUE_OUTPUTS:
+        if not passes_argument(block, argument):
+            fail(
+                f"{label}: the step that reports a stopped dispatcher never passes "
+                f"{argument} a path to {DISPATCHER_ISSUE_SCRIPT}, so the file the plan "
+                "names is written by nothing and `gh` reads a name that is not there"
+            )
+    text = body_source(DISPATCHER_ISSUE_SCRIPT, sources)
+    if not text:
+        fail(
+            f"{label}: {DISPATCHER_ISSUE_SCRIPT} is missing or empty, so the step that "
+            "reports a stopped dispatcher has no text to file"
+        )
+        return
+    test = body_source(DISPATCHER_ISSUE_TEST, sources)
+    if not test:
+        fail(
+            f"{label}: {DISPATCHER_ISSUE_TEST} is missing or empty, so the branches of "
+            f"{DISPATCHER_ISSUE_SCRIPT} are only exercised by a real stop"
+        )
+    elif DISPATCHER_ISSUE_SCRIPT.rsplit("/", 1)[-1] not in test:
+        fail(
+            f"{label}: {DISPATCHER_ISSUE_TEST} never names "
+            f"{DISPATCHER_ISSUE_SCRIPT.rsplit('/', 1)[-1]}, so it does not run the "
+            "script whose branches it is there for"
+        )
+    elif not re.search(r"subprocess\.(?:run|call|check_call|check_output|Popen)\(", test):
+        fail(
+            f"{label}: {DISPATCHER_ISSUE_TEST} names {DISPATCHER_ISSUE_SCRIPT} but never "
+            "launches it with subprocess, so a script that stopped composing a branch "
+            "would leave those branches green"
+        )
+
+
 def passes_argument(script, argument):
     """Whether a line of `script` passes `argument` a value of its own."""
     for line in script.splitlines():
@@ -6378,6 +6509,11 @@ def main():
             check_scheduled_audit(label, loaded[audit["workflow"]], audit)
             check_audit_wording(label, loaded[audit["workflow"]], audit)
 
+    if MAIN_HEALTH_WORKFLOW in loaded:
+        check_dispatcher_issue(
+            f".github/workflows/{MAIN_HEALTH_WORKFLOW}", loaded[MAIN_HEALTH_WORKFLOW]
+        )
+
     if REVIEW_WORKFLOW not in present:
         check_pin_review(f".github/workflows/{REVIEW_WORKFLOW}", None)
     elif REVIEW_WORKFLOW in loaded:
@@ -6420,7 +6556,7 @@ def main():
             "verifier, the report a failed verification files, the alert register's "
             "pull-request comparison, a step that reads the base branch where there is "
             "none, the shared checks "
-            "workflow, the scheduled audits, the daily run "
+            "workflow, the scheduled audits, the dispatcher issue step, the daily run "
             "that judges a quiet tip of main, the weekly CodeQL cron the watch ages, "
             "the suite "
             "runner, a skip no named workflow backs or a tool nothing runs"

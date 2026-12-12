@@ -4535,6 +4535,29 @@ past 65,536 characters is refused with a 422 that files nothing.
                         "dispatch ends the issue the other has to leave open"
                     )
 
+        # The pull-request issue is filed the way the deadline one is, and a second head can
+        # stall while it is open: the step rewrites the body when the bullets it carries
+        # differ from the run's stalled heads, so one issue names the current set rather
+        # than one comment per run. Only the audit that watches pull requests carries that
+        # step, so the rule is applied where one is found.
+        for pr_step in (
+            step
+            for job in jobs.values()
+            if isinstance(job, dict)
+            for step in job.get("steps") or []
+            if isinstance(step, dict)
+            and "pr-runs.log" in str(step.get("run") or "")
+            and "issue create" in str(step.get("run") or "")
+        ):
+            if 'gh issue edit "$number" --body "$body"' not in str(
+                pr_step.get("run") or ""
+            ):
+                fail(
+                    f"{label}: the step that files the pull-request issue leaves an open "
+                    "issue's body as it was, so a second head that stalls while the issue "
+                    "is open is named nowhere a reader looks"
+                )
+
     # `gh` with no token refuses the write, so a step that omits it announces nothing and
     # the failure it exists to report never reaches the issue list.
     for when, entry in pair:

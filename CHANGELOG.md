@@ -14,6 +14,13 @@ entries have been removed. The first version in this repository is `1.0.0`.
 ## [Unreleased]
 
 ### Added
+- `Tools/check-workflows.py` fails a workflow that writes a key GitHub does not read at
+  the level it sits: at the top level, in a job or in a step. A top-level `steps:` list
+  parses, looks exactly like the steps every job has, and no job reads it, so the run is
+  green and nothing under it happens. It also reports a mapping that writes one key twice
+  at the line of the repeat, because the loader keeps the last and drops the first
+  without a word. `Tools/test_check_workflows.py` covers each level, the repeated keys
+  and the shipped workflows. This takes the workflow-check count from 27 to 29.
 - `docs/Workers-Builds.outline.txt` is the block outline the app served beside the runbook
   at the pinned revision, and `docs/Workers-Builds.state` pins its digest in an `outline`
   line. `Tools/check-runbook-copies.py` reads it on every run with no flags — the run the
@@ -22,6 +29,24 @@ entries have been removed. The first version in this repository is `1.0.0`.
   a live read. An outline that moved alone is refused like a record that did, on the
   state's own line. `Tools/pin-runbook.py` writes the file and the digest with the copies,
   so one read of the doc re-pins all four.
+
+### Changed
+- `.github/FUNDING.yml` gives the funding button a real link, the Stripe payment page
+  `https://buy.stripe.com/3cIcN70L1fjUcmG8jC5AQ04`, where the file held the placeholder
+  `https://your-donation-link.com`. The other entries stay commented out.
+- `infra/main-health-dispatch/README.md` names the dashboard path that sets
+  `GITHUB_DISPATCH_TOKEN` — Workers & Pages, the Worker, Settings, Variables and Secrets,
+  Add, Secret, Save — and the reload that shows whether the save stuck, where the file
+  named only `npx wrangler secret put`. That page is the one a quiet failed save leaves
+  empty, so the cron's `GITHUB_DISPATCH_TOKEN is not set` had no answer in the tree. Step 1
+  marks the account **unconfirmed**: nothing in this tree places the Worker in one account,
+  and no dashboard read or scoped token was to hand, so it names the account the runbook
+  holds and says to check the id in the address bar. The fallback block now asks
+  `npx wrangler whoami` for the account first, because `wrangler.toml` sets no `account_id`,
+  and leaves `npx wrangler deploy` to a code change alone, since a deploy from an older
+  checkout puts its code back. A `## Logs` section holds
+  the other half: `[observability]` in `wrangler.toml` is what keeps Workers Logs on
+  through a deploy, and a good cron writes the `dispatched …` line with no error row.
 
 ## [1.0.2] - 2026-12-10
 
@@ -115,8 +140,8 @@ entries have been removed. The first version in this repository is `1.0.0`.
   expression ends at its own `}}`, not at one a quoted string holds, so
   `format('{{a}}', github.base_ref)` is read. To meet the rule, `security-scan.yml` splits
   its comparison in two: the base copy's comparison runs on a pull request alone, and the
-  merge's own check runs on every other event and reads no base. The change takes the
-  workflow-check count from 26 to 27.
+  merge's own check runs on every other event and reads no base. The change adds one rule
+  to the workflow checks.
 - The alert-register check runs on a pull request too, report-only:
   `Tools/check-security-alerts.py --report-only` compares the register with the
   code-scanning API exactly as the merge run does, prints each finding as a `::warning` on
@@ -184,16 +209,24 @@ entries have been removed. The first version in this repository is `1.0.0`.
   Exit 1 is for work already in `main` or a remote branch the push would recreate and 2
   says nothing could be judged; a branch that is merely behind `main` is reported on an
   `ok` line, since a hook that refused being behind would block ordinary pushes. "Already
-  in `main`" is read by ancestry and by `git cherry`, because a squash merge leaves the
-  branch's commits where they were and writes one new commit carrying their changes —
-  without that second read the case the tool exists for would report as work to push. A
-  shallow checkout is refused rather than answered: a count or an ancestry test that stops
-  at the shallow boundary is a guess, so the refusal names `git fetch --unshallow` and
-  fetches nothing itself. A branch the merge retired is still read as retired when a commit
-  has been added locally afterwards, because the last fetch's tracking ref is evidence that
+  in `main`" is read three ways, because a squash merge leaves the branch's commits where
+  they were and writes one commit carrying their changes: by ancestry, by `git cherry`,
+  and — where a pull request of several commits was merged as one squash commit, so that
+  no branch commit's own patch is on `main` — by the branch's whole change read as one
+  patch and matched against each commit on `main` since the branch diverged that touched
+  those files. The patch travels as bytes, the names are read NUL-delimited and both reads
+  of the patch ask for no colour, so a Latin-1 file, a name like `café.txt` or a
+  `color.ui=always` setting is read as it is rather than failing the read, naming no file
+  or yielding no patch id. Without those reads the case the tool exists for would report
+  as work to push. A shallow checkout is refused rather than answered: a count or an
+  ancestry test that stops at the shallow boundary is a guess, so the refusal names
+  `git fetch --unshallow` and fetches nothing itself. A branch the merge retired is still
+  read as retired when a commit has been added locally afterwards, because the last
+  fetch's tracking ref is evidence that
   the name existed and that the work on it landed. `Tools/test_pre_push.py` builds
-  throwaway repositories and pins a merged branch, one ahead, one behind, a branch whose
-  remote is gone, a detached HEAD, a shallow clone and a hook's arguments.
+  throwaway repositories and pins a merged branch, a branch of several commits merged as
+  one, one ahead, one behind, a branch whose remote is gone, a detached HEAD, a shallow
+  clone, a hook's arguments and the flag that keeps colour out of a patch.
 - `Tools/check-security-alerts.py` holds `docs/Security-Alerts.md` to the code-scanning API,
   so the register cannot drift again: it reads the `Open alerts` and `Dismissed` rows and
   every alert row, asks the API for that tool's alerts in each state, and fails naming the
@@ -1208,7 +1241,7 @@ entries have been removed. The first version in this repository is `1.0.0`.
   which are clean today so any finding fails the job. `shellcheck` is installed in the
   job from its pinned release tarball and checked against the asset's SHA-256, so the
   runner image cannot move it
-- `Tools/check-workflows.py` plus a `Validate` step, asserting the 27 rules that fail
+- `Tools/check-workflows.py` plus a `Validate` step, asserting the 29 rules that fail
   silently on GitHub. It fails when `ci.yml`, `codeql.yml`, `dependency-review.yml` or
   `security-scan.yml` puts a `branches`/`branches-ignore` filter back on `pull_request` or
   drops the trigger (a filter only matches a listed base branch, so it skips a pull request

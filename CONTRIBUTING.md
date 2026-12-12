@@ -31,12 +31,29 @@ named in its `NOT_HERE` table with what it needs instead, and
 document like this one runs a file the runner already runs with no argument of its own.
 
 A push is the one step the suite never sees. `Tools/pre-push.py` reads the branch checked
-out here before it leaves: whether every commit on it is already in `origin/main`, how
-many commits it has that `main` does not and how far behind it is, and whether
-`origin/<branch>` still exists. That last line is the one that matters, because a branch
-GitHub deleted on merge is recreated by an ordinary push with nothing but a
-`* [new branch]` line to show it, and the change it duplicates is then on `main` with its
-pull request closed. It reads refs and writes none, and it takes the remote column from
+out here before it leaves: whether the work on it is already in `origin/main`, how many
+commits it has that `main` does not and how far behind it is, and whether `origin/<branch>`
+still exists. That last question is the one that matters, because a branch GitHub deleted
+on merge is recreated by an ordinary push with nothing but a `* [new branch]` line to show
+it, and the change it duplicates is then on `main` with its pull request closed.
+
+Whether the work is already in `main` is read three ways, because this repository
+squash-merges. The branch's tip may be an ancestor of `main`. Or `git cherry` may mark
+every commit on it `-`, which says `main` already carries that patch. Or — a pull request
+of several commits merged as one squash commit — no commit's own patch is in `main`, and
+`git patch-id` over the branch's whole change, from where it and `main` diverged, equals
+the patch id of a commit on `main` since then that touched those files: the squash commit.
+A branch carrying one change that never landed still reads as work to push, because no
+read finds its change in `main`.
+
+The read compares patches, and it reads history rather than the tree. A patch id ignores
+whitespace, so a change that differs from a landed one only in spacing can read as landed.
+A squash commit reverted afterwards is still the commit that carried the work, so the
+branch still reads as landed while `main` no longer holds it. And a squash commit that also
+changed a file the branch did not touch carries another patch id, so that merge still reads
+as work to push.
+
+It reads refs and writes none, and it takes the remote column from
 the last fetch unless `--live` asks `origin` itself, so it runs with no network. Exit 1
 means the push would duplicate work already on `main` or recreate a remote branch the merge
 retired; 2 means nothing could be judged; a branch that is merely behind `main` is reported
@@ -206,7 +223,7 @@ must be in a family, named in `NOT_HERE` with the workflow that runs it, or name
 belongs to the release procedure, `version_sites.py` is a module the version tools
 import, and `validate-json.py` is a skip because `ci.yml` runs it with a path.
 
-`Tools/check-workflows.py` uses the same pinned PyYAML and asserts 27 things that fail
+`Tools/check-workflows.py` uses the same pinned PyYAML and asserts 29 things that fail
 silently on GitHub. A `branches:` filter on `pull_request` only matches a pull request whose
 base is listed, so with `main` as the one long-lived branch it still skips a pull request
 opened from a fork against its own branch; in `ci.yml`, `codeql.yml`, `dependency-review.yml`

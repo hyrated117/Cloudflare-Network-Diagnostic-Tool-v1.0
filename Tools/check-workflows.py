@@ -288,7 +288,7 @@ sentence inside it and the claim still printed, while
 `Tools/test_ruleset_audit_issue.py` and `Tools/test_main_health_issue.py` feed each script a
 log per shape on every `Tools/run-tests.py` run. The cap they apply to what the body quotes
 is `Tools/cap-issue-body.sh`, the same script the pin and main-health reporters run, so the
-four cannot cut differently.
+five cannot cut differently.
 
 Pin review: `.github/workflows/pin-review.yml` runs the same audit on pull requests that
 change a workflow, because the daily run answers at 06:43 and a pin merged before it would
@@ -358,7 +358,7 @@ shares it and takes turns, because the dedupe lookup is a read and the dispatch 
 write: two presses that overlap both see no run queued and both post, while a second press
 that waits finds the first one's runs still queued or working and skips those, though one
 that concluded while it waited is started again. `cancel-in-progress`
-stays false, since a press stopped midway would leave some of the four audits started and
+stays false, since a press stopped midway would leave some of the five audits started and
 the rest stale.
 
 Shared checks: `core-checks.yml` is the one copy of the six commands, called by the Linux
@@ -490,7 +490,8 @@ STEP_KEYS = (
 EVENTS = (
     "branch_protection_rule", "check_run", "check_suite", "create", "delete",
     "deployment", "deployment_status", "discussion", "discussion_comment", "fork",
-    "gollum", "image_version", "issue_comment", "issues", "label", "merge_group",
+    "gollum", "image_version", "interactive_component", "issue_comment", "issues",
+    "label", "member", "merge_group",
     "milestone", "page_build", "project", "project_card", "project_column", "public",
     "pull_request", "pull_request_comment", "pull_request_review",
     "pull_request_review_comment", "pull_request_target", "push", "registry_package",
@@ -505,26 +506,43 @@ EVENT_KEYS = {
         "branches-ignore",
         "paths",
         "paths-ignore",
+        "reuse-previous-outcome",
         "tags",
         "tags-ignore",
     ),
-    "pull_request": ("branches", "branches-ignore", "paths", "paths-ignore", "types"),
+    "pull_request": (
+        "branches",
+        "branches-ignore",
+        "paths",
+        "paths-ignore",
+        "reuse-previous-outcome",
+        "types",
+    ),
     "pull_request_target": (
         "branches",
         "branches-ignore",
         "paths",
         "paths-ignore",
+        "reuse-previous-outcome",
         "types",
     ),
-    "merge_group": ("types",),
-    "workflow_run": ("branches", "branches-ignore", "types", "workflows"),
-    "image_version": ("names", "types", "versions"),
-    "workflow_dispatch": ("inputs",),
-    "workflow_call": ("inputs", "outputs", "secrets"),
+    "merge_group": ("reuse-previous-outcome", "types"),
+    "workflow_run": (
+        "branches",
+        "branches-ignore",
+        "reuse-previous-outcome",
+        "types",
+        "workflows",
+    ),
+    "image_version": ("names", "reuse-previous-outcome", "types", "versions"),
+    "workflow_dispatch": ("inputs", "reuse-previous-outcome"),
+    "workflow_call": ("inputs", "outputs", "reuse-previous-outcome", "secrets"),
     "schedule": (),
 }
-# Every event not named above reads `types` and nothing else.
-EVENT_DEFAULT_KEYS = ("types",)
+# Every event not named above reads `types` and nothing else, and `reuse-previous-outcome`
+# beside it: the schema's own union of event filters holds that key for every event config,
+# so it is accepted beside any event rather than failed as one GitHub drops.
+EVENT_DEFAULT_KEYS = ("reuse-previous-outcome", "types")
 # The three entry kinds a `workflow_dispatch` or `workflow_call` block holds, and the keys
 # GitHub reads in each entry. A dispatch input reads `options` and a called-workflow input
 # does not; one set covers both, since the wider set never fails a key GitHub reads.
@@ -609,6 +627,11 @@ AUDIT_SCRIPT = "Tools/check-pins.py"
 # The other scheduled audit, held to the same triggers, token and issue as the pin one.
 RULESET_AUDIT_WORKFLOW = "ruleset-audit.yml"
 RULESET_AUDIT_SCRIPT = "Tools/check-ruleset.py"
+# The audit that reads `actions/runner`'s workflow schema and holds the key sets below to
+# it: a key GitHub adds reaches a valid workflow without anything here changing, so the
+# copies need one check that asks the schema rather than the tree.
+KEY_AUDIT_WORKFLOW = "key-drift-audit.yml"
+KEY_AUDIT_SCRIPT = "Tools/check-workflow-keys.py"
 # The third scheduled audit: the checks required on `main`, judged against its tip, which
 # no other run watches once a pull request has merged.
 MAIN_HEALTH_WORKFLOW = "main-health-audit.yml"
@@ -935,7 +958,7 @@ SCHEDULED_AUDITS = (
         # that writes the canned failure, and `log` is the file the reporter reads, which
         # the drill must write so the issue carries its line instead of "no output".
         #
-        # All four drills share the reporter a fault reaches, so all four are held out of
+        # All five drills share the reporter a fault reaches, so all five are held out of
         # the finding's issue: one that was not would comment canned output into the thread
         # a real drift lives in, which is the record someone repairs from.
         "drill_issue": {
@@ -1278,6 +1301,61 @@ SCHEDULED_AUDITS = (
             "marker": "canned verify-release-audit drill",
             "log": "verify-release-audit.log",
             "claim": "verify release audit failed",
+        },
+    },
+    {
+        "workflow": KEY_AUDIT_WORKFLOW,
+        "script": KEY_AUDIT_SCRIPT,
+        "request": "read",
+        "missing": (
+            "nothing would read the workflow schema, and every key set here could fall "
+            "behind GitHub while every run stayed green"
+        ),
+        "unscheduled": (
+            "a key GitHub added goes unnoticed until the next merge to `main` or a "
+            "hand dispatch"
+        ),
+        "not_daily": "so a key added by GitHub could go unnoticed until the next run",
+        "undispatched": (
+            "a key GitHub added goes unnoticed until the next scheduled run or a merge "
+            "to `main`"
+        ),
+        "nopush": (
+            "so merges would not refresh it and the watchdog in `Validate` would go red "
+            "on a slot GitHub dropped"
+        ),
+        "no_token": (
+            "so the one request shares the unauthenticated quota and a refused read "
+            "looks like a schema that moved"
+        ),
+        "unchecked": "the job audits nothing and every key set would go unchecked",
+        "resolves": "every key the schema lists is one the rule reads",
+        "summary": "audits the four key sets daily, on a merge to `main` and on demand",
+        # As for the pin audit: a comment per failure keeps the earlier findings.
+        "refresh": "comment",
+        "unrefreshed": (
+            "every later failure would stack another issue instead of being reported "
+            "where the first one is"
+        ),
+        "restacked": (
+            "so the issue body is replaced and the record of the failures before this run "
+            "is lost"
+        ),
+        # The dispatch-only drill for the issue steps, which a passing run never reaches: a
+        # key the rule lacks is the fault itself, so it is not a thing to stage. The
+        # markers are the pin audit's, under this audit's own names.
+        "drill_issue": {
+            "title": DRILL_TITLE,
+            "never": (
+                "a drill would comment its canned body onto the issue a real finding is "
+                "reported in"
+            ),
+        },
+        "drill": {
+            "input": "simulate_failure",
+            "marker": "canned key-audit drill",
+            "log": "key-audit.log",
+            "claim": "key audit failed",
         },
     },
 )
@@ -5103,7 +5181,7 @@ def check_dispatch_stale(label, data, loaded):
     `Tools/check-audit-runs.py` declares, read from the file rather than copied here, so
     the rule cannot agree with a literal the script has left behind.
 
-    The `0` that proves those requests also pays for them: all four audits are started,
+    The `0` that proves those requests also pays for them: all five audits are started,
     and each success is a fresh success to the watchdog, so a real fault in the following
     36 hours waits for the drill's successes to age past the bound.
     `Tools/check-audit-runs.py` therefore refuses a press below its own bound while an
@@ -5213,7 +5291,7 @@ def check_dispatch_stale(label, data, loaded):
         if cancel:
             fail(
                 f"{label}: concurrency.cancel-in-progress cancels the press that is "
-                "running, so a click arrives while some of the four audits are already "
+                "running, so a click arrives while some of the five audits are already "
                 "dispatched and the rest are not"
             )
     else:

@@ -396,6 +396,17 @@ row in a list nobody watches, and the issue is where it gets seen. Reading each 
 `action.yml` at its pin is what tells you a release still declares `node24`; the audit is
 what tells you the tag still points at the commit the comment names.
 
+`.github/workflows/key-drift-audit.yml` runs `Tools/check-workflow-keys.py` daily and on
+demand, with the job's own `GITHUB_TOKEN`. The four key sets in `Tools/check-workflows.py`
+are copied from GitHub's workflow schema by hand, so a key GitHub adds later is a valid
+workflow the rule fails and a merge blocked by a rule that is out of date rather than by
+anything wrong in the change. The script reads `actions/runner`'s own
+`workflow-v1.0.json` at a pinned commit and compares the two, failing only one way: a key
+the schema reads that the record or the rule does not accept. A key the rule accepts and
+the schema does not list is printed as a note, since the rule is then lenient rather than
+blocking. The reading lives in `docs/Workflow-Keys.state`, which `--record` writes, so the
+offline self-test holds the rule to it in `Validate` as well.
+
 `.github/workflows/ruleset-audit.yml` runs `Tools/check-ruleset.py` daily and on demand. The
 ruleset is what makes a check block: it lives in GitHub, not in the tree, so a context
 removed from it — or replaced by a name no workflow reports — leaves every check here green
@@ -432,7 +443,7 @@ instead of sitting as a red scheduled row; that is why the workflow asks for `is
 and `Tools/check-workflows.py` holds its issue steps in place beside the pin audit's. Those
 steps are also the half a passing run never reaches, and the fault they report is not
 something to stage — un-requiring a check reopens merges to `main`, and a pin is only
-reported when a tag moved or a lookup was refused — so all four audits declare
+reported when a tag moved or a lookup was refused — so all five audits declare
 `simulate_failure` on `workflow_dispatch`, a boolean that defaults to false: a dispatch that
 sets it writes one canned `FAIL: ` line to the log the reporter reads and fails the job, and
 the reporter asks that input before it claims anything, so the drilled issue says on its
@@ -561,11 +572,11 @@ audit's four drills fails the check. The branch header is pinned whole as well �
 drill input tested for `'true'` and joined by `||` — because a guard flipped to `'false'`,
 joined to an always-true test or reading another audit's input still names its input and
 still opens the branch. `Tools/test_check_workflows.py` flips, widens and renames that
-comparison in each of the four audits, and main-health's staged-pass guard in its closer,
+comparison in each of the five audits, and main-health's staged-pass guard in its closer,
 so each way fails.
 
-`.github/workflows/verify-release-audit.yml` is the fourth, and the one that reads a
-release back. `release.yml` dispatches the verifier and learns nothing from it, since
+`.github/workflows/verify-release-audit.yml` is the one that reads a release back.
+`release.yml` dispatches the verifier and learns nothing from it, since
 `gh workflow run` only asks GitHub for a run: a refused dispatch, a verifier that concluded
 red, or a release published by hand leaves a live release whose bytes nobody checked, and
 nothing else here reads a tag's runs, so the trace was a red row in the Actions tab on a
@@ -685,7 +696,9 @@ still empty when the trial was written up, and its run came at 15:05:49Z on 2026
 The newest audit is the one the rule has not reached yet: `verify-release-audit.yml` landed
 at 15:27:19Z on 2026-12-04 and its first slot, 07:26Z the next morning, had not come round
 when this was last read, on 2026-12-05, so it has no first-run figure to state and nothing
-here says what it will do. So the requirement stays as it is, each audit keeping a `schedule`
+here says what it will do. `key-drift-audit.yml` is newer still, landing with this change,
+so it has no first-run figure either: its first slot is the 05:19Z after its merge. So the
+requirement stays as it is, each audit keeping a `schedule`
 whose cron fires every day: a cron is free to declare and is the only route back to a daily
 run if the dispatcher recovers, while deleting it would make the gap permanent and invisible
 — the rule exists to stop that deletion, not to certify that GitHub creates the runs. What
@@ -741,7 +754,7 @@ in `Tools/test_check_workflows.py` against the file GitHub reads. The dispatch t
 `max_age_hours` input, defaulting to the script's 36 hours, so a press that is not stale
 today can still be judged: passing `0` makes every audit stale, and the run then reaches
 the dedupe lookup and the dispatch POST that a fresh tree never gets to, which is how both
-were first seen working on GitHub. The `0` is not free: it starts all four, and each
+were first seen working on GitHub. The `0` is not free: it starts all five, and each
 success is a fresh success to the watchdog, so a fault that appears inside the next 36
 hours — the bound a default press and the required check share — is reported only once
 the drill's own successes pass it. So the script refuses a press whose bound is below its
@@ -751,7 +764,7 @@ a half. The refusal is in the press rather than in the watchdog because those ru
 be told apart afterwards — a drill's audit run and a repair's are the same
 `workflow_dispatch` of the same workflow on the same ref by the same bot, and the inputs a
 dispatch carries are not on the run it creates, so leaving the drill's rows out of the
-last-success lookup would need a `run-name` in each of the four audits naming an input the
+last-success lookup would need a `run-name` in each of the five audits naming an input the
 dispatcher passes, changing every run's name on GitHub to hide one press's rows. A drill
 therefore runs on a tree the watchdog calls fresh, which is the only tree it is for. Two
 presses take turns instead of overlapping: one
@@ -759,7 +772,7 @@ concurrency group is shared by every press, so a second one waits for the first 
 lookup then skips the runs the first started that are still queued or working; one that
 concluded while it waited is dispatched again, as main-health was after finishing in nine
 seconds during the drill, and `cancel-in-progress` is false so no press is stopped with
-part of the four audits dispatched.
+part of the five audits dispatched.
 
 The press starts the other schedules too. `codeql.yml`'s weekly scan and every workflow the
 tree schedules that is not an audit — `macos.yml` and `security-scan.yml` today — are judged
@@ -774,7 +787,7 @@ fresh, and the line names the press while saying the cron's question is still op
 is not in the set: the press does not judge the tip of `main`, and the nightly's line is that
 watch's own failure.
 
-All four audits also run on a push to `main`. A schedule GitHub does not create at its minute
+All five audits also run on a push to `main`. A schedule GitHub does not create at its minute
 is what turned that watchdog into a red required check for a fault only a hand dispatch could
 clear. What their crons have produced is not written down here, because the number goes stale
 the first time one fires — as it did on 2026-12-04: the header of `main-health-audit.yml`
@@ -784,10 +797,10 @@ merge is the run that keeps them fresh — the merge that added the trigger ran 
 its own push, and `main-health-audit.yml` has carried one since it landed — and
 `Tools/check-workflows.py` holds it to staying and to reaching `main`, beside the cron it
 already required. `Tools/check-audit-runs.py` holds the runtime to it as well: it reads the
-tip of `main` and fails the required `Validate` job when one of the four has no run there,
+tip of `main` and fails the required `Validate` job when one of the five has no run there,
 which is what a merge whose message carries `[skip ci]` leaves behind, since GitHub creates
-no run at all for that commit. A dispatch of the four audits at that tip closes it; the push
-that landed the tip is not judged, since it is still creating the four runs the check looks
+no run at all for that commit. A dispatch of the five audits at that tip closes it; the push
+that landed the tip is not judged, since it is still creating the five runs the check looks
 for, and neither is a tag build — `release.yml` calls `ci.yml`, a called workflow receives
 its caller's event, so that arrives as a push on a tag ref and only the ref says the commit
 being released is not `main`'s tip. A failure is confirmed from a second read of `main`, so a

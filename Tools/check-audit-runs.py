@@ -131,7 +131,7 @@ fail the run, and a scheduled run appearing is not a failure at all.
 A last success is not the whole story, because the run a *merge* creates is the other
 half. Each audit carries a push-to-`main` trigger, and the merge is what keeps it fresh
 where a cron never fires; but GitHub creates no run at all for a commit whose message
-carries the skip token, so a squash merge can land with none of the four asked and
+carries the skip token, so a squash merge can land with none of the five asked and
 nothing in the Actions tab to say so. The newest success cannot see that: the success
 from before the merge is still a day and a half young. So this also reads the tip of
 `main` and asks each audit for a run at it — any event, because a hand dispatch at that
@@ -141,8 +141,8 @@ That judges the *tip* rather than a window of commits, and the reason is the rep
 run cannot be created for an old commit after the fact: the only thing that can cover one
 is a later run, and once that exists the gap is covered, since the audits read GitHub's
 current state rather than the commit. What is still open is the tip a skipped merge left
-behind, and dispatching the four audits at it closes that. The run that is *itself* that
-push is not judged: `GITHUB_SHA` names the tip and the four runs are still being created
+behind, and dispatching the five audits at it closes that. The run that is *itself* that
+push is not judged: `GITHUB_SHA` names the tip and the five runs are still being created
 for it, so reading the API first would call a merge skipped for finishing second. Neither
 is a tag build, which here means `release.yml` calling `ci.yml`: a called workflow gets
 its caller's event and ref, so `release.yml`'s tag push arrives looking like a push, and
@@ -161,7 +161,7 @@ answered, the audits are `unknown` rather than red, for the same reason every ot
 unanswerable request is.
 
 A merge that landed a moment ago is the other way this can be wrong about itself. GitHub
-writes the four audit runs a moment after the push that triggers them, and another
+writes the five audit runs a moment after the push that triggers them, and another
 `Validate` can read the new tip in the gap before those rows exist: the commit is real but
 its runs are not written yet, and failing there would be this check racing GitHub. So the
 tip's own committer date is read, and a merge younger than `--grace-minutes` (5 by
@@ -222,7 +222,7 @@ has stopped, would be spent for the next day and a half. The runs cannot be told
 afterwards: a drill's audit run and a repair's are the same `workflow_dispatch` of the same
 workflow on the same ref by the same bot, and the inputs a dispatch carries are not on the
 run it creates, so leaving the drill's rows out of the last-success lookup would need a
-`run-name` in each of the four audits naming an input the dispatcher passes — every run's
+`run-name` in each of the five audits naming an input the dispatcher passes — every run's
 name on GitHub changed, and a rule over three more workflows, to hide one press's rows.
 The drill therefore runs only on a tree the watchdog calls fresh, and the default bound is
 what repairs one it does not. Each audit a press does start is
@@ -250,7 +250,7 @@ reaches it from the required check is handed the repair rather than an instructi
 dispatch something by hand and work out which file that means.
 
 A red line from `macos.yml`, `security-scan.yml` or `codeql.yml` was that same report with
-no repair behind it: this mode started the four audits and nothing else, so a schedule one
+no repair behind it: this mode started the five audits and nothing else, so a schedule one
 of those lines reported could only be cleared from the Actions tab. So the press judges
 those too — `codeql.yml`'s weekly scan and every other workflow the tree schedules, which is
 `other_scheduled()` rather than a list, so a cron that lands tomorrow is here without a name
@@ -1593,7 +1593,7 @@ def dispatch_url(repo, workflow):
 def open_runs(body):
     """Every run of a workflow that is waiting or working, newest first as listed.
 
-    A dispatch beside one is another run of the same audit: none of the four carries a
+    A dispatch beside one is another run of the same audit: none of the five carries a
     `concurrency:` group, so both conclude, and both report on the one issue — the record
     of how long a fault lasted, doubled. The newest few are read rather than only the
     first, because a run that queued behind one that has since finished will still
@@ -2478,7 +2478,7 @@ def main(argv=None, request=None, send=None, now=None, pause=None):
         others_clause = "; ".join(clauses)
 
     # The other half: the merge to `main` that no audit was created for. The tip is read
-    # once for all four, because it is the branch's own and each audit asks the same
+    # once for all five, because it is the branch's own and each audit asks the same
     # question of it, and `--dispatch-stale` does not judge it: that mode repairs stale
     # audits, and a missing run at the tip is not one it can dispatch.
     uncovered = unjudged = 0
@@ -2519,7 +2519,7 @@ def main(argv=None, request=None, send=None, now=None, pause=None):
             if off_branch or running_as_tip:
                 break
             # A merge that landed a moment ago is the case this must not call skipped:
-            # GitHub writes the four audit runs shortly after the push, and this step can
+            # GitHub writes the five audit runs shortly after the push, and this step can
             # read the new tip in the gap before they exist. The commit then does not move,
             # so a later run judges it with the runs present. That is measured on the
             # second attempt too, because the tip it judges may be one that landed since

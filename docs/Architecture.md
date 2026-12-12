@@ -244,7 +244,7 @@ say here still runs, and a check added tomorrow needs no entry here to run.
   capped at what GitHub accepts, since an issue past 65,536 characters is refused with a 422
   and nothing is filed: `Tools/cap-issue-body.sh` keeps at most twenty lines of at most 500
   characters and names what was cut, and the pin and main-health reporters run that same
-  script, so the four audits cut the same way; the rule holds each reporter that writes its
+  script, so the five audits cut the same way; the rule holds each reporter that writes its
   own body to the guarded call and the composer to the same script. Each claim also names
   the trigger the run had — `scheduled`, `push-triggered` or `dispatch-triggered`, derived
   once from `github.event_name` and handed to the body script as `--trigger` — rather than
@@ -351,6 +351,14 @@ say here still runs, and a check added tomorrow needs no entry here to run.
   that goes red is easy to miss in the Actions tab. It is the only check that can see a
   release tag move under a commit that already passed: everything else reads the tree,
   which such a move does not change.
+- `.github/workflows/key-drift-audit.yml` — runs `Tools/check-workflow-keys.py` daily and
+  on demand with the job's own `GITHUB_TOKEN`, reading `actions/runner`'s
+  `workflow-v1.0.json` at a pinned commit and comparing its events, filters, entries and
+  strategy keys with the four sets `Tools/check-workflows.py` holds by hand. A key GitHub
+  adds later is a valid workflow the rule would fail, so the audit is the half the tree
+  cannot be: it fails when the schema reads a key the rule does not accept, and the
+  reading it keeps in `docs/Workflow-Keys.state` is what the offline self-test holds the
+  rule to.
 - `.github/workflows/verify-release.yml` — applies the release contract to the bytes a
   release actually serves, on Linux and again on Windows. A verification that concludes
   red is filed as one issue from the `report` job, which waits on both with `if:

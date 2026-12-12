@@ -14,6 +14,17 @@ entries have been removed. The first version in this repository is `1.0.0`.
 ## [Unreleased]
 
 ### Added
+- `Tools/check-workflow-keys.py` reads `actions/runner`'s `workflow-v1.0.json` at a pinned
+  commit and compares its events, filters, entries and strategy keys with the four sets
+  `Tools/check-workflows.py` holds by hand, so a key GitHub adds later is caught before it
+  fails a valid workflow and blocks a merge. The reading lives in
+  `docs/Workflow-Keys.state`, `Tools/test_check_workflow_keys.py` holds the rule to it
+  offline in `Validate`, and `.github/workflows/key-drift-audit.yml` runs it daily and on
+  demand and files a difference as an issue. The first reading named three keys the rule
+  was missing: `member` and `interactive_component` in the schema's event list, and
+  `reuse-previous-outcome` in its relaxed event settings. The docs' event list names none
+  of the three, so `Tools/check-workflows.py` accepts them on the schema's word alone, and
+  a workflow that writes one does not fail.
 - `Tools/check-workflows.py` fails a workflow that writes a key GitHub does not read at
   the level it sits: at the top level, in a job or in a step. A top-level `steps:` list
   parses, looks exactly like the steps every job has, and no job reads it, so the run is

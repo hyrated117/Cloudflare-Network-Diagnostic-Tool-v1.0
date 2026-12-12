@@ -4538,6 +4538,19 @@ class DeadlineEscalationRule(unittest.TestCase):
         self.assertIn("never closes its issue", problems[0])
 
     @unittest.skipUnless(HAVE_YAML, "check-workflows.py imports PyYAML inside main()")
+    def test_a_step_that_never_refreshes_an_open_body_fails(self):
+        # The set of checks past the deadline can grow while the issue is open: a step that
+        # files once and leaves the body alone names only the first of them.
+        data = self.shipped()
+        step = self.escalator(data)
+        step["run"] = step["run"].replace(
+            'gh issue edit "$number" --body "$body"', "true", 1
+        )
+        problems = self.failures(data)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("named nowhere a reader looks", problems[0])
+
+    @unittest.skipUnless(HAVE_YAML, "check-workflows.py imports PyYAML inside main()")
     def test_a_step_that_ignores_a_stopped_walk_fails(self):
         # A walk that stopped on its budget dated nothing past the deadline it stopped
         # short of, so the run's silence is not a clear and the issue has to stay open.

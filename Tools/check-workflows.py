@@ -4447,6 +4447,16 @@ past 65,536 characters is refused with a 422 that files nothing.
                     "prints no escalation, so an issue over a check that went green "
                     "outlives the fault it names"
                 )
+            # The set of checks past the deadline can grow while the issue is open, and a
+            # body written for the first one then names one of two. The step rewrites that
+            # body when the bullets it carries differ, rather than reading an open issue as
+            # a body that already says this.
+            if 'gh issue edit "$number" --body "$body"' not in escalating:
+                fail(
+                    f"{label}: the escalation step leaves an open issue's body as it was, "
+                    "so a second check that reaches the deadline while the issue is open "
+                    "is named nowhere a reader looks"
+                )
             # A walk that stopped on its budget dated nothing past the deadline it stopped
             # short of, and the audit says so in one line. Closing on that run's silence
             # ends a deadline over a streak nobody dated, and the next run slow enough to

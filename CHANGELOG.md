@@ -79,6 +79,20 @@ entries have been removed. The first version in this repository is `1.0.0`.
   than itself. `ISSUE_LAST_RUN`, `ISSUE_RUN_ID` and `ISSUE_NEWER_REPORT` pin the read, the
   id it compares against and the guard, and `Tools/test_check_workflows.py` covers a lookup
   without the author and a closer missing any of those lines.
+- The other four audits' closers now leave an issue open when a newer run wrote on it, as
+  the key audit's closer already did: `pin-audit.yml`, `ruleset-audit.yml`,
+  `verify-release-audit.yml` and each of `main-health-audit.yml`'s four closing steps read
+  the newest run id the issue's body and comments name, paging through the comments, and
+  close only when that run is not newer than this one. An older run can finish after a
+  newer one has reported a failure, and a close there took that report away. Main-health's
+  read sits in every step that closes an issue, because a close in any of them can lose a
+  newer report.
+- `Tools/check-workflows.py` holds every audit's closer to that guard: the read, the run id
+  and the comparison are one `NEWEST_RUN` dict that all five `SCHEDULED_AUDITS` entries
+  declare as `newest`, so an audit added without it fails `Validate` instead of closing a
+  newer report. `Tools/test_check_workflows.py` pins all five declarations and gives its
+  shared closer fixture the same three lines, which is 2 new cases beside the 4 that cover
+  the rule itself.
 - `Tools/pin-runbook.py`'s docstring said the record's character count is the app's
   `totalChars`, and that holds only while the read holds no character past `U+FFFF`. That
   count is UTF-16 code units, so the `🪵` marker in the 2026-12-10 build log takes two of

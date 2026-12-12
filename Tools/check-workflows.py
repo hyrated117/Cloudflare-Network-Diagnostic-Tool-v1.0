@@ -870,6 +870,26 @@ DRILL_TITLE = "AUDIT_DRILL_ISSUE"
 # main-health's staged pass closes the drill's issue, and it carries an input of its own, so
 # a body that promises a run "without the input" closes it names a run that may never come.
 DRILL_PASS_CLAIM = "A run that passes closes this issue."
+# A pass proves only its own checkout: an older run can finish after a newer one has
+# already reported a failure, and a closer that closes there takes the newer report away.
+# Every audit's closer therefore reads the newest run the issue's body and comments name,
+# and closes only when that run is not newer than its own. `unread` is what goes wrong
+# without the read, `uncompared` without an id to compare against, and `unguarded` without
+# the comparison itself.
+NEWEST_RUN = {
+    "unread": (
+        "the pass does not read the newest run the issue's body and comments name, so it "
+        "cannot tell the fault it fixed from one a newer run reported"
+    ),
+    "uncompared": (
+        "the pass compares the newest report with no id of its own, so the guard reads an "
+        "empty value and every numeric test against it fails"
+    ),
+    "unguarded": (
+        "the pass closes the issue without comparing that run with this one, so a run "
+        "that finished after a newer revision reported takes that report away"
+    ),
+}
 # The scheduled audits: each asks GitHub what it stores, nothing gates on any of them, so
 # each must keep its triggers, its timeout, its token, its command and — since a red
 # scheduled row is read by nobody — one issue that its failures open, refresh and close.
@@ -935,6 +955,9 @@ SCHEDULED_AUDITS = (
                 "canned output"
             ),
         },
+        # The pass closes only an issue no newer run has written on, so an older run that
+        # finishes late cannot take a newer report away.
+        "newest": NEWEST_RUN,
         "drill": {
             "input": "simulate_failure",
             "marker": "canned pin-audit drill",
@@ -998,6 +1021,9 @@ SCHEDULED_AUDITS = (
                 "canned output"
             ),
         },
+        # The pass closes only an issue no newer run has written on, so an older run that
+        # finishes late cannot take a newer report away.
+        "newest": NEWEST_RUN,
         "drill": {
             "input": "simulate_failure",
             "marker": "canned ruleset-audit drill",
@@ -1226,6 +1252,10 @@ SCHEDULED_AUDITS = (
                 "and a staged pass would close it"
             ),
         },
+        # The pass closes only an issue no newer run has written on, so an older run that
+        # finishes late cannot take a newer report away. Every step of this audit that
+        # closes an issue reads it the same way.
+        "newest": NEWEST_RUN,
         # What the closer may say. A passing run has not necessarily judged every check:
         # the grace window lets it exit 0 with a required context still queued or not
         # reported at all, so "every required check passed" is only true when the audit's
@@ -1328,6 +1358,9 @@ SCHEDULED_AUDITS = (
                 "canned output"
             ),
         },
+        # The pass closes only an issue no newer run has written on, so an older run that
+        # finishes late cannot take a newer report away.
+        "newest": NEWEST_RUN,
         "drill": {
             "input": "simulate_failure",
             "marker": "canned verify-release-audit drill",
@@ -1383,25 +1416,9 @@ SCHEDULED_AUDITS = (
                 "reported in"
             ),
         },
-        # A pass closes the issue, but only what it judged is what it proved fixed: an older
-        # run can finish after a newer one has already reported, and a close there takes the
-        # newer report away. So its closer reads the newest run the issue's body and
-        # comments name, and closes only when that run is not newer than this one. `unread`
-        # is what goes wrong without the read, and `unguarded` without the comparison.
-        "newest": {
-            "unread": (
-                "the pass does not read the newest run the issue's body and comments "
-                "name, so it cannot tell the fault it fixed from one a newer run reported"
-            ),
-            "uncompared": (
-                "the pass compares the newest report with no id of its own, so the guard "
-                "reads an empty value and every numeric test against it fails"
-            ),
-            "unguarded": (
-                "the pass closes the issue without comparing that run with this one, so a "
-                "run that finished after a newer revision reported takes that report away"
-            ),
-        },
+        # The pass closes only an issue no newer run has written on, so an older run that
+        # finishes late cannot take a newer report away.
+        "newest": NEWEST_RUN,
         "drill": {
             "input": "simulate_failure",
             "marker": "canned key-audit drill",

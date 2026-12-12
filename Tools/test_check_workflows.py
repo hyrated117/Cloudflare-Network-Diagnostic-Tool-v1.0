@@ -2541,14 +2541,26 @@ class ScheduledAuditRule:
         )
 
     def closer(self, run=None, token=None, pipefail=True):
+        # The default closer carries the newest-report read and its guard, because every
+        # entry in `SCHEDULED_AUDITS` declares `newest`: a fixture without them would be
+        # refused by the rule that holds the shipped workflows, not by the fault under test.
         step = {
             "name": "Close the audit issue",
             "if": "success()",
             "run": run
             or ("set -o pipefail\n" if pipefail else "")
-            + LOOKUP
+            + check_workflows.ISSUE_LAST_RUN
             + "\n"
-            'gh issue close 7 --comment "$AUDIT_ISSUE"',
+            + check_workflows.ISSUE_RUN_ID
+            + "\n"
+            + LOOKUP
+            + '\nif [ -n "$number" ]; then\n'
+            '  if [ -n "$reported" ] && [ "$reported" -gt "$run_id" ]; then\n'
+            '    printf \'a newer run reported, so the issue stays open\\n\'\n'
+            "  else\n"
+            '    gh issue close "$number" --comment "$AUDIT_ISSUE"\n'
+            "  fi\n"
+            "fi",
         }
         if token is not False:
             step["env"] = {"GH_TOKEN": token or "${{ secrets.GITHUB_TOKEN }}"}
@@ -3096,8 +3108,29 @@ class ScheduledAuditRule:
             "has 2 line(s) naming it",
         )
 
+    def newest(self, close):
+        """`close` behind the newest-report read and guard every entry now declares.
+
+        The default closer carries them, so a test that writes a run of its own has to as
+        well: without it the rule reports the missing guard beside the fault under test,
+        and `assert_fails` holds each case to one problem.
+        """
+        return (
+            check_workflows.ISSUE_LAST_RUN
+            + "\n"
+            + check_workflows.ISSUE_RUN_ID
+            + "\n"
+            + 'if [ -n "$reported" ] && [ "$reported" -gt "$run_id" ]; then\n'
+            + '  printf \'a newer run reported, so the issue stays open\\n\'\n'
+            + "else\n"
+            + close
+            + "\nfi"
+        )
+
     def test_a_closer_with_no_lookup_at_all_fails(self):
-        run = "set -o pipefail\ngh issue close 7 --comment \"$AUDIT_ISSUE\""
+        run = "set -o pipefail\n" + self.newest(
+            'gh issue close 7 --comment "$AUDIT_ISSUE"'
+        )
         self.assert_fails(
             self.workflow(env=self.token(), closer=self.closer(run=run)),
             "the step that closes the issue on a pass must find the issue through",
@@ -3110,9 +3143,11 @@ class ScheduledAuditRule:
                     env=self.token(),
                     closer=self.closer(
                         run="set -euo pipefail\n"
-                        + LOOKUP
-                        + "\n"
-                        'gh issue close "$number" --comment "$AUDIT_ISSUE"'
+                        + self.newest(
+                            LOOKUP
+                            + "\n"
+                            'gh issue close "$number" --comment "$AUDIT_ISSUE"'
+                        )
                     ),
                 )
             ),
@@ -3125,9 +3160,9 @@ class ScheduledAuditRule:
                 env=self.token(),
                 closer=self.closer(
                     run="# set -o pipefail\n"
-                    + LOOKUP
-                    + "\n"
-                    'gh issue close 7 --comment "$AUDIT_ISSUE"'
+                    + self.newest(
+                        LOOKUP + "\n" 'gh issue close 7 --comment "$AUDIT_ISSUE"'
+                    )
                 ),
             ),
             "the step that closes the issue on a pass does not set `set -o pipefail`",
@@ -3561,6 +3596,16 @@ class KeyAuditNewestReportRule(unittest.TestCase):
                 for problem in problems
             ),
             problems,
+        )
+
+    def test_every_audit_declares_the_newest_report(self):
+        # The rule judges only an audit whose entry declares `newest`, so an audit added
+        # without it would close an issue a newer run had written on and nothing would say
+        # so. All five suites are held to the one dict.
+        audits = check_workflows.SCHEDULED_AUDITS
+        self.assertEqual(
+            [audit.get("newest") for audit in audits],
+            [check_workflows.NEWEST_RUN] * len(audits),
         )
 
     def test_a_closer_with_the_read_and_the_guard_is_not_refused(self):

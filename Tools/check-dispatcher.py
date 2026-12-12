@@ -13,13 +13,17 @@ Cloudflare account.
 
 So this asks the Actions API the one question that fault changes: when did a
 `workflow_dispatch` run of `main-health-audit.yml` on `main` last begin? The Worker's
-dispatch and a maintainer's press of **Run workflow** create the same event, so a hand
-dispatch counts as a dispatch here and can hide a dead timer until it is older than the
-bound. That is accepted rather than worked around: the alternative reads which account
-asked, and GitHub does not record it. The bound is `--max-age-hours` (3 by default): the
-timer asks for a run every fifteen minutes, so twelve slots in a row with none is a fault,
-and three hours is far longer than the write a healthy dispatch takes — the audit finished
-in nine seconds on 2026-12-12.
+dispatch and a maintainer's press of **Run workflow** create the same event, and GitHub
+records no account on it, so the runs alone cannot say who asked. One dispatch is
+therefore not a clear: a timer asking every fifteen minutes leaves a run every fifteen
+minutes, and a press leaves exactly one. A clear needs two dispatches inside the bound.
+One dispatch inside it is reported as `unknown`, which files nothing and keeps an issue
+already open — on 2026-12-12 a drill's hand dispatch, two minutes old, closed a finding
+that was 44.6h old, and one run could not have done that here. Two presses inside three
+hours still read as a timer, which is the limit of what the runs say. The bound is
+`--max-age-hours` (3 by default): the timer asks for a run every fifteen minutes, so
+twelve slots in a row with none is a fault, and three hours is far longer than the write a
+healthy dispatch takes — the audit finished in nine seconds on 2026-12-12.
 
 A run is aged from when it was created, not when it concluded, because the question is
 whether the request arrived: a run still queued an hour later proves the timer fired. A
@@ -59,6 +63,13 @@ EVENT = "workflow_dispatch"
 # How old the newest dispatch may be before it is a fault: twelve slots of the timer's
 # fifteen minutes. A healthy one is seconds old.
 MAX_AGE_HOURS = 3.0
+# How many dispatches inside the bound are a timer rather than one press. The timer leaves
+# twelve in three hours and a press leaves one, so two is the smallest number that says a
+# repeat happened.
+MIN_DISPATCHES = 2
+# How many runs the listing asks for. A bound of three hours holds twelve dispatches, so
+# this leaves room for a shorter cron without asking for more than one page.
+PAGE = 20
 # The shape GitHub writes both timestamps in.
 STAMP = "%Y-%m-%dT%H:%M:%SZ"
 # Where the runner shows a file of Markdown on the run's own page: the log is read by
@@ -96,10 +107,14 @@ def started_of(run):
 
 
 def address(repo):
-    """The listing this asks: one run, the newest one the dispatch event created."""
+    """The listing this asks: the newest runs the dispatch event created on the branch.
+
+    Newest first, which is the order GitHub answers in, so the first entry is the dispatch
+    whose age is judged and the rest are what tells a timer from a press.
+    """
     return (
         f"https://api.github.com/repos/{repo}/actions/workflows/{WORKFLOW}/runs"
-        f"?branch={BRANCH}&event={EVENT}&per_page=1"
+        f"?branch={BRANCH}&event={EVENT}&per_page={PAGE}"
     )
 
 
@@ -139,28 +154,30 @@ def read(repo, token):
     return None, problem
 
 
-def newest(body):
-    """The run the listing answered with, or None when it carries none."""
+def runs_of(body):
+    """The runs the listing answered with, newest first, or an empty list."""
     runs = body.get("workflow_runs") if isinstance(body, dict) else None
-    if not isinstance(runs, list) or not runs:
-        return None
-    first = runs[0]
-    return first if isinstance(first, dict) else None
+    if not isinstance(runs, list):
+        return []
+    return [run for run in runs if isinstance(run, dict)]
 
 
-def verdict(run, now, bound_hours):
-    """(state, line) for the newest dispatch: True on time, False stalled, None unknown.
+def verdict(runs, now, bound_hours):
+    """(state, line) for the dispatches read: True clears, False files, None judges nothing.
 
     The bound is exclusive — a dispatch exactly `bound_hours` old still counts — so the
-    first age that fails is the one a test can pin from both sides.
+    first age that fails is the one a test can pin from both sides. A clear also needs
+    two dispatches inside the bound, because one is what a press or a drill leaves and the
+    runs carry no account to tell that press from the timer. `None` is a run that judged
+    neither way: it files nothing and closes nothing.
     """
-    if run is None:
+    if not runs:
         return False, (
             f"the Actions API lists no {EVENT} run of {WORKFLOW} on {BRANCH} at all, so "
             "main-health-dispatch has never started the audit, or that history is gone. "
             "The audit's own cron is the only thing judging main"
         )
-    moment = started_of(run)
+    moment = started_of(runs[0])
     if moment is None:
         return None, (
             f"the newest {EVENT} run of {WORKFLOW} on {BRANCH} carries no readable date, "
@@ -178,13 +195,29 @@ def verdict(run, now, bound_hours):
             "Worker, then Logs, and set the secret with `npx wrangler secret put "
             "GITHUB_DISPATCH_TOKEN` (infra/main-health-dispatch/README.md names both "
             "ways). The audit's own cron still judges main, so nothing here is unjudged; "
-            "the quarter-hour timer is what stopped. A hand dispatch of the workflow "
-            "counts as a dispatch here, so this line can also be a press that arrived "
-            "long before the timer did"
+            "the quarter-hour timer is what stopped. One press of **Run workflow** also "
+            "leaves a dispatch here, so this line can be a press that arrived long before "
+            "the timer did, and that press hides the stop until it is older than the bound"
+        )
+    inside = 0
+    for run in runs:
+        other = started_of(run)
+        if other is not None and (now - other).total_seconds() / 3600.0 <= bound_hours:
+            inside += 1
+    if inside < MIN_DISPATCHES:
+        return None, (
+            f"the newest {EVENT} run of {WORKFLOW} on {BRANCH} began {age * 60.0:.0f}m "
+            f"ago ({at}), inside the {bound_hours:g}h bound, but it is the only one there: "
+            "the timer asks for a run every fifteen minutes, and one press of **Run "
+            "workflow** or one drill leaves exactly one run. GitHub records no account on "
+            "a dispatch, so one run cannot tell a press from the timer: this run judges "
+            "nothing, files nothing, and an issue already open stays open for a run that "
+            f"reads {MIN_DISPATCHES} dispatches inside the bound"
         )
     return True, (
         f"main-health-dispatch started {WORKFLOW} on {BRANCH} {age * 60.0:.0f}m ago "
-        f"({at}), inside the {bound_hours:g}h bound"
+        f"({at}), inside the {bound_hours:g}h bound, and {inside} dispatches are inside "
+        "it: a timer asking every fifteen minutes, not one press"
     )
 
 
@@ -221,7 +254,7 @@ def report(repo, token, now=None, bound_hours=MAX_AGE_HOURS, reader=read):
         print(f"unknown: {line}")
         lines.append(f"- unknown: {line}")
     else:
-        fresh, line = verdict(newest(body), now, bound_hours)
+        fresh, line = verdict(runs_of(body), now, bound_hours)
         if fresh is False:
             print(f"stalled: {line}")
             print(

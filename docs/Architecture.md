@@ -202,7 +202,9 @@ say here still runs, and a check added tomorrow needs no entry here to run.
   for; `Tools/check-workflows.py` names each audit's form in its
   `SCHEDULED_AUDITS` entry, fails the other one, and holds an entry that sets
   `body_compare` to reading the lines its body quotes and the open body's own and writing
-  only when the two differ, and
+  only when the two differ. That write has to sit inside the branch the comparison opens,
+  not beside it, since an edit made after the comparison runs on a run whose findings
+  already match the open body.
   `.github/workflows/ruleset-audit.yml` keeps the same steps for the same reason, since
   nothing gates on it either: a daily cron, `workflow_dispatch` and a timeout; a step that
   hands `Tools/check-ruleset.py` to an interpreter with

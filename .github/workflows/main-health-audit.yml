@@ -780,6 +780,10 @@ jobs:
       # this asks the API only on a run it did not start, and `Tools/check-dispatcher.py`
       # prints `stalled: ` when the newest dispatch is older than three hours — twelve
       # slots of its fifteen minutes — and `state: ` for whether this run could judge.
+      # A press of **Run workflow** and a drill create the same event as the Worker's
+      # dispatch, and GitHub records no account on it, so one run inside the bound clears
+      # nothing: a clear needs two, which is a clock asking every fifteen minutes and not
+      # one press. On 2026-12-12 a drill's two-minute-old press closed a 44.6h finding.
       - name: Judge whether the dispatcher is still starting this workflow
         if: ${{ github.event_name != 'workflow_dispatch' }}
         env:

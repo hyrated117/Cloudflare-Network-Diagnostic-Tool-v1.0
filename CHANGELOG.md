@@ -99,6 +99,21 @@ entries have been removed. The first version in this repository is `1.0.0`.
   `Tools/test_check_workflows.py` pins all five declarations, gives its shared closer
   fixture the same three lines, and drops each of the four main-health steps' three lines
   in turn, which is 6 new cases beside the 4 that cover the rule itself.
+- `Tools/check-workflows.py` now holds a `body_compare` reporter's write inside the
+  comparison: `gh issue edit` has to sit in the branch `if [ "$open" != "$findings" ]`
+  opens, not only somewhere in the step, because a step can keep the comparison, leave its
+  branch empty and write beside it, and a matching set would still rewrite the body it just
+  read as current. `Tools/test_check_workflows.py` moves the edit out of that branch to
+  prove the pin fires, and `CONTRIBUTING.md` now names only the pin, ruleset and
+  verify-release reporters as reading the open body, since main-health writes on every
+  failing run.
+- `Tools/check-workflows.py` now holds each `RECHECKS` entry to a workflow that really
+  runs the file it names. The two entries that let `ci.yml` and `release.yml` re-run a
+  suite file were checked only for a non-empty reason and a file beside the runner, so an
+  entry could outlive the step it described and quietly allow a hand-run file back into a
+  workflow. `Tools/test_check_workflows.py` pins both directions: the step that runs the
+  file passes, and a dropped step, a comment that names the file, a workflow that is gone
+  and a file the runner does not have each fail.
 - `Tools/pin-runbook.py`'s docstring said the record's character count is the app's
   `totalChars`, and that holds only while the read holds no character past `U+FFFF`. That
   count is UTF-16 code units, so the `🪵` marker in the 2026-12-10 build log takes two of
@@ -168,6 +183,20 @@ entries have been removed. The first version in this repository is `1.0.0`.
   checkout puts its code back. A `## Logs` section holds
   the other half: `[observability]` in `wrangler.toml` is what keeps Workers Logs on
   through a deploy, and a good cron writes the `dispatched …` line with no error row.
+
+### Fixed
+- `Tools/check-dispatcher.py` no longer reads a hand dispatch as the Cloudflare Worker
+  starting the audit. A press of **Run workflow** and a drill create the same
+  `workflow_dispatch` event the Worker's dispatch creates, and GitHub records no account on
+  it, so the runs alone cannot say who asked. A clear now needs two dispatches inside the
+  bound: the timer asks every fifteen minutes and leaves one run per ask, while a press
+  leaves exactly one. One dispatch inside the bound prints as `unknown` with
+  `state: incomplete`, so the issue step keeps an open finding and files nothing, and the
+  comment that closes an issue names two dispatches. On 2026-12-12 a drill's hand dispatch,
+  two minutes old, closed the real finding #399 that was 44.6h old, with "the timer is
+  starting this workflow again"; that finding is reopened. `Tools/test_check_dispatcher.py`
+  pins the one-dispatch answer, and `Tools/test_dispatcher_issue.py` pins that it closes
+  nothing. `infra/main-health-dispatch/README.md` states the two-dispatch rule.
 
 ## [1.0.2] - 2026-12-10
 

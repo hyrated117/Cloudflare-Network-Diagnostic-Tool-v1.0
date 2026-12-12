@@ -462,6 +462,9 @@ class SuiteRunnerRule(unittest.TestCase):
     RUNNER = 'NOT_HERE = {"check-net.py": "asks the network; the audit runs it"}\n'
     # The documents a reader follows: the runner, not a list of the suite.
     GUIDE = "Run `python3 Tools/run-tests.py` for the suite.\n"
+    # One entry the fixture workflow can carry, so a test states the exception it means
+    # rather than reading the shipped table against a tree with no release workflow.
+    RECHECKS = {"ci.yml": {"test_pre_push.py": "re-runs the read on Windows"}}
 
     def setUp(self):
         check_workflows.problems.clear()
@@ -488,12 +491,17 @@ class SuiteRunnerRule(unittest.TestCase):
             )
         return pathlib.Path(root.name)
 
-    def problems_for(self, root, run="python Tools/run-tests.py"):
-        quiet(
-            check_workflows.check_suite_runner,
-            {"ci.yml": document(run)},
-            root,
-        )
+    def problems_for(self, root, run="python Tools/run-tests.py", rechecks=None):
+        # No entry unless a test asks for one: the exception is what lets a hand-run file
+        # stay in a workflow, so it is stated per test rather than left in the fixture.
+        with mock.patch.dict(
+            check_workflows.RECHECKS, rechecks or {}, clear=True
+        ):
+            quiet(
+                check_workflows.check_suite_runner,
+                {"ci.yml": document(run)},
+                root,
+            )
         return check_workflows.problems
 
     def test_a_discovered_file_and_the_runner_step_pass(self):
@@ -561,7 +569,34 @@ class SuiteRunnerRule(unittest.TestCase):
         # file there. The reason is one line in RECHECKS rather than a second list of the
         # suite, and this pins the entry that makes the step legal.
         run = "python Tools/run-tests.py\npython Tools/test_pre_push.py"
-        self.assertEqual(self.problems_for(self.tree(), run), [])
+        self.assertEqual(
+            self.problems_for(self.tree(), run, rechecks=self.RECHECKS), []
+        )
+
+    def test_a_recheck_whose_workflow_dropped_the_step_fails(self):
+        # The entry is the reason the step is legal, so a step removed from the workflow
+        # leaves an entry that describes nothing and would let the file back in.
+        problems = self.problems_for(self.tree(), rechecks=self.RECHECKS)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("no step in it runs Tools/test_pre_push.py", problems[0])
+
+    def test_a_recheck_named_only_in_a_comment_fails(self):
+        run = "python Tools/run-tests.py\n# python Tools/test_pre_push.py"
+        problems = self.problems_for(self.tree(), run, rechecks=self.RECHECKS)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("no step in it runs Tools/test_pre_push.py", problems[0])
+
+    def test_a_recheck_for_a_workflow_that_is_not_there_fails(self):
+        entries = {"gone.yml": {"test_pre_push.py": "re-runs the read"}}
+        problems = self.problems_for(self.tree(), rechecks=entries)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("holds no gone.yml", problems[0])
+
+    def test_a_recheck_for_a_file_the_runner_does_not_have_fails(self):
+        entries = {"ci.yml": {"check-gone.py": "re-runs it"}}
+        problems = self.problems_for(self.tree(), rechecks=entries)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("which is not a file the runner has", problems[0])
 
     def test_a_comment_naming_a_file_is_not_a_step(self):
         run = "# python Tools/test_a.py\npython Tools/run-tests.py"
@@ -2931,6 +2966,25 @@ class ScheduledAuditRule:
         self.assert_fails(
             self.workflow(env=self.token(), reporter=self.reporter(run=run)),
             "never compares the two before it rewrites the body",
+        )
+
+    def test_a_report_that_edits_beside_the_comparison_fails(self):
+        # The comparison can be there and decide nothing: a step that leaves its branch
+        # empty and runs the edit on the next line keeps all three fragments and rewrites a
+        # body that already names these findings. The write has to sit inside the branch.
+        lines = self.reporter()["run"].splitlines()
+        at = next(
+            i for i, line in enumerate(lines) if check_workflows.ISSUE_BODY_DIFFERS in line
+        )
+        indent = lines[at][: len(lines[at]) - len(lines[at].lstrip())]
+        end = next(i for i in range(at + 1, len(lines)) if lines[i] == indent + "fi")
+        edit = next(i for i in range(at, end) if "gh issue edit" in lines[i])
+        moved = lines.pop(edit)
+        lines[at + 1 : end - 1] = [indent + "  :"]
+        lines.insert(end + 1, moved)
+        self.assert_fails(
+            self.workflow(env=self.token(), reporter=self.reporter(run="\n".join(lines))),
+            "outside the comparison",
         )
 
     def test_a_dropped_close_step_fails(self):

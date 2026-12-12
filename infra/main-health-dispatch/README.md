@@ -97,11 +97,13 @@ only here, once per cron, in the log above.
 
 `.github/workflows/main-health-audit.yml` reads it from the other side. On every run a
 dispatch did not start — a push to `main`, or its own cron — one of its steps asks the
-Actions API for the newest `workflow_dispatch` run of itself on `main` and files one issue
-when that run is older than three hours; a run inside the bound closes it.
+Actions API for the newest `workflow_dispatch` runs of itself on `main` and files one
+issue when that run is older than three hours; two runs inside the bound close it.
 Three hours is twelve slots of the cron below. A hand dispatch of the audit creates the
-same event, so a press on a broken timer counts as a dispatch and hides it until the bound
-passes.
+same event as the Worker's, and GitHub records no account on it, so one run inside the
+bound is a press of **Run workflow** or a drill rather than a timer: it clears nothing, and
+an issue already open stays open. A press on a broken timer still hides the stop until the
+bound passes.
 
 ## Check
 

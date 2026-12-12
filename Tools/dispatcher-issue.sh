@@ -27,10 +27,13 @@
 # from `Tools/check-dispatcher.py`:
 #
 #     action: file    file or refresh the issue from `--body`: a dispatch is past the bound
-#     action: close   close the issue with `--comment`: a dispatch is inside the bound
-#     action: keep    close nothing. An answer that could not be read is not a clear, and a
-#                     step that never ran leaves no state at all; either way the issue stays
-#                     open for a run that can judge the timer
+#     action: close   close the issue with `--comment`: two dispatches are inside the bound,
+#                     which is a timer asking every fifteen minutes rather than one press
+#     action: keep    close nothing. One dispatch inside the bound is not a clear, because a
+#                     press or a drill leaves exactly one; an answer that could not be read
+#                     is not a clear either, and a step that never ran leaves no state at
+#                     all. Either way the issue stays open for a run that can judge the
+#                     timer
 #     title: real     the issue a finding is filed in
 #     title: drill    the drill's own issue, so canned text never replaces a real finding
 #     cleanup: yes    also close an issue a drill left behind; `no` on the drill's own run
@@ -140,18 +143,18 @@ if [ -n "$stalled" ]; then
         printf 'The main health audit on run %s found that the Cloudflare Worker in `infra/main-health-dispatch/` has stopped starting this workflow inside the bound it gives it. The timer lives outside this repository, so the record of why it stopped is in that Worker, not here.\n\n' "$run_url"
         printf '%s\n\n' "$list"
         # shellcheck disable=SC2016 # prose again: `main` here is the branch, not a command
-        printf '`infra/main-health-dispatch/README.md` names the token, the two ways to set it, and the logs a failed cron writes. This workflow keeps its own cron as the fallback, so `main` is still judged: what stopped is the quarter-hour timer. A hand dispatch of this workflow creates the same event, so this line can also be a press that arrived long before the timer did. A later run that finds the timer starting this workflow again closes this issue.\n'
+        printf '`infra/main-health-dispatch/README.md` names the token, the two ways to set it, and the logs a failed cron writes. This workflow keeps its own cron as the fallback, so `main` is still judged: what stopped is the quarter-hour timer. A hand dispatch of this workflow creates the same event, so this line can also be a press that arrived long before the timer did. A press alone closes nothing, because a clear needs two dispatches inside the bound. A later run that finds the timer starting this workflow again closes this issue.\n'
     } > "$body_out"
 elif [ "$state" = 'complete' ]; then
     action=close
-    printf 'The main health audit on run %s found a dispatch inside the bound, so the timer is starting this workflow again. Another stop files a new issue.\n' "$run_url" > "$comment_out"
+    printf 'The main health audit on run %s found two dispatches inside the bound, so the timer is starting this workflow again. One press of Run workflow leaves one run, and a timer asking every fifteen minutes leaves more. Another stop files a new issue.\n' "$run_url" > "$comment_out"
 else
     action=keep
     # An answer that could not be read is not a clear, and a step that never ran leaves no
     # state at all: closing on either would end a fault nobody repaired. The sentence the
     # step prints in place of a close goes in the plan, since only the step knows whether an
     # issue is open to print it about.
-    notice='no complete answer was read on this run, so no finding here is not a clear: the dispatcher issue stays open for a run that can judge the timer'
+    notice='no clear was read on this run, so no finding here is not a clear: the dispatcher issue stays open for a run that can judge the timer'
 fi
 
 # A drill files and closes under a title of its own, and the title is chosen whatever the

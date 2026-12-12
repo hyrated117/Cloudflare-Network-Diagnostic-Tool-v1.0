@@ -1,12 +1,18 @@
 #!/usr/bin/env python3
 """Test the dispatcher watch offline, with the shapes the API returns.
 
-The live read is exercised by `.github/workflows/dispatcher-watch.yml`; this file pins what
+The live read is exercised by `.github/workflows/main-health-audit.yml`; this file pins what
 each answer means for the timer, with no network. The cases are the ones the watch exists
-to tell apart: a dispatch inside the bound, one past it, a run list with nothing in it, an
-answer carrying no readable date, and a read that could not answer at all. Each is held to
-the line it prints, because the workflow's issue step greps `stalled: ` and reads `state: `
-to decide whether silence on a run is a clear.
+to tell apart: two dispatches inside the bound, one inside it on its own, one past it, a run
+list with nothing in it, an answer carrying no readable date, and a read that could not
+answer at all. Each is held to the line it prints, because the workflow's issue step greps
+`stalled: ` and reads `state: ` to decide whether silence on a run is a clear.
+
+The one-dispatch case is the fault this file was extended for: a drill on 2026-12-12
+pressed **Run workflow**, which creates the same event the Cloudflare Worker creates, and
+the next push run read that single two-minute-old run as a timer starting the workflow
+again. It closed a finding that was 44.6h old, with the comment "the timer is starting this
+workflow again". One run is a press, so it clears nothing here.
 """
 
 import contextlib
@@ -48,14 +54,34 @@ class VerdictTest(unittest.TestCase):
 
     def judge(self, answer, bound=3.0):
         """One verdict against a fake runs listing, read as `report` reads it."""
-        body = answer if "workflow_runs" in answer else {"workflow_runs": [answer]}
-        return dispatcher.verdict(dispatcher.newest(body), AT, bound)
+        if "workflow_runs" in answer:
+            body = answer
+        elif isinstance(answer, list):
+            body = {"workflow_runs": answer}
+        else:
+            body = {"workflow_runs": [answer]}
+        return dispatcher.verdict(dispatcher.runs_of(body), AT, bound)
 
-    def test_a_dispatch_inside_the_bound_is_on_time(self):
-        fresh, line = self.judge(run(hours=0.1))
+    def test_two_dispatches_inside_the_bound_are_on_time(self):
+        # The timer leaves one run every fifteen minutes, so two inside the bound is the
+        # smallest thing that says the quarter-hour clock is running.
+        fresh, line = self.judge([run(hours=0.1), run(hours=0.35)])
         self.assertIs(fresh, True)
         self.assertIn("6m ago", line)
         self.assertIn("inside the 3h bound", line)
+        self.assertIn("and 2 dispatches are inside it", line)
+        self.assertIn("not one press", line)
+
+    def test_one_dispatch_inside_the_bound_is_not_a_clear(self):
+        # A drill or a press of **Run workflow** leaves exactly one run, and GitHub records
+        # no account on it: reading it as the timer is closed a real finding on
+        # 2026-12-12.
+        fresh, line = self.judge(run(hours=0.03))
+        self.assertIsNone(fresh)
+        self.assertIn("only one there", line)
+        self.assertIn("one press of **Run workflow**", line)
+        self.assertIn("judges nothing", line)
+        self.assertIn("file", line)
 
     def test_a_dispatch_past_the_bound_is_stalled(self):
         fresh, line = self.judge(run(hours=4.0))
@@ -66,16 +92,20 @@ class VerdictTest(unittest.TestCase):
         self.assertIn("wrangler", line)
 
     def test_the_bound_is_exclusive_on_both_sides(self):
-        self.assertIs(self.judge(run(hours=2.99))[0], True)
+        inside = [run(hours=2.99), run(hours=3.0)]
+        self.assertIs(self.judge(inside)[0], True)
         self.assertIs(self.judge(run(hours=3.01))[0], False)
 
     def test_the_bound_moves_with_the_flag(self):
-        self.assertIs(self.judge(run(hours=4.0), bound=6.0)[0], True)
+        self.assertIs(self.judge([run(hours=4.0), run(hours=5.0)], bound=6.0)[0], True)
+        self.assertIs(self.judge([run(hours=4.0), run(hours=5.0)])[0], False)
 
     def test_a_queued_run_dates_the_dispatch_that_asked_for_it(self):
         # `run_started_at` is null until GitHub finds a runner, and the timer is the
         # question: the request arrived when the run was created.
-        fresh, line = self.judge(run(hours=0.5, run_started_at=None))
+        fresh, line = self.judge(
+            [run(hours=0.5, run_started_at=None), run(hours=0.75, run_started_at=None)]
+        )
         self.assertIs(fresh, True)
         self.assertIn("30m ago", line)
 
@@ -130,15 +160,25 @@ class ReportTest(unittest.TestCase):
         self.assertTrue(text.rstrip().endswith("state: incomplete"))
 
     def test_a_clear_says_ok_and_complete(self):
-        code, text = self.report(body={"workflow_runs": [run(hours=0.2)]})
+        code, text = self.report(body={"workflow_runs": [run(hours=0.2), run(hours=0.45)]})
         self.assertEqual(code, 0)
         self.assertIn("ok: ", text)
         self.assertNotIn("stalled: ", text)
         self.assertTrue(text.rstrip().endswith("state: complete"))
 
+    def test_one_dispatch_ends_incomplete_and_files_nothing(self):
+        # The issue step reads `state: ` to decide whether silence is a clear, and a run
+        # that judged nothing must not read as one.
+        code, text = self.report(body={"workflow_runs": [run(hours=0.03)]})
+        self.assertEqual(code, 0)
+        self.assertIn("unknown: ", text)
+        self.assertNotIn("stalled: ", text)
+        self.assertNotIn("::warning", text)
+        self.assertTrue(text.rstrip().endswith("state: incomplete"))
+
     def test_the_bound_is_read_from_the_command_line(self):
         _, text = self.report(
-            body={"workflow_runs": [run(hours=4.0)]},
+            body={"workflow_runs": [run(hours=4.0), run(hours=5.0)]},
             arguments=["--max-age-hours", "6"],
         )
         self.assertIn("ok: ", text)
@@ -148,7 +188,7 @@ class ReportTest(unittest.TestCase):
 
         def reader(repo, token):
             seen.append(repo)
-            return {"workflow_runs": [run()]}, None
+            return {"workflow_runs": [run(), run(hours=0.5)]}, None
 
         out = io.StringIO()
         with contextlib.redirect_stdout(out):

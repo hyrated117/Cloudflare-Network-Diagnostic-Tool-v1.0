@@ -111,6 +111,20 @@ entries have been removed. The first version in this repository is `1.0.0`.
   the other half: `[observability]` in `wrangler.toml` is what keeps Workers Logs on
   through a deploy, and a good cron writes the `dispatched …` line with no error row.
 
+### Fixed
+- `Tools/check-dispatcher.py` no longer reads a hand dispatch as the Cloudflare Worker
+  starting the audit. A press of **Run workflow** and a drill create the same
+  `workflow_dispatch` event the Worker's dispatch creates, and GitHub records no account on
+  it, so the runs alone cannot say who asked. A clear now needs two dispatches inside the
+  bound: the timer asks every fifteen minutes and leaves one run per ask, while a press
+  leaves exactly one. One dispatch inside the bound prints as `unknown` with
+  `state: incomplete`, so the issue step keeps an open finding and files nothing, and the
+  comment that closes an issue names two dispatches. On 2026-12-12 a drill's hand dispatch,
+  two minutes old, closed the real finding #399 that was 44.6h old, with "the timer is
+  starting this workflow again"; that finding is reopened. `Tools/test_check_dispatcher.py`
+  pins the one-dispatch answer, and `Tools/test_dispatcher_issue.py` pins that it closes
+  nothing. `infra/main-health-dispatch/README.md` states the two-dispatch rule.
+
 ## [1.0.2] - 2026-12-10
 
 ### Added

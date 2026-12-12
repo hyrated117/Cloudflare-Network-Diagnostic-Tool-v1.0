@@ -163,7 +163,7 @@ jobs:
           else
             opening=$(printf 'The %s key audit failed on run %s: %s difference(s) between the schema and the rule.' "$trigger" "$run_url" "$count")
             detail=$failures
-            closing='Each line names a set and the keys that disagree. A key the schema reads and the rule does not accept is the one that fails a valid workflow: add it to the tuple in `Tools/check-workflows.py`, pin it in `Tools/test_check_workflows.py`, record the new reading in `docs/Workflow-Keys.state`, then re-run the audit with workflow_dispatch. A key the rule accepts and the schema does not list is printed as a note and is not counted here.'
+            closing='Each line names a set and the keys that disagree. A key the schema reads and the rule does not accept is the one that fails a valid workflow: add it to the tuple in Tools/check-workflows.py, pin it in Tools/test_check_workflows.py, record the new reading in docs/Workflow-Keys.state, then re-run the audit with workflow_dispatch. A key the rule accepts and the schema does not list is printed as a note and is not counted here.'
           fi
           # GitHub refuses a body past 65,536 characters with a 422 and files nothing, and
           # the log quoted above is the one input whose size nobody controls: a single line

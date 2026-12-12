@@ -644,25 +644,35 @@ jobs:
           number=$(gh issue list --state open --limit 1000 --json number,title --jq ".[] | select(.title == \"$PR_RUNS_ISSUE\") | .number" | head -1)
           run_url="${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
           if [ -n "$stalled" ]; then
-            # One issue, not one per run, and no comment on an open one: it already says
-            # this, and the sets are read from the same read. A closed issue is a set that
-            # cleared, so the next one files a fresh issue.
+            # One issue, not one per run, and no comment on an open one: a comment per run
+            # would be the repetition this issue exists to stop. The set can still grow: a
+            # second head can stall while the issue is open, so the body is rewritten when
+            # the bullets it carries differ and left alone when they do not. A closed issue
+            # is a set that cleared, so the next one files a fresh issue.
+            list=$(printf '%s\n' "$stalled" | sed 's/^stalled: /- /')
+            # A staged finding judged nothing, so the sentence saying so goes first; the
+            # body is otherwise the one a real finding files, which is what the drill is
+            # for. The claim below is not replaced, only prefixed.
+            canned=''
+            if [ "$drilled" = 'true' ]; then
+              # The trailing space keeps the blank line: a command substitution strips
+              # the newlines at the end of printf's answer, so the space holds them and
+              # the line below takes it off. Without that, the canned sentence ran on
+              # into the one it introduces.
+              canned=$(printf 'The main health audit was drilled with simulate_pr_stall on run %s. No head of any pull request was read, so nothing here is known to be stalled: the line below is canned, and it is the one a real finding files.\n\n ' "$run_url")
+              canned=${canned% }
+            fi
+            body=$(printf '%sThe main health audit on run %s found an open pull request whose required checks cannot report: its head did not start both ci.yml and pin-review.yml, or GitHub holds one of those runs for approval on a fork. Every required check is a job in one of the two.\n\n%s\n\nThe lines came from %s, where the heads are read. An empty commit on the branch starts both workflows, since both trigger on pull_request; a dispatch of ci.yml on it starts that one only, because pin-review.yml has no workflow_dispatch; and a held run starts when a maintainer approves it on the Checks page of the pull request.' "$canned" "$run_url" "$list" "$run_url")
             if [ -z "$number" ]; then
-              list=$(printf '%s\n' "$stalled" | sed 's/^stalled: /- /')
-              # A staged finding judged nothing, so the sentence saying so goes first; the
-              # body is otherwise the one a real finding files, which is what the drill is
-              # for. The claim below is not replaced, only prefixed.
-              canned=''
-              if [ "$drilled" = 'true' ]; then
-                # The trailing space keeps the blank line: a command substitution strips
-                # the newlines at the end of printf's answer, so the space holds them and
-                # the line below takes it off. Without that, the canned sentence ran on
-                # into the one it introduces.
-                canned=$(printf 'The main health audit was drilled with simulate_pr_stall on run %s. No head of any pull request was read, so nothing here is known to be stalled: the line below is canned, and it is the one a real finding files.\n\n ' "$run_url")
-                canned=${canned% }
-              fi
-              body=$(printf '%sThe main health audit on run %s found an open pull request whose required checks cannot report: its head did not start both ci.yml and pin-review.yml, or GitHub holds one of those runs for approval on a fork. Every required check is a job in one of the two.\n\n%s\n\nThe lines came from %s, where the heads are read. An empty commit on the branch starts both workflows, since both trigger on pull_request; a dispatch of ci.yml on it starts that one only, because pin-review.yml has no workflow_dispatch; and a held run starts when a maintainer approves it on the Checks page of the pull request.' "$canned" "$run_url" "$list" "$run_url")
               gh issue create --title "$PR_RUNS_ISSUE" --body "$body"
+            else
+              # `grep` exits nonzero over a body that carries no bullet, and that is a body
+              # to replace rather than a read to fail: `set -o errexit` would end the step
+              # there and leave the stale set in place.
+              open=$(gh issue view "$number" --json body --jq '.body' | grep '^- ' || true)
+              if [ "$open" != "$list" ]; then
+                gh issue edit "$number" --body "$body"
+              fi
             fi
           elif [ -n "$number" ]; then
             if [ "$state" = 'incomplete' ]; then

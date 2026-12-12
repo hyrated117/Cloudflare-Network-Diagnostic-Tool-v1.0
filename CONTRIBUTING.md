@@ -301,7 +301,11 @@ and reading as current, while a closer with no such guard would close the issue 
 run just filed. Both steps read the title from one job-level `AUDIT_ISSUE` rather than
 keeping a copy, because the title is all either one uses to find the issue: a second copy is
 a second place to edit, and one character apart leaves the closer searching for an issue
-nobody filed, so the rule requires the variable and requires both steps to read it. Each of
+nobody filed, so the rule requires the variable and requires both steps to read it. The
+lookup also takes the author, `github-actions[bot]`, which is the account both steps write
+as: anyone with permission to file an issue can file one under the audit's title, and a
+lookup that read the title alone would comment the report on that issue, or close it as if
+the audit had filed it. Each of
 those two steps must also set `GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}` itself — `gh` with no
 token refuses the write, so an issue step without it reports nothing at all — which is why
 the rule checks the token in both rather than only in the audit step. Both steps also read
@@ -315,7 +319,13 @@ way — a second issue filed, or nothing closed. The rule pins that lookup whole
 `ISSUE_LOOKUP` in `Tools/check-workflows.py`: every line of either step that names
 `gh issue list` must be that exact `--limit 1000` command, so a comment cannot stand in for
 it, a command wrapped over two lines is not it, and a second lookup beside it fails rather
-than borrowing its arguments. The reporter also names `GH_REPO: ${{ github.repository }}` in
+than borrowing its arguments, and a line that drops the author is not it either. The key
+audit's closer also leaves the issue open when a newer run has written on it: it reads the
+newest run id the issue's body and comments name, since a run id only grows, and closes
+only when that run is not newer than itself, so a pass that finishes after a newer
+revision reported a failure cannot take that report away. `ISSUE_LAST_RUN` and
+`ISSUE_NEWER_REPORT` pin the read and the guard for the audit whose entry declares it. The
+reporter also names `GH_REPO: ${{ github.repository }}` in
 its own env: a failed checkout leaves `gh` no `origin` to infer the repository from, and that
 reporter is the step such a run reaches, so without it the body is written and nothing is
 filed. That report step must survive a failure ahead of the audit too: a checkout or

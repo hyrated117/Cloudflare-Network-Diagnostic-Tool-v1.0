@@ -3423,6 +3423,148 @@ class PinAuditRule(ScheduledAuditRule, unittest.TestCase):
             f"does not cap what it quotes through {check_workflows.ISSUE_CAP}",
         )
 
+    def test_a_lookup_that_trusts_the_title_alone_fails(self):
+        # The pinned lookup takes the author as well as the title, so an issue a participant
+        # filed under the audit's own title is neither commented on nor closed as the
+        # audit's. A step that reads the title alone does not carry the line the rule judged.
+        run = self.reporter()["run"].replace(
+            ' and .author.login == \\"github-actions[bot]\\"', "", 1
+        )
+        self.assert_fails(
+            self.workflow(env=self.token(), reporter=self.reporter(run=run)),
+            "must find the issue through exactly one `gh issue list` line",
+        )
+
+
+class KeyAuditNewestReportRule(unittest.TestCase):
+    """A passing run must not close an issue a newer run has written on.
+
+    An older run can finish after a newer one has reported a failure, and a close there
+    takes that report away. The key audit's closer reads the newest run the issue's body
+    and comments name, and closes only when that run is not newer than itself: the read and
+    the guard it feeds are pinned as `ISSUE_LAST_RUN` and `ISSUE_NEWER_REPORT`, and the
+    entry declares them with `newest`.
+    """
+
+    AUDIT = check_workflows.SCHEDULED_AUDITS[4]
+    ISSUE = "Workflow key audit: a key the schema reads is missing from the rule"
+    DRILL = "Audit drill: nothing was judged"
+
+    def setUp(self):
+        check_workflows.problems.clear()
+
+    def problems_for(self, closer):
+        """The rule's messages for a key audit whose closer holds `closer`.
+
+        Only the closer is under test here, so the rest of the workflow is the shape the
+        rule needs to reach it rather than a second copy of the shipped reporter.
+        """
+        reporter = {
+            "name": "Open or refresh the audit issue",
+            "if": "failure()",
+            "env": {
+                "GH_TOKEN": "${{ secrets.GITHUB_TOKEN }}",
+                "GH_REPO": "${{ github.repository }}",
+            },
+            "run": "set -o pipefail\n"
+            'if [ "${{ inputs.simulate_failure }}" = \'true\' ]; then\n'
+            '  AUDIT_ISSUE="$AUDIT_DRILL_ISSUE"\n'
+            "fi\n"
+            + LOOKUP
+            + '\nif [ -n "$number" ]; then\n'
+            '  gh issue comment "$number" --body-file key-audit-issue.md\n'
+            "else\n"
+            '  gh issue create --title "$AUDIT_ISSUE" --body-file key-audit-issue.md\n'
+            "fi",
+        }
+        audit = {
+            "name": "Audit the key sets against the schema",
+            "run": f"python {self.AUDIT['script']}",
+            "env": {"GITHUB_TOKEN": "${{ secrets.GITHUB_TOKEN }}"},
+        }
+        drill = {
+            "name": "Simulate a failed audit",
+            "if": "${{ inputs.simulate_failure }}",
+            "run": "printf 'FAIL: canned key-audit drill\\n' > key-audit.log\nexit 1",
+        }
+        data = {
+            "on": {
+                "schedule": [{"cron": "19 5 * * *"}],
+                "workflow_dispatch": {
+                    "inputs": {
+                        "simulate_failure": {"type": "boolean", "default": False}
+                    }
+                },
+                "push": {"branches": ["main"]},
+            },
+            "jobs": {
+                "audit": {
+                    "runs-on": "ubuntu-latest",
+                    "timeout-minutes": 15,
+                    "env": {"AUDIT_ISSUE": self.ISSUE, "AUDIT_DRILL_ISSUE": self.DRILL},
+                    "steps": [drill, audit, reporter, closer],
+                }
+            },
+        }
+        quiet(
+            check_workflows.check_scheduled_audit,
+            f".github/workflows/{self.AUDIT['workflow']}",
+            data,
+            self.AUDIT,
+        )
+        return check_workflows.problems
+
+    def closer(self, run):
+        return {
+            "name": "Close the audit issue when the audit passes",
+            "if": "success()",
+            "env": {"GH_TOKEN": "${{ secrets.GITHUB_TOKEN }}"},
+            "run": "set -o pipefail\n" + run,
+        }
+
+    def close(self, read=True, guard=True):
+        """A closer that reads the newest run and compares it, as far as the flags say."""
+        run = ""
+        if read:
+            run += check_workflows.ISSUE_LAST_RUN + "\n"
+        run += LOOKUP + '\nif [ -n "$number" ]; then\n'
+        if guard:
+            run += (
+                check_workflows.ISSUE_NEWER_REPORT
+                + "\n    printf 'stays open\\n'\n  else\n"
+                '    gh issue close "$number" --comment "$AUDIT_ISSUE"\n  fi\nfi'
+            )
+        else:
+            run += '  gh issue close "$number" --comment "$AUDIT_ISSUE"\nfi'
+        return run
+
+    def test_a_closer_without_the_newest_run_read_fails(self):
+        problems = self.problems_for(self.closer(self.close(read=False)))
+        self.assertTrue(
+            any("does not read the newest run" in problem for problem in problems), problems
+        )
+
+    def test_a_closer_that_reads_the_run_and_never_compares_it_fails(self):
+        problems = self.problems_for(self.closer(self.close(guard=False)))
+        self.assertTrue(
+            any(
+                "closes the issue without comparing that run with this one" in problem
+                for problem in problems
+            ),
+            problems,
+        )
+
+    def test_a_closer_with_the_read_and_the_guard_is_not_refused(self):
+        problems = self.problems_for(self.closer(self.close()))
+        self.assertFalse(
+            [
+                problem
+                for problem in problems
+                if "newest run" in problem or "comparing that run" in problem
+            ],
+            problems,
+        )
+
 
 class VerifyReleaseAuditRule(PinAuditRule):
     """The verify-release audit, whose reporter keeps the pin audit's branch chain.
@@ -5479,10 +5621,9 @@ class DrillIssueRule(unittest.TestCase):
         # without the --limit 1000 falls off the 30-newest page and closes nothing.
         data = self.shipped()
         step = self.closer(data)
+        pinned = check_workflows.ISSUE_LOOKUP
         step["run"] = step["run"].replace(
-            '--limit 1000 --json number,title --jq ".[] | select(.title == \\"$AUDIT_ISSUE\\") | .number"',
-            '--limit 30 --json number,title --jq ".[] | select(.title == \\"$AUDIT_ISSUE\\") | .number"',
-            1,
+            pinned, pinned.replace("--limit 1000", "--limit 30"), 1
         )
         problems = self.failures(data)
         self.assertEqual(len(problems), 1, problems)

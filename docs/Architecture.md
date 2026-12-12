@@ -180,7 +180,10 @@ say here still runs, and a check added tomorrow needs no entry here to run.
   would leave a failure as one red row in a tab nobody opens, a dropped closer would leave
   that row's issue open over a fault already fixed, and both issue steps must read the
   job-level `AUDIT_ISSUE`, since the title is the only thing either uses to find the issue
-  and a copy in one step would be a second place to drift from, and both must set
+  and a copy in one step would be a second place to drift from, and the lookup also takes
+  the author `github-actions[bot]`, the account both steps write as, because an issue a
+  participant files under the audit's title is neither written to nor closed as the
+  audit's, and both must set
   `GH_TOKEN` to `${{ secrets.GITHUB_TOKEN }}` in their own env, since an unauthenticated
   `gh` refuses the write and the issue would be neither filed nor closed, and the reporter
   names `GH_REPO` from the context as well, since a failed checkout leaves `gh` no `origin`
@@ -190,8 +193,11 @@ say here still runs, and a check added tomorrow needs no entry here to run.
   "no issue open" and leave the step green with the issue untouched, and both read it
   through the one lookup pinned whole in `Tools/check-workflows.py`, whose `--limit 1000`
   is past the 30 newest issues `gh` answers with and keeps the audit issue — open since the
-  first failure, and so the first off that page — on it, while a comment or a second lookup
-  beside the pinned line fails rather than standing in for it, and the reporter refreshes
+  first failure, and so the first off that page — on it, and whose author names the account
+  that filed it, while a comment or a second lookup beside the pinned line fails rather
+  than standing in for it, and the key audit's closer reads the newest run id the issue
+  names and leaves it open when a newer run wrote there, so an older pass cannot close a
+  newer report, and the reporter refreshes
   it by replacing the body, because a comment per run would bury the set a reader comes
   for; `Tools/check-workflows.py` names each audit's form in its
   `SCHEDULED_AUDITS` entry, fails the other one, and holds an entry that sets

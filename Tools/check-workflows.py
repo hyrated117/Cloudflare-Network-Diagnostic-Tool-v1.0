@@ -223,6 +223,9 @@ guarded by `if: success()` must close it
 again, or the issue outlives the fault it describes. Both steps find the issue by one
 title, kept in a job-level `AUDIT_ISSUE` each step must read: a copy in a step is a second
 place to edit, and one character apart leaves the closer looking for an issue nobody filed.
+The lookup takes the author as well — `github-actions[bot]`, the account both steps write as
+— because a participant can file an issue with the audit's title, and a title alone would
+hand that issue the report, or close it as the audit's own.
 Both steps must also set `GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}` in their own env, since
 `gh` with no token refuses the write and the failure it exists to report reaches nobody,
 and the reporter must name `GH_REPO: ${{ github.repository }}` as well, since a failed
@@ -1359,6 +1362,21 @@ SCHEDULED_AUDITS = (
                 "reported in"
             ),
         },
+        # A pass closes the issue, but only what it judged is what it proved fixed: an older
+        # run can finish after a newer one has already reported, and a close there takes the
+        # newer report away. So its closer reads the newest run the issue's body and
+        # comments name, and closes only when that run is not newer than this one. `unread`
+        # is what goes wrong without the read, and `unguarded` without the comparison.
+        "newest": {
+            "unread": (
+                "the pass does not read the newest run the issue's body and comments "
+                "name, so it cannot tell the fault it fixed from one a newer run reported"
+            ),
+            "unguarded": (
+                "the pass closes the issue without comparing that run with this one, so a "
+                "run that finished after a newer revision reported takes that report away"
+            ),
+        },
         "drill": {
             "input": "simulate_failure",
             "marker": "canned key-audit drill",
@@ -1422,10 +1440,28 @@ ERREXIT = re.compile(r"(?:^|\s)(?:-[A-Za-z]*e[A-Za-z]*|-o\s+errexit|--errexit)\b
 # repository is likely to hold. The line is pinned instead of searched for, because a rule
 # that stripped comments and split commands read prose as code; here every line of a step
 # that names the command must be this line, so a comment cannot stand in for it and a second
-# lookup is never covered by the first one's arguments.
+# lookup is never covered by the first one's arguments. The lookup also takes the author:
+# `github-actions[bot]` is the account both steps write as, and a participant can file an
+# issue with the audit's own title, so a title alone would hand that issue the report — or
+# close it as the audit's. The author is part of the pinned line, so a step that reads the
+# title alone does not carry the lookup the rule judged.
 ISSUE_LOOKUP = (
-    "number=$(gh issue list --state open --limit 1000 --json number,title "
-    '--jq ".[] | select(.title == \\"$AUDIT_ISSUE\\") | .number" | head -1)'
+    "number=$(gh issue list --state open --limit 1000 --json number,title,author "
+    '--jq ".[] | select(.title == \\"$AUDIT_ISSUE\\" and .author.login == '
+    '\\"github-actions[bot]\\") | .number" | head -1)'
+)
+# A pass closes the issue only when no newer run has written on it. An older run can finish
+# after a newer revision has already reported a failure, and closing there would take that
+# report away: every body and comment the audits write names the run that wrote it, and a
+# run id only grows, so the newest id the issue names says whether anything was written
+# since this run started. The read and the guard it feeds are pinned whole, because a
+# closer that dropped either would close a report it never read.
+ISSUE_LAST_RUN = (
+    "reported=$(printf '%s\\n%s\\n' \"$body\" \"$comments\" | grep -o "
+    "'actions/runs/[0-9]*' | awk -F/ '{print $NF}' | sort -n | tail -1 || true)"
+)
+ISSUE_NEWER_REPORT = (
+    'if [ -n "$reported" ] && [ "$reported" -gt "${{ github.run_id }}" ]; then'
 )
 # The cap a reporter that writes its own body applies to what it quotes, pinned as the three
 # lines it is. `Tools/cap-issue-body.sh` keeps the first lines of the output, each cut to a
@@ -3705,9 +3741,12 @@ def check_scheduled_audit(label, data, audit, sources=None):
     issue, a failed run is a red row in a tab nobody opens, so the one check that can
     notice the drift is also the one that never gets read; without a step that closes the
     issue on a pass, the report of a fixed fault stays open and is read as current; and
-    since both steps find the issue by title alone, that title lives once in the job-level
-    `AUDIT_ISSUE`, which each step must read, so neither can carry its own copy a character
-    away from the other's; and each must set `GH_TOKEN` to `${{ secrets.GITHUB_TOKEN }}`,
+    since both steps find the issue by its title and by the account that filed it, that
+    title lives once in the job-level `AUDIT_ISSUE`, which each step must read, so neither
+    can carry its own copy a character away from the other's; the account is
+    `github-actions[bot]`, the one both steps write as, because a participant can file an
+    issue with the audit's title and a lookup that read the title alone would write to it;
+    and each must set `GH_TOKEN` to `${{ secrets.GITHUB_TOKEN }}`,
     because an unauthenticated `gh` refuses the write and the issue is never filed or never
     closed; and each must run under `set -o pipefail`, since both read the issue number out
 of `gh issue list | head -1`, whose status is `head`'s alone: a failed `gh` would read
@@ -5000,9 +5039,11 @@ past 65,536 characters is refused with a 422 that files nothing.
 
     # Both steps find the issue through one lookup, pinned whole in `ISSUE_LOOKUP`: the
     # command's `--limit 1000` is what stops the 30-newest page from hiding the audit issue,
-    # and a comment or a second lookup beside it cannot stand in for the line itself. A
-    # lookup without that limit reads "no issue open" once the list fills, and the step then
-    # files a second issue, or closes nothing, while exiting 0.
+    # the author it reads is what keeps a participant's issue with the same title out, and a
+    # comment or a second lookup beside it cannot stand in for the line itself. A lookup
+    # without that limit reads "no issue open" once the list fills, and the step then files
+    # a second issue, or closes nothing, while exiting 0; one without the author writes to
+    # whichever issue took the title.
     for when, entry in pair:
         lookups = [
             line.strip()
@@ -5027,8 +5068,24 @@ past 65,536 characters is refused with a 422 that files nothing.
                 f"and its script has {len(lookups)} line(s) naming it instead: `gh` "
                 "answers with the 30 newest issues by default, so a lookup that reads that "
                 "page misses the audit issue — open since the first failure — and the step "
-                "files a second issue, or closes nothing, while exiting 0"
+                "files a second issue, or closes nothing, while exiting 0; and the pinned "
+                "line names the author, so a lookup that reads the title alone can write to "
+                "an issue a participant filed under the audit's title"
             )
+
+    # A pass proves only its own checkout. An older run can finish after a newer one has
+    # reported a failure, and a closer that closes there takes the newer report away. An
+    # audit whose entry declares `newest` reads the run every body and comment names, and
+    # closes only when its own run is the newest.
+    newest = audit.get("newest")
+    if newest:
+        closer_script = pair[1][1]["script"]
+        for line, lost in (
+            (ISSUE_LAST_RUN, newest["unread"]),
+            (ISSUE_NEWER_REPORT, newest["unguarded"]),
+        ):
+            if line not in closer_script:
+                fail(f"{label}: {lost}")
     if len(problems) == before:
         print(
             f"ok {label}: {audit['summary']}, with its own token, reporting its "

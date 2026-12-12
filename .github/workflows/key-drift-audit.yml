@@ -68,8 +68,11 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     env:
-      # One title for both issue steps. Each finds the issue by it, so a second copy in a
-      # step could drift by a character and leave the closer with nothing to find.
+      # One title for both issue steps. Each finds the issue by it, and by the account that
+      # filed it, so a second copy in a step could drift by a character and leave the closer
+      # with nothing to find. The author is `github-actions[bot]`, which is who both steps
+      # write as: a participant can file an issue with this title, and neither step may
+      # comment on it or close it as if the audit had filed it.
       AUDIT_ISSUE: 'Workflow key audit: a key the schema reads is missing from the rule'
       # A drill exercises the issue steps, not the fault they report: with one title, a
       # `simulate_failure` dispatch while a set really had grown commented its canned body
@@ -186,7 +189,7 @@ jobs:
           if [ "${{ inputs.simulate_failure }}" = 'true' ]; then
             AUDIT_ISSUE="$AUDIT_DRILL_ISSUE"
           fi
-          number=$(gh issue list --state open --limit 1000 --json number,title --jq ".[] | select(.title == \"$AUDIT_ISSUE\") | .number" | head -1)
+          number=$(gh issue list --state open --limit 1000 --json number,title,author --jq ".[] | select(.title == \"$AUDIT_ISSUE\" and .author.login == \"github-actions[bot]\") | .number" | head -1)
           if [ -n "$number" ]; then
             gh issue comment "$number" --body-file key-audit-issue.md
           else
@@ -207,18 +210,42 @@ jobs:
           # the step would exit 0, and the issue would stay open over a fault already
           # fixed. pipefail makes that failure the step's own.
           set -o pipefail
+          # A pass proves only its own checkout. An older run on `main` can finish after a
+          # newer one has reported a failure, and closing here would take that report away:
+          # every body and comment this workflow writes names the run that wrote it, and a
+          # run id only grows, so the newest id the issue names says whether anything was
+          # written since this run started. The comments are paged through rather than read
+          # from `gh issue view`, which answers with the first hundred: the newest report in
+          # a long thread is the last one. A read that fails stops the step, because an issue
+          # this step cannot read is not one it may close.
+          read_runs() {
+            body=$(gh issue view "$1" --json body --jq '.body')
+            comments=$(gh api --paginate "repos/${{ github.repository }}/issues/$1/comments" --jq '.[].body')
+            reported=$(printf '%s\n%s\n' "$body" "$comments" | grep -o 'actions/runs/[0-9]*' | awk -F/ '{print $NF}' | sort -n | tail -1 || true)
+          }
           # The lookup reads the same page: without a limit of its own, `gh` answers with
           # the 30 newest issues, the audit issue falls off that page, and this step closes
           # nothing while staying green.
-          number=$(gh issue list --state open --limit 1000 --json number,title --jq ".[] | select(.title == \"$AUDIT_ISSUE\") | .number" | head -1)
+          number=$(gh issue list --state open --limit 1000 --json number,title,author --jq ".[] | select(.title == \"$AUDIT_ISSUE\" and .author.login == \"github-actions[bot]\") | .number" | head -1)
           if [ -n "$number" ]; then
-            gh issue close "$number" --comment "The key audit passes again as of run ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}, so the four sets agree with the schema at the pinned commit and with the record. The next failure opens this again."
+            read_runs "$number"
+            if [ -n "$reported" ] && [ "$reported" -gt "${{ github.run_id }}" ]; then
+              printf 'run %s reported on issue #%s after this pass started, so the issue stays open\n' "$reported" "$number"
+            else
+              gh issue close "$number" --comment "The key audit passes again as of run ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}, so the four sets agree with the schema at the pinned commit and with the record. The next failure opens this again."
+            fi
           fi
           # A drill's issue is closed by a later passing run: a failure drill that nothing
           # followed would otherwise leave it open, and nothing would read it again. The
-          # same lookup by the drill title, which is this step's second.
+          # same lookup by the drill title, which is this step's second, and the same read of
+          # the newest report: an issue a newer run has written on stays open here too.
           AUDIT_ISSUE="$AUDIT_DRILL_ISSUE"
-          number=$(gh issue list --state open --limit 1000 --json number,title --jq ".[] | select(.title == \"$AUDIT_ISSUE\") | .number" | head -1)
+          number=$(gh issue list --state open --limit 1000 --json number,title,author --jq ".[] | select(.title == \"$AUDIT_ISSUE\" and .author.login == \"github-actions[bot]\") | .number" | head -1)
           if [ -n "$number" ]; then
-            gh issue close "$number" --comment "A drill's issue is closed by a later passing run: the key audit passed on run ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}, and the drill that filed this asked for a failure rather than finding one."
+            read_runs "$number"
+            if [ -n "$reported" ] && [ "$reported" -gt "${{ github.run_id }}" ]; then
+              printf 'run %s reported on the drill issue #%s after this pass started, so it stays open\n' "$reported" "$number"
+            else
+              gh issue close "$number" --comment "A drill's issue is closed by a later passing run: the key audit passed on run ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}, and the drill that filed this asked for a failure rather than finding one."
+            fi
           fi

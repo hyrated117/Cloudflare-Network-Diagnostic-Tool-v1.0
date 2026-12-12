@@ -34,8 +34,9 @@ run fails on the rule side.
 
 A schema that lacks one of the definitions this reads — a file cut down to the event list,
 or one from another project — is refused before it is compared or recorded. Every definition
-is required to hold a key, so `--record` cannot write a partial reading over the state file
-and call it a pass.
+is required to hold a key, and a reading that comes out empty is refused too: `on-string`
+may name only the strings this audit excludes, which are shapes rather than events. So
+`--record` cannot write a partial reading over the state file and call it a pass.
 
 It needs network access, so it is not part of `Validate`. `Tools/test_check_workflow_keys.py`
 pins its rules offline and `Validate` runs that as a self-test. `.github/workflows/
@@ -151,6 +152,20 @@ def missing_definitions(definitions):
         else:
             faults.append(f"lists no {what} in its {name} definition")
     return faults
+
+
+def empty_sets(schema):
+    """The groups a reading holds no key in, as the words a fault prints.
+
+    A definition can hold a key and still read as nothing: every name in `on-string` may be
+    one `NON_EVENTS` excludes, and a property mapping may list a name this takes for a
+    shape rather than a key. `--record` would then write a reading with no event in it and
+    exit 0, so `main` refuses the reading before it writes.
+    """
+    nouns = {"events": "events", "filters": "filters", "strategy": "strategy keys"}
+    empty = [nouns[group] for group in nouns if not schema[group]]
+    empty.extend(kind + " keys" for kind, keys in schema["entries"].items() if not keys)
+    return empty
 
 
 def schema_sets(definitions):
@@ -440,6 +455,15 @@ def main(argv=None):
         print(
             f"FAIL: {len(faults)} definition(s) this audit reads hold no key, so nothing "
             "was recorded and nothing was judged",
+            file=sys.stderr,
+        )
+        return 1
+
+    empty = empty_sets(schema)
+    if empty:
+        print(
+            f"FAIL: {where} reads no {', '.join(empty)}, so nothing was recorded and "
+            "nothing was judged",
             file=sys.stderr,
         )
         return 1

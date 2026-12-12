@@ -21,7 +21,7 @@ failing) without a `Validate` run saying so:
   not only in the daily audit;
 - a schema missing a definition this reads — the filter union, an entry, the strategy —
   exits 1 and leaves the state file alone, so `--record` cannot overwrite the reading with
-  a partial one;
+  a partial one, and so does one whose definitions are complete but read as no event;
 - `--record` on a fixture writes the reading and passes, a schema key the rule refuses
   exits 1 and names it, an unreadable schema exits 1, and an unknown argument exits 2.
 
@@ -155,6 +155,20 @@ class Extraction(unittest.TestCase):
     def test_the_strategy_is_the_three_keys(self):
         sets = check_keys.schema_sets(definitions(strategy=["fail-fast", "matrix"]))
         self.assertEqual(sets["strategy"], ["fail-fast", "matrix"])
+
+    def test_a_definition_whose_names_are_all_excluded_reads_as_empty(self):
+        schema = check_keys.schema_sets(definitions(events=["dynamic-string", "push-string"]))
+        excluded = check_keys.schema_sets(definitions(events=["dynamic-string"]))
+        self.assertEqual(check_keys.empty_sets(schema), [])
+        self.assertEqual(check_keys.empty_sets(excluded), ["events"])
+
+    def test_an_empty_group_is_named_in_the_plural_a_fault_prints(self):
+        excluded = check_keys.schema_sets(
+            definitions(events=["dynamic-string"], filters=[], strategy=[])
+        )
+        self.assertEqual(
+            check_keys.empty_sets(excluded), ["events", "filters", "strategy keys"]
+        )
 
     def test_an_unknown_definition_reads_as_no_key(self):
         self.assertEqual(check_keys.properties(definitions(), "no-such-definition"), [])
@@ -385,6 +399,22 @@ class CommandLine(unittest.TestCase):
         self.assertIn("on-event-config-mapping-relaxed", err)
         self.assertIn("workflow-call-output-definition", err)
         self.assertIn("no strategy key was read", err)
+        self.assertIn("nothing was recorded", err)
+        self.assertEqual(after, kept)
+
+    def test_a_schema_whose_events_are_all_excluded_keeps_the_state(self):
+        kept = "schema " + "d" * 40 + "\nrecorded 2026-12-12\nevent push\n"
+        with tempfile.TemporaryDirectory() as folder:
+            schema = self.fixture_file(folder, definitions(events=["dynamic-string"]))
+            state = pathlib.Path(folder) / "Workflow-Keys.state"
+            state.write_text(kept, encoding="utf-8")
+            code, out, err = self.run_main(
+                ["--schema", str(schema), "--state", str(state), "--record"]
+            )
+            after = state.read_text(encoding="utf-8")
+        self.assertEqual(code, 1)
+        self.assertNotIn("wrote", out)
+        self.assertIn("reads no events", err)
         self.assertIn("nothing was recorded", err)
         self.assertEqual(after, kept)
 

@@ -133,11 +133,13 @@ if [ "$drill" = true ]; then
 fi
 
 if [ -n "$stalled" ]; then
-    action=file
+    action='file'
     {
         printf '%s' "$canned"
+        # shellcheck disable=SC2016 # the backticks are Markdown for the issue, not a command
         printf 'The main health audit on run %s found that the Cloudflare Worker in `infra/main-health-dispatch/` has stopped starting this workflow inside the bound it gives it. The timer lives outside this repository, so the record of why it stopped is in that Worker, not here.\n\n' "$run_url"
         printf '%s\n\n' "$list"
+        # shellcheck disable=SC2016 # prose again: `main` here is the branch, not a command
         printf '`infra/main-health-dispatch/README.md` names the token, the two ways to set it, and the logs a failed cron writes. This workflow keeps its own cron as the fallback, so `main` is still judged: what stopped is the quarter-hour timer. A hand dispatch of this workflow creates the same event, so this line can also be a press that arrived long before the timer did. A later run that finds the timer starting this workflow again closes this issue.\n'
     } > "$body_out"
 elif [ "$state" = 'complete' ]; then

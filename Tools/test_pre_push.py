@@ -330,7 +330,9 @@ class Shallow(Repository):
         target = pathlib.Path(tempfile.mkdtemp(prefix="pre-push-shallow."))
         self.addCleanup(shutil.rmtree, target, True)
         options = [f"--depth={depth}"] if depth else []
-        self.git("clone", "-q", *options, f"file://{self.root}", str(target))
+        # `as_uri` is what makes this a URL a clone can read on either platform: a Windows
+        # path beside `file://` writes `file://C:\...`, which names no host and no path.
+        self.git("clone", "-q", *options, self.root.as_uri(), str(target))
         return target
 
     def test_a_shallow_checkout_is_an_error_naming_the_complete_fetch(self):

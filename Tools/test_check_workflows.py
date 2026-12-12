@@ -445,7 +445,7 @@ class SuiteRunnerRule(unittest.TestCase):
     def setUp(self):
         check_workflows.problems.clear()
 
-    def tree(self, runner=RUNNER, files=("test_a.py", "check-version.py"), runner_file=True, guide=GUIDE, readme=GUIDE, contributing=GUIDE):
+    def tree(self, runner=RUNNER, files=("test_a.py", "check-version.py", "test_pre_push.py"), runner_file=True, guide=GUIDE, readme=GUIDE, contributing=GUIDE):
         root = tempfile.TemporaryDirectory()
         self.addCleanup(root.cleanup)
         tools = pathlib.Path(root.name) / "Tools"
@@ -533,6 +533,13 @@ class SuiteRunnerRule(unittest.TestCase):
 
     def test_a_step_passing_its_own_argument_passes(self):
         run = "python Tools/run-tests.py\npython Tools/test_a.py --deep"
+        self.assertEqual(self.problems_for(self.tree(), run), [])
+
+    def test_a_step_rerunning_a_check_where_the_suite_cannot_passes(self):
+        # The pre-push read fails on Windows and works on Linux, so `ci.yml` runs that one
+        # file there. The reason is one line in RECHECKS rather than a second list of the
+        # suite, and this pins the entry that makes the step legal.
+        run = "python Tools/run-tests.py\npython Tools/test_pre_push.py"
         self.assertEqual(self.problems_for(self.tree(), run), [])
 
     def test_a_comment_naming_a_file_is_not_a_step(self):

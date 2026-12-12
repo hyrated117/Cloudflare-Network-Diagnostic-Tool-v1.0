@@ -5650,11 +5650,19 @@ SUITE_FAMILIES = ("test_*.py", "check-*.py")
 BARE_SUITE_ENTRY = re.compile(
     r"Tools/(test_[A-Za-z0-9_]+\.py|check-[A-Za-z0-9-]+\.py)(?=\s*(?:$|[|;&)#]))"
 )
-# A step that re-runs one check against the artifact it publishes is not a second list of
-# the suite: `release.yml` re-checks the version on the tag after the CI gate, because the
-# stamped sites are the artifact's own claim.
+# A step that runs one check the suite runs, for a reason the suite cannot meet, is not a
+# second list of it. `release.yml` re-checks the version on the tag after the CI gate,
+# because the stamped sites are the artifact's own claim, and `ci.yml`'s Windows job runs
+# the pre-push self-test there because the fault that read had is the platform's: the suite
+# runs on Linux, where a bytes argument to git works either way. Each entry is one visible
+# line with why, so the exception is read rather than inferred from a passing run.
 RECHECKS = {
-    "release.yml": {"check-version.py": "re-checks the version on the tag it publishes"}
+    "release.yml": {"check-version.py": "re-checks the version on the tag it publishes"},
+    "ci.yml": {
+        "test_pre_push.py": (
+            "re-runs the read on Windows, where the fault was, since the suite runs on Linux"
+        )
+    },
 }
 # A file no workflow can run: the skip is a decision rather than a claim about a step
 # somewhere else, so it is written here once, with what that decision costs. The network

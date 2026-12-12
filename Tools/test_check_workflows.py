@@ -90,7 +90,11 @@ to what it
 waits on too: a guard on `failure()` or `success()` fails, since both report that job's
 own status, which `always()` leaves green, so the step is skipped on the run it exists for
 or runs when it should not, while a guard reading `needs.<job>.result`, a job with `needs`
-but no `always()` and a job `always()` starts with no `needs` all stay quiet.
+but no `always()` and a job `always()` starts with no `needs` all stay quiet,
+and a key GitHub does not read at the level it is written — the top level, a job or a
+step — which parses, starts the workflow, and holds a step or a setting that is not
+there, while every key GitHub reads at its own level stays quiet, and a key a mapping
+writes twice, which the loader drops without a word, reported at the line of the repeat.
 
 Both halves are asserted for every rule — a break that must fail
 and a sound workflow that must stay quiet — so a change that stops a rule firing, or
@@ -99,7 +103,8 @@ makes it fire on a workflow GitHub would run fine, fails this test.
     python3 Tools/test_check_workflows.py
 
 Stdlib only. The tool imports PyYAML inside main(), so every rule here runs without it;
-only the test that runs the script against a copy of the tree needs it, and skips without.
+only the tests that read a file's node tree — the duplicate-key rule and the shipped-tree
+runs — need it, and skip without.
 """
 
 import ast
@@ -7231,6 +7236,188 @@ class WeeklyScanSchedule(unittest.TestCase):
         )
         data = yaml.safe_load(path.read_text(encoding="utf-8"))
         self.assertEqual(self.failures(data), [])
+
+
+class KeyRule(unittest.TestCase):
+    """A key GitHub does not read at its level is a step or a setting that is not there."""
+
+    def setUp(self):
+        check_workflows.problems.clear()
+
+    def failures(self, data):
+        quiet(check_workflows.check_keys, "probe.yml", data)
+        return list(check_workflows.problems)
+
+    def job(self, **fields):
+        base = {
+            "runs-on": "ubuntu-latest",
+            "timeout-minutes": 15,
+            "steps": [{"name": "probe", "run": "echo ok"}],
+        }
+        base.update(fields)
+        return base
+
+    def workflow(self, jobs=None, **fields):
+        data = {
+            "name": "probe",
+            "on": {"pull_request": None},
+            "jobs": jobs if jobs is not None else {"probe": self.job()},
+        }
+        data.update(fields)
+        return data
+
+    def assert_fails(self, data, expected):
+        problems = self.failures(data)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn(expected, problems[0])
+
+    def test_every_key_github_reads_passes(self):
+        step = {
+            "id": "probe",
+            "name": "probe",
+            "if": "always()",
+            "run": "echo ok",
+            "shell": "bash",
+            "working-directory": ".",
+            "timeout-minutes": 5,
+            "continue-on-error": False,
+            "env": {"A": "1"},
+        }
+        job = {
+            "name": "probe",
+            "runs-on": "ubuntu-latest",
+            "needs": [],
+            "if": "always()",
+            "timeout-minutes": 15,
+            "strategy": {"matrix": {"node": [20]}},
+            "env": {"A": "1"},
+            "defaults": {"run": {"shell": "bash"}},
+            "permissions": {"contents": "read"},
+            "concurrency": "probe",
+            "steps": [step],
+        }
+        data = self.workflow(
+            jobs={"probe": job},
+            permissions={"contents": "read"},
+            env={"A": "1"},
+            defaults={"run": {"shell": "bash"}},
+            concurrency="probe",
+        )
+        self.assertEqual(self.failures(data), [])
+
+    def test_a_reusable_workflow_call_passes(self):
+        call = {
+            "uses": f"org/repo/.github/workflows/ci.yml@{SHA}",
+            "with": {"leg": "one"},
+            "secrets": "inherit",
+            "needs": "build",
+        }
+        self.assertEqual(self.failures(self.workflow(jobs={"call": call})), [])
+
+    def test_a_bare_on_key_passes(self):
+        # PyYAML resolves the bare key `on` as the boolean True under YAML 1.1.
+        data = {True: {"pull_request": None}, "jobs": {"probe": self.job()}}
+        self.assertEqual(self.failures(data), [])
+
+    def test_a_top_level_steps_list_fails(self):
+        data = self.workflow()
+        data["steps"] = [{"name": "Scheduled Milestones", "uses": f"readmeio/x@{SHA}"}]
+        self.assert_fails(data, "the top-level key 'steps'")
+        self.assertIn("jobs.<id>.steps", self.failures(data)[0])
+
+    def test_a_job_key_github_does_not_read_fails(self):
+        job = self.job(runtime="node20")
+        self.assert_fails(
+            self.workflow(jobs={"probe": job}),
+            "job 'probe' writes the key 'runtime'",
+        )
+
+    def test_a_step_key_github_does_not_read_fails(self):
+        job = self.job(steps=[{"name": "probe", "run": "echo ok", "shells": "bash"}])
+        self.assert_fails(
+            self.workflow(jobs={"probe": job}),
+            "job 'probe' step 1 writes the key 'shells'",
+        )
+
+    @unittest.skipUnless(HAVE_YAML, "the shipped files are read with PyYAML")
+    def test_every_shipped_workflow_passes(self):
+        import yaml
+
+        for path in check_workflows.workflow_paths():
+            text = path.read_text(encoding="utf-8")
+            self.assertEqual(self.failures(yaml.safe_load(text)), [], path.name)
+
+
+@unittest.skipUnless(HAVE_YAML, "a repeated key is read from PyYAML's node tree")
+class DuplicateKeyRule(unittest.TestCase):
+    """A mapping that writes one key twice loses the first without a word."""
+
+    def setUp(self):
+        check_workflows.problems.clear()
+
+    def failures(self, text):
+        import yaml
+
+        quiet(check_workflows.check_duplicate_keys, "probe.yml", text, yaml)
+        return list(check_workflows.problems)
+
+    def test_a_second_jobs_block_is_reported_at_its_line(self):
+        text = (
+            "name: probe\n"
+            "jobs:\n"
+            "  a:\n"
+            "    runs-on: ubuntu-latest\n"
+            "    steps:\n"
+            "      - run: echo ok\n"
+            "jobs:\n"
+            "  b:\n"
+            "    runs-on: ubuntu-latest\n"
+            "    steps:\n"
+            "      - run: echo ok\n"
+        )
+        problems = self.failures(text)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("probe.yml:7:", problems[0])
+        self.assertIn("the top level writes the key 'jobs' twice", problems[0])
+
+    def test_a_job_key_twice_is_reported(self):
+        text = (
+            "jobs:\n"
+            "  probe:\n"
+            "    runs-on: ubuntu-latest\n"
+            "    runs-on: windows-latest\n"
+        )
+        problems = self.failures(text)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("jobs.probe writes the key 'runs-on' twice", problems[0])
+
+    def test_a_step_key_twice_is_reported(self):
+        text = (
+            "jobs:\n"
+            "  probe:\n"
+            "    runs-on: ubuntu-latest\n"
+            "    steps:\n"
+            "      - run: echo one\n"
+            "        run: echo two\n"
+        )
+        problems = self.failures(text)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("jobs.probe.steps[1] writes the key 'run' twice", problems[0])
+
+    def test_a_file_with_no_repeat_is_quiet(self):
+        text = (
+            "jobs:\n"
+            "  probe:\n"
+            "    runs-on: ubuntu-latest\n"
+            "    steps:\n"
+            "      - run: echo ok\n"
+        )
+        self.assertEqual(self.failures(text), [])
+
+    def test_every_shipped_workflow_is_quiet(self):
+        for path in check_workflows.workflow_paths():
+            text = path.read_text(encoding="utf-8")
+            self.assertEqual(self.failures(text), [], path.name)
 
 
 class Wiring(unittest.TestCase):

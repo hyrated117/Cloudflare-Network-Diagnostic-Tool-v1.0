@@ -405,7 +405,9 @@ anything wrong in the change. The script reads `actions/runner`'s own
 the schema reads that the record or the rule does not accept. A key the rule accepts and
 the schema does not list is printed as a note, since the rule is then lenient rather than
 blocking. The reading lives in `docs/Workflow-Keys.state`, which `--record` writes, so the
-offline self-test holds the rule to it in `Validate` as well.
+offline self-test holds the rule to it in `Validate` as well. A schema that lacks any
+definition this reads is refused before it is compared or recorded, so `--record` cannot
+write a partial reading over that file.
 
 `.github/workflows/ruleset-audit.yml` runs `Tools/check-ruleset.py` daily and on demand. The
 ruleset is what makes a check block: it lives in GitHub, not in the tree, so a context

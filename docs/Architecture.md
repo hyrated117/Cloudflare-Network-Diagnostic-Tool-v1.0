@@ -358,7 +358,8 @@ say here still runs, and a check added tomorrow needs no entry here to run.
   adds later is a valid workflow the rule would fail, so the audit is the half the tree
   cannot be: it fails when the schema reads a key the rule does not accept, and the
   reading it keeps in `docs/Workflow-Keys.state` is what the offline self-test holds the
-  rule to.
+  rule to. A schema that lacks a definition the audit reads is refused before it is
+  compared or recorded, so a partial reading cannot replace that file.
 - `.github/workflows/verify-release.yml` — applies the release contract to the bytes a
   release actually serves, on Linux and again on Windows. A verification that concludes
   red is filed as one issue from the `report` job, which waits on both with `if:

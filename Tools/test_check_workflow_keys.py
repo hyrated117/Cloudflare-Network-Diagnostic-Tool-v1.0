@@ -19,6 +19,9 @@ failing) without a `Validate` run saying so:
 - every key in the shipped record is one `Tools/check-workflows.py` accepts, which is the
   gate that reaches `Validate` with no network: a schema key the rule lacks is red there,
   not only in the daily audit;
+- a schema missing a definition this reads — the filter union, an entry, the strategy —
+  exits 1 and leaves the state file alone, so `--record` cannot overwrite the reading with
+  a partial one;
 - `--record` on a fixture writes the reading and passes, a schema key the rule refuses
   exits 1 and names it, an unreadable schema exits 1, and an unknown argument exits 2.
 
@@ -155,6 +158,26 @@ class Extraction(unittest.TestCase):
 
     def test_an_unknown_definition_reads_as_no_key(self):
         self.assertEqual(check_keys.properties(definitions(), "no-such-definition"), [])
+
+    def test_a_complete_schema_has_no_missing_definition(self):
+        self.assertEqual(check_keys.missing_definitions(definitions()), [])
+
+    def test_a_definition_that_is_gone_is_named_with_what_was_not_read(self):
+        partial = definitions()
+        del partial["workflow-call-secret-mapping-definition"]
+        faults = check_keys.missing_definitions(partial)
+        self.assertEqual(len(faults), 1)
+        self.assertIn("workflow-call-secret-mapping-definition", faults[0])
+        self.assertIn("no secret key was read", faults[0])
+
+    def test_a_definition_with_no_key_is_named_as_a_partial_reading(self):
+        partial = definitions(filters=[], strategy=[])
+        del partial["workflow-call-output-definition"]
+        faults = check_keys.missing_definitions(partial)
+        self.assertEqual(len(faults), 3)
+        self.assertTrue(any("lists no filter" in fault for fault in faults))
+        self.assertTrue(any("lists no strategy key" in fault for fault in faults))
+        self.assertTrue(any("no output key was read" in fault for fault in faults))
 
 
 class Record(unittest.TestCase):
@@ -339,6 +362,31 @@ class CommandLine(unittest.TestCase):
             code, _, err = self.run_main(["--schema", str(schema), "--state", str(state)])
         self.assertEqual(code, 1)
         self.assertIn("lists no event", err)
+
+    def test_a_partial_schema_exits_one_and_leaves_the_state_alone(self):
+        kept = "schema " + "c" * 40 + "\nrecorded 2026-12-12\nevent push\n"
+        with tempfile.TemporaryDirectory() as folder:
+            partial = definitions()
+            for name in (
+                "on-event-config-mapping-relaxed",
+                "workflow-call-output-definition",
+                "strategy",
+            ):
+                del partial[name]
+            schema = self.fixture_file(folder, partial)
+            state = pathlib.Path(folder) / "Workflow-Keys.state"
+            state.write_text(kept, encoding="utf-8")
+            code, out, err = self.run_main(
+                ["--schema", str(schema), "--state", str(state), "--record"]
+            )
+            after = state.read_text(encoding="utf-8")
+        self.assertEqual(code, 1)
+        self.assertNotIn("wrote", out)
+        self.assertIn("on-event-config-mapping-relaxed", err)
+        self.assertIn("workflow-call-output-definition", err)
+        self.assertIn("no strategy key was read", err)
+        self.assertIn("nothing was recorded", err)
+        self.assertEqual(after, kept)
 
     def test_an_unknown_argument_exits_two(self):
         code, _, err = self.run_main(["--no-such-flag"])

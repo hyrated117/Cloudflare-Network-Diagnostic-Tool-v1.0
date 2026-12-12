@@ -32,6 +32,11 @@ so the reading reaches the rule in `Validate` as well as in this audit. Running 
 alone does not silence a schema key the rule lacks — the record then holds it and the same
 run fails on the rule side.
 
+A schema that lacks one of the definitions this reads — a file cut down to the event list,
+or one from another project — is refused before it is compared or recorded. Every definition
+is required to hold a key, so `--record` cannot write a partial reading over the state file
+and call it a pass.
+
 It needs network access, so it is not part of `Validate`. `Tools/test_check_workflow_keys.py`
 pins its rules offline and `Validate` runs that as a self-test. `.github/workflows/
 key-drift-audit.yml` runs this file daily and on demand, with `GITHUB_TOKEN` set so the one
@@ -93,6 +98,20 @@ NON_EVENTS = {
     "sequence-of-non-empty-string": "a shared sequence shape, not an event name",
 }
 THE_GROUPS = ("events", "filters", "entries", "strategy")
+# The definitions this reads, each with the word for what it holds, in the order a fault is
+# printed. Every one is required to hold a key, because a definition that is absent and one
+# whose key list is empty both read as no key at all, and a partial reading written by
+# `--record` would replace the state file with one that holds less than the schema does.
+REQUIRED = (
+    (EVENTS_DEFINITION, "event"),
+    (FILTER_DEFINITION, "filter"),
+) + tuple(
+    (name, kind[:-1] + " key")
+    for kind, names in ENTRY_DEFINITIONS.items()
+    for name in names
+) + (
+    (STRATEGY_DEFINITION, "strategy key"),
+)
 # A reading, as the record writes it: one line per key, so a diff of the record names the
 # one key that arrived rather than a line of JSON nobody reads.
 RECORD_KEYS = ("schema", "recorded")
@@ -103,6 +122,35 @@ def properties(definitions, name):
     """The property names of one schema definition, sorted; empty for an unknown one."""
     mapping = definitions.get(name, {}).get("mapping") or {}
     return sorted(mapping.get("properties") or {})
+
+
+def definition_keys(definitions, name):
+    """The names one definition holds, read from where that kind of definition keeps them."""
+    definition = definitions.get(name)
+    if not isinstance(definition, dict):
+        return []
+    if name == EVENTS_DEFINITION:
+        return list(definition.get("one-of") or [])
+    return properties(definitions, name)
+
+
+def missing_definitions(definitions):
+    """The definitions this reads that hold no key, each with what is therefore unread.
+
+    A definition that is absent, one that is not a mapping, and one whose key list is empty
+    all say the same thing: there is no key to compare. `main` prints these as `FAIL:` lines
+    and stops before it writes, so a partial schema leaves `docs/Workflow-Keys.state` as it
+    was rather than replacing it with a partial reading.
+    """
+    faults = []
+    for name, what in REQUIRED:
+        if definition_keys(definitions, name):
+            continue
+        if not isinstance(definitions.get(name), dict):
+            faults.append(f"holds no {name} definition, so no {what} was read")
+        else:
+            faults.append(f"lists no {what} in its {name} definition")
+    return faults
 
 
 def schema_sets(definitions):
@@ -385,8 +433,15 @@ def main(argv=None):
     except (AttributeError, TypeError) as error:
         print(f"FAIL: {where} is not the shape this reads: {error}", file=sys.stderr)
         return 1
-    if not schema["events"]:
-        print(f"FAIL: {where} lists no event, so nothing was judged", file=sys.stderr)
+    faults = missing_definitions(definitions)
+    if faults:
+        for fault in faults:
+            print(f"FAIL: {where} {fault}", file=sys.stderr)
+        print(
+            f"FAIL: {len(faults)} definition(s) this audit reads hold no key, so nothing "
+            "was recorded and nothing was judged",
+            file=sys.stderr,
+        )
         return 1
 
     try:

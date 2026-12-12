@@ -23,6 +23,7 @@ Stdlib only, and `git` on PATH.
 import contextlib
 import importlib.util
 import io
+import os
 import pathlib
 import shutil
 import subprocess
@@ -68,6 +69,17 @@ class Repository(unittest.TestCase):
         self.git("add", "-A")
         self.git("commit", "-qm", f"add {name}")
         return self.git("rev-parse", "HEAD")
+
+    def write(self, name, text):
+        """Write a file whose name is bytes, so a name past ASCII needs no locale.
+
+        This suite runs in the C locale too, where a str path holding such a byte cannot
+        be encoded at all, so the name stays bytes from here to the filesystem.
+        """
+        path = os.fsencode(self.root) + b"/" + name
+        handle = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o644)
+        with os.fdopen(handle, "wb") as opened:
+            opened.write(text)
 
     def at(self, ref, sha):
         self.git("update-ref", ref, sha)
@@ -182,15 +194,16 @@ class Judging(Repository):
 
     def test_a_quoted_filename_still_reads_as_one_patch(self):
         # `--name-only` writes a name it cannot print as ASCII quoted and escaped, and that
-        # string names no file to `rev-list`. The names are read NUL-delimited instead.
+        # string names no file to `rev-list`. The names are read NUL-delimited instead, and
+        # they are written and committed as bytes, so the C locale reads the same case.
         self.git("config", "core.quotePath", "true")
         self.at(BASE, self.commit("start.txt", "start\n"))
-        (self.root / "caf\u00e9.txt").write_text("one\n", encoding="utf-8")
+        self.write(b"caf\xc3\xa9.txt", b"one\n")
         self.git("add", "-A")
-        self.git("commit", "-qm", "add caf\u00e9.txt")
-        (self.root / "na\u00efve.txt").write_text("two\n", encoding="utf-8")
+        self.git("commit", "-qm", "add the first name")
+        self.write(b"na\xc3\xafve.txt", b"two\n")
         self.git("add", "-A")
-        self.git("commit", "-qm", "add na\u00efve.txt")
+        self.git("commit", "-qm", "add the second name")
         first, tip = self.git("rev-parse", "HEAD~1"), self.git("rev-parse", "HEAD")
         self.git("checkout", "-q", "-b", "squashed", BASE)
         self.git("cherry-pick", "--no-commit", first, tip)
@@ -201,6 +214,34 @@ class Judging(Repository):
         self.assertIn('"caf', self.git("diff", "--name-only", "HEAD~2", "HEAD"))
         self.assertIn('"na', self.git("diff", "--name-only", "HEAD~2", "HEAD"))
         lines = self.verdicts()
+        self.assertEqual(lines[0][0], "warn", lines)
+
+    def test_the_patch_reads_ask_for_no_colour(self):
+        # `color.ui=always` can put escape codes in what the first command prints, and
+        # `git patch-id` then prints no id at all, so both reads name the flag that keeps
+        # colour out of a patch. Whether this git colours a pipe differs by version, so the
+        # commands are read rather than judged.
+        seen = []
+        real = subprocess.run
+
+        def record(argv, **kwargs):
+            seen.append([str(part) for part in argv])
+            return real(argv, **kwargs)
+
+        self.at(BASE, self.commit("start.txt", "start\n"))
+        first = self.commit("two.txt", "two\n")
+        tip = self.commit("three.txt", "three\n")
+        self.git("checkout", "-q", "-b", "squashed", BASE)
+        self.git("cherry-pick", "--no-commit", first, tip)
+        self.git("commit", "-qm", "Add two.txt and three.txt (#2)")
+        merged = self.git("rev-parse", "HEAD")
+        self.git("checkout", "-q", "feature")
+        self.at(BASE, merged)
+        with mock.patch.object(pre_push.subprocess, "run", record):
+            lines = self.verdicts()
+        reads = [argv for argv in seen if argv[:2] in (["git", "diff"], ["git", "show"])]
+        self.assertTrue(reads, seen)
+        self.assertEqual([argv for argv in reads if "--no-color" not in argv], [], seen)
         self.assertEqual(lines[0][0], "warn", lines)
 
     def test_a_commit_added_after_a_squash_merge_reads_as_work_to_push(self):

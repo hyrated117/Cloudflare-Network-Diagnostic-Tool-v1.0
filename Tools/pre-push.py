@@ -160,19 +160,22 @@ def carried_as_one_patch(base_tip, tip, cwd=ROOT):
     one commit carrying all of them. The branch's change against the point it and the
     base diverged is that commit's patch, so the ids are compared. Only base commits that
     touched the files the branch changed are read, and the first match ends the search.
+
+    Both reads of the patch ask for no colour: `color.ui=always` would put escape codes in
+    what the first command printed, and `git patch-id` then prints no id at all.
     """
     status, shared = git("merge-base", base_tip, tip, cwd=cwd)
     if status != 0:
         return False
-    paths = git_paths("diff", "--name-only", "-z", shared, tip, cwd=cwd)
-    whole = patch_id("diff", shared, tip, cwd=cwd) if paths else None
+    paths = git_paths("diff", "--no-color", "--name-only", "-z", shared, tip, cwd=cwd)
+    whole = patch_id("diff", "--no-color", shared, tip, cwd=cwd) if paths else None
     if whole is None:
         return False
     candidates = git_lines(
         "rev-list", "--no-merges", f"{shared}..{base_tip}", "--", *paths, cwd=cwd
     )
     for sha in candidates:
-        if patch_id("show", "--format=", sha, cwd=cwd) == whole:
+        if patch_id("show", "--no-color", "--format=", sha, cwd=cwd) == whole:
             return True
     return False
 

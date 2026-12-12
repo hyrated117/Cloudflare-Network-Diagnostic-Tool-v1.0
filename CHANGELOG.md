@@ -101,17 +101,19 @@ entries have been removed. The first version in this repository is `1.0.0`.
   and — where a pull request of several commits was merged as one squash commit, so that
   no branch commit's own patch is on `main` — by the branch's whole change read as one
   patch and matched against each commit on `main` since the branch diverged that touched
-  those files. The patch travels as bytes and the names are read NUL-delimited, so a
-  Latin-1 file or a name like `café.txt` is read as it is rather than failing the read or
-  naming no file. Without those reads the case the tool exists for would report as work to
-  push. A shallow checkout is refused rather than answered: a count or an ancestry test
-  that stops at the shallow boundary is a guess, so the refusal names `git fetch --unshallow`
+  those files. The patch travels as bytes, the names are read NUL-delimited and both reads
+  of the patch ask for no colour, so a Latin-1 file, a name like `café.txt` or a
+  `color.ui=always` setting is read as it is rather than failing the read, naming no file
+  or yielding no patch id. Without those reads the case the tool exists for would report
+  as work to push. A shallow checkout is refused rather than answered: a count or an
+  ancestry test that stops at the shallow boundary is a guess, so the refusal names
+  `git fetch --unshallow`
   fetches nothing itself. A branch the merge retired is still read as retired when a commit
   has been added locally afterwards, because the last fetch's tracking ref is evidence that
   the name existed and that the work on it landed. `Tools/test_pre_push.py` builds
   throwaway repositories and pins a merged branch, a branch of several commits merged as
   one, one ahead, one behind, a branch whose remote is gone, a detached HEAD, a shallow
-  clone and a hook's arguments.
+  clone, a hook's arguments and the flag that keeps colour out of a patch.
 - `Tools/check-security-alerts.py` holds `docs/Security-Alerts.md` to the code-scanning API,
   so the register cannot drift again: it reads the `Open alerts` and `Dismissed` rows and
   every alert row, asks the API for that tool's alerts in each state, and fails naming the

@@ -242,6 +242,10 @@ on:
         description: 'Drill the pull-request closer: stage a clear so it closes the drill issue'
         type: boolean
         default: false
+      simulate_dispatcher:
+        description: 'Drill the dispatcher issue: stage a stopped timer instead of reading it'
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -699,5 +703,118 @@ jobs:
             number=$(gh issue list --state open --limit 1000 --json number,title --jq ".[] | select(.title == \"$PR_RUNS_ISSUE\") | .number" | head -1)
             if [ -n "$number" ]; then
               gh issue close "$number" --comment "A drill's issue is closed by the next successful run that is not a drill: the main health audit on run $run_url read the pull requests for real, and the drill that filed this staged a finding rather than reading one. No head was read by that drill."
+            fi
+          fi
+
+      # The timer that starts this workflow on time is `infra/main-health-dispatch/`, a
+      # Cloudflare Worker outside this repository, so a timer that stops leaves nothing in
+      # this tree to read: this workflow's own cron keeps judging the tip of `main`, and
+      # `Tools/check-audit-runs.py` keeps reading its last success, which that cron still
+      # refreshes. On 2026-12-12 the Worker's `GITHUB_DISPATCH_TOKEN` was never set, so
+      # every cron threw that error into Workers Logs and started no run, and nothing here
+      # said so. A run the dispatcher started is its own proof that the timer works, so
+      # this asks the API only on a run it did not start, and `Tools/check-dispatcher.py`
+      # prints `stalled: ` when the newest dispatch is older than three hours — twelve
+      # slots of its fifteen minutes — and `state: ` for whether this run could judge.
+      - name: Judge whether the dispatcher is still starting this workflow
+        if: ${{ github.event_name != 'workflow_dispatch' }}
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -o pipefail
+          python3 Tools/check-dispatcher.py 2>&1 | tee dispatcher-watch.log
+
+      # The finding step's filing branch is the one a settled `main` never reaches, so it
+      # carries a drill of its own: this stages the log that step reads, after the read and
+      # with no failure. A dispatch-only input, and the read above is skipped on it, since
+      # a dispatch could not judge the timer that a dispatch created.
+      - name: Stage a stopped dispatcher for the issue step
+        if: ${{ inputs.simulate_dispatcher }}
+        run: |
+          # canned dispatcher stall: this line is staged, not read from the Actions API
+          printf 'stalled: canned dispatcher stall: this line was asked for with workflow_dispatch, no dispatch was read, and no timer was judged\nstate: complete\n' > dispatcher-watch.log
+
+      # One issue, found by its title, and the body replaced rather than commented on: the
+      # finding is the age of a dispatch, so an issue open for hours would otherwise name a
+      # dispatch that has long been superseded. A run that finds the timer on time closes
+      # it, and an answer that could not be read leaves it open, because that is not a
+      # clear. A drill files under a title of its own, chosen before the lookup, so canned
+      # output never replaces the body of a real finding.
+      #
+      # Which of the three happens, and every sentence each one files, is decided in
+      # `Tools/dispatcher-issue.sh`, so `Tools/test_dispatcher_issue.py` runs all three
+      # branches on every `Tools/run-tests.py` run: a stop cannot be staged on a settled
+      # repository, so the filing branch used to run only when a real stop happened. The
+      # script writes the body and the two comments to files and prints that plan, and this
+      # step is left with the `gh` calls it cannot make.
+      - name: File or close the dispatcher issue
+        if: ${{ success() && (github.event_name != 'workflow_dispatch' || inputs.simulate_dispatcher) }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          DISPATCH_ISSUE: 'Main health: the dispatcher has stopped starting the audit'
+          DISPATCH_DRILL_ISSUE: 'Main health: a drill of the dispatcher issue step (nothing was read)'
+        run: |
+          set -o errexit
+          # The lookups below pipe `gh` into `head`, and a pipeline reports the status of
+          # its last command: without pipefail a failed lookup reads as "no issue", so this
+          # step would file a second one instead of replacing the first.
+          set -o pipefail
+          run_url="${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+          plan=$(sh Tools/dispatcher-issue.sh \
+            --log dispatcher-watch.log \
+            --run-url "$run_url" \
+            --drill "${{ inputs.simulate_dispatcher }}" \
+            --body dispatcher-issue.md \
+            --comment dispatcher-issue-comment.md \
+            --cleanup dispatcher-issue-cleanup.md)
+          action=$(printf '%s\n' "$plan" | sed -n 's/^action: //p')
+          title=$(printf '%s\n' "$plan" | sed -n 's/^title: //p')
+          cleanup=$(printf '%s\n' "$plan" | sed -n 's/^cleanup: //p')
+          notice=$(printf '%s\n' "$plan" | sed -n 's/^notice: //p')
+          # The title is chosen before the lookup, which is what names the issue: a drill
+          # files under its own, so canned text never replaces a real finding's body. A
+          # scheduled or pushed run carries no inputs, so it can only choose the real one.
+          if [ "$title" = 'drill' ]; then
+            DISPATCH_ISSUE="$DISPATCH_DRILL_ISSUE"
+          fi
+          # The listing answers with the 30 newest issues unless it is told otherwise, so
+          # an issue open since the first failure would fall off that page and read as
+          # missing: the limit is far past any list this repository is likely to hold.
+          number=$(gh issue list --state open --limit 1000 --json number,title --jq ".[] | select(.title == \"$DISPATCH_ISSUE\") | .number" | head -1)
+          case $action in
+            file)
+              if [ -n "$number" ]; then
+                gh issue edit "$number" --body-file dispatcher-issue.md
+              else
+                gh issue create --title "$DISPATCH_ISSUE" --body-file dispatcher-issue.md
+              fi
+              ;;
+            close)
+              if [ -n "$number" ]; then
+                gh issue close "$number" --comment "$(cat dispatcher-issue-comment.md)"
+              fi
+              ;;
+            keep)
+              if [ -n "$number" ]; then
+                echo "::notice::$notice"
+              fi
+              ;;
+            *)
+              # The script prints one of the three on every run, so anything else is a
+              # workflow bug rather than a state to report: name it and fail, rather than
+              # leave a stopped timer filed by nothing.
+              echo "::error::Tools/dispatcher-issue.sh printed no action"
+              exit 1
+              ;;
+          esac
+          # A drill's issue is closed by the next run that is not a drill, so one left
+          # behind does not read as a timer nobody repaired. The lookup is the same one, by
+          # the drill title, and this is the step's second use of it.
+          if [ "$cleanup" = 'yes' ]; then
+            DISPATCH_ISSUE="$DISPATCH_DRILL_ISSUE"
+            number=$(gh issue list --state open --limit 1000 --json number,title --jq ".[] | select(.title == \"$DISPATCH_ISSUE\") | .number" | head -1)
+            if [ -n "$number" ]; then
+              gh issue close "$number" --comment "$(cat dispatcher-issue-cleanup.md)"
             fi
           fi

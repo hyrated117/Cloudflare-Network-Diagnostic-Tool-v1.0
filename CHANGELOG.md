@@ -14,6 +14,24 @@ entries have been removed. The first version in this repository is `1.0.0`.
 ## [Unreleased]
 
 ### Added
+- `.github/workflows/main-health-audit.yml` now asks the Actions API when
+  `infra/main-health-dispatch/` last started it with `workflow_dispatch`, and files one
+  issue when that is older than three hours, rather than leaving the fault in the Worker's
+  own Workers Logs. `Tools/check-dispatcher.py` prints the `stalled: ` line and the
+  `state: ` the issue step reads, and `Tools/test_check_dispatcher.py` pins each answer
+  against a held clock, so the reading runs on every `Tools/run-tests.py` without a
+  network. The step runs on a run a dispatch did not start, since a run the dispatcher
+  started proves the timer works, and `simulate_dispatcher` stages both branches of the
+  issue step. A missing `GITHUB_DISPATCH_TOKEN` had been throwing once per cron, where
+  nothing in this tree could see it: the audit's fallback cron kept its last success
+  fresh, so every watch here stayed green.
+- `Tools/check-workflows.py` holds the step that files and closes that issue to the script
+  that composes it: the step must run `Tools/dispatcher-issue.sh` as a command of its own,
+  pass it `--log`, `--run-url`, the `simulate_dispatcher` input and the three files it
+  writes, and `Tools/test_dispatcher_issue.py` must sit beside it, name the script and
+  launch it. The timer is a Worker outside this repository, so a step that stopped calling
+  the script would file nothing, and nothing in the tree would say why. Each piece moved
+  out is a case in `Tools/test_check_workflows.py`.
 - `Tools/check-workflow-keys.py` reads `actions/runner`'s `workflow-v1.0.json` at a pinned
   commit and compares its events, filters, entries and strategy keys with the four sets
   `Tools/check-workflows.py` holds by hand, so a key GitHub adds later is caught before it
@@ -31,7 +49,7 @@ entries have been removed. The first version in this repository is `1.0.0`.
   green and nothing under it happens. It also reports a mapping that writes one key twice
   at the line of the repeat, because the loader keeps the last and drops the first
   without a word. `Tools/test_check_workflows.py` covers each level, the repeated keys
-  and the shipped workflows. This takes the workflow-check count from 27 to 29.
+  and the shipped workflows. This takes the workflow-check count from 27 to 30.
 - `Tools/check-workflows.py` now holds the keys under `on:` and under a job's `strategy` to
   the same rule. A misspelled event (`pull_requests:`), a filter GitHub does not read
   (`pull_request: {branch: main}`), a `workflow_dispatch` input key, a `workflow_call`
@@ -68,7 +86,10 @@ entries have been removed. The first version in this repository is `1.0.0`.
   docstring now says the record holds the app's characters, and where the two numbers
   part. `CONTRIBUTING.md` repeated the claim, and now says where the two numbers part.
   `Tools/test_pin_runbook.py` pins it: a read holding that marker is pinned, and the
-  test reads the record's text, the one-unit difference and the count the summary prints.
+  test reads the record's text, the one-unit difference and both counts the summary now
+  prints. The pin's success line gave one number only, so a reader comparing it with the
+  app's `totalChars` saw a mismatch with no cause; it now prints the record's characters
+  and the app's `totalChars` side by side.
 - `.github/workflows/pin-audit.yml`, `ruleset-audit.yml` and `verify-release-audit.yml`
   now replace an open issue's body instead of commenting below it. Each body named the
   pins, the ruleset drift or the releases the first failure found, and every later run
@@ -84,9 +105,16 @@ entries have been removed. The first version in this repository is `1.0.0`.
   work. The file stays in the suite `Validate` runs; the step is allowed by a new entry in
   `Tools/check-workflows.py`'s `RECHECKS` table, which records why one workflow runs a file
   the suite runs, so the rule that refuses a second list of the suite reads a reason
-  instead. `Tools/test_check_workflows.py` pins that entry, and `Tools/test_pre_push.py`
+  instead.   `Tools/test_check_workflows.py` pins that entry, and `Tools/test_pre_push.py`
   builds its clone URL with `Path.as_uri()`, because `file://` beside a Windows path names
   no URL git can clone.
+- The dispatcher watch's file-and-close shell in `.github/workflows/main-health-audit.yml`
+  moved to `Tools/dispatcher-issue.sh`, the way the audit's issue body already lives in
+  `Tools/main-health-issue.sh`. The script reads the log, decides whether to file, close or
+  leave the issue open, and writes the body and the two closing comments to files, so
+  `Tools/test_dispatcher_issue.py` runs all three branches on every `Tools/run-tests.py`
+  run. The step keeps only the `gh` calls. Before this, the filing branch ran only when a
+  real timer stopped, which a settled repository cannot stage.
 - `Tools/check-audit-runs.py` no longer fails an audit the tree adds. A workflow that is
   only on a branch under review has no success on `main` to age and no run at its tip, so
   the pull request adding an audit could not pass the required `Validate` job: the merge is
@@ -95,8 +123,6 @@ entries have been removed. The first version in this repository is `1.0.0`.
   `waiting` with the merge named as what starts it. The answer is kept per commit, because
   the tip can move while the run judges it, and an audit that has succeeded before is never
   excused by it: its missing run at the tip is the fault this reports.
-  `Tools/test_check_audit_runs.py` pins that, and the two answers that still fail: the file
-  at the tip with no green run, and a lookup that cannot be read.
 - `.github/FUNDING.yml` gives the funding button a real link, the Stripe payment page
   `https://buy.stripe.com/3cIcN70L1fjUcmG8jC5AQ04`, where the file held the placeholder
   `https://your-donation-link.com`. The other entries stay commented out.
@@ -1307,7 +1333,7 @@ entries have been removed. The first version in this repository is `1.0.0`.
   which are clean today so any finding fails the job. `shellcheck` is installed in the
   job from its pinned release tarball and checked against the asset's SHA-256, so the
   runner image cannot move it
-- `Tools/check-workflows.py` plus a `Validate` step, asserting the 29 rules that fail
+- `Tools/check-workflows.py` plus a `Validate` step, asserting the 30 rules that fail
   silently on GitHub. It fails when `ci.yml`, `codeql.yml`, `dependency-review.yml` or
   `security-scan.yml` puts a `branches`/`branches-ignore` filter back on `pull_request` or
   drops the trigger (a filter only matches a listed base branch, so it skips a pull request

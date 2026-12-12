@@ -7,7 +7,9 @@ push adds nothing, one with a commit of its own passes with its count, one behin
 so without failing the push, and a missing remote branch is a
 pass when the work is new and a warning when the merge already retired it. A squash merge
 is the case this repository produces, so it has a repository of its own: the branch's
-commit stays where it was while `main` gets a commit carrying the same change. The two
+commit stays where it was while `main` gets a commit carrying the same change, and the
+same case with several branch commits is pinned too, since one squash commit then carries
+all of them and a per-commit read finds none. The two
 unjudgeable states are pinned too — a detached HEAD and a branch this checkout does not
 have — because a read that cannot look must not report a pass. A `--live` read is pinned
 with the `ls-remote` call replaced, so the remote's answer is what decides and no network
@@ -21,6 +23,7 @@ Stdlib only, and `git` on PATH.
 import contextlib
 import importlib.util
 import io
+import os
 import pathlib
 import shutil
 import subprocess
@@ -66,6 +69,17 @@ class Repository(unittest.TestCase):
         self.git("add", "-A")
         self.git("commit", "-qm", f"add {name}")
         return self.git("rev-parse", "HEAD")
+
+    def write(self, name, text):
+        """Write a file whose name is bytes, so a name past ASCII needs no locale.
+
+        This suite runs in the C locale too, where a str path holding such a byte cannot
+        be encoded at all, so the name stays bytes from here to the filesystem.
+        """
+        path = os.fsencode(self.root) + b"/" + name
+        handle = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o644)
+        with os.fdopen(handle, "wb") as opened:
+            opened.write(text)
 
     def at(self, ref, sha):
         self.git("update-ref", ref, sha)
@@ -133,6 +147,118 @@ class Judging(Repository):
         self.assertEqual(lines[-1][0], "warn")
         self.assertIn("the merge retired it", lines[-1][1])
         self.assertEqual(self.status()[0], 1)
+
+    def test_a_multi_commit_squash_merge_still_reads_as_merged(self):
+        # What a pull request of several commits leaves: the squash commit carries all of
+        # them, so `git cherry` marks every branch commit `+` and finds none in main. The
+        # branch's whole change is the squash commit's patch, which is the read that
+        # catches it; without that read this branch reports as work to push.
+        self.at(BASE, self.commit())
+        self.commit("two.txt", "two\n")
+        self.commit("three.txt", "three\n")
+        first, tip = self.git("rev-parse", "HEAD~1"), self.git("rev-parse", "HEAD")
+        self.git("checkout", "-q", "-b", "squashed", BASE)
+        self.git("cherry-pick", "--no-commit", first, tip)
+        self.git("commit", "-qm", "Add two.txt and three.txt (#2)")
+        merged = self.git("rev-parse", "HEAD")
+        self.git("checkout", "-q", "feature")
+        self.at(BASE, merged)
+        self.assertTrue(
+            all(line.startswith("+") for line in self.git("cherry", BASE, "feature").splitlines())
+        )
+        lines = self.verdicts()
+        self.assertEqual(lines[0][0], "warn", lines)
+        self.assertIn("every commit on feature is already in origin/main", lines[0][1])
+
+    def test_a_latin_1_file_still_reads_as_one_patch(self):
+        # Git prints the file's bytes, not UTF-8: a diff read as text raises and the hook
+        # then blocks a branch that landed. The patch travels as bytes, and only the id
+        # the two commands end with is text.
+        self.at(BASE, self.commit())
+        (self.root / "latin.txt").write_bytes(b"caf\xe9\n")
+        self.git("add", "-A")
+        self.git("commit", "-qm", "add latin.txt")
+        self.commit("two.txt", "two\n")
+        first, tip = self.git("rev-parse", "HEAD~1"), self.git("rev-parse", "HEAD")
+        self.git("checkout", "-q", "-b", "squashed", BASE)
+        self.git("cherry-pick", "--no-commit", first, tip)
+        self.git("commit", "-qm", "Add latin.txt and two.txt (#3)")
+        merged = self.git("rev-parse", "HEAD")
+        self.git("checkout", "-q", "feature")
+        self.at(BASE, merged)
+        self.assertTrue(
+            all(line.startswith("+") for line in self.git("cherry", BASE, "feature").splitlines())
+        )
+        lines = self.verdicts()
+        self.assertEqual(lines[0][0], "warn", lines)
+
+    def test_a_quoted_filename_still_reads_as_one_patch(self):
+        # `--name-only` writes a name it cannot print as ASCII quoted and escaped, and that
+        # string names no file to `rev-list`. The names are read NUL-delimited instead, and
+        # they are written and committed as bytes, so the C locale reads the same case.
+        self.git("config", "core.quotePath", "true")
+        self.at(BASE, self.commit("start.txt", "start\n"))
+        self.write(b"caf\xc3\xa9.txt", b"one\n")
+        self.git("add", "-A")
+        self.git("commit", "-qm", "add the first name")
+        self.write(b"na\xc3\xafve.txt", b"two\n")
+        self.git("add", "-A")
+        self.git("commit", "-qm", "add the second name")
+        first, tip = self.git("rev-parse", "HEAD~1"), self.git("rev-parse", "HEAD")
+        self.git("checkout", "-q", "-b", "squashed", BASE)
+        self.git("cherry-pick", "--no-commit", first, tip)
+        self.git("commit", "-qm", "Add both names (#4)")
+        merged = self.git("rev-parse", "HEAD")
+        self.git("checkout", "-q", "feature")
+        self.at(BASE, merged)
+        self.assertIn('"caf', self.git("diff", "--name-only", "HEAD~2", "HEAD"))
+        self.assertIn('"na', self.git("diff", "--name-only", "HEAD~2", "HEAD"))
+        lines = self.verdicts()
+        self.assertEqual(lines[0][0], "warn", lines)
+
+    def test_the_patch_reads_ask_for_no_colour(self):
+        # `color.ui=always` can put escape codes in what the first command prints, and
+        # `git patch-id` then prints no id at all, so both reads name the flag that keeps
+        # colour out of a patch. Whether this git colours a pipe differs by version, so the
+        # commands are read rather than judged.
+        seen = []
+        real = subprocess.run
+
+        def record(argv, **kwargs):
+            seen.append([str(part) for part in argv])
+            return real(argv, **kwargs)
+
+        self.at(BASE, self.commit("start.txt", "start\n"))
+        first = self.commit("two.txt", "two\n")
+        tip = self.commit("three.txt", "three\n")
+        self.git("checkout", "-q", "-b", "squashed", BASE)
+        self.git("cherry-pick", "--no-commit", first, tip)
+        self.git("commit", "-qm", "Add two.txt and three.txt (#2)")
+        merged = self.git("rev-parse", "HEAD")
+        self.git("checkout", "-q", "feature")
+        self.at(BASE, merged)
+        with mock.patch.object(pre_push.subprocess, "run", record):
+            lines = self.verdicts()
+        reads = [argv for argv in seen if argv[:2] in (["git", "diff"], ["git", "show"])]
+        self.assertTrue(reads, seen)
+        self.assertEqual([argv for argv in reads if "--no-color" not in argv], [], seen)
+        self.assertEqual(lines[0][0], "warn", lines)
+
+    def test_a_commit_added_after_a_squash_merge_reads_as_work_to_push(self):
+        # The combined patch is the branch's, not the squash commit's alone: one change
+        # that never landed keeps the branch reading as work to push.
+        self.at(BASE, self.commit())
+        first = self.commit("two.txt", "two\n")
+        self.git("checkout", "-q", "-b", "squashed", BASE)
+        self.git("cherry-pick", "--no-commit", first)
+        self.git("commit", "-qm", "Add two.txt (#3)")
+        merged = self.git("rev-parse", "HEAD")
+        self.git("checkout", "-q", "feature")
+        self.at(BASE, merged)
+        self.commit("three.txt", "three\n")
+        lines = self.verdicts()
+        self.assertEqual(lines[0][0], "ok", lines)
+        self.assertIn("has 2 commits origin/main does not", lines[0][1])
 
     def test_a_remote_branch_the_merge_retired_warns_about_recreating_it(self):
         sha = self.commit()

@@ -2921,6 +2921,25 @@ class ScheduledAuditRule:
             "never compares the two before it rewrites the body",
         )
 
+    def test_a_report_that_edits_beside_the_comparison_fails(self):
+        # The comparison can be there and decide nothing: a step that leaves its branch
+        # empty and runs the edit on the next line keeps all three fragments and rewrites a
+        # body that already names these findings. The write has to sit inside the branch.
+        lines = self.reporter()["run"].splitlines()
+        at = next(
+            i for i, line in enumerate(lines) if check_workflows.ISSUE_BODY_DIFFERS in line
+        )
+        indent = lines[at][: len(lines[at]) - len(lines[at].lstrip())]
+        end = next(i for i in range(at + 1, len(lines)) if lines[i] == indent + "fi")
+        edit = next(i for i in range(at, end) if "gh issue edit" in lines[i])
+        moved = lines.pop(edit)
+        lines[at + 1 : end - 1] = [indent + "  :"]
+        lines.insert(end + 1, moved)
+        self.assert_fails(
+            self.workflow(env=self.token(), reporter=self.reporter(run="\n".join(lines))),
+            "outside the comparison",
+        )
+
     def test_a_dropped_close_step_fails(self):
         self.assert_fails(
             self.workflow(env=self.token(), closer=False),

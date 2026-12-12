@@ -39,6 +39,14 @@ entries have been removed. The first version in this repository is `1.0.0`.
   so one read of the doc re-pins all four.
 
 ### Changed
+- `Tools/check-workflows.py` now holds a `body_compare` reporter's write inside the
+  comparison: `gh issue edit` has to sit in the branch `if [ "$open" != "$findings" ]`
+  opens, not only somewhere in the step, because a step can keep the comparison, leave its
+  branch empty and write beside it, and a matching set would still rewrite the body it just
+  read as current. `Tools/test_check_workflows.py` moves the edit out of that branch to
+  prove the pin fires, and `CONTRIBUTING.md` now names only the pin, ruleset and
+  verify-release reporters as reading the open body, since main-health writes on every
+  failing run.
 - `.github/workflows/pin-audit.yml`, `ruleset-audit.yml` and `verify-release-audit.yml`
   now replace an open issue's body instead of commenting below it. Each body named the
   pins, the ruleset drift or the releases the first failure found, and every later run

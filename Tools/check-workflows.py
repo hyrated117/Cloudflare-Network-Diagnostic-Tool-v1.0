@@ -220,7 +220,8 @@ both open and refresh the issue, so the first failure is filed and later ones ar
 reported on the same issue rather than a new one each — by a comment, or by replacing the
 body, which is what every audit here does and what its entry's `refresh` names, and an
 audit whose entry sets `body_compare` must read the findings its body quotes and the open
-body's own and rewrite the body only when the two differ — and a step
+body's own and rewrite the body only when the two differ, with that rewrite inside the
+branch the comparison opens rather than beside it — and a step
 guarded by `if: success()` must close it
 again, or the issue outlives the fault it describes. Both steps find the issue by one
 title, kept in a job-level `AUDIT_ISSUE` each step must read: a copy in a step is a second
@@ -3877,7 +3878,9 @@ past 65,536 characters is refused with a 422 that files nothing.
     neither drifts into the other's way of writing without a case saying so. An audit that
     declares `body_compare` is held further: its step reads the findings the body quotes
     and the open body's own, and replaces the body only when the two differ, so a set that
-    did not change writes nothing at all.
+    did not change writes nothing at all. The replacement has to sit inside the branch
+    that comparison opens, since a step can keep the comparison, leave its branch empty
+    and write beside it.
 
     Either way the body has to be written before it is posted, and the rule holds that
     on its own: every `--body-file` the reporter hands `gh` must name a file the same
@@ -4073,6 +4076,16 @@ past 65,536 characters is refused with a 422 that files nothing.
         ):
             if line not in script:
                 fail(f"{label}: the failure report {missing}, {cost}")
+        # Holding the three fragments in place is not enough: a step can keep the
+        # comparison with an empty branch and run the edit on the next line, which passes
+        # every case that only deletes a fragment while a matching set still writes. What
+        # a repeated set must not do is write, so the edit sits inside that branch.
+        comparison = branch_body(script, ISSUE_BODY_DIFFERS)
+        if comparison is not None and f"issue {refresh}" not in comparison:
+            fail(
+                f"{label}: the failure report runs `gh issue {refresh}` outside the "
+                "comparison, so a run whose findings match the open body rewrites it anyway"
+            )
 
     # An issue that outlives its fault is worse than no issue: it reads as a current
     # failure every time someone looks at the list, so a passing run must close it.

@@ -42,6 +42,13 @@ entries have been removed. The first version in this repository is `1.0.0`.
   so one read of the doc re-pins all four.
 
 ### Changed
+- The dispatcher watch's file-and-close shell in `.github/workflows/main-health-audit.yml`
+  moved to `Tools/dispatcher-issue.sh`, the way the audit's issue body already lives in
+  `Tools/main-health-issue.sh`. The script reads the log, decides whether to file, close or
+  leave the issue open, and writes the body and the two closing comments to files, so
+  `Tools/test_dispatcher_issue.py` runs all three branches on every `Tools/run-tests.py`
+  run. The step keeps only the `gh` calls. Before this, the filing branch ran only when a
+  real timer stopped, which a settled repository cannot stage.
 - `.github/FUNDING.yml` gives the funding button a real link, the Stripe payment page
   `https://buy.stripe.com/3cIcN70L1fjUcmG8jC5AQ04`, where the file held the placeholder
   `https://your-donation-link.com`. The other entries stay commented out.

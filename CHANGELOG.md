@@ -14,6 +14,13 @@ entries have been removed. The first version in this repository is `1.0.0`.
 ## [Unreleased]
 
 ### Added
+- `Tools/check-workflows.py` fails a workflow that writes a key GitHub does not read at
+  the level it sits: at the top level, in a job or in a step. A top-level `steps:` list
+  parses, looks exactly like the steps every job has, and no job reads it, so the run is
+  green and nothing under it happens. It also reports a mapping that writes one key twice
+  at the line of the repeat, because the loader keeps the last and drops the first
+  without a word. `Tools/test_check_workflows.py` covers each level, the repeated keys
+  and the shipped workflows. This takes the workflow-check count from 27 to 29.
 - `docs/Workers-Builds.outline.txt` is the block outline the app served beside the runbook
   at the pinned revision, and `docs/Workers-Builds.state` pins its digest in an `outline`
   line. `Tools/check-runbook-copies.py` reads it on every run with no flags — the run the
@@ -133,8 +140,8 @@ entries have been removed. The first version in this repository is `1.0.0`.
   expression ends at its own `}}`, not at one a quoted string holds, so
   `format('{{a}}', github.base_ref)` is read. To meet the rule, `security-scan.yml` splits
   its comparison in two: the base copy's comparison runs on a pull request alone, and the
-  merge's own check runs on every other event and reads no base. The change takes the
-  workflow-check count from 26 to 27.
+  merge's own check runs on every other event and reads no base. The change adds one rule
+  to the workflow checks.
 - The alert-register check runs on a pull request too, report-only:
   `Tools/check-security-alerts.py --report-only` compares the register with the
   code-scanning API exactly as the merge run does, prints each finding as a `::warning` on
@@ -1234,7 +1241,7 @@ entries have been removed. The first version in this repository is `1.0.0`.
   which are clean today so any finding fails the job. `shellcheck` is installed in the
   job from its pinned release tarball and checked against the asset's SHA-256, so the
   runner image cannot move it
-- `Tools/check-workflows.py` plus a `Validate` step, asserting the 27 rules that fail
+- `Tools/check-workflows.py` plus a `Validate` step, asserting the 29 rules that fail
   silently on GitHub. It fails when `ci.yml`, `codeql.yml`, `dependency-review.yml` or
   `security-scan.yml` puts a `branches`/`branches-ignore` filter back on `pull_request` or
   drops the trigger (a filter only matches a listed base branch, so it skips a pull request

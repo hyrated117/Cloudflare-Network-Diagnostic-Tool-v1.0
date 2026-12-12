@@ -1,9 +1,15 @@
 #!/usr/bin/env python3
 """Fail when a workflow could silently skip a pull request, run unbounded, run
-unpinned code, drop half of a command without saying so, discard a command's failure, or
-cancel a run that is waiting for a runner.
+unpinned code, drop half of a command without saying so, discard a command's failure,
+cancel a run that is waiting for a runner, or hold a step no job reads.
 
-All 27 checks are about failures GitHub reports as nothing at all.
+All 29 checks are about failures GitHub reports as nothing at all.
+Keys: a workflow file is three kinds of mapping — the top level, each job and each step —
+and GitHub reads a fixed set of keys in each. A key outside that set is not a syntax
+error: the file parses, the workflow starts, and the setting or the step it holds is
+simply not there. A top-level `steps:` list is the shape that hides, because it parses and
+looks like the steps every job has. A key written twice is the same loss by another route,
+since the loader keeps the last and drops the first without a word.
 Triggers: a `branches:` filter on `pull_request` only matches a pull request whose base
 branch is listed. `main` is the only long-lived branch, so the filter looks harmless,
 but a pull request from a fork targets the fork's own branch, and the filter skips
@@ -426,6 +432,56 @@ TRACE_SCRIPT = "Tools/check-conformance.py"
 TRACE_FLAG = "--live-trace"
 # Workflows every push and every tag goes through, which must not reach for macOS capacity.
 GATED_WORKFLOWS = ("ci.yml", "release.yml")
+
+# The keys GitHub reads at each level of a workflow file. A key outside these sets is a
+# key nothing reads: the file parses, the workflow starts, and the setting or the step the
+# key holds is not there. A top-level `steps:` list is the shape this rule was written for
+# — a pasted marketplace snippet appended after `jobs:` parses, runs green and does
+# nothing — and a key written twice loses the first without a word.
+WORKFLOW_KEYS = (
+    "concurrency",
+    "defaults",
+    "env",
+    "jobs",
+    "name",
+    "on",
+    "permissions",
+    "run-name",
+)
+JOB_KEYS = (
+    "concurrency",
+    "container",
+    "continue-on-error",
+    "defaults",
+    "env",
+    "environment",
+    "if",
+    "name",
+    "needs",
+    "outputs",
+    "permissions",
+    "runs-on",
+    "secrets",
+    "services",
+    "steps",
+    "strategy",
+    "timeout-minutes",
+    "uses",
+    "with",
+)
+STEP_KEYS = (
+    "continue-on-error",
+    "env",
+    "id",
+    "if",
+    "name",
+    "run",
+    "shell",
+    "timeout-minutes",
+    "uses",
+    "with",
+    "working-directory",
+)
 
 RELEASE_WORKFLOW = "release.yml"
 VERIFY_WORKFLOW = "verify-release.yml"
@@ -1710,6 +1766,107 @@ def check_triggers(label, data, shared=None):
     print(f"ok {label}: pull_request runs for every branch{detail}")
     if label.endswith(CI_WORKFLOW):
         required_contexts(label, data, shared)
+
+
+def key_name(key):
+    """A mapping key as GitHub spells it: PyYAML reads a bare `on` as the boolean True."""
+    return "on" if key is True else str(key)
+
+
+def check_keys(label, data):
+    """Fail on a key GitHub does not read at the level it is written.
+
+    A workflow file is three kinds of mapping — the top level, each job and each step —
+    and GitHub reads a fixed set of keys in each. A key outside its set is not a syntax
+    error: the file parses, the workflow starts, and the setting or the step under it is
+    simply missing. That is why a pasted snippet appended after the last job is invisible
+    to every other rule here: the pins, the allow-list and the continuations look only at
+    the steps GitHub holds, and a top-level `steps:` list is not one of them.
+    """
+    before = len(problems)
+    checked = 0
+    for key in data:
+        checked += 1
+        if key_name(key) not in WORKFLOW_KEYS:
+            fail(
+                f"{label}: the top-level key {key_name(key)!r} is not one GitHub reads "
+                "in a workflow; the file parses and the run starts without it, so a step "
+                "written there never runs — move it under jobs.<id>.steps"
+            )
+    jobs = data.get("jobs")
+    entries = (jobs or {}).items() if isinstance(jobs, dict) else ()
+    for job_id, job in entries:
+        if not isinstance(job, dict):
+            continue
+        for key in job:
+            checked += 1
+            if key_name(key) not in JOB_KEYS:
+                fail(
+                    f"{label}: job {job_id!r} writes the key {key_name(key)!r}, which "
+                    "GitHub does not read in a job; the file parses and the setting "
+                    "under it never applies"
+                )
+        for number, step in enumerate(job.get("steps") or [], 1):
+            if not isinstance(step, dict):
+                continue
+            for key in step:
+                checked += 1
+                if key_name(key) not in STEP_KEYS:
+                    fail(
+                        f"{label}: job {job_id!r} step {number} writes the key "
+                        f"{key_name(key)!r}, which GitHub does not read in a step; the "
+                        "step runs without it, or does nothing when the key stands in "
+                        "for `run:` or `uses:`"
+                    )
+    if len(problems) == before:
+        print(f"ok {label}: {checked} key(s) are ones GitHub reads at their level")
+
+
+def duplicate_keys(text, yaml):
+    """Every key a mapping writes twice, as (where, key, line), in file order.
+
+    `yaml.safe_load` keeps the last of two equal keys and drops the first without a word,
+    so a file with a second `jobs:` parses cleanly, runs the jobs it lists and holds no
+    trace of the ones above it. The node tree is where the first one still exists.
+    """
+    found = []
+    root = yaml.compose(text)
+    if root is None:
+        return found
+
+    def walk(node, where):
+        if isinstance(node, yaml.MappingNode):
+            seen = set()
+            for key_node, value_node in node.value:
+                key = str(key_node.value)
+                line = key_node.start_mark.line + 1
+                if key in seen:
+                    found.append((where or "the top level", key, line))
+                seen.add(key)
+                walk(value_node, f"{where}.{key}" if where else key)
+        elif isinstance(node, yaml.SequenceNode):
+            for index, item in enumerate(node.value, 1):
+                walk(item, f"{where}[{index}]")
+
+    walk(root, "")
+    return found
+
+
+def check_duplicate_keys(label, text, yaml):
+    """Fail on a mapping that writes one key twice, naming its line and its path.
+
+    The loader keeps the last key in silence, so the file, the workflow and every rule
+    that reads the loaded data agree with an edit nobody made: the first half of the
+    mapping is gone, and nothing in the run says so.
+    """
+    before = len(problems)
+    for where, key, line in duplicate_keys(text, yaml):
+        fail(
+            f"{label}:{line}: {where} writes the key {key!r} twice, and the loader keeps "
+            "the last one without a word, so whatever the first held never runs"
+        )
+    if len(problems) == before:
+        print(f"ok {label}: no mapping writes the same key twice")
 
 
 def check_timeouts(label, data):
@@ -5850,8 +6007,9 @@ def main():
     run_block_count = 0
     for path in paths:
         label = path.relative_to(ROOT).as_posix()
+        text = path.read_text(encoding="utf-8")
         try:
-            data = yaml.safe_load(path.read_text(encoding="utf-8"))
+            data = yaml.safe_load(text)
         except yaml.YAMLError as error:
             mark = getattr(error, "problem_mark", None)
             where = f" (line {mark.line + 1}, column {mark.column + 1})" if mark else ""
@@ -5861,6 +6019,8 @@ def main():
             fail(f"{label} must be a mapping at the top level")
             continue
         loaded[path.name] = data
+        check_keys(label, data)
+        check_duplicate_keys(label, text, yaml)
         check_timeouts(label, data)
         check_needs_guards(label, data)
         check_pins(label, data)
@@ -5985,7 +6145,8 @@ def main():
             f"{len(problems)} problem(s) in the workflows' triggers, timeouts, step "
             "guards in a job that waits under `always()`, pins, an "
             "action the allow-list refuses, continuations, piped statuses, concurrency, "
-            "Copilot setup steps, scheduled "
+            "Copilot setup steps, a key GitHub does not read at its level, one a mapping "
+            "writes twice, scheduled "
             "macOS checks, macOS calls in a gate, the release's dispatch of the "
             "verifier, the report a failed verification files, the alert register's "
             "pull-request comparison, a step that reads the base branch where there is "
@@ -6005,6 +6166,10 @@ def main():
     print(
         f"ok {run_block_count} run: block(s): no whitespace after a line-continuation "
         "character"
+    )
+    print(
+        f"ok {len(loaded)} workflows: every key at the top level, in a job and in a step "
+        "is one GitHub reads, and no mapping writes one twice"
     )
     return 0
 

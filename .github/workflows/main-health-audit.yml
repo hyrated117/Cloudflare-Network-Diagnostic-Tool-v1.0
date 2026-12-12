@@ -495,7 +495,10 @@ jobs:
       # streak past it is printed as an `escalate: ` line instead. This step turns those
       # lines into one issue, found by its title, so a run of either cron files one
       # issue rather than one comment per run; a run that prints none closes it, so an issue
-      # left behind by a check that went green does not read as current. A walk that stopped
+      # left behind by a check that went green does not read as current. The set can grow
+      # while that issue is open, so its body is rewritten when the checks it names differ
+      # from the ones the run escalated: one issue per set, and a second check past the
+      # deadline is named without a comment. A walk that stopped
       # short is the exception, on its budget or on a read that failed: it dated nothing past
       # the deadline, and the audit says so in one `walk: ` line, so this step leaves the
       # issue open rather than ending a deadline over a streak it could not date. It runs on
@@ -532,16 +535,36 @@ jobs:
             DEADLINE_ISSUE="$DEADLINE_DRILL_ISSUE"
             drilled='true'
           fi
+          # A staged pass judged nothing: `simulate_partial` replaces the log the audit
+          # wrote, so this step reads no escalation and no walk from it, and the silence it
+          # finds there would close the issue a run that judged the tip filed. It files and
+          # closes nothing on that input, the way the closer treats the two deadline drills.
+          if [ "${{ inputs.simulate_partial }}" = 'true' ]; then
+            echo "::notice::the main health audit was drilled with simulate_partial: no escalation and no walk were read, so this step files and closes nothing"
+            exit 0
+          fi
           number=$(gh issue list --state open --limit 1000 --json number,title --jq ".[] | select(.title == \"$DEADLINE_ISSUE\") | .number" | head -1)
           run_url="${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
           if [ -n "$escalated" ]; then
-            # One issue, not one per run, and no comment on an open one: it already says
-            # this, and a second one would be the repetition the deadline exists to stop.
-            # A closed issue is a streak that cleared, so the next one files a fresh issue.
+            # One issue, not one per run, and no comment on an open one: a comment per run
+            # would be the repetition the deadline exists to stop. The set can still grow:
+            # a second check can reach the deadline while the issue is open, and a body
+            # written for the first one then names one of two. So the body is rewritten
+            # when the bullets it carries differ, and left alone when they do not, which
+            # keeps one issue per set rather than one comment per run. A closed issue is a
+            # streak that cleared, so the next one files a fresh issue.
+            list=$(printf '%s\n' "$escalated" | sed 's/^escalate: /- /')
+            body=$(printf 'The main health audit on run %s found a check no merge waits on that has stayed red on every recent commit past the deadline this audit gives one. No push to this repository repairs a build that fails before it reads the tree, which is why this is one issue rather than a failing run.\n\n%s\n\nThe lines came from %s, which is where the checks behind them are read.' "$run_url" "$list" "$run_url")
             if [ -z "$number" ]; then
-              list=$(printf '%s\n' "$escalated" | sed 's/^escalate: /- /')
-              body=$(printf 'The main health audit on run %s found a check no merge waits on that has stayed red on every recent commit past the deadline this audit gives one. No push to this repository repairs a build that fails before it reads the tree, which is why this is one issue rather than a failing run.\n\n%s\n\nThe lines came from %s, which is where the checks behind them are read.' "$run_url" "$list" "$run_url")
               gh issue create --title "$DEADLINE_ISSUE" --body "$body"
+            else
+              # `grep` exits nonzero over a body that carries no bullet, and that is a body
+              # to replace rather than a read to fail: `set -o errexit` would end the step
+              # there and leave the stale set in place.
+              open=$(gh issue view "$number" --json body --jq '.body' | grep '^- ' || true)
+              if [ "$open" != "$list" ]; then
+                gh issue edit "$number" --body "$body"
+              fi
             fi
           elif [ -n "$number" ]; then
             if [ "$walk" = 'incomplete' ]; then
@@ -629,25 +652,35 @@ jobs:
           number=$(gh issue list --state open --limit 1000 --json number,title --jq ".[] | select(.title == \"$PR_RUNS_ISSUE\") | .number" | head -1)
           run_url="${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
           if [ -n "$stalled" ]; then
-            # One issue, not one per run, and no comment on an open one: it already says
-            # this, and the sets are read from the same read. A closed issue is a set that
-            # cleared, so the next one files a fresh issue.
+            # One issue, not one per run, and no comment on an open one: a comment per run
+            # would be the repetition this issue exists to stop. The set can still grow: a
+            # second head can stall while the issue is open, so the body is rewritten when
+            # the bullets it carries differ and left alone when they do not. A closed issue
+            # is a set that cleared, so the next one files a fresh issue.
+            list=$(printf '%s\n' "$stalled" | sed 's/^stalled: /- /')
+            # A staged finding judged nothing, so the sentence saying so goes first; the
+            # body is otherwise the one a real finding files, which is what the drill is
+            # for. The claim below is not replaced, only prefixed.
+            canned=''
+            if [ "$drilled" = 'true' ]; then
+              # The trailing space keeps the blank line: a command substitution strips
+              # the newlines at the end of printf's answer, so the space holds them and
+              # the line below takes it off. Without that, the canned sentence ran on
+              # into the one it introduces.
+              canned=$(printf 'The main health audit was drilled with simulate_pr_stall on run %s. No head of any pull request was read, so nothing here is known to be stalled: the line below is canned, and it is the one a real finding files.\n\n ' "$run_url")
+              canned=${canned% }
+            fi
+            body=$(printf '%sThe main health audit on run %s found an open pull request whose required checks cannot report: its head did not start both ci.yml and pin-review.yml, or GitHub holds one of those runs for approval on a fork. Every required check is a job in one of the two.\n\n%s\n\nThe lines came from %s, where the heads are read. An empty commit on the branch starts both workflows, since both trigger on pull_request; a dispatch of ci.yml on it starts that one only, because pin-review.yml has no workflow_dispatch; and a held run starts when a maintainer approves it on the Checks page of the pull request.' "$canned" "$run_url" "$list" "$run_url")
             if [ -z "$number" ]; then
-              list=$(printf '%s\n' "$stalled" | sed 's/^stalled: /- /')
-              # A staged finding judged nothing, so the sentence saying so goes first; the
-              # body is otherwise the one a real finding files, which is what the drill is
-              # for. The claim below is not replaced, only prefixed.
-              canned=''
-              if [ "$drilled" = 'true' ]; then
-                # The trailing space keeps the blank line: a command substitution strips
-                # the newlines at the end of printf's answer, so the space holds them and
-                # the line below takes it off. Without that, the canned sentence ran on
-                # into the one it introduces.
-                canned=$(printf 'The main health audit was drilled with simulate_pr_stall on run %s. No head of any pull request was read, so nothing here is known to be stalled: the line below is canned, and it is the one a real finding files.\n\n ' "$run_url")
-                canned=${canned% }
-              fi
-              body=$(printf '%sThe main health audit on run %s found an open pull request whose required checks cannot report: its head did not start both ci.yml and pin-review.yml, or GitHub holds one of those runs for approval on a fork. Every required check is a job in one of the two.\n\n%s\n\nThe lines came from %s, where the heads are read. An empty commit on the branch starts both workflows, since both trigger on pull_request; a dispatch of ci.yml on it starts that one only, because pin-review.yml has no workflow_dispatch; and a held run starts when a maintainer approves it on the Checks page of the pull request.' "$canned" "$run_url" "$list" "$run_url")
               gh issue create --title "$PR_RUNS_ISSUE" --body "$body"
+            else
+              # `grep` exits nonzero over a body that carries no bullet, and that is a body
+              # to replace rather than a read to fail: `set -o errexit` would end the step
+              # there and leave the stale set in place.
+              open=$(gh issue view "$number" --json body --jq '.body' | grep '^- ' || true)
+              if [ "$open" != "$list" ]; then
+                gh issue edit "$number" --body "$body"
+              fi
             fi
           elif [ -n "$number" ]; then
             if [ "$state" = 'incomplete' ]; then

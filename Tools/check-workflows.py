@@ -4,12 +4,13 @@ unpinned code, drop half of a command without saying so, discard a command's fai
 cancel a run that is waiting for a runner, or hold a step no job reads.
 
 All 29 checks are about failures GitHub reports as nothing at all.
-Keys: a workflow file is three kinds of mapping — the top level, each job and each step —
-and GitHub reads a fixed set of keys in each. A key outside that set is not a syntax
-error: the file parses, the workflow starts, and the setting or the step it holds is
-simply not there. A top-level `steps:` list is the shape that hides, because it parses and
-looks like the steps every job has. A key written twice is the same loss by another route,
-since the loader keeps the last and drops the first without a word.
+Keys: a workflow file is a set of mappings — the top level, each job, each step, the
+filter under each `on` event and a job's `strategy` — and GitHub reads a fixed set of keys
+in each. A key outside that set is not a syntax error: the file parses, the workflow
+starts, and the setting or the step it holds is simply not there. A top-level `steps:` list
+is the shape that hides, because it parses and looks like the steps every job has. A key
+written twice is the same loss by another route, since the loader keeps the last and drops
+the first without a word.
 Triggers: a `branches:` filter on `pull_request` only matches a pull request whose base
 branch is listed. `main` is the only long-lived branch, so the filter looks harmless,
 but a pull request from a fork targets the fork's own branch, and the filter skips
@@ -482,6 +483,59 @@ STEP_KEYS = (
     "with",
     "working-directory",
 )
+
+# The events `on:` may name, as the runner's own workflow schema spells them. A misspelled
+# name is the loss a filter typo is, one level up: the file parses, the workflow compiles
+# and no run of that event is ever created.
+EVENTS = (
+    "branch_protection_rule", "check_run", "check_suite", "create", "delete",
+    "deployment", "deployment_status", "discussion", "discussion_comment", "fork",
+    "gollum", "image_version", "issue_comment", "issues", "label", "merge_group",
+    "milestone", "page_build", "project", "project_card", "project_column", "public",
+    "pull_request", "pull_request_comment", "pull_request_review",
+    "pull_request_review_comment", "pull_request_target", "push", "registry_package",
+    "release", "repository_dispatch", "schedule", "status", "watch", "workflow_call",
+    "workflow_dispatch", "workflow_run",
+)
+# The filters each event reads. A key outside them is dropped, so `pull_request: {branch:
+# main}` reads as no filter at all and the workflow runs on every branch.
+EVENT_KEYS = {
+    "push": (
+        "branches",
+        "branches-ignore",
+        "paths",
+        "paths-ignore",
+        "tags",
+        "tags-ignore",
+    ),
+    "pull_request": ("branches", "branches-ignore", "paths", "paths-ignore", "types"),
+    "pull_request_target": (
+        "branches",
+        "branches-ignore",
+        "paths",
+        "paths-ignore",
+        "types",
+    ),
+    "merge_group": ("types",),
+    "workflow_run": ("branches", "branches-ignore", "types", "workflows"),
+    "image_version": ("names", "types", "versions"),
+    "workflow_dispatch": ("inputs",),
+    "workflow_call": ("inputs", "outputs", "secrets"),
+    "schedule": (),
+}
+# Every event not named above reads `types` and nothing else.
+EVENT_DEFAULT_KEYS = ("types",)
+# The three entry kinds a `workflow_dispatch` or `workflow_call` block holds, and the keys
+# GitHub reads in each entry. A dispatch input reads `options` and a called-workflow input
+# does not; one set covers both, since the wider set never fails a key GitHub reads.
+ENTRY_KEYS = {
+    "inputs": ("default", "description", "options", "required", "type"),
+    "outputs": ("description", "value"),
+    "secrets": ("description", "required"),
+}
+# A `strategy` mapping reads these three. A `matrix` axis is the caller's own name, so the
+# matrix is not walked; a misspelled `matrix` gives a run with no axis at all.
+STRATEGY_KEYS = ("fail-fast", "matrix", "max-parallel")
 
 RELEASE_WORKFLOW = "release.yml"
 VERIFY_WORKFLOW = "verify-release.yml"
@@ -1773,6 +1827,56 @@ def key_name(key):
     return "on" if key is True else str(key)
 
 
+def trigger_keys(label, spec):
+    """Fail on a key GitHub does not read inside `on:`, and return the keys checked.
+
+    `on:` holds one mapping per event, each event reads a fixed set of filters, and the
+    three entry kinds under `workflow_dispatch` and `workflow_call` read their own. A key
+    outside those sets is dropped without a word, so `pull_request: {branch: main}` reads
+    as no filter at all and the workflow runs on every branch.
+    """
+    checked = 0
+    for event, config in (event_map(spec) or {}).items():
+        name = str(event)
+        checked += 1
+        if name not in EVENTS:
+            fail(
+                f"{label}: `on` names the event {name!r}, which GitHub does not read; "
+                "the file parses and no run of that event is ever created"
+            )
+            continue
+        if name == "schedule":
+            entries = config if isinstance(config, list) else []
+            for number, entry in enumerate(entries, 1):
+                for key in entry if isinstance(entry, dict) else ():
+                    checked += 1
+                    if key_name(key) != "cron":
+                        fail(
+                            f"{label}: `on.schedule` entry {number} writes the key "
+                            f"{key_name(key)!r}; GitHub reads `cron` and nothing else "
+                            "in a schedule entry"
+                        )
+            continue
+        if not isinstance(config, dict):
+            continue
+        levels = [(f"`on.{name}`", config, EVENT_KEYS.get(name, EVENT_DEFAULT_KEYS))]
+        for kind, allowed in ENTRY_KEYS.items():
+            entries = config.get(kind)
+            for entry, settings in (entries or {}).items() if isinstance(entries, dict) else ():
+                if isinstance(settings, dict):
+                    levels.append((f"`on.{name}.{kind}.{entry}`", settings, allowed))
+        for where, settings, allowed in levels:
+            for key in settings:
+                checked += 1
+                if key_name(key) not in allowed:
+                    fail(
+                        f"{label}: {where} writes the key {key_name(key)!r}, which "
+                        f"GitHub does not read ({', '.join(allowed)}); the setting is "
+                        "dropped and the run is the same as if it were never written"
+                    )
+    return checked
+
+
 def check_keys(label, data):
     """Fail on a key GitHub does not read at the level it is written.
 
@@ -1806,6 +1910,15 @@ def check_keys(label, data):
                     "GitHub does not read in a job; the file parses and the setting "
                     "under it never applies"
                 )
+        strategy = job.get("strategy")
+        for key in strategy if isinstance(strategy, dict) else ():
+            checked += 1
+            if key_name(key) not in STRATEGY_KEYS:
+                fail(
+                    f"{label}: job {job_id!r} names the strategy key {key_name(key)!r}, "
+                    "which GitHub does not read; a misspelled `matrix` gives a run "
+                    "with no axis at all"
+                )
         for number, step in enumerate(job.get("steps") or [], 1):
             if not isinstance(step, dict):
                 continue
@@ -1818,8 +1931,11 @@ def check_keys(label, data):
                         "step runs without it, or does nothing when the key stands in "
                         "for `run:` or `uses:`"
                     )
+    spec = data.get("on", data.get(True))
+    if spec is not None:
+        checked += trigger_keys(label, spec)
     if len(problems) == before:
-        print(f"ok {label}: {checked} key(s) are ones GitHub reads at their level")
+        print(f"ok {label}: {checked} key(s) are ones GitHub reads where they are written")
 
 
 def duplicate_keys(text, yaml):
@@ -4604,6 +4720,26 @@ past 65,536 characters is refused with a 422 that files nothing.
                     "prints no escalation, so an issue over a check that went green "
                     "outlives the fault it names"
                 )
+            # The set of checks past the deadline can grow while the issue is open, and a
+            # body written for the first one then names one of two. The step rewrites that
+            # body when the bullets it carries differ, rather than reading an open issue as
+            # a body that already says this.
+            if 'gh issue edit "$number" --body "$body"' not in escalating:
+                fail(
+                    f"{label}: the escalation step leaves an open issue's body as it was, "
+                    "so a second check that reaches the deadline while the issue is open "
+                    "is named nowhere a reader looks"
+                )
+            # A passing run is not necessarily a run that read the tip: `simulate_partial`
+            # replaces the audit's log with a canned one before this step runs, and the
+            # silence it reads there would close the deadline issue over a tip nothing
+            # judged. The step returns before its lookup on that input.
+            if "${{ inputs.simulate_partial }}" not in escalating:
+                fail(
+                    f"{label}: the escalation step reads a log `simulate_partial` staged "
+                    "as if it had judged the tip, so a drill would close the issue a real "
+                    "deadline filed"
+                )
             # A walk that stopped on its budget dated nothing past the deadline it stopped
             # short of, and the audit says so in one line. Closing on that run's silence
             # ends a deadline over a streak nobody dated, and the next run slow enough to
@@ -4671,6 +4807,29 @@ past 65,536 characters is refused with a 422 that files nothing.
                         "issue without a branch that keeps a drill run out, so one "
                         "dispatch ends the issue the other has to leave open"
                     )
+
+        # The pull-request issue is filed the way the deadline one is, and a second head can
+        # stall while it is open: the step rewrites the body when the bullets it carries
+        # differ from the run's stalled heads, so one issue names the current set rather
+        # than one comment per run. Only the audit that watches pull requests carries that
+        # step, so the rule is applied where one is found.
+        for pr_step in (
+            step
+            for job in jobs.values()
+            if isinstance(job, dict)
+            for step in job.get("steps") or []
+            if isinstance(step, dict)
+            and "pr-runs.log" in str(step.get("run") or "")
+            and "issue create" in str(step.get("run") or "")
+        ):
+            if 'gh issue edit "$number" --body "$body"' not in str(
+                pr_step.get("run") or ""
+            ):
+                fail(
+                    f"{label}: the step that files the pull-request issue leaves an open "
+                    "issue's body as it was, so a second head that stalls while the issue "
+                    "is open is named nowhere a reader looks"
+                )
 
     # `gh` with no token refuses the write, so a step that omits it announces nothing and
     # the failure it exists to report never reaches the issue list.
@@ -6168,8 +6327,9 @@ def main():
         "character"
     )
     print(
-        f"ok {len(loaded)} workflows: every key at the top level, in a job and in a step "
-        "is one GitHub reads, and no mapping writes one twice"
+        f"ok {len(loaded)} workflows: every key at the top level, in a job, in a step, "
+        "under an `on` event and under `strategy` is one GitHub reads, and no mapping "
+        "writes one twice"
     )
     return 0
 

@@ -1460,6 +1460,43 @@ under **Reading, 2026-12-09 (after #308): `83cf9a8`, read at 15:26Z** above. The
 these same-second failures stays unconfirmed for the second Worker, whose build log the token
 here cannot read.
 
+## Reading, 2026-12-12: `51a705f`, read at 03:45Z
+
+Read at 03:45Z on 2026-12-12, on `51a705f` — the squash merge of PR #374, the commit that
+recorded the dashboard secret path and Workers Logs in the dispatch README, pushed at
+03:07Z — to see what the two connections do when that merge lands and whether the dispatch
+cron had changed. Both connections fired again, and both failed in the second they started.
+
+| Check run | Check run id | Build, started to completed | Conclusion |
+| --- | --- | --- | --- |
+| `Workers Builds: cloudflarediagnostictool-v1` | `150467354903` | `e7b24d89-b430-49fd-a0eb-671f7e82412e`, 03:07:32Z to 03:07:32Z | `failure` |
+| `Workers Builds: cloudflare-network-diagnostic-tool-v1-0` | `150467369281` | `ea633327-044b-47f2-82dd-7f0b86868d09`, 03:07:35Z to 03:07:35Z | `failure` |
+
+Both rows come from app `85455` and share one check suite, `132259300323`, and both carry
+`output.text: null` with `annotations_count: 0`, so neither check says why it failed. Each
+row's own start equals its own finish, and its `output.summary` names the build, which is
+where the two build IDs above come from.
+
+**The stranded pair is here too.** The same two names carry a second row each —
+`150467244186`, started at 03:07:12Z, and `150467262189`, started at 03:07:15Z — still
+`in_progress` when the list was read, and each names the same build ID as its completed row.
+The list therefore holds four `Workers Builds` rows for two builds. The eight checks ruleset
+`27486599` requires are `success`, and so are **Required checks on the tip of main are not
+red** and **Required checks match the ruleset**, so the two red rows blocked nothing.
+
+**The dispatch cron still throws the token error every quarter hour.**
+`main-health-dispatch` has no `GITHUB_DISPATCH_TOKEN` secret, so every `*/15 * * * *` run ends
+in the same exception. Workers Logs holds one event for each quarter hour on 2026-12-12,
+from 00:00:42Z to 03:45:42Z — sixteen runs — and every one carries the message
+`GITHUB_DISPATCH_TOKEN is not set` and the stack
+`at dispatch (file:///bundle/worker.js:42:11)` above
+`at Object.scheduled (file:///bundle/worker.js:25:11)`. Every event names script version
+`cbe97792-3eda-432b-866d-7f73d33cff70`. A run that dispatched would log
+`dispatched main-health-audit.yml on main at …`; no event for 2026-12-12 carries that line.
+
+The error behind the sub-second build failures stays unconfirmed for the second Worker, whose
+build log the token here cannot read.
+
 ## Reading, 2026-12-12: `e22b18f`, read at 04:43Z
 
 Read at 04:43Z on 2026-12-12, on `e22b18f` — the squash merge of PR #379, committed at

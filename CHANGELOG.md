@@ -44,7 +44,8 @@ entries have been removed. The first version in this repository is `1.0.0`.
   count is UTF-16 code units, so the `🪵` marker in the 2026-12-10 build log takes two of
   them: the app reports 132,180 for a record whose own character count is 132,179. The
   docstring now says the record holds the app's characters, and where the two numbers
-  part. `Tools/test_pin_runbook.py` pins it: a read holding that marker is pinned, and the
+  part. `CONTRIBUTING.md` repeated the claim, and now says where the two numbers part.
+  `Tools/test_pin_runbook.py` pins it: a read holding that marker is pinned, and the
   test reads the record's text, the one-unit difference and the count the summary prints.
 - `.github/workflows/pin-audit.yml`, `ruleset-audit.yml` and `verify-release-audit.yml`
   now replace an open issue's body instead of commenting below it. Each body named the

@@ -872,22 +872,23 @@ DRILL_TITLE = "AUDIT_DRILL_ISSUE"
 DRILL_PASS_CLAIM = "A run that passes closes this issue."
 # A pass proves only its own checkout: an older run can finish after a newer one has
 # already reported a failure, and a closer that closes there takes the newer report away.
-# Every audit's closer therefore reads the newest run the issue's body and comments name,
-# and closes only when that run is not newer than its own. `unread` is what goes wrong
+# Every step that closes an issue therefore reads the newest run the issue's body and
+# comments name, and closes only when that run is not newer than its own — main-health's
+# four closing steps as well as each audit's pass closer. `unread` is what goes wrong
 # without the read, `uncompared` without an id to compare against, and `unguarded` without
 # the comparison itself.
 NEWEST_RUN = {
     "unread": (
-        "the pass does not read the newest run the issue's body and comments name, so it "
-        "cannot tell the fault it fixed from one a newer run reported"
+        "does not read the newest run the issue's body and comments name, so it cannot "
+        "tell a fault it repaired from one a newer run reported"
     ),
     "uncompared": (
-        "the pass compares the newest report with no id of its own, so the guard reads an "
-        "empty value and every numeric test against it fails"
+        "compares the newest report with no id of its own, so the guard reads an empty "
+        "value and every numeric test against it fails"
     ),
     "unguarded": (
-        "the pass closes the issue without comparing that run with this one, so a run "
-        "that finished after a newer revision reported takes that report away"
+        "closes the issue without comparing that run with this one, so a run that "
+        "finished after a newer revision reported takes that report away"
     ),
 }
 # The scheduled audits: each asks GitHub what it stores, nothing gates on any of them, so
@@ -1502,6 +1503,15 @@ ISSUE_LAST_RUN = (
     "reported=$(printf '%s\\n%s\\n' \"$body\" \"$comments\" | grep -o "
     "'actions/runs/[0-9]*' | awk -F/ '{print $NF}' | sort -n | tail -1 || true)"
 )
+# The same read for a step that writes a body of its own: main-health's deadline,
+# pull-request and dispatcher steps compose the text they file in `$body`, so their read
+# keeps the issue's words in `issue_body` and `issue_comments` and leaves that body alone.
+# One read or the other, never neither: both name the newest run the same way.
+ISSUE_LAST_RUN_KEPT = (
+    "reported=$(printf '%s\\n%s\\n' \"$issue_body\" \"$issue_comments\" | grep -o "
+    "'actions/runs/[0-9]*' | awk -F/ '{print $NF}' | sort -n | tail -1 || true)"
+)
+ISSUE_LAST_RUN_FORMS = (ISSUE_LAST_RUN, ISSUE_LAST_RUN_KEPT)
 # The id that guard compares against, kept in a shell variable: compared as the expression
 # itself, the value is what shellcheck reads as an invalid number, and an unquoted expansion
 # there is the one place the step could compare the wrong thing.
@@ -4103,7 +4113,14 @@ past 65,536 characters is refused with a 422 that files nothing.
             condition = str(step.get("if") or "")
             step_env = step.get("env") if isinstance(step.get("env"), dict) else {}
             if "gh issue" in script:
-                reports.append({"script": script, "condition": condition, "env": step_env})
+                reports.append(
+                    {
+                        "script": script,
+                        "condition": condition,
+                        "env": step_env,
+                        "name": str(step.get("name") or ""),
+                    }
+                )
             if not invocation.search(script):
                 continue
             auditing += 1
@@ -5230,17 +5247,25 @@ past 65,536 characters is refused with a 422 that files nothing.
     # A pass proves only its own checkout. An older run can finish after a newer one has
     # reported a failure, and a closer that closes there takes the newer report away. An
     # audit whose entry declares `newest` reads the run every body and comment names, and
-    # closes only when its own run is the newest.
+    # closes only when its own run is the newest. Every step that closes an issue is held
+    # to it, not only the pass closer: main-health closes four issues, and a close in any
+    # of them can lose a report a newer run wrote.
     newest = audit.get("newest")
     if newest:
-        closer_script = pair[1][1]["script"]
-        for line, lost in (
-            (ISSUE_LAST_RUN, newest["unread"]),
-            (ISSUE_RUN_ID, newest["uncompared"]),
-            (ISSUE_NEWER_REPORT, newest["unguarded"]),
-        ):
-            if line not in closer_script:
-                fail(f"{label}: {lost}")
+        for entry in closers:
+            script = entry["script"]
+            who = (
+                f"the step {entry['name']!r}"
+                if entry.get("name")
+                else "a step that closes an issue"
+            )
+            for forms, lost in (
+                (ISSUE_LAST_RUN_FORMS, newest["unread"]),
+                ((ISSUE_RUN_ID,), newest["uncompared"]),
+                ((ISSUE_NEWER_REPORT,), newest["unguarded"]),
+            ):
+                if not any(form in script for form in forms):
+                    fail(f"{label}: {who} {lost}")
     if len(problems) == before:
         print(
             f"ok {label}: {audit['summary']}, with its own token, reporting its "

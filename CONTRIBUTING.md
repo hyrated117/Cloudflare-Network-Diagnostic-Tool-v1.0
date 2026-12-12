@@ -320,14 +320,16 @@ way — a second issue filed, or nothing closed. The rule pins that lookup whole
 `gh issue list` must be that exact `--limit 1000` command, so a comment cannot stand in for
 it, a command wrapped over two lines is not it, and a second lookup beside it fails rather
 than borrowing its arguments, and a line that drops the author is not it either. Every
-audit's closer also leaves the issue open when a newer run has written on it: it reads the
-newest run id the issue's body and comments name, since a run id only grows, and closes
-only when that run is not newer than itself, so a pass that finishes after a newer
+step that closes an issue also leaves it open when a newer run has written on it: it reads
+the newest run id the issue's body and comments name, since a run id only grows, and
+closes only when that run is not newer than itself, so a pass that finishes after a newer
 revision reported a failure cannot take that report away. `ISSUE_LAST_RUN`,
 `ISSUE_RUN_ID` and `ISSUE_NEWER_REPORT` pin the read, the id it compares against and the
 guard, and all five `SCHEDULED_AUDITS` entries declare them with `newest`, so an audit
-added without them fails `Validate`. Every step of `main-health-audit.yml` that closes an
-issue reads it the same way, because any of its four steps can close one. The
+added without them fails `Validate`. The rule holds every step whose script can close an
+issue, `main-health-audit.yml`'s four included: its pass closer reads `$body` and
+`$comments`, and the three steps that compose a body of their own read it through
+`issue_body` and `issue_comments`, so the read never overwrites the body they file. The
 reporter also names `GH_REPO: ${{ github.repository }}` in
 its own env: a failed checkout leaves `gh` no `origin` to infer the repository from, and that
 reporter is the step such a run reaches, so without it the body is written and nothing is

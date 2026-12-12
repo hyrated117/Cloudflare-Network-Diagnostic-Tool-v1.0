@@ -3622,6 +3622,145 @@ class KeyAuditNewestReportRule(unittest.TestCase):
         )
 
 
+class MainHealthNewestReportRule(unittest.TestCase):
+    """Every main-health step that closes an issue must read the newest report first.
+
+    main-health files and closes four issues, in four steps, and each can run while a newer
+    run has already written on its issue: a close in any of them takes that report away.
+    The rule held only the pass closer to the read and the guard, so the other three were
+    covered by nothing in this file even though the workflow carried them. Each step is now
+    dropped one of the three pinned lines in turn, and the rule must name that step.
+
+    The pass closer reads the issue under `body` and `comments`, the three other steps under
+    `issue_body` and `issue_comments`, because each composes a body of its own in `$body`.
+    The rule takes one of those two reads and never neither.
+    """
+
+    LABEL = ".github/workflows/main-health-audit.yml"
+    STEPS = (
+        "Close the audit issue when the audit passes",
+        "File one issue for a non-required check past its deadline",
+        "File one issue for a head with no Actions run",
+        "File or close the dispatcher issue",
+    )
+    PATTERN = "check-workflows.py imports PyYAML inside main()"
+
+    def setUp(self):
+        check_workflows.problems.clear()
+
+    def shipped(self):
+        """The audit as GitHub reads it, with the `on:` key spelled the way YAML 1.1
+        does."""
+        import yaml
+
+        path = pathlib.Path(__file__).resolve().parent.parent / self.LABEL
+        data = yaml.safe_load(path.read_text(encoding="utf-8"))
+        if True in data:  # PyYAML resolves the bare key `on` as the boolean True.
+            data["on"] = data.pop(True)
+        return data
+
+    def failures(self, data):
+        quiet(
+            check_workflows.check_scheduled_audit,
+            self.LABEL,
+            data,
+            check_workflows.SCHEDULED_AUDITS[2],
+        )
+        return check_workflows.problems
+
+    def closing_steps(self, data):
+        """Every step whose script can close an issue, in the order the job runs them."""
+        return [
+            step
+            for job in data["jobs"].values()
+            for step in job.get("steps") or []
+            if "gh issue close" in str(step.get("run") or "")
+        ]
+
+    def step(self, data, name):
+        return next(
+            step for step in self.closing_steps(data) if step.get("name") == name
+        )
+
+    def without(self, step, forms):
+        """`step` with every line carrying one of `forms` removed."""
+        step["run"] = "\n".join(
+            line
+            for line in step["run"].splitlines()
+            if not any(form in line for form in forms)
+        )
+
+    @unittest.skipUnless(HAVE_YAML, PATTERN)
+    def test_the_shipped_workflow_passes(self):
+        self.assertEqual(self.failures(self.shipped()), [])
+
+    @unittest.skipUnless(HAVE_YAML, PATTERN)
+    def test_the_workflow_has_four_steps_that_close_an_issue(self):
+        self.assertEqual(
+            [step.get("name") for step in self.closing_steps(self.shipped())],
+            list(self.STEPS),
+        )
+
+    @unittest.skipUnless(HAVE_YAML, PATTERN)
+    def test_each_closing_step_carries_one_of_the_two_reads(self):
+        # The read is one of the two pinned lines: the closer's, or the one the three steps
+        # that compose a body of their own use. A step with neither is named below.
+        for name in self.STEPS:
+            with self.subTest(step=name):
+                run = self.step(self.shipped(), name)["run"]
+                self.assertEqual(
+                    len(
+                        [
+                            form
+                            for form in check_workflows.ISSUE_LAST_RUN_FORMS
+                            if form in run
+                        ]
+                    ),
+                    1,
+                )
+
+    @unittest.skipUnless(HAVE_YAML, PATTERN)
+    def test_a_step_that_stops_reading_the_newest_report_fails(self):
+        for name in self.STEPS:
+            with self.subTest(step=name):
+                data = self.shipped()
+                step = self.step(data, name)
+                self.without(
+                    step,
+                    [
+                        form
+                        for form in check_workflows.ISSUE_LAST_RUN_FORMS
+                        if form in step["run"]
+                    ],
+                )
+                self.assertIn(
+                    f"the step {name!r} does not read the newest run",
+                    "\n".join(self.failures(data)),
+                )
+
+    @unittest.skipUnless(HAVE_YAML, PATTERN)
+    def test_a_step_without_an_id_of_its_own_fails(self):
+        for name in self.STEPS:
+            with self.subTest(step=name):
+                data = self.shipped()
+                self.without(self.step(data, name), [check_workflows.ISSUE_RUN_ID])
+                self.assertIn(
+                    f"the step {name!r} compares the newest report with no id of its own",
+                    "\n".join(self.failures(data)),
+                )
+
+    @unittest.skipUnless(HAVE_YAML, PATTERN)
+    def test_a_step_that_closes_without_comparing_fails(self):
+        for name in self.STEPS:
+            with self.subTest(step=name):
+                data = self.shipped()
+                self.without(self.step(data, name), [check_workflows.ISSUE_NEWER_REPORT])
+                self.assertIn(
+                    f"the step {name!r} closes the issue without comparing that run",
+                    "\n".join(self.failures(data)),
+                )
+
+
 class VerifyReleaseAuditRule(PinAuditRule):
     """The verify-release audit, whose reporter keeps the pin audit's branch chain.
 

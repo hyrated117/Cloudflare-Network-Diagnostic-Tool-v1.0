@@ -87,12 +87,18 @@ entries have been removed. The first version in this repository is `1.0.0`.
   newer one has reported a failure, and a close there took that report away. Main-health's
   read sits in every step that closes an issue, because a close in any of them can lose a
   newer report.
-- `Tools/check-workflows.py` holds every audit's closer to that guard: the read, the run id
-  and the comparison are one `NEWEST_RUN` dict that all five `SCHEDULED_AUDITS` entries
-  declare as `newest`, so an audit added without it fails `Validate` instead of closing a
-  newer report. `Tools/test_check_workflows.py` pins all five declarations and gives its
-  shared closer fixture the same three lines, which is 2 new cases beside the 4 that cover
-  the rule itself.
+- `Tools/check-workflows.py` holds every step that can close an issue to that guard, not
+  only each audit's pass closer: `main-health-audit.yml`'s other three closing steps
+  carried the read and the comparison, and no rule in the repository judged them, so a
+  line dropped from one of them would have closed a newer report unnoticed. The rule finds
+  every step whose script runs `gh issue close`, takes either the pass closer's read or the
+  `issue_body`/`issue_comments` read the three steps that compose a body of their own use,
+  and names the step that lost a line. The read, the run id and the comparison are one
+  `NEWEST_RUN` dict that all five `SCHEDULED_AUDITS` entries declare as `newest`, so an
+  audit added without it fails `Validate` instead of closing a newer report.
+  `Tools/test_check_workflows.py` pins all five declarations, gives its shared closer
+  fixture the same three lines, and drops each of the four main-health steps' three lines
+  in turn, which is 6 new cases beside the 4 that cover the rule itself.
 - `Tools/pin-runbook.py`'s docstring said the record's character count is the app's
   `totalChars`, and that holds only while the read holds no character past `U+FFFF`. That
   count is UTF-16 code units, so the `🪵` marker in the 2026-12-10 build log takes two of

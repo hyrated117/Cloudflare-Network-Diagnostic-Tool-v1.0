@@ -195,9 +195,9 @@ say here still runs, and a check added tomorrow needs no entry here to run.
   is past the 30 newest issues `gh` answers with and keeps the audit issue — open since the
   first failure, and so the first off that page — on it, and whose author names the account
   that filed it, while a comment or a second lookup beside the pinned line fails rather
-  than standing in for it, and each audit's closer reads the newest run id the issue
-  names and leaves it open when a newer run wrote there, so an older pass cannot close a
-  newer report, and the reporter refreshes
+  than standing in for it, and every step that can close an issue reads the newest run id
+  the issue names and leaves it open when a newer run wrote there, so an older pass cannot
+  close a newer report, and the reporter refreshes
   it by replacing the body, because a comment per run would bury the set a reader comes
   for; `Tools/check-workflows.py` names each audit's form in its
   `SCHEDULED_AUDITS` entry, fails the other one, and holds an entry that sets

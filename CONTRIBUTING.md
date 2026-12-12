@@ -226,7 +226,7 @@ must be in a family, named in `NOT_HERE` with the workflow that runs it, or name
 belongs to the release procedure, `version_sites.py` is a module the version tools
 import, and `validate-json.py` is a skip because `ci.yml` runs it with a path.
 
-`Tools/check-workflows.py` uses the same pinned PyYAML and asserts 30 things that fail
+`Tools/check-workflows.py` uses the same pinned PyYAML and asserts 31 things that fail
 silently on GitHub. A `branches:` filter on `pull_request` only matches a pull request whose
 base is listed, so with `main` as the one long-lived branch it still skips a pull request
 opened from a fork against its own branch; in `ci.yml`, `codeql.yml`, `dependency-review.yml`
@@ -1279,6 +1279,14 @@ The second `Checks:` paragraph is the local run on the same commit: how many fil
 `Tools/run-tests.py` passed and how many it left elsewhere, any focused test by name, and
 each gate that exits 0. It is not a copy of the CI rows, and it is the only place a check
 that CI cannot run is recorded.
+
+`Tools/check-merge-message.py <commit>` reads that commit's rows and says which required
+row the paragraph leaves out and which red row it does not call out as not required, so a
+message is judged by a command rather than by a reader's memory. `--message` takes a draft,
+`--rows` a saved answer, and the self-test beside the script holds what the judgement
+means. The message has no file in the tree, so no run reads a draft before the merge.
+`main-health-audit.yml` judges the message on the tip of `main` on every run, and files
+one issue when its paragraph does not match its rows.
 
 ## Version bumps
 

@@ -487,8 +487,9 @@ also writes the body itself whenever the script composed none — a failed check
 unreadable script, or one that exited nonzero — the failure it is there for, and without a
 body of its own it would die before `gh` and file nothing. The script also caps what it
 quotes: an issue body past 65,536 characters is refused with a 422 that leaves nothing filed,
-so it keeps the first twenty lines of output, each cut to 500 characters, and says what it
-left out rather than letting a short list read as the whole finding. The cap is
+so it keeps the output's first lines while they fit 20,000 bytes, keeps its last ten lines,
+and cuts a line past 500 bytes to its start and its end, saying what it left out rather than
+letting a short list read as the whole finding. The cap is
 `Tools/cap-issue-body.sh`, which the pin and main-health reporters run too, and the rule
 holds each of those to the guarded call — the script is read only when the tree has it, since
 a failed checkout leaves neither it nor a log — so every audit cuts the same way and a later

@@ -1374,11 +1374,11 @@ ISSUE_LOOKUP = (
     '--jq ".[] | select(.title == \\"$AUDIT_ISSUE\\") | .number" | head -1)'
 )
 # The cap a reporter that writes its own body applies to what it quotes, pinned as the three
-# lines it is. `Tools/cap-issue-body.sh` keeps the first lines of the output, each cut to a
-# width, and says what it left out, because a body past 65,536 characters is refused with a
-# 422 and `gh issue create` then files nothing at all. The guard is part of the pin: a
-# failed checkout leaves no script, and the step that reports that failure must still file a
-# body. The ruleset and main-health audits' bodies are composed in
+# lines it is. `Tools/cap-issue-body.sh` keeps the output's first lines and its last, keeps
+# both ends of a line past its width, and says what it left out, because a body past 65,536
+# characters is refused with a 422 and `gh issue create` then files nothing. The guard is
+# part of the pin: a failed checkout leaves no script, and the step that reports that failure
+# must still file a body. The ruleset and main-health audits' bodies are composed in
 # `Tools/ruleset-audit-issue.sh`
 # and `Tools/main-health-issue.sh`, which apply the same cap, and their self-tests hold them
 # there.

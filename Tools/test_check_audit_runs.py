@@ -44,7 +44,10 @@ the change rather than about `main`: the file is only in the tree under review, 
 no success to age and no run at the tip, and the merge is what creates the first. Pinned
 here: a contents lookup answering 404 makes that audit `waiting` in both places and the run
 passes, the same file on `main` with no green run still fails, and a lookup that cannot be
-read excuses nothing.
+read excuses nothing. The lookup is asked at the commit being judged and kept per commit,
+so a 404 read at one tip cannot excuse the next, and it is never asked for an audit that
+has succeeded before: a workflow that leaves `main` has no run at the tip to find and that
+is the merge this exists to report.
 
 The window is pinned too. A tip whose merge landed seconds ago is passed over as
 `waiting`, because GitHub writes the four audit runs just after the push and another
@@ -4017,6 +4020,51 @@ class Merges(unittest.TestCase):
         )
         self.assertEqual(status, 1)
         self.assertIn("key-drift-audit.yml has no successful run at all", err)
+
+    def test_an_audit_with_an_older_success_is_not_excused_by_a_404(self):
+        # A workflow that left `main` still has its successes there, and the fixture's is
+        # fresh. That is not the shape of an audit a change adds, so the file being gone
+        # does not excuse the missing run at the tip.
+        status, out, err = run_main(
+            request=replies(healthy(**{
+                "key-drift-audit.yml/runs?branch=main&head_sha": (runs(), None),
+                "/contents/.github/workflows/key-drift-audit.yml": (
+                    None, "api.github.com answered HTTP 404"
+                ),
+            }))
+        )
+        self.assertEqual(status, 1)
+        self.assertIn(
+            f"FAIL: key-drift-audit.yml has no run at the tip of main, {TIP[:7]}", err
+        )
+        self.assertNotIn("not on main yet", out)
+
+    def test_the_contents_lookup_asks_the_commit_being_judged(self):
+        # `main` can move between reading its tip and this lookup, so the question is put to
+        # the commit this run judges: a 404 read at an earlier tip cannot excuse a later one.
+        seen = []
+        answers = replies(healthy(**{
+            "key-drift-audit.yml": (counted(0), None),
+            "key-drift-audit.yml/runs?branch=main&head_sha": (runs(), None),
+            "/contents/.github/workflows/key-drift-audit.yml": (
+                None, "api.github.com answered HTTP 404"
+            ),
+        }))
+
+        def request(url, token=None):
+            seen.append(url)
+            return answers(url, token)
+
+        status, _, err = run_main(request=request)
+        self.assertEqual(status, 0, err)
+        lookups = [url for url in seen if "/contents/" in url]
+        # `main` is asked for the freshness line and the tip for the merge, so the answer is
+        # kept per audit and ref: one entry per audit would have answered the second with
+        # the first, which is the stale 404 this test is about.
+        self.assertEqual(
+            sorted(url.rsplit("?ref=", 1)[-1] for url in lookups),
+            sorted([check_audit_runs.MAIN, TIP]),
+        )
 
     def test_the_tip_an_audit_has_no_run_at_fails_and_names_it(self):
         status, out, err = run_main(

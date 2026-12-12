@@ -157,12 +157,15 @@ The audit a change *adds* is the one case this cannot judge, and judging it is a
 about the change rather than about `main`. A workflow that is only in the tree under review
 has no success on `main` to age and no run at the tip to find, so the pull request adding it
 could never pass this step: the merge landing it is what creates its first run. So one
-lookup asks GitHub whether the workflow file is on `main` at all, and it is asked only for
-an audit with no success there, which is the only shape that case has. A 404 says the file
-is not on the branch, and the audit is `waiting` instead: the line says the merge landing it
-creates its first run and this check judges it from then on. An answer that cannot be read
-is no answer, so an outage cannot turn a silent audit into a waiting one, and the order of
-requests is unchanged for a repository whose audits all run.
+lookup asks GitHub whether the workflow file is on `main` at all. It is asked at the commit
+this run judges, so an answer read at an earlier tip cannot excuse a tip that carries the
+file, and only for an audit with no success on `main` at all: one that has succeeded before
+and has no run at this tip is the merge this exists to report, even when its file has since
+left the branch. A 404 says the file is not at that commit, and the audit is `waiting`
+instead: the line says the merge landing it creates its first run and this check judges it
+from then on. An answer that cannot be read is no answer, so an outage cannot turn a silent
+audit into a waiting one, and the order of requests is unchanged for a repository whose
+audits all run.
 
 A failing judgment is read twice: if `main` advanced between reading its tip and reading
 the audits' runs there, the newer commit's run is the one that covers the merge, so the
@@ -1426,17 +1429,19 @@ def runs_at_url(repo, workflow, sha, branch=MAIN):
     )
 
 
-def contents_url(repo, workflow, branch=MAIN):
-    """Whether one workflow file is on the branch, asked only for an audit that never ran.
+def contents_url(repo, workflow, ref=MAIN):
+    """Whether one workflow file is at a ref, asked only for an audit with no success.
 
-    A 404 is the answer this reads for: the file is not on the branch, so the audit has no
-    run there and the merge landing it creates the first — the one case where a fault about
-    a missing success or a missing run at the tip is a fault about a change that has not
-    landed yet.
+    `ref` is the commit being judged in the tip check, so the answer is about that commit
+    rather than about wherever `main` pointed when the run started, and `main` itself in the
+    repair mode, which dispatches there. A 404 is the answer this reads for: the file is not
+    at that ref, so the audit has no run there and the merge landing it creates the first —
+    the one case where a fault about a missing success or a missing run at the tip is a
+    fault about a change that has not landed yet.
     """
     return (
         f"https://api.github.com/repos/{repo}/contents/"
-        f".github/workflows/{workflow}?ref={branch}"
+        f".github/workflows/{workflow}?ref={ref}"
     )
 
 
@@ -2001,26 +2006,28 @@ def main(argv=None, request=None, send=None, now=None, pause=None):
         press.append(message)
         print(message, file=sys.stderr if problem else sys.stdout)
 
-    # Whether an audit is on `main` at all, asked once per audit and only when there is no
-    # success to judge: that is the shape of a workflow the tree under review adds, which has
-    # no run on `main` to age or to find at the tip. Both faults would then be reported
-    # against a change that has not landed, so the audit waits instead, from the merge that
-    # lands it. Zero requests are spent on a repository whose audits all run, and an answer
-    # this cannot read is no answer, so an outage cannot excuse a silent audit.
+    # Whether an audit's workflow file is at the commit being judged, asked once per audit
+    # and commit and only when there is no success to judge: that is the shape of a workflow
+    # the tree under review adds, which has no run on `main` to age or to find at the tip.
+    # Both faults would then be reported against a change that has not landed, so the audit
+    # waits instead, from the merge that lands it. The answer is kept per commit because the
+    # tip can move between the read and this lookup, and a 404 read at one commit must not
+    # excuse the next. Zero requests are spent on a repository whose audits all run, and an
+    # answer this cannot read is no answer, so an outage cannot excuse a silent audit.
     on_main = {}
 
-    def here(name):
-        if name not in on_main:
-            body, problem = (request or ask)(contents_url(args.repo, name), token)
+    def here(name, ref):
+        if (name, ref) not in on_main:
+            body, problem = (request or ask)(contents_url(args.repo, name, ref), token)
             if problem is None and not (isinstance(body, dict) and body.get("path")):
                 problem = "api.github.com returned something this cannot read (not a file)"
             if problem is None:
-                on_main[name] = True
+                on_main[(name, ref)] = True
             elif "HTTP 404" in problem:
-                on_main[name] = False
+                on_main[(name, ref)] = False
             else:
-                on_main[name] = None
-        return on_main[name]
+                on_main[(name, ref)] = None
+        return on_main[(name, ref)]
 
     # A recorded start dates the cron that landed with it, and the wait a schedule with no
     # run is given is measured from that moment, so an edit to either half alone leaves a
@@ -2047,7 +2054,7 @@ def main(argv=None, request=None, send=None, now=None, pause=None):
             body, problem = success(name)
             if problem is None:
                 run = newest_success(body)
-                if run is None and here(name) is False:
+                if run is None and here(name, MAIN) is False:
                     # A workflow `main` does not carry cannot be dispatched there, so a
                     # press that would start it has nothing to offer this audit.
                     continue
@@ -2078,7 +2085,7 @@ def main(argv=None, request=None, send=None, now=None, pause=None):
         if problem:
             state = None
             message = f"{name}: {problem}, so nothing is known about it"
-        elif newest_success(body) is None and here(name) is False:
+        elif newest_success(body) is None and here(name, MAIN) is False:
             state = "new"
             message = (
                 f"{name} is not on {MAIN} yet, so it has never run there: the merge that "
@@ -2621,13 +2628,20 @@ def main(argv=None, request=None, send=None, now=None, pause=None):
                     )
                 else:
                     state, message = coverage(name, tip, shas)
-                    if state is False and here(name) is False:
-                        state = "new"
-                        message = (
-                            f"{name} is not on {MAIN} yet, so it has no run at "
-                            f"{tip['sha'][:7]} to judge: the merge that lands it creates "
-                            "its first run there"
-                        )
+                    if state is False:
+                        # The excuse is for a workflow `main` does not carry at all. An
+                        # audit that has succeeded before and has no run at this tip is
+                        # the merge this exists to report, even when its file has since
+                        # left the branch, so the success is read before the lookup.
+                        served, trouble = success(name)
+                        if trouble is None and newest_success(served) is None:
+                            if here(name, tip["sha"]) is False:
+                                state = "new"
+                                message = (
+                                    f"{name} is not on {MAIN} yet, so it has no run at "
+                                    f"{tip['sha'][:7]} to judge: the merge that lands it "
+                                    "creates its first run there"
+                                )
                     judgements[name] = (state, message)
             if not any(state is False for state, _ in judgements.values()):
                 break

@@ -14,7 +14,8 @@ What is pinned, per branch:
 - a `stalled: ` line files the issue, and its body quotes one bullet per line read: the
   finding is the age of a dispatch, and the line says what that age is;
 - a `state: complete` log with no stall line closes the issue, and the comment names the
-  run that closed it and says another stop files a new issue;
+  run that closed it, says two dispatches inside the bound is a timer and not one press,
+  and says another stop files a new issue;
 - an empty log, a missing one, or one that says `state: incomplete` closes nothing: a read
   that could not answer is not a clear, and a step that never ran leaves no state at all —
   closing on either would end a fault nobody repaired — so the plan carries the sentence
@@ -49,9 +50,10 @@ STALLED = (
 )
 CLAIM = "has stopped starting this workflow inside the bound it gives it"
 CANNED = f"The main health audit was drilled with simulate_dispatcher on run {URL}."
+CLEAR = f"on run {URL} found two dispatches inside the bound"
 NOTICE = (
-    "no complete answer was read on this run, so no finding here is not a clear: the "
-    "dispatcher issue stays open for a run that can judge the timer"
+    "no clear was read on this run, so no finding here is not a clear: the dispatcher "
+    "issue stays open for a run that can judge the timer"
 )
 
 
@@ -141,10 +143,10 @@ class DispatcherIssueRule(unittest.TestCase):
         self.assertIn(f"- {STALLED}\n", body)
         self.assertIn("- a second dispatch also stopped\n", body)
 
-    def test_a_dispatch_inside_the_bound_closes_the_issue(self):
+    def test_two_dispatches_inside_the_bound_close_the_issue(self):
         run = self.compose(
-            journal="ok: main-health-dispatch started main-health-audit.yml on main 4m ago\n"
-            "state: complete\n"
+            journal="ok: main-health-dispatch started main-health-audit.yml on main 4m ago, "
+            "and 2 dispatches are inside it\nstate: complete\n"
         )
         self.assert_planned(run)
         plan = self.plan(run)
@@ -153,7 +155,8 @@ class DispatcherIssueRule(unittest.TestCase):
         self.assertEqual(plan["cleanup"], "yes")
         self.assertNotIn("notice", plan)
         comment = self.written(self.comment)
-        self.assertIn(f"on run {URL} found a dispatch inside the bound", comment)
+        self.assertIn(CLEAR, comment)
+        self.assertIn("One press of Run workflow leaves one run", comment)
         self.assertIn("Another stop files a new issue.", comment)
         self.assertEqual(self.written(self.body), "")
         # A run that is not a drill clears a drill's issue even when it closed a real one.
@@ -190,6 +193,20 @@ class DispatcherIssueRule(unittest.TestCase):
         self.assert_planned(run)
         self.assertEqual(self.plan(run)["action"], "keep")
 
+    def test_one_dispatch_inside_the_bound_closes_nothing(self):
+        # A drill's press and a press on **Run workflow** both leave one run, and the
+        # checker says so with `state: incomplete`. Reading it as a clear is what closed a
+        # real finding on 2026-12-12.
+        run = self.compose(
+            journal="unknown: the newest run began 2m ago, but it is the only one there\n"
+            "state: incomplete\n"
+        )
+        self.assert_planned(run)
+        plan = self.plan(run)
+        self.assertEqual(plan["action"], "keep")
+        self.assertEqual(plan["notice"], NOTICE)
+        self.assertEqual(self.written(self.comment), "")
+
     # ---------------------------------------------------------------- the drill
 
     def test_a_drilled_run_files_under_the_drill_title_and_says_so_first(self):
@@ -209,13 +226,13 @@ class DispatcherIssueRule(unittest.TestCase):
         self.assertEqual(self.written(self.cleanup), "")
 
     def test_a_drilled_clear_closes_under_the_drill_title_too(self):
-        run = self.compose(journal="ok: a dispatch inside the bound\nstate: complete\n", drill="true")
+        run = self.compose(journal="ok: two dispatches inside the bound\nstate: complete\n", drill="true")
         self.assert_planned(run)
         plan = self.plan(run)
         self.assertEqual(plan["action"], "close")
         self.assertEqual(plan["title"], "drill")
         self.assertEqual(plan["cleanup"], "no")
-        self.assertIn(f"on run {URL} found a dispatch inside the bound", self.written(self.comment))
+        self.assertIn(CLEAR, self.written(self.comment))
 
     def test_a_drill_flagged_false_is_an_ordinary_run(self):
         # A plain dispatch renders `false` and a scheduled run renders nothing at all.
@@ -228,7 +245,7 @@ class DispatcherIssueRule(unittest.TestCase):
             self.assertFalse(self.written(self.body).startswith(CANNED))
 
     def test_a_run_that_is_not_a_drill_closes_an_issue_a_drill_left_behind(self):
-        run = self.compose(journal="ok: a dispatch inside the bound\nstate: complete\n")
+        run = self.compose(journal="ok: two dispatches inside the bound\nstate: complete\n")
         self.assert_planned(run)
         cleanup = self.written(self.cleanup)
         self.assertIn(f"on run {URL} judged the timer for real", cleanup)

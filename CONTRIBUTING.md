@@ -196,9 +196,11 @@ python3 Tools/pin-runbook.py --live <doc-as-served.md> --outline <block-outline.
     --revision <n>
 ```
 
-The record is written byte for byte, so its character count is the app's `totalChars`; the
-runbook is its body, with the app's blank line above the seals and the seals themselves
-dropped. The digest is the record's own, the state pins the outline's own beside it, and
+The record is written byte for byte, so it holds the app's own characters; the app's
+`totalChars` is not their count, since it counts UTF-16 code units and a character past
+`U+FFFF` takes two of them. The runbook is its body, with the app's blank line above the
+seals and the seals themselves dropped. The digest is the record's own, the state pins the
+outline's own beside it, and
 `recorded` is the day of the read — today, unless `--recorded <day>` says otherwise. The
 guard then runs on what was written, with the read and its revision, so a re-pin is one
 command and its own check, and the outline it reads is the one the run `Validate` makes

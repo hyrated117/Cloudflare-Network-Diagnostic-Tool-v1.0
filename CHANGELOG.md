@@ -21,6 +21,14 @@ entries have been removed. The first version in this repository is `1.0.0`.
   at the line of the repeat, because the loader keeps the last and drops the first
   without a word. `Tools/test_check_workflows.py` covers each level, the repeated keys
   and the shipped workflows. This takes the workflow-check count from 27 to 29.
+- `Tools/check-workflows.py` now holds the keys under `on:` and under a job's `strategy` to
+  the same rule. A misspelled event (`pull_requests:`), a filter GitHub does not read
+  (`pull_request: {branch: main}`), a `workflow_dispatch` input key, a `workflow_call`
+  output or secret key, a schedule entry other than `cron`, and a strategy key other than
+  `fail-fast`, `matrix` or `max-parallel` each fail. Every one parses and is dropped without
+  a word, so the workflow never runs for the event, runs on every branch when a filter was
+  meant, or runs with no matrix axis at all. The rule count does not change: these are the
+  same rule's keys, one level deeper.
 - `docs/Workers-Builds.outline.txt` is the block outline the app served beside the runbook
   at the pinned revision, and `docs/Workers-Builds.state` pins its digest in an `outline`
   line. `Tools/check-runbook-copies.py` reads it on every run with no flags — the run the

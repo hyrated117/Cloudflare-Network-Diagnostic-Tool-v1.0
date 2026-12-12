@@ -23,6 +23,11 @@ entries have been removed. The first version in this repository is `1.0.0`.
   state's own line. `Tools/pin-runbook.py` writes the file and the digest with the copies,
   so one read of the doc re-pins all four.
 
+### Changed
+- `.github/FUNDING.yml` gives the funding button a real link, the Stripe payment page
+  `https://buy.stripe.com/3cIcN70L1fjUcmG8jC5AQ04`, where the file held the placeholder
+  `https://your-donation-link.com`. The other entries stay commented out.
+
 ## [1.0.2] - 2026-12-10
 
 ### Added

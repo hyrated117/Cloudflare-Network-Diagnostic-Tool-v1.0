@@ -4544,6 +4544,30 @@ class DeadlineEscalationRule(unittest.TestCase):
         self.assertIn("never closes its issue", problems[0])
 
     @unittest.skipUnless(HAVE_YAML, "check-workflows.py imports PyYAML inside main()")
+    def test_a_step_that_reads_a_staged_pass_fails(self):
+        # `simulate_partial` replaces the log the audit wrote, so a step that reads it as a
+        # judgment closes the deadline issue over a tip nothing judged.
+        data = self.shipped()
+        step = self.escalator(data)
+        step["run"] = step["run"].replace("${{ inputs.simulate_partial }}", "", 1)
+        problems = self.failures(data)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("would close the issue a real deadline filed", problems[0])
+
+    @unittest.skipUnless(HAVE_YAML, "check-workflows.py imports PyYAML inside main()")
+    def test_a_step_that_never_refreshes_an_open_body_fails(self):
+        # The set of checks past the deadline can grow while the issue is open: a step that
+        # files once and leaves the body alone names only the first of them.
+        data = self.shipped()
+        step = self.escalator(data)
+        step["run"] = step["run"].replace(
+            'gh issue edit "$number" --body "$body"', "true", 1
+        )
+        problems = self.failures(data)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("named nowhere a reader looks", problems[0])
+
+    @unittest.skipUnless(HAVE_YAML, "check-workflows.py imports PyYAML inside main()")
     def test_a_step_that_ignores_a_stopped_walk_fails(self):
         # A walk that stopped on its budget dated nothing past the deadline it stopped
         # short of, so the run's silence is not a clear and the issue has to stay open.
@@ -4590,6 +4614,60 @@ class DeadlineEscalationRule(unittest.TestCase):
         problems = self.failures(data)
         self.assertEqual(len(problems), 1, problems)
         self.assertIn("does not set `GH_TOKEN", problems[0])
+
+
+class PullRequestBodyRule(unittest.TestCase):
+    """The pull-request issue names the heads stalled now, not the ones it was filed for.
+
+    The step filed one issue and left its body alone while that issue stayed open, so a
+    second head to stall was named nowhere a reader looks. It rewrites the body when the
+    bullets differ, and these cases hold that refresh in place.
+    """
+
+    AUDIT = check_workflows.SCHEDULED_AUDITS[2]
+    LABEL = ".github/workflows/main-health-audit.yml"
+
+    def setUp(self):
+        check_workflows.problems.clear()
+
+    def shipped(self):
+        import yaml
+
+        path = pathlib.Path(__file__).resolve().parent.parent / self.LABEL
+        data = yaml.safe_load(path.read_text(encoding="utf-8"))
+        if True in data:
+            data["on"] = data.pop(True)
+        return data
+
+    def filer(self, data):
+        steps = next(iter(data["jobs"].values()))["steps"]
+        return next(
+            step
+            for step in steps
+            if "pr-runs.log" in str(step.get("run") or "")
+            and "issue create" in str(step.get("run") or "")
+        )
+
+    def failures(self, data):
+        quiet(check_workflows.check_scheduled_audit, self.LABEL, data, self.AUDIT)
+        return check_workflows.problems
+
+    @unittest.skipUnless(HAVE_YAML, "check-workflows.py imports PyYAML inside main()")
+    def test_the_shipped_step_passes(self):
+        self.assertEqual(self.failures(self.shipped()), [])
+
+    @unittest.skipUnless(HAVE_YAML, "check-workflows.py imports PyYAML inside main()")
+    def test_a_step_that_never_refreshes_an_open_body_fails(self):
+        # A second head can stall while the issue is open: a step that files once and leaves
+        # the body alone names only the first of them.
+        data = self.shipped()
+        step = self.filer(data)
+        step["run"] = step["run"].replace(
+            'gh issue edit "$number" --body "$body"', "true", 1
+        )
+        problems = self.failures(data)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("named nowhere a reader looks", problems[0])
 
 
 class CloserClaimRule(unittest.TestCase):

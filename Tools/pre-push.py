@@ -56,6 +56,7 @@ repositories.
 """
 
 import argparse
+import os
 import pathlib
 import subprocess
 import sys
@@ -123,16 +124,19 @@ def git_lines(*args, cwd=ROOT):
 
 
 def git_paths(*args, cwd=ROOT):
-    """Every path one read-only git command printed, NUL-delimited and left as bytes.
+    """Every path one read-only git command printed, NUL-delimited and read as text.
 
     `--name-only` quotes and escapes a name it cannot print as plain ASCII, so a newline
     read would hand `rev-list` a pathspec that names no file. `-z` prints each name as it
-    is, which is also the form the pathspec and the diff below need.
+    is, which is also the form the pathspec and the diff below need. Git writes those
+    names as bytes, so the read is a bytes read, and `os.fsdecode` turns each name into
+    the text the arguments list takes: a bytes argument has no encoding on Windows, and
+    the command would fail there.
     """
     done = subprocess.run(["git", *args], cwd=str(cwd), capture_output=True)
     if done.returncode != 0:
         return []
-    return [path for path in done.stdout.split(b"\0") if path]
+    return [os.fsdecode(path) for path in done.stdout.split(b"\0") if path]
 
 
 def patch_id(*args, cwd=ROOT):

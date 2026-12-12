@@ -139,6 +139,27 @@ CAP = (
     "fi\n"
 )
 
+def body_refresh(path):
+    """The lines a reporter uses to replace an open body only when its findings differ.
+
+    The findings are the lines the body quotes, so the open issue's own quoted lines are
+    what they are compared against: the opening line names the run, which changes every
+    run, and a step that always edited would rewrite the same set every night.
+    """
+    return (
+        f"findings=$(sed -n 's/^    //p' {path})\n"
+        'if [ -z "$number" ]; then\n'
+        f'  gh issue create --title "$AUDIT_ISSUE" --body-file {path}\n'
+        "else\n"
+        "  open=$(gh issue view \"$number\" --json body --jq '.body' | "
+        "sed -n 's/^    //p')\n"
+        '  if [ "$open" != "$findings" ]; then\n'
+        f'    gh issue edit "$number" --body-file {path}\n'
+        "  fi\n"
+        "fi"
+    )
+
+
 SHA = "a" * 40
 DIGEST = "b" * 64
 
@@ -445,7 +466,7 @@ class SuiteRunnerRule(unittest.TestCase):
     def setUp(self):
         check_workflows.problems.clear()
 
-    def tree(self, runner=RUNNER, files=("test_a.py", "check-version.py"), runner_file=True, guide=GUIDE, readme=GUIDE, contributing=GUIDE):
+    def tree(self, runner=RUNNER, files=("test_a.py", "check-version.py", "test_pre_push.py"), runner_file=True, guide=GUIDE, readme=GUIDE, contributing=GUIDE):
         root = tempfile.TemporaryDirectory()
         self.addCleanup(root.cleanup)
         tools = pathlib.Path(root.name) / "Tools"
@@ -533,6 +554,13 @@ class SuiteRunnerRule(unittest.TestCase):
 
     def test_a_step_passing_its_own_argument_passes(self):
         run = "python Tools/run-tests.py\npython Tools/test_a.py --deep"
+        self.assertEqual(self.problems_for(self.tree(), run), [])
+
+    def test_a_step_rerunning_a_check_where_the_suite_cannot_passes(self):
+        # The pre-push read fails on Windows and works on Linux, so `ci.yml` runs that one
+        # file there. The reason is one line in RECHECKS rather than a second list of the
+        # suite, and this pins the entry that makes the step legal.
+        run = "python Tools/run-tests.py\npython Tools/test_pre_push.py"
         self.assertEqual(self.problems_for(self.tree(), run), [])
 
     def test_a_comment_naming_a_file_is_not_a_step(self):
@@ -2816,22 +2844,26 @@ class ScheduledAuditRule:
         )
 
     def test_a_report_that_cannot_open_the_issue_fails(self):
-        self.assert_fails(
-            self.workflow(
-                env=self.token(),
-                reporter=self.reporter(run=LOOKUP + "\n" + CAP + "gh issue comment 7 --body x"),
-            ),
+        # A reporter that reaches for a comment instead of opening the issue: the first
+        # failure of all is then written where no issue exists yet. The same edit is also
+        # the other form beside a replaced body, so two rules name it and neither hides
+        # the other.
+        run = self.reporter()["run"].replace("gh issue create", "gh issue comment")
+        self.assert_reports(
+            self.workflow(env=self.token(), reporter=self.reporter(run=run)),
             "cannot open an issue",
         )
 
     def test_a_report_that_cannot_refresh_the_issue_fails(self):
+        # The same step with its replacement taken out: a second failure is then reported
+        # nowhere once the first one's issue is open.
+        run = "\n".join(
+            line
+            for line in self.reporter()["run"].splitlines()
+            if "issue edit" not in line
+        )
         self.assert_fails(
-            self.workflow(
-                env=self.token(),
-                reporter=self.reporter(
-                    run=LOOKUP + "\n" + CAP + "gh issue create --title audit --body x"
-                ),
-            ),
+            self.workflow(env=self.token(), reporter=self.reporter(run=run)),
             "cannot refresh the issue",
         )
 
@@ -2849,19 +2881,44 @@ class ScheduledAuditRule:
 
     def test_a_report_that_refreshes_with_the_other_form_fails(self):
         # Each audit names how a later failure reaches the issue the first one filed: a
-        # comment for the two that run daily, a replaced body for the one every merge runs.
-        # The other form is a failure, so neither can drift into it.
-        run = self.reporter()["run"].replace("gh issue comment", "gh issue edit")
+        # replaced body, which always reads as what this run found. The other form is a
+        # failure, so no audit can drift back into a comment per run.
+        run = self.reporter()["run"].replace("gh issue edit", "gh issue comment")
         self.assert_fails(
             self.workflow(env=self.token(), reporter=self.reporter_as(run)),
             "cannot refresh the issue",
         )
 
     def test_a_report_that_refreshes_both_ways_fails(self):
-        run = self.reporter()["run"] + "\ngh issue edit 7 --body x"
+        run = self.reporter()["run"] + "\ngh issue comment 7 --body x"
         self.assert_fails(
             self.workflow(env=self.token(), reporter=self.reporter_as(run)),
-            "also runs `gh issue edit`",
+            "also runs `gh issue comment`",
+        )
+
+    def test_a_report_that_rewrites_without_reading_the_open_body_fails(self):
+        # The opening line names the run, so a step that always edits rewrites the same
+        # finding set every night. Reading what the open issue quotes is what lets a
+        # repeated set write nothing.
+        run = "\n".join(
+            line
+            for line in self.reporter()["run"].splitlines()
+            if "gh issue view" not in line
+        )
+        self.assert_fails(
+            self.workflow(env=self.token(), reporter=self.reporter(run=run)),
+            "never reads the open issue's own quoted lines",
+        )
+
+    def test_a_report_that_rewrites_every_run_fails(self):
+        run = "\n".join(
+            line
+            for line in self.reporter()["run"].splitlines()
+            if check_workflows.ISSUE_BODY_DIFFERS not in line
+        )
+        self.assert_fails(
+            self.workflow(env=self.token(), reporter=self.reporter(run=run)),
+            "never compares the two before it rewrites the body",
         )
 
     def test_a_dropped_close_step_fails(self):
@@ -2900,9 +2957,9 @@ class ScheduledAuditRule:
                 env=self.token(),
                 reporter=self.reporter(
                     run="set -o pipefail\n"
-                    + self.body_call()
-                    + "\ngh issue create --title 'Audit: mine' --body x\n"
-                    "gh issue comment 7 --body x"
+                    + body_refresh("body.md").replace(
+                        '--title "$AUDIT_ISSUE"', "--title 'Audit: mine'"
+                    )
                 ),
             ),
             "the step that reports a failure never reads $AUDIT_ISSUE",
@@ -3256,8 +3313,7 @@ class PinAuditRule(ScheduledAuditRule, unittest.TestCase):
                 + "\n"
                 + CAP
                 + "{ printf '%s\\n' \"$opening\"; } > body.md\n"
-                'gh issue create --title "$AUDIT_ISSUE" --body-file body.md\n'
-                "gh issue comment 7 --body-file body.md"
+                + body_refresh("body.md")
             )
         if self.AUDIT.get("drill") and drill is not False:
             run = (self.report_chain() if drill is None else drill) + "\n" + run
@@ -3296,8 +3352,7 @@ class PinAuditRule(ScheduledAuditRule, unittest.TestCase):
             + "\n"
             + CAP
             + "{ printf '%s\\n' \"$opening\"; } > body.md\n"
-            'gh issue create --title "$AUDIT_ISSUE" --body-file body.md\n'
-            "gh issue comment 7 --body-file body.md"
+            + body_refresh("body.md")
         )
         self.assert_fails(
             self.workflow(env=self.token(), reporter=self.reporter(run=run, drill=False)),
@@ -3321,17 +3376,7 @@ class PinAuditRule(ScheduledAuditRule, unittest.TestCase):
     def test_a_reporter_that_posts_a_body_file_nothing_writes_fails(self):
         # The issue commands read the body from a file this step writes, so a name that no
         # redirection writes leaves the failure with no issue at all.
-        run = (
-            "set -o pipefail\n"
-            + self.report_chain()
-            + "\n"
-            + LOOKUP
-            + "\n"
-            + CAP
-            + 'printf "body" > elsewhere.md\n'
-            'gh issue create --title "$AUDIT_ISSUE" --body-file body.md\n'
-            "gh issue comment 7 --body-file body.md"
-        )
+        run = self.reporter()["run"].replace("> body.md", "> elsewhere.md")
         self.assert_fails(
             self.workflow(env=self.token(), reporter=self.reporter(run=run, drill=False)),
             "posts body.md with --body-file but never writes it",
@@ -3342,15 +3387,10 @@ class PinAuditRule(ScheduledAuditRule, unittest.TestCase):
         # it a name that is not there yet: the write is in the step and the issue is still
         # never filed, which is the same silence one line further down.
         run = (
-            "set -o pipefail\n"
-            + self.report_chain()
-            + "\n"
-            + LOOKUP
-            + "\n"
-            + CAP
-            + 'gh issue create --title "$AUDIT_ISSUE" --body-file body.md\n'
-            "gh issue comment 7 --body-file body.md\n"
-            "{ printf '%s\\n' \"$opening\"; } > body.md"
+            self.reporter()["run"].replace(
+                "{ printf '%s\\n' \"$opening\"; } > body.md", ""
+            )
+            + "\n{ printf '%s\\n' \"$opening\"; } > body.md"
         )
         self.assert_fails(
             self.workflow(env=self.token(), reporter=self.reporter(run=run, drill=False)),
@@ -3463,8 +3503,7 @@ class RulesetReporter(ScheduledAuditRule):
                 + "\n"
                 + LOOKUP
                 + "\n"
-                'gh issue create --title "$AUDIT_ISSUE" --body-file ruleset-audit-issue.md\n'
-                "gh issue comment 7 --body-file ruleset-audit-issue.md"
+                + body_refresh("ruleset-audit-issue.md")
             )
         run = self.drilled_run(run)
         step = {"name": "Open or refresh the audit issue", "run": run}

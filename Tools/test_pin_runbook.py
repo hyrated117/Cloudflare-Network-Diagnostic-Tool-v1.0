@@ -166,6 +166,35 @@ class Pin(unittest.TestCase):
         self.assertTrue(problems)
         self.assertIn("itself", problems[0])
 
+    def test_the_summary_counts_characters_the_app_counts_as_two_units(self):
+        # `totalChars` is UTF-16 code units, so a character past `U+FFFF` — the 2026-12-10
+        # build log's `🪵` marker, say — is one more there than in the record, whose
+        # characters are the app's own. The summary names the record's count, not the app's.
+        marker = '🪵  Logs were written to "/opt/buildhome/.config/wrangler.log"\n'
+        served, outline, text = self.read(body=BODY + marker)
+        typed = io.StringIO()
+        with mock.patch.dict(os.environ):
+            os.environ.pop("GITHUB_STEP_SUMMARY", None)
+            with contextlib.redirect_stdout(typed), contextlib.redirect_stderr(
+                io.StringIO()
+            ):
+                self.assertEqual(
+                    pin_runbook.pin(
+                        root=self.root,
+                        served=str(served),
+                        outline=str(outline),
+                        revision="7",
+                        artifact=ARTIFACT,
+                        recorded=date.today().isoformat(),
+                    ),
+                    0,
+                )
+        record = self.files()[pin_runbook.RECORD]
+        self.assertEqual(record, text)
+        self.assertIn(marker, record)
+        self.assertEqual(len(record.encode("utf-16-le")) // 2, len(record) + 1)
+        self.assertIn(f"{len(record)} chars", typed.getvalue())
+
     def test_a_recorded_date_that_is_not_a_day_is_refused(self):
         served, outline, _ = self.read()
         problems = self.pin(served, outline, recorded="09/12/2026")

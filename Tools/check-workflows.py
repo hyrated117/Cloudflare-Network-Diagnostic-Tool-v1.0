@@ -216,8 +216,9 @@ an `echo`, that step's `GITHUB_TOKEN` must be `${{ secrets.GITHUB_TOKEN }}` — 
 value authorises different requests, or none — and a step guarded by `if: failure()` must
 both open and refresh the issue, so the first failure is filed and later ones are
 reported on the same issue rather than a new one each — by a comment, or by replacing the
-body where the audit runs often enough that a comment per run would bury the state, which
-is what `main-health-audit.yml` does and what its entry's `refresh` names — and a step
+body, which is what every audit here does and what its entry's `refresh` names, and an
+audit whose entry sets `body_compare` must read the findings its body quotes and the open
+body's own and rewrite the body only when the two differ — and a step
 guarded by `if: success()` must close it
 again, or the issue outlives the fault it describes. Both steps find the issue by one
 title, kept in a job-level `AUDIT_ISSUE` each step must read: a copy in a step is a second
@@ -879,19 +880,22 @@ SCHEDULED_AUDITS = (
         "unchecked": "the job audits nothing and every pin would go unchecked",
         "resolves": "every pin resolves",
         "summary": "audits every pin daily, on a merge to `main` and on demand",
-        # How a later failure is reported on the issue the first one filed: a comment, which
-        # keeps what the earlier runs found, or `edit`, which replaces the body and so
-        # always reads as the current state. The two reasons are what the rule prints when
-        # that form goes missing, and when the other one is there beside it.
-        "refresh": "comment",
+        # How a later failure is reported on the issue the first one filed: `edit` replaces
+        # the body, so it always reads as the current state, and `comment` keeps what the
+        # earlier runs found. The two reasons are what the rule prints when that form goes
+        # missing, and when the other one is there beside it.
+        "refresh": "edit",
         "unrefreshed": (
-            "every later failure would stack another issue instead of being reported "
-            "where the first one is"
+            "so the issue body would keep the first failure's wording while the pins "
+            "moved under it"
         ),
         "restacked": (
-            "so the issue body is replaced and the record of the failures before this run "
-            "is lost"
+            "so the body that names the pins which do not resolve now is buried under "
+            "one comment per failing run"
         ),
+        # The step replaces an open body only when the findings it quotes differ from the
+        # open body's own, which is what lets a repeated set write nothing at all.
+        "body_compare": True,
         # The dispatch-only drill, for the issue steps a passing run never reaches. `input`
         # is what a dispatch sets, `marker` identifies the step that writes the canned
         # failure, `log` is the file the reporter reads, and `claim` is the wording the
@@ -903,8 +907,8 @@ SCHEDULED_AUDITS = (
         "drill_issue": {
             "title": DRILL_TITLE,
             "never": (
-                "a drill would comment its canned body onto the issue a real finding is "
-                "reported in"
+                "a drill would replace the body a real finding is reported in with its "
+                "canned output"
             ),
         },
         "drill": {
@@ -942,16 +946,18 @@ SCHEDULED_AUDITS = (
         "unchecked": "the job audits nothing and the stored ruleset would go unchecked",
         "resolves": "the stored ruleset matches",
         "summary": "audits the stored ruleset daily, on a merge to `main` and on demand",
-        # As for the pin audit: a comment per failure keeps the earlier findings.
-        "refresh": "comment",
+        # As for the pin audit: the body is replaced, so the issue names the stored ruleset
+        # as this run read it rather than the drift that filed it.
+        "refresh": "edit",
         "unrefreshed": (
-            "every later failure would stack another issue instead of being reported "
-            "where the first one is"
+            "so the issue body would keep the drift that filed it while the stored "
+            "ruleset moved under it"
         ),
         "restacked": (
-            "so the issue body is replaced and the record of the failures before this run "
-            "is lost"
+            "so the body that names the drift this run read is buried under one comment "
+            "per failing run"
         ),
+        "body_compare": True,
         # The dispatch-only drill for the issue steps, which a passing run never reaches: a
         # real drift is the wrong way to try them, since un-requiring a check reopens merges
         # to `main`. `input` is what a dispatch sets, `marker` is what identifies the step
@@ -964,8 +970,8 @@ SCHEDULED_AUDITS = (
         "drill_issue": {
             "title": DRILL_TITLE,
             "never": (
-                "a drill would comment its canned body onto the issue a real finding is "
-                "reported in"
+                "a drill would replace the body a real finding is reported in with its "
+                "canned output"
             ),
         },
         "drill": {
@@ -1271,17 +1277,19 @@ SCHEDULED_AUDITS = (
             "reads every published release back for a green verification, daily, on a merge "
             "to `main` and on demand"
         ),
-        # A few runs a day, not one per merge, so a comment per failure keeps what the
-        # earlier runs found instead of replacing it.
-        "refresh": "comment",
+        # A few runs a day, not one per merge, and the body is replaced all the same: a
+        # release published after the issue was filed is named in the body rather than in
+        # a comment below it.
+        "refresh": "edit",
         "unrefreshed": (
-            "every later failure would stack another issue instead of being reported "
-            "where the first one is"
+            "so the issue body would keep the release that filed it while others were "
+            "published unverified"
         ),
         "restacked": (
-            "so the issue body is replaced and the record of the releases that were "
-            "unverified before this run is lost"
+            "so the body that names every release without a green verification is buried "
+            "under one comment per failing run"
         ),
+        "body_compare": True,
         # The dispatch-only drill, for the issue steps a passing run never reaches: a real
         # unverified release is the wrong way to try them, since publishing one to exercise
         # the reporter would ship exactly the bytes this audit exists to find unchecked.
@@ -1292,8 +1300,8 @@ SCHEDULED_AUDITS = (
         "drill_issue": {
             "title": DRILL_TITLE,
             "never": (
-                "a drill would comment its canned body onto the issue a real finding is "
-                "reported in"
+                "a drill would replace the body a real finding is reported in with its "
+                "canned output"
             ),
         },
         "drill": {
@@ -1434,6 +1442,18 @@ ISSUE_CAP_LINES = (
     f"""detail=$(printf '%s\\n' "$detail" | sh {ISSUE_CAP})""",
     "fi",
 )
+# An open body that is replaced names the findings of the run that replaced it, and the
+# opening line carries that run's URL, which changes every run: a step that always edits
+# rewrites the same set every night and the edit history records nothing a reader can use.
+# The findings are the lines the body quotes, so the step reads them from the body it
+# composed and from the open issue's own body, and replaces the body only when the two
+# differ. The read of the open body is the one `gh issue view` this step makes.
+ISSUE_FINDINGS_LINE = "findings=$(sed -n 's/^    //p' "
+ISSUE_OPEN_BODY = (
+    "open=$(gh issue view \"$number\" --json body --jq '.body' | "
+    "sed -n 's/^    //p')"
+)
+ISSUE_BODY_DIFFERS = 'if [ "$open" != "$findings" ]; then'
 
 
 def branch_bodies(script, marker):
@@ -3796,10 +3816,13 @@ past 65,536 characters is refused with a 422 that files nothing.
     a body and files nothing.
 
     Which form refreshes the issue is named by the audit's entry: `refresh` is `edit` for
-    the one every merge runs, whose comment per run would bury the state it is trying to
-    show, and `comment` by default for the two that run daily and keep the
-    earlier findings. Each audit must carry its own form and none of the other, so neither
-    drifts into the other's way of writing without a case saying so.
+    the three audits here, whose comment per failing run would bury the set the issue is
+    trying to show, and `comment` stays an accepted form for an audit that has to keep
+    each run's own words. Each audit must carry its own form and none of the other, so
+    neither drifts into the other's way of writing without a case saying so. An audit that
+    declares `body_compare` is held further: its step reads the findings the body quotes
+    and the open body's own, and replaces the body only when the two differ, so a set that
+    did not change writes nothing at all.
 
     Either way the body has to be written before it is posted, and the rule holds that
     on its own: every `--body-file` the reporter hands `gh` must name a file the same
@@ -3967,6 +3990,34 @@ past 65,536 characters is refused with a 422 that files nothing.
         or f"issue {other}" in script
     ):
         return
+
+    # A replaced body names the findings this run read, and a step that always replaces it
+    # rewrites the issue on every failing run even when nothing changed: the opening line
+    # carries the run's own URL, so the same set is written again every night. The audit's
+    # entry asks for that comparison with `body_compare`, and the step is held to reading
+    # the quoted lines of both bodies and replacing the one only when they differ, which is
+    # what keeps one issue per set rather than one comment per run.
+    if audit.get("body_compare"):
+        for line, missing, cost in (
+            (
+                ISSUE_FINDINGS_LINE,
+                "never reads the findings its body quotes",
+                "so it cannot tell a body that already names them from one that does not",
+            ),
+            (
+                ISSUE_OPEN_BODY,
+                "never reads the open issue's own quoted lines",
+                "so it has nothing to compare the findings it just composed against",
+            ),
+            (
+                ISSUE_BODY_DIFFERS,
+                "never compares the two before it rewrites the body",
+                "so every failing run edits the issue even when the set of findings is "
+                "the same",
+            ),
+        ):
+            if line not in script:
+                fail(f"{label}: the failure report {missing}, {cost}")
 
     # An issue that outlives its fault is worse than no issue: it reads as a current
     # failure every time someone looks at the list, so a passing run must close it.
@@ -5728,11 +5779,19 @@ SUITE_FAMILIES = ("test_*.py", "check-*.py")
 BARE_SUITE_ENTRY = re.compile(
     r"Tools/(test_[A-Za-z0-9_]+\.py|check-[A-Za-z0-9-]+\.py)(?=\s*(?:$|[|;&)#]))"
 )
-# A step that re-runs one check against the artifact it publishes is not a second list of
-# the suite: `release.yml` re-checks the version on the tag after the CI gate, because the
-# stamped sites are the artifact's own claim.
+# A step that runs one check the suite runs, for a reason the suite cannot meet, is not a
+# second list of it. `release.yml` re-checks the version on the tag after the CI gate,
+# because the stamped sites are the artifact's own claim, and `ci.yml`'s Windows job runs
+# the pre-push self-test there because the fault that read had is the platform's: the suite
+# runs on Linux, where a bytes argument to git works either way. Each entry is one visible
+# line with why, so the exception is read rather than inferred from a passing run.
 RECHECKS = {
-    "release.yml": {"check-version.py": "re-checks the version on the tag it publishes"}
+    "release.yml": {"check-version.py": "re-checks the version on the tag it publishes"},
+    "ci.yml": {
+        "test_pre_push.py": (
+            "re-runs the read on Windows, where the fault was, since the suite runs on Linux"
+        )
+    },
 }
 # A file no workflow can run: the skip is a decision rather than a claim about a step
 # somewhere else, so it is written here once, with what that decision costs. The network

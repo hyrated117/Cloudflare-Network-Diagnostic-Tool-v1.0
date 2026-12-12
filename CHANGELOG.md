@@ -50,6 +50,32 @@ entries have been removed. The first version in this repository is `1.0.0`.
   so one read of the doc re-pins all four.
 
 ### Changed
+- `Tools/pin-runbook.py`'s docstring said the record's character count is the app's
+  `totalChars`, and that holds only while the read holds no character past `U+FFFF`. That
+  count is UTF-16 code units, so the `🪵` marker in the 2026-12-10 build log takes two of
+  them: the app reports 132,180 for a record whose own character count is 132,179. The
+  docstring now says the record holds the app's characters, and where the two numbers
+  part. `CONTRIBUTING.md` repeated the claim, and now says where the two numbers part.
+  `Tools/test_pin_runbook.py` pins it: a read holding that marker is pinned, and the
+  test reads the record's text, the one-unit difference and the count the summary prints.
+- `.github/workflows/pin-audit.yml`, `ruleset-audit.yml` and `verify-release-audit.yml`
+  now replace an open issue's body instead of commenting below it. Each body named the
+  pins, the ruleset drift or the releases the first failure found, and every later run
+  added its finding as a comment, so a second one was never in the body a reader arrives
+  at. Each step reads the lines its body quotes and the open body's own, and writes only
+  when the two differ, because the opening line names the run and an edit per run would
+  rewrite the same set. `Tools/check-workflows.py` holds those three entries to
+  `refresh: edit` and to that comparison, with 10 new tests in
+  `Tools/test_check_workflows.py`.
+- `ci.yml`'s `Validate Windows installers` job now runs `Tools/test_pre_push.py` on
+  Windows, so the read this repository ships is judged on the platform its `os.fsdecode`
+  fix was written for, rather than only on Linux where a bytes argument to git happens to
+  work. The file stays in the suite `Validate` runs; the step is allowed by a new entry in
+  `Tools/check-workflows.py`'s `RECHECKS` table, which records why one workflow runs a file
+  the suite runs, so the rule that refuses a second list of the suite reads a reason
+  instead. `Tools/test_check_workflows.py` pins that entry, and `Tools/test_pre_push.py`
+  builds its clone URL with `Path.as_uri()`, because `file://` beside a Windows path names
+  no URL git can clone.
 - `Tools/check-audit-runs.py` no longer fails an audit the tree adds. A workflow that is
   only on a branch under review has no success on `main` to age and no run at its tip, so
   the pull request adding an audit could not pass the required `Validate` job: the merge is

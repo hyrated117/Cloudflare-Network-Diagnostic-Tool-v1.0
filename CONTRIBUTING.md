@@ -196,9 +196,11 @@ python3 Tools/pin-runbook.py --live <doc-as-served.md> --outline <block-outline.
     --revision <n>
 ```
 
-The record is written byte for byte, so its character count is the app's `totalChars`; the
-runbook is its body, with the app's blank line above the seals and the seals themselves
-dropped. The digest is the record's own, the state pins the outline's own beside it, and
+The record is written byte for byte, so it holds the app's own characters; the app's
+`totalChars` is not their count, since it counts UTF-16 code units and a character past
+`U+FFFF` takes two of them. The runbook is its body, with the app's blank line above the
+seals and the seals themselves dropped. The digest is the record's own, the state pins the
+outline's own beside it, and
 `recorded` is the day of the read — today, unless `--recorded <day>` says otherwise. The
 guard then runs on what was written, with the read and its revision, so a re-pin is one
 command and its own check, and the outline it reads is the one the run `Validate` makes
@@ -938,15 +940,18 @@ audit a successful run on the merge that adds it: `Tools/check-audit-runs.py` fa
 watched audit that has never succeeded, and a schedule alone could not have one ready by
 that merge, since its first run comes at its first honoured slot, not at the merge. It
 keeps the same token, timeout, issue and `simulate_failure` drill as the pin and ruleset
-audits, and the same push-to-`main` trigger, but its report replaces the body of the audit
+audits, and the same push-to-`main` trigger, but every audit here replaces the body of its
 issue instead of commenting on it: a comment per run would stack over a body that already
-names the same
-failing checks, so the body is rewritten each time and always
-reads as the current state, leaving only a passing run's close as a comment. The pin and
-ruleset audits run daily and keep their comments as the record of how long a fault
-lasted. `Tools/check-workflows.py` names the form in each audit's `SCHEDULED_AUDITS`
-entry, holds each reporter to it and fails the other one, so neither drifts into the
-other's way of writing without a test saying so. `Tools/test_check_main_health.py`
+names the same failing checks, so the body always reads as the current state, leaving only
+a passing run's close as a comment. The three that run daily used to keep their comments as
+the record of how long a fault lasted, and that record is now the edit history of one body
+plus the drill issues, because a second finding filed as a comment sat below a body that
+named only the first. Each reporter reads the lines its body quotes and the open body's
+own, and rewrites the body only when the two differ, so a set that did not change writes
+nothing at all. `Tools/check-workflows.py` names the form in each audit's
+`SCHEDULED_AUDITS` entry, holds each reporter to it and fails the other one, and holds an
+audit whose entry sets `body_compare` to that comparison, so none drifts into the other's
+way of writing without a test saying so. `Tools/test_check_main_health.py`
 pins the audit itself offline.
 
 `.github/workflows/pin-review.yml` runs the same audit on a pull request that changes a

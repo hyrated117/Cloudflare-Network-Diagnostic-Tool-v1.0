@@ -14,6 +14,17 @@ entries have been removed. The first version in this repository is `1.0.0`.
 ## [Unreleased]
 
 ### Added
+- `.github/workflows/main-health-audit.yml` now asks the Actions API when
+  `infra/main-health-dispatch/` last started it with `workflow_dispatch`, and files one
+  issue when that is older than three hours, rather than leaving the fault in the Worker's
+  own Workers Logs. `Tools/check-dispatcher.py` prints the `stalled: ` line and the
+  `state: ` the issue step reads, and `Tools/test_check_dispatcher.py` pins each answer
+  against a held clock, so the reading runs on every `Tools/run-tests.py` without a
+  network. The step runs on a run a dispatch did not start, since a run the dispatcher
+  started proves the timer works, and `simulate_dispatcher` stages both branches of the
+  issue step. A missing `GITHUB_DISPATCH_TOKEN` had been throwing once per cron, where
+  nothing in this tree could see it: the audit's fallback cron kept its last success
+  fresh, so every watch here stayed green.
 - `Tools/check-workflows.py` fails a workflow that writes a key GitHub does not read at
   the level it sits: at the top level, in a job or in a step. A top-level `steps:` list
   parses, looks exactly like the steps every job has, and no job reads it, so the run is

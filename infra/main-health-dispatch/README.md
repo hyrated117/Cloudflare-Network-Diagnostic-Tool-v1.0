@@ -88,6 +88,21 @@ Each run writes a `scheduled` row with the cron and its outcome. A good one foll
 the `dispatched main-health-audit.yml on main at …` line and writes no error row. A failed
 token check shows `outcome: exception` with `GITHUB_DISPATCH_TOKEN is not set`.
 
+## Watch
+
+Nothing in this repository sees a cron that stops: the Worker is outside GitHub, and the
+audit it starts keeps its own `schedule` as the fallback, so that audit's last success
+stays fresh whether the dispatch arrives or not. A token that is missing or refused shows
+only here, once per cron, in the log above.
+
+`.github/workflows/main-health-audit.yml` reads it from the other side. On every run a
+dispatch did not start — a push to `main`, or its own cron — one of its steps asks the
+Actions API for the newest `workflow_dispatch` run of itself on `main` and files one issue
+when that run is older than three hours; a run inside the bound closes it.
+Three hours is twelve slots of the cron below. A hand dispatch of the audit creates the
+same event, so a press on a broken timer counts as a dispatch and hides it until the bound
+passes.
+
 ## Check
 
 ```sh

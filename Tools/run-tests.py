@@ -59,6 +59,11 @@ NOT_HERE = {
         "main; ci.yml's validate job asks on every pull request, and "
         "dispatch-stale-audits.yml dispatches what it finds stale"
     ),
+    "check-dispatcher.py": (
+        "asks the Actions API when the Cloudflare Worker last started the main health "
+        "audit; main-health-audit.yml asks it on every run a dispatch did not start and "
+        "files one issue when the timer has stopped"
+    ),
     "check-conformance.py": (
         "compares the two servers; core-checks.yml runs it on both runtimes and, called "
         "with a macOS runner, on macOS"

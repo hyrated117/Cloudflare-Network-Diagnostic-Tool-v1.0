@@ -3,7 +3,7 @@
 unpinned code, drop half of a command without saying so, discard a command's failure,
 cancel a run that is waiting for a runner, or hold a step no job reads.
 
-All 29 checks are about failures GitHub reports as nothing at all.
+All 30 checks are about failures GitHub reports as nothing at all.
 Keys: a workflow file is a set of mappings — the top level, each job, each step, the
 filter under each `on` event and a job's `strategy` — and GitHub reads a fixed set of keys
 in each. A key outside that set is not a syntax error: the file parses, the workflow
@@ -144,7 +144,9 @@ the same is that second list where a reader — a person, or Copilot coding agen
 it: a check that lands tomorrow is run by CI and absent from the list, with nothing to
 show it. Those documents must name the runner, and may name a suite file only when the
 runner leaves it elsewhere — its `NOT_HERE` table — or the command passes an argument of
-its own, which the runner has no path for.
+its own, which the runner has no path for. A file one workflow does run by hand is named
+in `RECHECKS` with why, and each entry there is held to a step in that workflow that runs
+the file: an entry whose step has gone fails, so the exception cannot outlive its reason.
 
 Concurrency: a group holds one working run and one pending run, and the pending one is
 replaced by whatever arrives next, even with `cancel-in-progress: false`. A group keyed on
@@ -291,6 +293,15 @@ sentence inside it and the claim still printed, while
 log per shape on every `Tools/run-tests.py` run. The cap they apply to what the body quotes
 is `Tools/cap-issue-body.sh`, the same script the pin and main-health reporters run, so the
 four cannot cut differently.
+
+The dispatcher watch's issue step is held the same way, in `Tools/dispatcher-issue.sh` and
+`Tools/test_dispatcher_issue.py`. Its timer is a Worker outside this repository, so nothing
+in the tree records a stop, and every branch of the step is one a real stop or a real
+read failure is otherwise the only way to reach. The rule holds the step to running the
+script as a command of its own and to handing it `--log`, `--run-url`, the
+`simulate_dispatcher` input and the three files it writes, and the self-test to naming the
+script and launching it, so a step that stopped calling it fails the pull request rather
+than waiting for a timer to stop.
 
 Pin review: `.github/workflows/pin-review.yml` runs the same audit on pull requests that
 change a workflow, because the daily run answers at 06:43 and a pin merged before it would
@@ -615,6 +626,18 @@ RULESET_AUDIT_SCRIPT = "Tools/check-ruleset.py"
 # no other run watches once a pull request has merged.
 MAIN_HEALTH_WORKFLOW = "main-health-audit.yml"
 MAIN_HEALTH_SCRIPT = "Tools/check-main-health.py"
+# The dispatcher watch's issue step, held through the Tools script that composes it. The
+# timer is a Cloudflare Worker outside this repository, so a timer that stopped leaves
+# nothing in the tree to read: this step is the only thing that says so, and its body is
+# composed in a script for the reason the audits' bodies are.
+DISPATCHER_ISSUE_SCRIPT = "Tools/dispatcher-issue.sh"
+DISPATCHER_ISSUE_TEST = "Tools/test_dispatcher_issue.py"
+DISPATCHER_ISSUE_INPUT = "simulate_dispatcher"
+# The three files the script writes, each with the flag the step hands it: the body, the
+# comment a clear closes with, and the comment that closes an issue a drill left behind.
+# `gh issue close` takes no body file, so the step reads them back with `cat`, and a flag
+# dropped here names a file nothing wrote.
+DISPATCHER_ISSUE_OUTPUTS = ("--body", "--comment", "--cleanup")
 # The pull-request review of a changed pin, and the only directory one can change in.
 REVIEW_WORKFLOW = "pin-review.yml"
 REVIEW_PATHS = ".github/workflows/**"
@@ -3599,6 +3622,116 @@ def audit_body_script(label, body, entry, drill, drift, sources):
             )
 
 
+def check_dispatcher_issue(label, data, sources=None):
+    """The dispatcher watch's issue step, held through the script that composes it.
+
+    The timer that starts `main-health-audit.yml` on time is a Cloudflare Worker outside
+    this repository, so a timer that stopped leaves nothing in the tree to read: this step
+    is the only thing that says so, and every way it can go silent is quiet. A step that no
+    longer runs the script files nothing and closes nothing; one that stops passing
+    `--log` hands the script a file it will not read, so the run reads as a timer nothing
+    could judge; one that stops passing `--run-url` composes a body naming no run; and one
+    that stops passing `--drill` refuses the value instead of guessing, since reading it as
+    off would file a drilled run's issue as a real fault. The three output flags are held
+    for the same reason: the plan names an action whose file nothing wrote, so `gh issue
+    edit` reads a name that is not there.
+
+    The script's branches are reached on real GitHub only by a stop or a failed read,
+    neither of which can be staged, so its self-test runs them against fake logs on every
+    `Tools/run-tests.py`. The file must be there, name the script, and launch it with
+    `subprocess`: a test that only mentions it leaves the branches green whatever the
+    script does.
+    """
+    if data is None:
+        return
+    steps = [
+        step
+        for job in (data.get("jobs") or {}).values()
+        if isinstance(job, dict)
+        for step in (job.get("steps") or [])
+        if isinstance(step, dict)
+    ]
+    # The step keeps the plan the script prints, so the call sits inside a command
+    # substitution: `plan=$(sh Tools/...` is the same command as one that starts the line,
+    # and an `echo` that names it is not, since only an assignment may come first.
+    runner = re.compile(
+        r"(?m)^\s*(?:[A-Za-z_][A-Za-z0-9_]*=\$\()?\s*(?:sh|bash|dash)\s+"
+        + re.escape(DISPATCHER_ISSUE_SCRIPT)
+        + r"(?=\s|$)"
+    )
+    call = next(
+        (step for step in steps if runner.search(str(step.get("run") or ""))), None
+    )
+    if call is None:
+        fail(
+            f"{label}: no step runs {DISPATCHER_ISSUE_SCRIPT} through sh as a command of "
+            "its own, so a timer that stopped would file no issue, and the script's "
+            "branches are only ever exercised by a dispatch"
+        )
+        return
+    reporter = str(call.get("run") or "")
+    # The invocation and the continuations it is broken across, so an argument named in a
+    # comment is not read as one of the step's.
+    block = ""
+    found = runner.search(reporter)
+    if found:
+        lines = reporter[found.start() :].splitlines()
+        kept = [lines[0]]
+        for line in lines[1:]:
+            if not kept[-1].rstrip().endswith("\\"):
+                break
+            kept.append(line)
+        block = "\n".join(kept)
+    for argument, what in (
+        ("--log", "the log the run wrote, so nothing is judged at all"),
+        ("--run-url", "the run, so the body names no run"),
+    ):
+        if not passes_argument(block, argument):
+            fail(
+                f"{label}: the step that reports a stopped dispatcher never passes "
+                f"{argument} to {DISPATCHER_ISSUE_SCRIPT}, which refuses to compose a "
+                f"body without it: it drops {what}"
+            )
+    if not passes_flag(block, "--drill", DISPATCHER_ISSUE_INPUT):
+        fail(
+            f"{label}: the step that reports a stopped dispatcher does not pass "
+            f"inputs.{DISPATCHER_ISSUE_INPUT} to {DISPATCHER_ISSUE_SCRIPT} as --drill, "
+            "so a drilled run is filed as a real stop or refused by the script"
+        )
+    for argument in DISPATCHER_ISSUE_OUTPUTS:
+        if not passes_argument(block, argument):
+            fail(
+                f"{label}: the step that reports a stopped dispatcher never passes "
+                f"{argument} a path to {DISPATCHER_ISSUE_SCRIPT}, so the file the plan "
+                "names is written by nothing and `gh` reads a name that is not there"
+            )
+    text = body_source(DISPATCHER_ISSUE_SCRIPT, sources)
+    if not text:
+        fail(
+            f"{label}: {DISPATCHER_ISSUE_SCRIPT} is missing or empty, so the step that "
+            "reports a stopped dispatcher has no text to file"
+        )
+        return
+    test = body_source(DISPATCHER_ISSUE_TEST, sources)
+    if not test:
+        fail(
+            f"{label}: {DISPATCHER_ISSUE_TEST} is missing or empty, so the branches of "
+            f"{DISPATCHER_ISSUE_SCRIPT} are only exercised by a real stop"
+        )
+    elif DISPATCHER_ISSUE_SCRIPT.rsplit("/", 1)[-1] not in test:
+        fail(
+            f"{label}: {DISPATCHER_ISSUE_TEST} never names "
+            f"{DISPATCHER_ISSUE_SCRIPT.rsplit('/', 1)[-1]}, so it does not run the "
+            "script whose branches it is there for"
+        )
+    elif not re.search(r"subprocess\.(?:run|call|check_call|check_output|Popen)\(", test):
+        fail(
+            f"{label}: {DISPATCHER_ISSUE_TEST} names {DISPATCHER_ISSUE_SCRIPT} but never "
+            "launches it with subprocess, so a script that stopped composing a branch "
+            "would leave those branches green"
+        )
+
+
 def passes_argument(script, argument):
     """Whether a line of `script` passes `argument` a value of its own."""
     for line in script.splitlines():
@@ -5719,7 +5852,10 @@ BARE_SUITE_ENTRY = re.compile(
 # because the stamped sites are the artifact's own claim, and `ci.yml`'s Windows job runs
 # the pre-push self-test there because the fault that read had is the platform's: the suite
 # runs on Linux, where a bytes argument to git works either way. Each entry is one visible
-# line with why, so the exception is read rather than inferred from a passing run.
+# line with why, so the exception is read rather than inferred from a passing run. The
+# entry is held to a step in that workflow that runs the file: a step dropped from the
+# workflow, a comment naming the file, and a workflow that is gone each fail here, so the
+# exception cannot outlive the step it stands for.
 RECHECKS = {
     "release.yml": {"check-version.py": "re-checks the version on the tag it publishes"},
     "ci.yml": {
@@ -5822,6 +5958,24 @@ def runner_skips(tools):
     return False, None, None
 
 
+def recheck_invocation(name):
+    """A command that runs `Tools/<name>`, not a line that names the file.
+
+    `python Tools/test_pre_push.py` and `./Tools/check-version.py` run it;
+    `echo Tools/test_pre_push.py` does not. Quoted text and comments are blanked before
+    this is read, so a line that only mentions the file does not count.
+    """
+    path = re.escape(f"Tools/{name}")
+    return re.compile(
+        r"(?:\bpython3?(?:\.\d+)?\b[^;&|\n]*\b"
+        + path
+        + r"\b|^\s*(?:\./)?"
+        + path
+        + r"\b)",
+        re.MULTILINE,
+    )
+
+
 def check_suite_runner(loaded, root=None):
     """Every tool check and self-test is run, and no workflow keeps a second list.
 
@@ -5831,7 +5985,10 @@ def check_suite_runner(loaded, root=None):
     The rule holds that table to the tree — no stale names, no silent entries — requires a
     step to call the runner, and fails when a workflow names a file the runner already runs
     with no argument of its own: that step is a second list of the suite, and a second list
-    is the one that drifts. `README.md`, `CONTRIBUTING.md` and the Copilot instructions are
+    is the one that drifts. A `RECHECKS` entry is what makes such a step legal, so each one
+    is held to a step in its workflow that runs the file it names: an entry that outlives
+    the step describes nothing, and it would let the file back into a workflow the suite
+    already runs it in. `README.md`, `CONTRIBUTING.md` and the Copilot instructions are
     held to the same shape: each must point at the runner, because a list of checks kept
     for a
     reader is exactly where a check added tomorrow goes missing, and a suite file a command
@@ -5872,12 +6029,37 @@ def check_suite_runner(loaded, root=None):
                 f"Tools/{RUNNER} leaves {name} elsewhere, but there is no such file "
                 "beside it"
             )
+    # Every command line in every workflow, after masking, so an entry is held to a step
+    # rather than to a comment beside one.
+    command_lines = {
+        workflow: [
+            line
+            for _where, script, _shell in run_blocks(data)
+            for line in masked_lines(script.splitlines(), "bash")
+        ]
+        for workflow, data in loaded.items()
+        if isinstance(data, dict)
+    }
     for workflow, entries in sorted(RECHECKS.items()):
+        lines = command_lines.get(workflow)
         for name, reason in sorted(entries.items()):
             if not isinstance(reason, str) or not reason.strip():
                 fail(f"{workflow} re-runs {name} without saying what it re-checks")
             elif name not in found:
                 fail(f"{workflow} re-runs {name}, which is not a file the runner has")
+            elif lines is None:
+                fail(
+                    f"RECHECKS says {workflow} re-runs {name}, but .github/workflows "
+                    f"holds no {workflow}: the entry outlived the workflow it was "
+                    "written for"
+                )
+            elif not any(recheck_invocation(name).search(line) for line in lines):
+                fail(
+                    f"RECHECKS says {workflow} re-runs {name}, but no step in it runs "
+                    f"Tools/{name}: the entry outlived the step it was written for, and "
+                    "it would let the file back into a workflow the suite already runs "
+                    "it in"
+                )
     calls = 0
     for workflow, data in sorted(loaded.items()):
         for where, script, _ in run_blocks(data):
@@ -6340,6 +6522,11 @@ def main():
             check_scheduled_audit(label, loaded[audit["workflow"]], audit)
             check_audit_wording(label, loaded[audit["workflow"]], audit)
 
+    if MAIN_HEALTH_WORKFLOW in loaded:
+        check_dispatcher_issue(
+            f".github/workflows/{MAIN_HEALTH_WORKFLOW}", loaded[MAIN_HEALTH_WORKFLOW]
+        )
+
     if REVIEW_WORKFLOW not in present:
         check_pin_review(f".github/workflows/{REVIEW_WORKFLOW}", None)
     elif REVIEW_WORKFLOW in loaded:
@@ -6382,7 +6569,7 @@ def main():
             "verifier, the report a failed verification files, the alert register's "
             "pull-request comparison, a step that reads the base branch where there is "
             "none, the shared checks "
-            "workflow, the scheduled audits, the daily run "
+            "workflow, the scheduled audits, the dispatcher issue step, the daily run "
             "that judges a quiet tip of main, the weekly CodeQL cron the watch ages, "
             "the suite "
             "runner, a skip no named workflow backs or a tool nothing runs"

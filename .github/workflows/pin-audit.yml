@@ -161,10 +161,10 @@ jobs:
           fi
           # GitHub refuses a body past 65,536 characters with a 422 and files nothing, and
           # the log quoted above is the one input whose size nobody controls: a single line
-          # can hold a whole HTTP response. The cap keeps the first lines, each cut to a
-          # width, and says what it left out. It is read from the tree, which a failed
-          # checkout may not have — and with no checkout there is no log either, so the body
-          # is already fixed wording and needs no cap.
+          # can hold a whole HTTP response. The cap keeps the first lines and the last, and
+          # both ends of a line past its width, and says what it left out. It is read from
+          # the tree, which a failed checkout may not have — and with no checkout there is no
+          # log either, so the body is already fixed wording and needs no cap.
           if [ -f Tools/cap-issue-body.sh ]; then
             detail=$(printf '%s\n' "$detail" | sh Tools/cap-issue-body.sh)
           fi

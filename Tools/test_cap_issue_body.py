@@ -5,18 +5,23 @@
 an issue body can carry. GitHub refuses a body past 65,536 characters with a 422, and
 `gh issue create` then exits nonzero having filed nothing at all — the silence the reporters
 exist to break — while the output is the one input whose size nobody controls: a single line
-can hold a whole HTTP response. So the detail keeps its first twenty lines, each cut to 500
-bytes — never more than 500 characters — and a line of its own names what was left out.
+can hold a whole HTTP response.
 
 What is pinned, per case:
 
-- a detail that fits is passed through unchanged, with no note: the cap must not edit a body
-  that is already inside what GitHub accepts;
-- the twenty-first line is cut and the note says how many were left, and the 501st character
-  is cut and the note says at what width, with both named when both happen;
-- a cut never lands inside a multi-byte character: `cut` counts bytes, so a three-byte line
-  is cut through one, and the incomplete sequence is dropped rather than written into the
-  body as a broken character;
+- a detail inside the bound is passed through unchanged, with no note: the cap must not edit
+  a body that is already inside what GitHub accepts, and the bound is bytes rather than a
+  line count, so forty-five short findings go through whole where a line count dropped the
+  ones past the twentieth;
+- the end of the output is kept whatever the bound says, since the last finding of a long
+  run is the end of it, and the note names how many lines between the two are not shown;
+- a line past 500 bytes keeps its start and its end, joined by ` [...] `: `FAIL: ` names the
+  check at the start and the detail a reader acts on — a URL, a path, a version — is often
+  the end of the line, so cutting the tail alone kept the sentence that named the fault and
+  threw away the fault;
+- a cut never lands inside a multi-byte character: `awk` counts bytes under `LC_ALL=C`, so a
+  three-byte line is cut through one, and the incomplete sequence is dropped rather than
+  written into the body as a broken character;
 - the result stays under the 65,536 characters GitHub accepts, whatever it is fed;
 - the script exits 0 even when it cuts nothing, since every reporter runs under
   `set -o errexit` and an exit status that meant "nothing was cut" would kill the step and
@@ -37,6 +42,7 @@ SCRIPT = HERE / "cap-issue-body.sh"
 LIMIT = 65536
 NOTE = "… the output above is cut: "
 REST = " The run log has the rest."
+MARK = " [...] "
 
 
 class CapRule(unittest.TestCase):
@@ -63,48 +69,47 @@ class CapRule(unittest.TestCase):
         self.assertEqual(self.capped(detail), detail)
         self.assertNotIn(NOTE, self.capped(detail))
 
-    def test_the_twenty_first_line_is_cut_and_named(self):
-        detail = "".join(f"line {number}\n" for number in range(1, 46))
-        body = self.capped(detail)
-        self.assertIn("line 20\n", body)
-        self.assertNotIn("line 21", body)
-        self.assertIn(NOTE + "25 more line(s)." + REST, body)
+    def test_forty_five_short_findings_go_through_whole(self):
+        # The bound is bytes, so a run that finds something on every check keeps its
+        # findings: a line count cut the twenty-first while the body had room for it.
+        detail = "".join(f"FAIL: finding {number}\n" for number in range(1, 46))
+        self.assertEqual(self.capped(detail), detail)
 
-    def test_the_five_hundred_and_first_character_is_cut_and_named(self):
-        body = self.capped("x" * 600 + "\n")
-        self.assertEqual(body.splitlines()[0], "x" * 500)
-        self.assertIn(NOTE + "cut at 500 characters a line." + REST, body)
-
-    def test_both_cuts_are_named_together(self):
-        detail = "".join("y" * 600 + "\n" for _ in range(25))
+    def test_a_finding_past_the_budget_still_shows_up(self):
+        # Sixty lines of 500 bytes fill the budget at the thirty-ninth, and the last line is
+        # the run's newest finding: the tail is kept, so it is in the body.
+        filler = ["FAIL: filler " + "y" * 487 for _ in range(59)]
+        detail = "\n".join(filler + ["FAIL: the last finding " + "y" * 477]) + "\n"
         body = self.capped(detail)
-        self.assertIn(
-            NOTE + "5 more line(s), and cut at 500 characters a line." + REST, body
-        )
+        self.assertIn("FAIL: the last finding ", body)
+        self.assertIn(NOTE + "11 more line(s)." + REST, body)
+
+    def test_a_line_past_the_cut_keeps_its_start_and_its_end(self):
+        line = "FAIL: " + "a" * 600 + " https://example.com/a-url-that-is-the-detail"
+        body = self.capped(line + "\n")
+        self.assertEqual(body.splitlines()[0], line[:400] + MARK + line[-100:])
+        self.assertIn(NOTE + "1 line(s) cut short." + REST, body)
 
     def test_a_cut_lands_between_characters_not_inside_one(self):
-        # `cut -c` counts bytes, so a line of two-byte characters is cut at 250 of them, and
-        # a line of three-byte ones is cut through one: the body decodes as whole characters
-        # rather than ending in a broken sequence.
+        # `length()` and `substr()` count bytes under `LC_ALL=C`, so a three-byte line is cut
+        # through one: the body decodes as whole characters rather than ending in a broken
+        # sequence.
         body = self.capped("日" * 600 + "\n")
         first = body.splitlines()[0]
-        self.assertEqual(set(first), {"日"})
-        self.assertLessEqual(len(first), 500)
-        self.assertEqual(len(first.encode("utf-8")) % 3, 0)
+        self.assertEqual(set(first) - set(MARK + " "), {"日"})
+        self.assertIn(MARK, first)
+        self.assertLessEqual(len(first.encode("utf-8")), 520)
 
     def test_the_body_stays_under_what_github_accepts(self):
         # A single line past any bound a log can carry is the shape that made the reporters
         # file nothing: the body is refused, and `gh issue create` exits nonzero.
-        body = self.capped("z" * 200000 + "\n")
-        self.assertLess(len(body), LIMIT)
+        self.assertLess(len(self.capped("z" * 200000 + "\n")), LIMIT)
 
-    def test_no_cut_is_still_a_success(self):
+    def test_a_detail_it_does_not_cut_is_still_a_success(self):
         # `set -o errexit` in every reporter reads a nonzero status as a failed step, and a
         # failed reporter files nothing: the exit status cannot double as "nothing cut".
-        self.assertEqual(self.run_cap("FAIL: one\n").returncode, 0)
-
-    def test_an_empty_detail_is_still_a_success(self):
-        self.assertEqual(self.run_cap("").returncode, 0)
+        for detail in ("FAIL: one\n", ""):
+            self.assertEqual(self.run_cap(detail).returncode, 0, detail)
 
 
 if __name__ == "__main__":

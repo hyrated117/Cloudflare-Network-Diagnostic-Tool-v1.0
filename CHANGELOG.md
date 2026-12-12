@@ -127,6 +127,16 @@ entries have been removed. The first version in this repository is `1.0.0`.
   through a deploy, and a good cron writes the `dispatched …` line with no error row.
 
 ### Fixed
+- `Tools/cap-issue-body.sh` keeps a finding that sits past the twentieth line of an audit's
+  output, and one cut in the middle of a long line. The cap kept twenty lines of 500 bytes,
+  so the twenty-first finding was dropped while the body had room for it, and a line past 500
+  bytes lost its end — where a `FAIL: ` line carries the URL, path or version a reader acts
+  on. It now keeps the output's first lines while they fit 20,000 bytes, keeps its last ten
+  lines whatever that budget says, and cuts a long line to its first 400 bytes and its last
+  100 around ` [...] `. `Tools/test_cap_issue_body.py` pins each bound, and
+  `Tools/test_ruleset_audit_issue.py` and `Tools/test_main_health_issue.py` hold their
+  bodies to it for a finding on the forty-fifth line and one on a line of two hundred
+  thousand characters.
 - `Tools/check-dispatcher.py` no longer reads a hand dispatch as the Cloudflare Worker
   starting the audit. A press of **Run workflow** and a drill create the same
   `workflow_dispatch` event the Worker's dispatch creates, and GitHub records no account on

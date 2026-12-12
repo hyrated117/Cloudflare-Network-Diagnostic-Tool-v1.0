@@ -32,6 +32,14 @@ entries have been removed. The first version in this repository is `1.0.0`.
   at the line of the repeat, because the loader keeps the last and drops the first
   without a word. `Tools/test_check_workflows.py` covers each level, the repeated keys
   and the shipped workflows. This takes the workflow-check count from 27 to 29.
+- `Tools/check-workflows.py` now holds the keys under `on:` and under a job's `strategy` to
+  the same rule. A misspelled event (`pull_requests:`), a filter GitHub does not read
+  (`pull_request: {branch: main}`), a `workflow_dispatch` input key, a `workflow_call`
+  output or secret key, a schedule entry other than `cron`, and a strategy key other than
+  `fail-fast`, `matrix` or `max-parallel` each fail. Every one parses and is dropped without
+  a word, so the workflow never runs for the event, runs on every branch when a filter was
+  meant, or runs with no matrix axis at all. The rule count does not change: these are the
+  same rule's keys, one level deeper.
 - `docs/Workers-Builds.outline.txt` is the block outline the app served beside the runbook
   at the pinned revision, and `docs/Workers-Builds.state` pins its digest in an `outline`
   line. `Tools/check-runbook-copies.py` reads it on every run with no flags — the run the
@@ -42,6 +50,24 @@ entries have been removed. The first version in this repository is `1.0.0`.
   so one read of the doc re-pins all four.
 
 ### Changed
+- `.github/workflows/pin-audit.yml`, `ruleset-audit.yml` and `verify-release-audit.yml`
+  now replace an open issue's body instead of commenting below it. Each body named the
+  pins, the ruleset drift or the releases the first failure found, and every later run
+  added its finding as a comment, so a second one was never in the body a reader arrives
+  at. Each step reads the lines its body quotes and the open body's own, and writes only
+  when the two differ, because the opening line names the run and an edit per run would
+  rewrite the same set. `Tools/check-workflows.py` holds those three entries to
+  `refresh: edit` and to that comparison, with 10 new tests in
+  `Tools/test_check_workflows.py`.
+- `ci.yml`'s `Validate Windows installers` job now runs `Tools/test_pre_push.py` on
+  Windows, so the read this repository ships is judged on the platform its `os.fsdecode`
+  fix was written for, rather than only on Linux where a bytes argument to git happens to
+  work. The file stays in the suite `Validate` runs; the step is allowed by a new entry in
+  `Tools/check-workflows.py`'s `RECHECKS` table, which records why one workflow runs a file
+  the suite runs, so the rule that refuses a second list of the suite reads a reason
+  instead.   `Tools/test_check_workflows.py` pins that entry, and `Tools/test_pre_push.py`
+  builds its clone URL with `Path.as_uri()`, because `file://` beside a Windows path names
+  no URL git can clone.
 - The dispatcher watch's file-and-close shell in `.github/workflows/main-health-audit.yml`
   moved to `Tools/dispatcher-issue.sh`, the way the audit's issue body already lives in
   `Tools/main-health-issue.sh`. The script reads the log, decides whether to file, close or
@@ -49,6 +75,7 @@ entries have been removed. The first version in this repository is `1.0.0`.
   `Tools/test_dispatcher_issue.py` runs all three branches on every `Tools/run-tests.py`
   run. The step keeps only the `gh` calls. Before this, the filing branch ran only when a
   real timer stopped, which a settled repository cannot stage.
+
 - `.github/FUNDING.yml` gives the funding button a real link, the Stripe payment page
   `https://buy.stripe.com/3cIcN70L1fjUcmG8jC5AQ04`, where the file held the placeholder
   `https://your-donation-link.com`. The other entries stay commented out.

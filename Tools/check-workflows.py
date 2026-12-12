@@ -4,12 +4,13 @@ unpinned code, drop half of a command without saying so, discard a command's fai
 cancel a run that is waiting for a runner, or hold a step no job reads.
 
 All 29 checks are about failures GitHub reports as nothing at all.
-Keys: a workflow file is three kinds of mapping — the top level, each job and each step —
-and GitHub reads a fixed set of keys in each. A key outside that set is not a syntax
-error: the file parses, the workflow starts, and the setting or the step it holds is
-simply not there. A top-level `steps:` list is the shape that hides, because it parses and
-looks like the steps every job has. A key written twice is the same loss by another route,
-since the loader keeps the last and drops the first without a word.
+Keys: a workflow file is a set of mappings — the top level, each job, each step, the
+filter under each `on` event and a job's `strategy` — and GitHub reads a fixed set of keys
+in each. A key outside that set is not a syntax error: the file parses, the workflow
+starts, and the setting or the step it holds is simply not there. A top-level `steps:` list
+is the shape that hides, because it parses and looks like the steps every job has. A key
+written twice is the same loss by another route, since the loader keeps the last and drops
+the first without a word.
 Triggers: a `branches:` filter on `pull_request` only matches a pull request whose base
 branch is listed. `main` is the only long-lived branch, so the filter looks harmless,
 but a pull request from a fork targets the fork's own branch, and the filter skips
@@ -215,8 +216,9 @@ an `echo`, that step's `GITHUB_TOKEN` must be `${{ secrets.GITHUB_TOKEN }}` — 
 value authorises different requests, or none — and a step guarded by `if: failure()` must
 both open and refresh the issue, so the first failure is filed and later ones are
 reported on the same issue rather than a new one each — by a comment, or by replacing the
-body where the audit runs often enough that a comment per run would bury the state, which
-is what `main-health-audit.yml` does and what its entry's `refresh` names — and a step
+body, which is what every audit here does and what its entry's `refresh` names, and an
+audit whose entry sets `body_compare` must read the findings its body quotes and the open
+body's own and rewrite the body only when the two differ — and a step
 guarded by `if: success()` must close it
 again, or the issue outlives the fault it describes. Both steps find the issue by one
 title, kept in a job-level `AUDIT_ISSUE` each step must read: a copy in a step is a second
@@ -482,6 +484,59 @@ STEP_KEYS = (
     "with",
     "working-directory",
 )
+
+# The events `on:` may name, as the runner's own workflow schema spells them. A misspelled
+# name is the loss a filter typo is, one level up: the file parses, the workflow compiles
+# and no run of that event is ever created.
+EVENTS = (
+    "branch_protection_rule", "check_run", "check_suite", "create", "delete",
+    "deployment", "deployment_status", "discussion", "discussion_comment", "fork",
+    "gollum", "image_version", "issue_comment", "issues", "label", "merge_group",
+    "milestone", "page_build", "project", "project_card", "project_column", "public",
+    "pull_request", "pull_request_comment", "pull_request_review",
+    "pull_request_review_comment", "pull_request_target", "push", "registry_package",
+    "release", "repository_dispatch", "schedule", "status", "watch", "workflow_call",
+    "workflow_dispatch", "workflow_run",
+)
+# The filters each event reads. A key outside them is dropped, so `pull_request: {branch:
+# main}` reads as no filter at all and the workflow runs on every branch.
+EVENT_KEYS = {
+    "push": (
+        "branches",
+        "branches-ignore",
+        "paths",
+        "paths-ignore",
+        "tags",
+        "tags-ignore",
+    ),
+    "pull_request": ("branches", "branches-ignore", "paths", "paths-ignore", "types"),
+    "pull_request_target": (
+        "branches",
+        "branches-ignore",
+        "paths",
+        "paths-ignore",
+        "types",
+    ),
+    "merge_group": ("types",),
+    "workflow_run": ("branches", "branches-ignore", "types", "workflows"),
+    "image_version": ("names", "types", "versions"),
+    "workflow_dispatch": ("inputs",),
+    "workflow_call": ("inputs", "outputs", "secrets"),
+    "schedule": (),
+}
+# Every event not named above reads `types` and nothing else.
+EVENT_DEFAULT_KEYS = ("types",)
+# The three entry kinds a `workflow_dispatch` or `workflow_call` block holds, and the keys
+# GitHub reads in each entry. A dispatch input reads `options` and a called-workflow input
+# does not; one set covers both, since the wider set never fails a key GitHub reads.
+ENTRY_KEYS = {
+    "inputs": ("default", "description", "options", "required", "type"),
+    "outputs": ("description", "value"),
+    "secrets": ("description", "required"),
+}
+# A `strategy` mapping reads these three. A `matrix` axis is the caller's own name, so the
+# matrix is not walked; a misspelled `matrix` gives a run with no axis at all.
+STRATEGY_KEYS = ("fail-fast", "matrix", "max-parallel")
 
 RELEASE_WORKFLOW = "release.yml"
 VERIFY_WORKFLOW = "verify-release.yml"
@@ -802,19 +857,22 @@ SCHEDULED_AUDITS = (
         "unchecked": "the job audits nothing and every pin would go unchecked",
         "resolves": "every pin resolves",
         "summary": "audits every pin daily, on a merge to `main` and on demand",
-        # How a later failure is reported on the issue the first one filed: a comment, which
-        # keeps what the earlier runs found, or `edit`, which replaces the body and so
-        # always reads as the current state. The two reasons are what the rule prints when
-        # that form goes missing, and when the other one is there beside it.
-        "refresh": "comment",
+        # How a later failure is reported on the issue the first one filed: `edit` replaces
+        # the body, so it always reads as the current state, and `comment` keeps what the
+        # earlier runs found. The two reasons are what the rule prints when that form goes
+        # missing, and when the other one is there beside it.
+        "refresh": "edit",
         "unrefreshed": (
-            "every later failure would stack another issue instead of being reported "
-            "where the first one is"
+            "so the issue body would keep the first failure's wording while the pins "
+            "moved under it"
         ),
         "restacked": (
-            "so the issue body is replaced and the record of the failures before this run "
-            "is lost"
+            "so the body that names the pins which do not resolve now is buried under "
+            "one comment per failing run"
         ),
+        # The step replaces an open body only when the findings it quotes differ from the
+        # open body's own, which is what lets a repeated set write nothing at all.
+        "body_compare": True,
         # The dispatch-only drill, for the issue steps a passing run never reaches. `input`
         # is what a dispatch sets, `marker` identifies the step that writes the canned
         # failure, `log` is the file the reporter reads, and `claim` is the wording the
@@ -826,8 +884,8 @@ SCHEDULED_AUDITS = (
         "drill_issue": {
             "title": DRILL_TITLE,
             "never": (
-                "a drill would comment its canned body onto the issue a real finding is "
-                "reported in"
+                "a drill would replace the body a real finding is reported in with its "
+                "canned output"
             ),
         },
         "drill": {
@@ -865,16 +923,18 @@ SCHEDULED_AUDITS = (
         "unchecked": "the job audits nothing and the stored ruleset would go unchecked",
         "resolves": "the stored ruleset matches",
         "summary": "audits the stored ruleset daily, on a merge to `main` and on demand",
-        # As for the pin audit: a comment per failure keeps the earlier findings.
-        "refresh": "comment",
+        # As for the pin audit: the body is replaced, so the issue names the stored ruleset
+        # as this run read it rather than the drift that filed it.
+        "refresh": "edit",
         "unrefreshed": (
-            "every later failure would stack another issue instead of being reported "
-            "where the first one is"
+            "so the issue body would keep the drift that filed it while the stored "
+            "ruleset moved under it"
         ),
         "restacked": (
-            "so the issue body is replaced and the record of the failures before this run "
-            "is lost"
+            "so the body that names the drift this run read is buried under one comment "
+            "per failing run"
         ),
+        "body_compare": True,
         # The dispatch-only drill for the issue steps, which a passing run never reaches: a
         # real drift is the wrong way to try them, since un-requiring a check reopens merges
         # to `main`. `input` is what a dispatch sets, `marker` is what identifies the step
@@ -887,8 +947,8 @@ SCHEDULED_AUDITS = (
         "drill_issue": {
             "title": DRILL_TITLE,
             "never": (
-                "a drill would comment its canned body onto the issue a real finding is "
-                "reported in"
+                "a drill would replace the body a real finding is reported in with its "
+                "canned output"
             ),
         },
         "drill": {
@@ -1194,17 +1254,19 @@ SCHEDULED_AUDITS = (
             "reads every published release back for a green verification, daily, on a merge "
             "to `main` and on demand"
         ),
-        # A few runs a day, not one per merge, so a comment per failure keeps what the
-        # earlier runs found instead of replacing it.
-        "refresh": "comment",
+        # A few runs a day, not one per merge, and the body is replaced all the same: a
+        # release published after the issue was filed is named in the body rather than in
+        # a comment below it.
+        "refresh": "edit",
         "unrefreshed": (
-            "every later failure would stack another issue instead of being reported "
-            "where the first one is"
+            "so the issue body would keep the release that filed it while others were "
+            "published unverified"
         ),
         "restacked": (
-            "so the issue body is replaced and the record of the releases that were "
-            "unverified before this run is lost"
+            "so the body that names every release without a green verification is buried "
+            "under one comment per failing run"
         ),
+        "body_compare": True,
         # The dispatch-only drill, for the issue steps a passing run never reaches: a real
         # unverified release is the wrong way to try them, since publishing one to exercise
         # the reporter would ship exactly the bytes this audit exists to find unchecked.
@@ -1215,8 +1277,8 @@ SCHEDULED_AUDITS = (
         "drill_issue": {
             "title": DRILL_TITLE,
             "never": (
-                "a drill would comment its canned body onto the issue a real finding is "
-                "reported in"
+                "a drill would replace the body a real finding is reported in with its "
+                "canned output"
             ),
         },
         "drill": {
@@ -1302,6 +1364,18 @@ ISSUE_CAP_LINES = (
     f"""detail=$(printf '%s\\n' "$detail" | sh {ISSUE_CAP})""",
     "fi",
 )
+# An open body that is replaced names the findings of the run that replaced it, and the
+# opening line carries that run's URL, which changes every run: a step that always edits
+# rewrites the same set every night and the edit history records nothing a reader can use.
+# The findings are the lines the body quotes, so the step reads them from the body it
+# composed and from the open issue's own body, and replaces the body only when the two
+# differ. The read of the open body is the one `gh issue view` this step makes.
+ISSUE_FINDINGS_LINE = "findings=$(sed -n 's/^    //p' "
+ISSUE_OPEN_BODY = (
+    "open=$(gh issue view \"$number\" --json body --jq '.body' | "
+    "sed -n 's/^    //p')"
+)
+ISSUE_BODY_DIFFERS = 'if [ "$open" != "$findings" ]; then'
 
 
 def branch_bodies(script, marker):
@@ -1773,6 +1847,56 @@ def key_name(key):
     return "on" if key is True else str(key)
 
 
+def trigger_keys(label, spec):
+    """Fail on a key GitHub does not read inside `on:`, and return the keys checked.
+
+    `on:` holds one mapping per event, each event reads a fixed set of filters, and the
+    three entry kinds under `workflow_dispatch` and `workflow_call` read their own. A key
+    outside those sets is dropped without a word, so `pull_request: {branch: main}` reads
+    as no filter at all and the workflow runs on every branch.
+    """
+    checked = 0
+    for event, config in (event_map(spec) or {}).items():
+        name = str(event)
+        checked += 1
+        if name not in EVENTS:
+            fail(
+                f"{label}: `on` names the event {name!r}, which GitHub does not read; "
+                "the file parses and no run of that event is ever created"
+            )
+            continue
+        if name == "schedule":
+            entries = config if isinstance(config, list) else []
+            for number, entry in enumerate(entries, 1):
+                for key in entry if isinstance(entry, dict) else ():
+                    checked += 1
+                    if key_name(key) != "cron":
+                        fail(
+                            f"{label}: `on.schedule` entry {number} writes the key "
+                            f"{key_name(key)!r}; GitHub reads `cron` and nothing else "
+                            "in a schedule entry"
+                        )
+            continue
+        if not isinstance(config, dict):
+            continue
+        levels = [(f"`on.{name}`", config, EVENT_KEYS.get(name, EVENT_DEFAULT_KEYS))]
+        for kind, allowed in ENTRY_KEYS.items():
+            entries = config.get(kind)
+            for entry, settings in (entries or {}).items() if isinstance(entries, dict) else ():
+                if isinstance(settings, dict):
+                    levels.append((f"`on.{name}.{kind}.{entry}`", settings, allowed))
+        for where, settings, allowed in levels:
+            for key in settings:
+                checked += 1
+                if key_name(key) not in allowed:
+                    fail(
+                        f"{label}: {where} writes the key {key_name(key)!r}, which "
+                        f"GitHub does not read ({', '.join(allowed)}); the setting is "
+                        "dropped and the run is the same as if it were never written"
+                    )
+    return checked
+
+
 def check_keys(label, data):
     """Fail on a key GitHub does not read at the level it is written.
 
@@ -1806,6 +1930,15 @@ def check_keys(label, data):
                     "GitHub does not read in a job; the file parses and the setting "
                     "under it never applies"
                 )
+        strategy = job.get("strategy")
+        for key in strategy if isinstance(strategy, dict) else ():
+            checked += 1
+            if key_name(key) not in STRATEGY_KEYS:
+                fail(
+                    f"{label}: job {job_id!r} names the strategy key {key_name(key)!r}, "
+                    "which GitHub does not read; a misspelled `matrix` gives a run "
+                    "with no axis at all"
+                )
         for number, step in enumerate(job.get("steps") or [], 1):
             if not isinstance(step, dict):
                 continue
@@ -1818,8 +1951,11 @@ def check_keys(label, data):
                         "step runs without it, or does nothing when the key stands in "
                         "for `run:` or `uses:`"
                     )
+    spec = data.get("on", data.get(True))
+    if spec is not None:
+        checked += trigger_keys(label, spec)
     if len(problems) == before:
-        print(f"ok {label}: {checked} key(s) are ones GitHub reads at their level")
+        print(f"ok {label}: {checked} key(s) are ones GitHub reads where they are written")
 
 
 def duplicate_keys(text, yaml):
@@ -3602,10 +3738,13 @@ past 65,536 characters is refused with a 422 that files nothing.
     a body and files nothing.
 
     Which form refreshes the issue is named by the audit's entry: `refresh` is `edit` for
-    the one every merge runs, whose comment per run would bury the state it is trying to
-    show, and `comment` by default for the two that run daily and keep the
-    earlier findings. Each audit must carry its own form and none of the other, so neither
-    drifts into the other's way of writing without a case saying so.
+    the three audits here, whose comment per failing run would bury the set the issue is
+    trying to show, and `comment` stays an accepted form for an audit that has to keep
+    each run's own words. Each audit must carry its own form and none of the other, so
+    neither drifts into the other's way of writing without a case saying so. An audit that
+    declares `body_compare` is held further: its step reads the findings the body quotes
+    and the open body's own, and replaces the body only when the two differ, so a set that
+    did not change writes nothing at all.
 
     Either way the body has to be written before it is posted, and the rule holds that
     on its own: every `--body-file` the reporter hands `gh` must name a file the same
@@ -3773,6 +3912,34 @@ past 65,536 characters is refused with a 422 that files nothing.
         or f"issue {other}" in script
     ):
         return
+
+    # A replaced body names the findings this run read, and a step that always replaces it
+    # rewrites the issue on every failing run even when nothing changed: the opening line
+    # carries the run's own URL, so the same set is written again every night. The audit's
+    # entry asks for that comparison with `body_compare`, and the step is held to reading
+    # the quoted lines of both bodies and replacing the one only when they differ, which is
+    # what keeps one issue per set rather than one comment per run.
+    if audit.get("body_compare"):
+        for line, missing, cost in (
+            (
+                ISSUE_FINDINGS_LINE,
+                "never reads the findings its body quotes",
+                "so it cannot tell a body that already names them from one that does not",
+            ),
+            (
+                ISSUE_OPEN_BODY,
+                "never reads the open issue's own quoted lines",
+                "so it has nothing to compare the findings it just composed against",
+            ),
+            (
+                ISSUE_BODY_DIFFERS,
+                "never compares the two before it rewrites the body",
+                "so every failing run edits the issue even when the set of findings is "
+                "the same",
+            ),
+        ):
+            if line not in script:
+                fail(f"{label}: the failure report {missing}, {cost}")
 
     # An issue that outlives its fault is worse than no issue: it reads as a current
     # failure every time someone looks at the list, so a passing run must close it.
@@ -4604,6 +4771,26 @@ past 65,536 characters is refused with a 422 that files nothing.
                     "prints no escalation, so an issue over a check that went green "
                     "outlives the fault it names"
                 )
+            # The set of checks past the deadline can grow while the issue is open, and a
+            # body written for the first one then names one of two. The step rewrites that
+            # body when the bullets it carries differ, rather than reading an open issue as
+            # a body that already says this.
+            if 'gh issue edit "$number" --body "$body"' not in escalating:
+                fail(
+                    f"{label}: the escalation step leaves an open issue's body as it was, "
+                    "so a second check that reaches the deadline while the issue is open "
+                    "is named nowhere a reader looks"
+                )
+            # A passing run is not necessarily a run that read the tip: `simulate_partial`
+            # replaces the audit's log with a canned one before this step runs, and the
+            # silence it reads there would close the deadline issue over a tip nothing
+            # judged. The step returns before its lookup on that input.
+            if "${{ inputs.simulate_partial }}" not in escalating:
+                fail(
+                    f"{label}: the escalation step reads a log `simulate_partial` staged "
+                    "as if it had judged the tip, so a drill would close the issue a real "
+                    "deadline filed"
+                )
             # A walk that stopped on its budget dated nothing past the deadline it stopped
             # short of, and the audit says so in one line. Closing on that run's silence
             # ends a deadline over a streak nobody dated, and the next run slow enough to
@@ -4671,6 +4858,29 @@ past 65,536 characters is refused with a 422 that files nothing.
                         "issue without a branch that keeps a drill run out, so one "
                         "dispatch ends the issue the other has to leave open"
                     )
+
+        # The pull-request issue is filed the way the deadline one is, and a second head can
+        # stall while it is open: the step rewrites the body when the bullets it carries
+        # differ from the run's stalled heads, so one issue names the current set rather
+        # than one comment per run. Only the audit that watches pull requests carries that
+        # step, so the rule is applied where one is found.
+        for pr_step in (
+            step
+            for job in jobs.values()
+            if isinstance(job, dict)
+            for step in job.get("steps") or []
+            if isinstance(step, dict)
+            and "pr-runs.log" in str(step.get("run") or "")
+            and "issue create" in str(step.get("run") or "")
+        ):
+            if 'gh issue edit "$number" --body "$body"' not in str(
+                pr_step.get("run") or ""
+            ):
+                fail(
+                    f"{label}: the step that files the pull-request issue leaves an open "
+                    "issue's body as it was, so a second head that stalls while the issue "
+                    "is open is named nowhere a reader looks"
+                )
 
     # `gh` with no token refuses the write, so a step that omits it announces nothing and
     # the failure it exists to report never reaches the issue list.
@@ -5491,11 +5701,19 @@ SUITE_FAMILIES = ("test_*.py", "check-*.py")
 BARE_SUITE_ENTRY = re.compile(
     r"Tools/(test_[A-Za-z0-9_]+\.py|check-[A-Za-z0-9-]+\.py)(?=\s*(?:$|[|;&)#]))"
 )
-# A step that re-runs one check against the artifact it publishes is not a second list of
-# the suite: `release.yml` re-checks the version on the tag after the CI gate, because the
-# stamped sites are the artifact's own claim.
+# A step that runs one check the suite runs, for a reason the suite cannot meet, is not a
+# second list of it. `release.yml` re-checks the version on the tag after the CI gate,
+# because the stamped sites are the artifact's own claim, and `ci.yml`'s Windows job runs
+# the pre-push self-test there because the fault that read had is the platform's: the suite
+# runs on Linux, where a bytes argument to git works either way. Each entry is one visible
+# line with why, so the exception is read rather than inferred from a passing run.
 RECHECKS = {
-    "release.yml": {"check-version.py": "re-checks the version on the tag it publishes"}
+    "release.yml": {"check-version.py": "re-checks the version on the tag it publishes"},
+    "ci.yml": {
+        "test_pre_push.py": (
+            "re-runs the read on Windows, where the fault was, since the suite runs on Linux"
+        )
+    },
 }
 # A file no workflow can run: the skip is a decision rather than a claim about a step
 # somewhere else, so it is written here once, with what that decision costs. The network
@@ -6168,8 +6386,9 @@ def main():
         "character"
     )
     print(
-        f"ok {len(loaded)} workflows: every key at the top level, in a job and in a step "
-        "is one GitHub reads, and no mapping writes one twice"
+        f"ok {len(loaded)} workflows: every key at the top level, in a job, in a step, "
+        "under an `on` event and under `strategy` is one GitHub reads, and no mapping "
+        "writes one twice"
     )
     return 0
 

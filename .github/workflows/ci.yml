@@ -277,6 +277,15 @@ jobs:
         with:
           python-version: '3.12'
 
+      # The pre-push read is the one check in this tree whose fault is the platform's: it
+      # hands git the filenames a branch changed as text, and a bytes argument has no
+      # encoding on Windows. `Validate` runs that self-test on Linux, where the read works
+      # either way, so the same file runs here, on the platform the fault was on. It is a
+      # step in this job rather than a job of its own because a new job reports a check
+      # nothing requires on `main`, and the checks `main` requires are the ruleset's.
+      - name: Run the pre-push self-test on Windows
+        run: python Tools/test_pre_push.py
+
       - name: Check PowerShell syntax
         shell: pwsh
         run: |

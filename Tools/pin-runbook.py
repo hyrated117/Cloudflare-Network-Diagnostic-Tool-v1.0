@@ -15,7 +15,8 @@ the block outline it serves beside that text, and the revision it shows — and 
 `docs/Workers-Builds.outline.txt` as that outline, and `docs/Workers-Builds.state` with the
 artifact, the revision, the record's own sha256, the day of the read and the outline's own
 sha256. The outline is written with its digest for the same reason the record is: the guard
-reads it on every run, and a file nobody pinned is a block list that can be edited alone. The record is written byte for byte, so its character count is the app's
+reads it on every run, and a file nobody pinned is a block list that can be edited alone. The
+record is written byte for byte, so its character count is the app's
 `totalChars`; the copy is the body with the trailing blank lines dropped and one final
 newline, which is the shape the runbook has. The guard is then run on what was written — the
 copies, the pin and the committed outline, with the live read and its revision — so the run

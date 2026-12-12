@@ -16,11 +16,11 @@ the parse tree and the comment from a token, so a `#` that begins a line of a st
 data and is left out.
 
 A finding is a count, not a failure: `main` prints every line past the limit, how many each
-file holds and the total, and exits 0. The tree is not wrapped yet, so a check that failed
-would turn every run red on the day it landed and block the work that answers it. This is
-the census the width of the tools is decided from, in the way the Markdown check counts the
-table rows it cannot wrap; when the tree is wrapped, the return is the one line that turns
-the census into a gate.
+file holds and the total, and exits 0. The tree is wrapped, so the run reports nothing. It
+stays a census rather than a gate, so a new sentence that runs past the limit is reported
+and not failed, as the Markdown check counts the table rows it cannot wrap rather than
+failing them. This is the census the width of the tools is decided from; the return is the
+one line a gate would change.
 
     python3 Tools/check-python-width.py
 

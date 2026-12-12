@@ -31,10 +31,13 @@ entries have been removed. The first version in this repository is `1.0.0`.
   `GITHUB_DISPATCH_TOKEN` — Workers & Pages, the Worker, Settings, Variables and Secrets,
   Add, Secret, Save — and the reload that shows whether the save stuck, where the file
   named only `npx wrangler secret put`. That page is the one a quiet failed save leaves
-  empty, so the cron's `GITHUB_DISPATCH_TOKEN is not set` had no answer in the tree. The
-  fallback block now asks `npx wrangler whoami` for the account first, because
-  `wrangler.toml` sets no `account_id`, and leaves `npx wrangler deploy` to a code change
-  alone, since a deploy from an older checkout puts its code back. A `## Logs` section holds
+  empty, so the cron's `GITHUB_DISPATCH_TOKEN is not set` had no answer in the tree. Step 1
+  marks the account **unconfirmed**: nothing in this tree places the Worker in one account,
+  and no dashboard read or scoped token was to hand, so it names the account the runbook
+  holds and says to check the id in the address bar. The fallback block now asks
+  `npx wrangler whoami` for the account first, because `wrangler.toml` sets no `account_id`,
+  and leaves `npx wrangler deploy` to a code change alone, since a deploy from an older
+  checkout puts its code back. A `## Logs` section holds
   the other half: `[observability]` in `wrangler.toml` is what keeps Workers Logs on
   through a deploy, and a good cron writes the `dispatched …` line with no error row.
 

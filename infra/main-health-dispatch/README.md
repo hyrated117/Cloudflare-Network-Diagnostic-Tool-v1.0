@@ -35,7 +35,10 @@ it an expiry you will renew, because an expired token makes every dispatch fail.
 The dashboard is the second way to set the same secret. It does not need the CLI or an
 account API token on your machine.
 
-1. Open the Cloudflare dashboard and select account `28812e930e353da2e817e82da88582f1`.
+1. Open the Cloudflare dashboard and select the account that holds **main-health-dispatch**.
+   **[unconfirmed: that this Worker is in account `28812e930e353da2e817e82da88582f1`, the
+   account `docs/Workers-Builds.md` ties to `cloudflarediagnostictool-v1`]** Confirm the
+   account id in the address bar is the one you want before the next step.
 2. Go to **Workers & Pages**.
 3. Open the Worker **main-health-dispatch**.
 4. Open **Settings**.

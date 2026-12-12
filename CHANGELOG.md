@@ -25,13 +25,20 @@ entries have been removed. The first version in this repository is `1.0.0`.
   issue step. A missing `GITHUB_DISPATCH_TOKEN` had been throwing once per cron, where
   nothing in this tree could see it: the audit's fallback cron kept its last success
   fresh, so every watch here stayed green.
+- `Tools/check-workflows.py` holds the step that files and closes that issue to the script
+  that composes it: the step must run `Tools/dispatcher-issue.sh` as a command of its own,
+  pass it `--log`, `--run-url`, the `simulate_dispatcher` input and the three files it
+  writes, and `Tools/test_dispatcher_issue.py` must sit beside it, name the script and
+  launch it. The timer is a Worker outside this repository, so a step that stopped calling
+  the script would file nothing, and nothing in the tree would say why. Each piece moved
+  out is a case in `Tools/test_check_workflows.py`.
 - `Tools/check-workflows.py` fails a workflow that writes a key GitHub does not read at
   the level it sits: at the top level, in a job or in a step. A top-level `steps:` list
   parses, looks exactly like the steps every job has, and no job reads it, so the run is
   green and nothing under it happens. It also reports a mapping that writes one key twice
   at the line of the repeat, because the loader keeps the last and drops the first
   without a word. `Tools/test_check_workflows.py` covers each level, the repeated keys
-  and the shipped workflows. This takes the workflow-check count from 27 to 29.
+  and the shipped workflows. This takes the workflow-check count from 27 to 30.
 - `Tools/check-workflows.py` now holds the keys under `on:` and under a job's `strategy` to
   the same rule. A misspelled event (`pull_requests:`), a filter GitHub does not read
   (`pull_request: {branch: main}`), a `workflow_dispatch` input key, a `workflow_call`
@@ -1286,7 +1293,7 @@ entries have been removed. The first version in this repository is `1.0.0`.
   which are clean today so any finding fails the job. `shellcheck` is installed in the
   job from its pinned release tarball and checked against the asset's SHA-256, so the
   runner image cannot move it
-- `Tools/check-workflows.py` plus a `Validate` step, asserting the 29 rules that fail
+- `Tools/check-workflows.py` plus a `Validate` step, asserting the 30 rules that fail
   silently on GitHub. It fails when `ci.yml`, `codeql.yml`, `dependency-review.yml` or
   `security-scan.yml` puts a `branches`/`branches-ignore` filter back on `pull_request` or
   drops the trigger (a filter only matches a listed base branch, so it skips a pull request

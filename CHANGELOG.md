@@ -57,6 +57,13 @@ entries have been removed. The first version in this repository is `1.0.0`.
   so one read of the doc re-pins all four.
 
 ### Changed
+- `Tools/check-workflows.py` now holds each `RECHECKS` entry to a workflow that really
+  runs the file it names. The two entries that let `ci.yml` and `release.yml` re-run a
+  suite file were checked only for a non-empty reason and a file beside the runner, so an
+  entry could outlive the step it described and quietly allow a hand-run file back into a
+  workflow. `Tools/test_check_workflows.py` pins both directions: the step that runs the
+  file passes, and a dropped step, a comment that names the file, a workflow that is gone
+  and a file the runner does not have each fail.
 - `Tools/pin-runbook.py`'s docstring said the record's character count is the app's
   `totalChars`, and that holds only while the read holds no character past `U+FFFF`. That
   count is UTF-16 code units, so the `🪵` marker in the 2026-12-10 build log takes two of

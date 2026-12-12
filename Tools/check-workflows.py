@@ -144,7 +144,9 @@ the same is that second list where a reader — a person, or Copilot coding agen
 it: a check that lands tomorrow is run by CI and absent from the list, with nothing to
 show it. Those documents must name the runner, and may name a suite file only when the
 runner leaves it elsewhere — its `NOT_HERE` table — or the command passes an argument of
-its own, which the runner has no path for.
+its own, which the runner has no path for. A file one workflow does run by hand is named
+in `RECHECKS` with why, and each entry there is held to a step in that workflow that runs
+the file: an entry whose step has gone fails, so the exception cannot outlive its reason.
 
 Concurrency: a group holds one working run and one pending run, and the pending one is
 replaced by whatever arrives next, even with `cancel-in-progress: false`. A group keyed on
@@ -5837,7 +5839,10 @@ BARE_SUITE_ENTRY = re.compile(
 # because the stamped sites are the artifact's own claim, and `ci.yml`'s Windows job runs
 # the pre-push self-test there because the fault that read had is the platform's: the suite
 # runs on Linux, where a bytes argument to git works either way. Each entry is one visible
-# line with why, so the exception is read rather than inferred from a passing run.
+# line with why, so the exception is read rather than inferred from a passing run. The
+# entry is held to a step in that workflow that runs the file: a step dropped from the
+# workflow, a comment naming the file, and a workflow that is gone each fail here, so the
+# exception cannot outlive the step it stands for.
 RECHECKS = {
     "release.yml": {"check-version.py": "re-checks the version on the tag it publishes"},
     "ci.yml": {
@@ -5940,6 +5945,24 @@ def runner_skips(tools):
     return False, None, None
 
 
+def recheck_invocation(name):
+    """A command that runs `Tools/<name>`, not a line that names the file.
+
+    `python Tools/test_pre_push.py` and `./Tools/check-version.py` run it;
+    `echo Tools/test_pre_push.py` does not. Quoted text and comments are blanked before
+    this is read, so a line that only mentions the file does not count.
+    """
+    path = re.escape(f"Tools/{name}")
+    return re.compile(
+        r"(?:\bpython3?(?:\.\d+)?\b[^;&|\n]*\b"
+        + path
+        + r"\b|^\s*(?:\./)?"
+        + path
+        + r"\b)",
+        re.MULTILINE,
+    )
+
+
 def check_suite_runner(loaded, root=None):
     """Every tool check and self-test is run, and no workflow keeps a second list.
 
@@ -5949,7 +5972,10 @@ def check_suite_runner(loaded, root=None):
     The rule holds that table to the tree — no stale names, no silent entries — requires a
     step to call the runner, and fails when a workflow names a file the runner already runs
     with no argument of its own: that step is a second list of the suite, and a second list
-    is the one that drifts. `README.md`, `CONTRIBUTING.md` and the Copilot instructions are
+    is the one that drifts. A `RECHECKS` entry is what makes such a step legal, so each one
+    is held to a step in its workflow that runs the file it names: an entry that outlives
+    the step describes nothing, and it would let the file back into a workflow the suite
+    already runs it in. `README.md`, `CONTRIBUTING.md` and the Copilot instructions are
     held to the same shape: each must point at the runner, because a list of checks kept
     for a
     reader is exactly where a check added tomorrow goes missing, and a suite file a command
@@ -5990,12 +6016,37 @@ def check_suite_runner(loaded, root=None):
                 f"Tools/{RUNNER} leaves {name} elsewhere, but there is no such file "
                 "beside it"
             )
+    # Every command line in every workflow, after masking, so an entry is held to a step
+    # rather than to a comment beside one.
+    command_lines = {
+        workflow: [
+            line
+            for _where, script, _shell in run_blocks(data)
+            for line in masked_lines(script.splitlines(), "bash")
+        ]
+        for workflow, data in loaded.items()
+        if isinstance(data, dict)
+    }
     for workflow, entries in sorted(RECHECKS.items()):
+        lines = command_lines.get(workflow)
         for name, reason in sorted(entries.items()):
             if not isinstance(reason, str) or not reason.strip():
                 fail(f"{workflow} re-runs {name} without saying what it re-checks")
             elif name not in found:
                 fail(f"{workflow} re-runs {name}, which is not a file the runner has")
+            elif lines is None:
+                fail(
+                    f"RECHECKS says {workflow} re-runs {name}, but .github/workflows "
+                    f"holds no {workflow}: the entry outlived the workflow it was "
+                    "written for"
+                )
+            elif not any(recheck_invocation(name).search(line) for line in lines):
+                fail(
+                    f"RECHECKS says {workflow} re-runs {name}, but no step in it runs "
+                    f"Tools/{name}: the entry outlived the step it was written for, and "
+                    "it would let the file back into a workflow the suite already runs "
+                    "it in"
+                )
     calls = 0
     for workflow, data in sorted(loaded.items()):
         for where, script, _ in run_blocks(data):

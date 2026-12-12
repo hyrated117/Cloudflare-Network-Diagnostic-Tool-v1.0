@@ -21,6 +21,14 @@ entries have been removed. The first version in this repository is `1.0.0`.
   at the line of the repeat, because the loader keeps the last and drops the first
   without a word. `Tools/test_check_workflows.py` covers each level, the repeated keys
   and the shipped workflows. This takes the workflow-check count from 27 to 29.
+- `Tools/check-workflows.py` now holds the keys under `on:` and under a job's `strategy` to
+  the same rule. A misspelled event (`pull_requests:`), a filter GitHub does not read
+  (`pull_request: {branch: main}`), a `workflow_dispatch` input key, a `workflow_call`
+  output or secret key, a schedule entry other than `cron`, and a strategy key other than
+  `fail-fast`, `matrix` or `max-parallel` each fail. Every one parses and is dropped without
+  a word, so the workflow never runs for the event, runs on every branch when a filter was
+  meant, or runs with no matrix axis at all. The rule count does not change: these are the
+  same rule's keys, one level deeper.
 - `docs/Workers-Builds.outline.txt` is the block outline the app served beside the runbook
   at the pinned revision, and `docs/Workers-Builds.state` pins its digest in an `outline`
   line. `Tools/check-runbook-copies.py` reads it on every run with no flags — the run the
@@ -40,6 +48,15 @@ entries have been removed. The first version in this repository is `1.0.0`.
   rewrite the same set. `Tools/check-workflows.py` holds those three entries to
   `refresh: edit` and to that comparison, with 10 new tests in
   `Tools/test_check_workflows.py`.
+- `ci.yml`'s `Validate Windows installers` job now runs `Tools/test_pre_push.py` on
+  Windows, so the read this repository ships is judged on the platform its `os.fsdecode`
+  fix was written for, rather than only on Linux where a bytes argument to git happens to
+  work. The file stays in the suite `Validate` runs; the step is allowed by a new entry in
+  `Tools/check-workflows.py`'s `RECHECKS` table, which records why one workflow runs a file
+  the suite runs, so the rule that refuses a second list of the suite reads a reason
+  instead. `Tools/test_check_workflows.py` pins that entry, and `Tools/test_pre_push.py`
+  builds its clone URL with `Path.as_uri()`, because `file://` beside a Windows path names
+  no URL git can clone.
 - `.github/FUNDING.yml` gives the funding button a real link, the Stripe payment page
   `https://buy.stripe.com/3cIcN70L1fjUcmG8jC5AQ04`, where the file held the placeholder
   `https://your-donation-link.com`. The other entries stay commented out.

@@ -76,9 +76,9 @@ entries have been removed. The first version in this repository is `1.0.0`.
   written on it, since an older run can finish after a newer one reported a failure: it
   reads the newest run id the issue's body and comments name, paging through the comments
   so a long thread's last report is read too, and closes only when that run is not newer
-  than itself. `ISSUE_LAST_RUN` and `ISSUE_NEWER_REPORT` pin the read and the guard, and
-  `Tools/test_check_workflows.py` covers a lookup without the author and a closer without
-  either line.
+  than itself. `ISSUE_LAST_RUN`, `ISSUE_RUN_ID` and `ISSUE_NEWER_REPORT` pin the read, the
+  id it compares against and the guard, and `Tools/test_check_workflows.py` covers a lookup
+  without the author and a closer missing any of those lines.
 - `Tools/pin-runbook.py`'s docstring said the record's character count is the app's
   `totalChars`, and that holds only while the read holds no character past `U+FFFF`. That
   count is UTF-16 code units, so the `🪵` marker in the 2026-12-10 build log takes two of

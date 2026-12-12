@@ -1393,6 +1393,10 @@ SCHEDULED_AUDITS = (
                 "the pass does not read the newest run the issue's body and comments "
                 "name, so it cannot tell the fault it fixed from one a newer run reported"
             ),
+            "uncompared": (
+                "the pass compares the newest report with no id of its own, so the guard "
+                "reads an empty value and every numeric test against it fails"
+            ),
             "unguarded": (
                 "the pass closes the issue without comparing that run with this one, so a "
                 "run that finished after a newer revision reported takes that report away"
@@ -1481,9 +1485,11 @@ ISSUE_LAST_RUN = (
     "reported=$(printf '%s\\n%s\\n' \"$body\" \"$comments\" | grep -o "
     "'actions/runs/[0-9]*' | awk -F/ '{print $NF}' | sort -n | tail -1 || true)"
 )
-ISSUE_NEWER_REPORT = (
-    'if [ -n "$reported" ] && [ "$reported" -gt "${{ github.run_id }}" ]; then'
-)
+# The id that guard compares against, kept in a shell variable: compared as the expression
+# itself, the value is what shellcheck reads as an invalid number, and an unquoted expansion
+# there is the one place the step could compare the wrong thing.
+ISSUE_RUN_ID = "run_id=${{ github.run_id }}"
+ISSUE_NEWER_REPORT = 'if [ -n "$reported" ] && [ "$reported" -gt "$run_id" ]; then'
 # The cap a reporter that writes its own body applies to what it quotes, pinned as the three
 # lines it is. `Tools/cap-issue-body.sh` keeps the first lines of the output, each cut to a
 # width, and says what it left out, because a body past 65,536 characters is refused with a
@@ -5213,6 +5219,7 @@ past 65,536 characters is refused with a 422 that files nothing.
         closer_script = pair[1][1]["script"]
         for line, lost in (
             (ISSUE_LAST_RUN, newest["unread"]),
+            (ISSUE_RUN_ID, newest["uncompared"]),
             (ISSUE_NEWER_REPORT, newest["unguarded"]),
         ):
             if line not in closer_script:

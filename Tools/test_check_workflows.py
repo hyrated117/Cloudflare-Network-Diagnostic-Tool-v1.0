@@ -3530,13 +3530,22 @@ class KeyAuditNewestReportRule(unittest.TestCase):
         run += LOOKUP + '\nif [ -n "$number" ]; then\n'
         if guard:
             run += (
-                check_workflows.ISSUE_NEWER_REPORT
+                check_workflows.ISSUE_RUN_ID
+                + "\n"
+                + check_workflows.ISSUE_NEWER_REPORT
                 + "\n    printf 'stays open\\n'\n  else\n"
                 '    gh issue close "$number" --comment "$AUDIT_ISSUE"\n  fi\nfi'
             )
         else:
             run += '  gh issue close "$number" --comment "$AUDIT_ISSUE"\nfi'
         return run
+
+    def test_a_closer_without_its_own_run_id_fails(self):
+        # The guard compares against a shell variable, so a closer that lost the assignment
+        # tests every report against an empty value and fails open.
+        run = self.close().replace(check_workflows.ISSUE_RUN_ID + "\n", "", 1)
+        problems = self.problems_for(self.closer(run))
+        self.assertTrue(any("no id of its own" in problem for problem in problems), problems)
 
     def test_a_closer_without_the_newest_run_read_fails(self):
         problems = self.problems_for(self.closer(self.close(read=False)))
@@ -3560,7 +3569,9 @@ class KeyAuditNewestReportRule(unittest.TestCase):
             [
                 problem
                 for problem in problems
-                if "newest run" in problem or "comparing that run" in problem
+                if "newest run" in problem
+                or "comparing that run" in problem
+                or "no id of its own" in problem
             ],
             problems,
         )

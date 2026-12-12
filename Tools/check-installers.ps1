@@ -121,6 +121,12 @@ function Check-Config {
         return
     }
 
+    # ConvertFrom-Json accepts a byte order mark that Node and Python reject, so look at the bytes.
+    $head = @([System.IO.File]::ReadAllBytes($ConfigPath) | Select-Object -First 3)
+    if ($head.Count -eq 3 -and $head[0] -eq 0xEF -and $head[1] -eq 0xBB -and $head[2] -eq 0xBF) {
+        Fail "$Label`: $ConfigPath starts with a UTF-8 byte order mark, which JSON parsers reject"
+        return
+    }
     $entry = Get-Content -LiteralPath $ConfigPath -Raw | ConvertFrom-Json
     foreach ($key in $PathKeys) {
         $entry = $entry.$key

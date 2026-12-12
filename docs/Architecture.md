@@ -71,8 +71,8 @@ the client's working directory):
 | `installers/install-mcp-unified.sh` | macOS/Linux | Python and/or Node | same |
 | `installers/install-mcp-server.ps1` | Windows | Python server | `%APPDATA%\Cloudflare-MCP\config` |
 | `installers/install-mcp-unified.ps1` | Windows | Python and/or Node | same |
-| `installers/install-mcp-server.py` | any | Python server | `~/.local/cloudflare-mcp/config` |
-| `installers/cli.js` | any | Node server, `install`/`start`/`status` | same |
+| `installers/install-mcp-server.py` | macOS/Linux, Windows | Python server, `install`/`status` | `~/.local/cloudflare-mcp/config`, or `%APPDATA%\Cloudflare-MCP\config` on Windows |
+| `installers/cli.js` | macOS/Linux, Windows | Node server, `install`/`start`/`status` | same as the Python installer |
 
 The Node server needs no dependencies; the unified installers write a
 `{"type": "module"}` manifest beside `index.js` and never invoke `npm`.
@@ -223,7 +223,13 @@ say here still runs, and a check added tomorrow needs no entry here to run.
   grace window, and a settled `main` has no such context: its step runs after the audit,
   replaces the closer's log with a canned `state: partial` and succeeds, since the closer
   runs only on a pass, and the closer prefixes the sentence saying nothing was judged
-  before it quotes the weaker one. Its
+  before it quotes the weaker one. It also carries a deadline drill in two halves,
+  `simulate_escalation` and `simulate_cut_walk`: the first stages one `escalate: ` line so
+  the last step files the deadline issue, the second stages one `walk: incomplete` line and
+  no escalation so the step must leave that issue open. Both succeed after the audit, file
+  under a `DEADLINE_DRILL_ISSUE` title of their own, and are closed by the next successful
+  run that is not a drill, and the closer closes nothing on either because a staged log
+  judged nothing. Its
   last two drills, `simulate_silence` and `simulate_traceback`, reach the branches a
   `FAIL: ` line cannot: the first leaves the log unwritten and the second writes a traceback
   naming no check, and the rule holds each drill to the shape that reaches its own branch

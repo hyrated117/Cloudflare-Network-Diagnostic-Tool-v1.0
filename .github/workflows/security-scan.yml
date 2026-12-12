@@ -143,42 +143,49 @@ jobs:
       # it — and to the run's step summary, because a red row in a list nobody watches is
       # the silence this replaces. A pull request gets `--report-only`, so each finding is a
       # `::warning` and the run stays green, while a merge, a cron or a dispatch fails on
-      # them as it always has.
+      # them as it always has. The two events are two steps: the pull request's comparison
+      # needs the base branch, which every other event leaves empty, so only that step reads
+      # it, and the merge needs nothing but this checkout.
       - name: Compare the register with the alerts GitHub holds
         # Skipped only for a pull request the guard above found untouched the register. A
-        # push, the cron and a dispatch always run it, and a guard step that cannot read the
-        # diff fails this job rather than skipping the comparison quietly.
-        if: github.event_name != 'pull_request' || steps.register.outputs.changed == 'true'
+        # guard step that cannot read the diff fails this job rather than skipping the
+        # comparison quietly.
+        if: github.event_name == 'pull_request' && steps.register.outputs.changed == 'true'
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          EVENT: ${{ github.event_name }}
           BASE: ${{ github.base_ref }}
         run: |
-          if [ "$EVENT" = pull_request ]; then
-            # The base branch's checker, in a scratch tree shaped like the repository: the
-            # files it imports, and the register from this checkout, which is the file under
-            # review. `cp` is skipped when the branch deleted the register, because the
-            # checker reading nothing is the finding, and report-only reports it as one.
-            work=$(mktemp -d)
-            mkdir -p "$work/Tools" "$work/docs"
-            git show "origin/${BASE}:Tools/check-security-alerts.py" > "$work/Tools/check-security-alerts.py"
-            git show "origin/${BASE}:Tools/check-ruleset.py" > "$work/Tools/check-ruleset.py"
-            if [ -f docs/Security-Alerts.md ]; then
-              cp docs/Security-Alerts.md "$work/docs/Security-Alerts.md"
-            fi
-            if grep -qF -- "--report-only" "$work/Tools/check-security-alerts.py"; then
-              python3 "$work/Tools/check-security-alerts.py" --report-only
-            else
-              # Only the pull request that adds the mode meets this: the base branch's copy
-              # has no --report-only yet, so its findings are carried as a warning rather
-              # than failing a pull request against a mode it cannot know. Once a merge
-              # carries the mode, this branch is unreachable and can go.
-              status=0
-              python3 "$work/Tools/check-security-alerts.py" || status=$?
-              if [ "$status" -ne 0 ]; then
-                echo "::warning::the base branch's checker disagrees with the register, and its copy predates --report-only, so this is a warning rather than a failure"
-              fi
-            fi
-          else
-            python3 Tools/check-security-alerts.py
+          # The base branch's checker, in a scratch tree shaped like the repository: the
+          # files it imports, and the register from this checkout, which is the file under
+          # review. `cp` is skipped when the branch deleted the register, because the
+          # checker reading nothing is the finding, and report-only reports it as one.
+          work=$(mktemp -d)
+          mkdir -p "$work/Tools" "$work/docs"
+          git show "origin/${BASE}:Tools/check-security-alerts.py" > "$work/Tools/check-security-alerts.py"
+          git show "origin/${BASE}:Tools/check-ruleset.py" > "$work/Tools/check-ruleset.py"
+          if [ -f docs/Security-Alerts.md ]; then
+            cp docs/Security-Alerts.md "$work/docs/Security-Alerts.md"
           fi
+          if grep -qF -- "--report-only" "$work/Tools/check-security-alerts.py"; then
+            python3 "$work/Tools/check-security-alerts.py" --report-only
+          else
+            # Only the pull request that adds the mode meets this: the base branch's copy
+            # has no --report-only yet, so its findings are carried as a warning rather
+            # than failing a pull request against a mode it cannot know. Once a merge
+            # carries the mode, this branch is unreachable and can go.
+            status=0
+            python3 "$work/Tools/check-security-alerts.py" || status=$?
+            if [ "$status" -ne 0 ]; then
+              echo "::warning::the base branch's checker disagrees with the register, and its copy predates --report-only, so this is a warning rather than a failure"
+            fi
+          fi
+
+      - name: Compare the register with the alerts GitHub holds on the merge
+        # A push, the cron and a dispatch carry no base branch, so the checker reads this
+        # checkout's register and asks the API directly. The pull request's comparison is
+        # the step above.
+        if: github.event_name != 'pull_request'
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          python3 Tools/check-security-alerts.py

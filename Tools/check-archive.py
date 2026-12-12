@@ -134,14 +134,37 @@ def version(archive, release=None):
     return ok
 
 
+def refusal(member, root):
+    """Why a member may not be extracted without tarfile's `data` filter, or None."""
+    if member.issym() or member.islnk():
+        return "is a link"
+    if not (member.isfile() or member.isdir()):
+        return "is not a regular file or directory"
+    try:
+        (root / member.name).resolve().relative_to(root)
+    except ValueError:
+        return "would be written outside the destination"
+    return None
+
+
 def extract(archive, destination):
     destination.mkdir(parents=True, exist_ok=True)
+    root = destination.resolve()
     with tarfile.open(archive) as tar:
         try:
             tar.extractall(destination, filter="data")
-        except TypeError:  # Python < 3.12
-            tar.extractall(destination)
+        except TypeError:
+            # A Python without the `filter` argument (before 3.8.17, 3.9.17, 3.10.12, 3.11.4
+            # and 3.12): apply the same refusals by hand rather than extract unfiltered.
+            refused = [(member.name, refusal(member, root)) for member in tar.getmembers()]
+            refused = [(name, why) for name, why in refused if why]
+            for name, why in refused:
+                print(f"FAIL: {name} {why}", file=sys.stderr)
+            if refused:
+                return False
+            tar.extractall(destination)  # noqa: S202 - every member was checked above
     print(f"extracted to {destination}")
+    return True
 
 
 def main():
@@ -173,8 +196,8 @@ def main():
     if not version(archive, args.expect_version):
         return 1
 
-    if args.extract_to:
-        extract(archive, Path(args.extract_to).resolve())
+    if args.extract_to and not extract(archive, Path(args.extract_to).resolve()):
+        return 1
 
     print("release archive: shippable")
     return 0

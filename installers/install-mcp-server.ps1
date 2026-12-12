@@ -6,15 +6,40 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
+
+function Write-JsonFile {
+    # Windows PowerShell 5.1 writes a byte order mark for `Set-Content -Encoding utf8`, and
+    # JSON parsers (Node's JSON.parse, Python's json) reject a file that starts with one.
+    param([string]$Path, [string]$Json)
+    [System.IO.File]::WriteAllText($Path, $Json + [Environment]::NewLine, (New-Object System.Text.UTF8Encoding($false)))
+}
+
+function Find-Python {
+    # `python.exe` on a stock Windows PATH is often the Microsoft Store alias, which prints a
+    # notice and exits non-zero instead of running Python. Take the first python.exe or
+    # py.exe that really runs Python 3.8 or newer, the version the server needs.
+    $ErrorActionPreference = "Continue"
+    foreach ($name in @("python.exe", "py.exe")) {
+        foreach ($candidate in @(Get-Command $name -All -ErrorAction SilentlyContinue)) {
+            try {
+                & $candidate.Source -c "import sys; sys.exit(0 if sys.version_info >= (3, 8) else 1)" 2>$null | Out-Null
+                if ($LASTEXITCODE -eq 0) { return $candidate }
+            } catch {
+                continue
+            }
+        }
+    }
+    return $null
+}
+
 $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
 $source = Join-Path $repoRoot "server\index.py"
 if (-not (Test-Path -LiteralPath $source -PathType Leaf)) {
     throw "Python server source not found: $source"
 }
 
-$python = Get-Command python.exe -ErrorAction SilentlyContinue
-if (-not $python) { $python = Get-Command py.exe -ErrorAction SilentlyContinue }
-if (-not $python) { throw "Python 3 is required but was not found on PATH." }
+$python = Find-Python
+if (-not $python) { throw "Python 3.8 or newer is required but was not found on PATH (the Microsoft Store python.exe alias does not count)." }
 
 $InstallDir = [System.IO.Path]::GetFullPath($InstallDir)
 $serverDir = Join-Path $InstallDir "server"
@@ -26,7 +51,7 @@ Copy-Item -LiteralPath $source -Destination $destination -Force
 $pythonCommand = $python.Source
 $serverConfig = @{
     name = "Cloudflare Network Diagnostic Tool"
-    version = "1.0.1"
+    version = "1.0.2"
     description = "MCP server for Cloudflare network diagnostics"
     type = "stdio"
     command = $pythonCommand
@@ -35,7 +60,7 @@ $serverConfig = @{
 }
 $clientConfig = @{
     name = "Cloudflare Diagnostic Client"
-    version = "1.0.1"
+    version = "1.0.2"
     description = "MCP Client configuration for Cloudflare Network Diagnostic Tool"
     servers = @{
         "cloudflare-diagnostics" = @{
@@ -45,7 +70,7 @@ $clientConfig = @{
         }
     }
 }
-$serverConfig | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path $configDir "mcp-server.json") -Encoding utf8
-$clientConfig | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path $configDir "mcp-client.json") -Encoding utf8
+Write-JsonFile (Join-Path $configDir "mcp-server.json") ($serverConfig | ConvertTo-Json -Depth 8)
+Write-JsonFile (Join-Path $configDir "mcp-client.json") ($clientConfig | ConvertTo-Json -Depth 8)
 Write-Host "Python MCP server installed at $destination" -ForegroundColor Green
 Write-Host "MCP configuration files are in $configDir" -ForegroundColor Green

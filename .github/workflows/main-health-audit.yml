@@ -535,6 +535,14 @@ jobs:
             DEADLINE_ISSUE="$DEADLINE_DRILL_ISSUE"
             drilled='true'
           fi
+          # A staged pass judged nothing: `simulate_partial` replaces the log the audit
+          # wrote, so this step reads no escalation and no walk from it, and the silence it
+          # finds there would close the issue a run that judged the tip filed. It files and
+          # closes nothing on that input, the way the closer treats the two deadline drills.
+          if [ "${{ inputs.simulate_partial }}" = 'true' ]; then
+            echo "::notice::the main health audit was drilled with simulate_partial: no escalation and no walk were read, so this step files and closes nothing"
+            exit 0
+          fi
           number=$(gh issue list --state open --limit 1000 --json number,title --jq ".[] | select(.title == \"$DEADLINE_ISSUE\") | .number" | head -1)
           run_url="${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
           if [ -n "$escalated" ]; then

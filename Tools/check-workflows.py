@@ -4457,6 +4457,16 @@ past 65,536 characters is refused with a 422 that files nothing.
                     "so a second check that reaches the deadline while the issue is open "
                     "is named nowhere a reader looks"
                 )
+            # A passing run is not necessarily a run that read the tip: `simulate_partial`
+            # replaces the audit's log with a canned one before this step runs, and the
+            # silence it reads there would close the deadline issue over a tip nothing
+            # judged. The step returns before its lookup on that input.
+            if "${{ inputs.simulate_partial }}" not in escalating:
+                fail(
+                    f"{label}: the escalation step reads a log `simulate_partial` staged "
+                    "as if it had judged the tip, so a drill would close the issue a real "
+                    "deadline filed"
+                )
             # A walk that stopped on its budget dated nothing past the deadline it stopped
             # short of, and the audit says so in one line. Closing on that run's silence
             # ends a deadline over a streak nobody dated, and the next run slow enough to

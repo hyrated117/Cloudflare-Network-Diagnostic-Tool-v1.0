@@ -4538,6 +4538,17 @@ class DeadlineEscalationRule(unittest.TestCase):
         self.assertIn("never closes its issue", problems[0])
 
     @unittest.skipUnless(HAVE_YAML, "check-workflows.py imports PyYAML inside main()")
+    def test_a_step_that_reads_a_staged_pass_fails(self):
+        # `simulate_partial` replaces the log the audit wrote, so a step that reads it as a
+        # judgment closes the deadline issue over a tip nothing judged.
+        data = self.shipped()
+        step = self.escalator(data)
+        step["run"] = step["run"].replace("${{ inputs.simulate_partial }}", "", 1)
+        problems = self.failures(data)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("would close the issue a real deadline filed", problems[0])
+
+    @unittest.skipUnless(HAVE_YAML, "check-workflows.py imports PyYAML inside main()")
     def test_a_step_that_never_refreshes_an_open_body_fails(self):
         # The set of checks past the deadline can grow while the issue is open: a step that
         # files once and leaves the body alone names only the first of them.

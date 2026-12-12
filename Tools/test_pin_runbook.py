@@ -169,7 +169,8 @@ class Pin(unittest.TestCase):
     def test_the_summary_counts_characters_the_app_counts_as_two_units(self):
         # `totalChars` is UTF-16 code units, so a character past `U+FFFF` — the 2026-12-10
         # build log's `🪵` marker, say — is one more there than in the record, whose
-        # characters are the app's own. The summary names the record's count, not the app's.
+        # characters are the app's own. The summary prints both counts, so a reader
+        # holding the app's number can see which of the two it is.
         marker = '🪵  Logs were written to "/opt/buildhome/.config/wrangler.log"\n'
         served, outline, text = self.read(body=BODY + marker)
         typed = io.StringIO()
@@ -192,8 +193,10 @@ class Pin(unittest.TestCase):
         record = self.files()[pin_runbook.RECORD]
         self.assertEqual(record, text)
         self.assertIn(marker, record)
-        self.assertEqual(len(record.encode("utf-16-le")) // 2, len(record) + 1)
-        self.assertIn(f"{len(record)} chars", typed.getvalue())
+        units = len(record.encode("utf-16-le")) // 2
+        self.assertEqual(units, len(record) + 1)
+        self.assertIn(f"{len(record):,} chars", typed.getvalue())
+        self.assertIn(f"totalChars {units:,}", typed.getvalue())
 
     def test_a_recorded_date_that_is_not_a_day_is_refused(self):
         served, outline, _ = self.read()

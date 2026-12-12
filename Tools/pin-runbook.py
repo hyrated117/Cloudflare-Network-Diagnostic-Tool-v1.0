@@ -264,8 +264,9 @@ def pin(root=ROOT, served=None, outline=None, revision=None, artifact=None, reco
     print(
         f"ok pinned revision {revision}, artifact {chosen}: {DOC} is "
         f"{len(writes[DOC].decode('utf-8').splitlines())} lines, {RECORD} is "
-        f"{len(text)} chars with {len(sealed)} seal(s), sha256 {digest[:12]}, "
-        f"recorded {day}"
+        f"{len(text):,} chars (the app's totalChars "
+        f"{len(text.encode('utf-16-le')) // 2:,}), {len(sealed)} seal(s), "
+        f"sha256 {digest[:12]}, recorded {day}"
     )
     return 0
 

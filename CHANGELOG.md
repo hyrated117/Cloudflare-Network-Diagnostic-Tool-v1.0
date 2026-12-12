@@ -64,7 +64,10 @@ entries have been removed. The first version in this repository is `1.0.0`.
   docstring now says the record holds the app's characters, and where the two numbers
   part. `CONTRIBUTING.md` repeated the claim, and now says where the two numbers part.
   `Tools/test_pin_runbook.py` pins it: a read holding that marker is pinned, and the
-  test reads the record's text, the one-unit difference and the count the summary prints.
+  test reads the record's text, the one-unit difference and both counts the summary now
+  prints. The pin's success line gave one number only, so a reader comparing it with the
+  app's `totalChars` saw a mismatch with no cause; it now prints the record's characters
+  and the app's `totalChars` side by side.
 - `.github/workflows/pin-audit.yml`, `ruleset-audit.yml` and `verify-release-audit.yml`
   now replace an open issue's body instead of commenting below it. Each body named the
   pins, the ruleset drift or the releases the first failure found, and every later run

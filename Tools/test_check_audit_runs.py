@@ -47,7 +47,10 @@ passes, the same file on `main` with no green run still fails, and a lookup that
 read excuses nothing. The lookup is asked at the commit being judged and kept per commit,
 so a 404 read at one tip cannot excuse the next, and it is never asked for an audit that
 has succeeded before: a workflow that leaves `main` has no run at the tip to find and that
-is the merge this exists to report.
+is the merge this exists to report. A workflow that has run on `main` before is judged even
+with no file there, because GitHub dispatches it there whatever the default branch carries,
+and a success history that cannot be read leaves a confirmed missing run `unknown` unless
+the file is at the tip.
 
 The window is pinned too. A tip whose merge landed seconds ago is passed over as
 `waiting`, because GitHub writes the four audit runs just after the push and another
@@ -2773,6 +2776,8 @@ class Dispatching(unittest.TestCase):
         open_by_ref=None,
         open_by_name=None,
         not_carried=None,
+        ran=None,
+        ran_trouble=None,
         argv=(),
         summary=None,
     ):
@@ -2801,15 +2806,21 @@ class Dispatching(unittest.TestCase):
         audit's workflow file is on `main` — the contents lookup answers that it is there —
         and `not_carried` names a file `main` does not hold, which the API answers with a
         404, so a press can be pinned on a tree adding an audit it must not dispatch.
+        `ran` answers the one run lookup that asks whether an audit has run on the ref at
+        all, asked only for a name in `not_carried`: `True` is a run on the ref, so the
+        press starts that audit even though `main` does not carry the file, and
+        `ran_trouble` fails that lookup.
         """
         ages = dict(self.AGES if ages is None else ages)
         for name in check_audit_runs.audits():
             ages.setdefault(name, 1.0)
         not_carried = set(not_carried or ())
+        ran = dict(ran or {})
         sched_ages = dict(self.SCHEDULES)
         sched_ages.update(schedule_ages or {})
         sched_bodies = dict(schedule_bodies or {})
         sent, listings, pauses, looked, urls, opens = [], [], [], [], [], []
+        ran_urls = []
         schedules = []
         asked = []
         early = list(started_reads)
@@ -2855,6 +2866,16 @@ class Dispatching(unittest.TestCase):
                 if carried in not_carried:
                     return None, "api.github.com answered HTTP 404"
                 return {"type": "file", "path": carried}, None
+            if query.get("per_page") == ["1"]:
+                # Whether this audit has ever run on the ref, whatever it concluded: asked
+                # only for one whose file the default branch does not carry.
+                ran_urls.append(url)
+                name = parsed.path.split("/workflows/")[-1].split("/")[0]
+                if ran_trouble:
+                    return None, ran_trouble
+                if ran.get(name):
+                    return answer(40.0), None
+                return {"total_count": 0, "workflow_runs": []}, None
             if query.get("per_page") == ["10"]:
                 opens.append(url)
                 if open_trouble:
@@ -2891,6 +2912,7 @@ class Dispatching(unittest.TestCase):
         self.looked = looked
         self.urls = urls
         self.open_urls = opens
+        self.ran_urls = ran_urls
         self.asked = asked
         return status, out, err, sent
 
@@ -3004,6 +3026,57 @@ class Dispatching(unittest.TestCase):
         self.assertEqual(status, 0)
         self.assertEqual(len(sent), 1)
         self.assertIn("dispatched pin-audit.yml on main: it has no successful run at all", out)
+
+    def test_an_audit_main_does_not_carry_is_dispatched_when_it_ran_on_the_ref(self):
+        # GitHub dispatches a workflow on a branch it has run on even when the file has left
+        # the default branch, so the file lookup must not leave a stale audit unstarted.
+        status, out, err, sent = self.repair(
+            ages={**self.AGES, "pin-audit.yml": None},
+            not_carried={".github/workflows/pin-audit.yml"},
+            ran={"pin-audit.yml": True},
+        )
+        self.assertEqual(status, 0, err)
+        self.assertEqual(len(sent), 1)
+        self.assertIn("dispatched pin-audit.yml on main", out)
+
+    def test_an_audit_with_no_run_on_the_ref_and_no_file_on_main_is_left_alone(self):
+        # The tree adding an audit is the case the file lookup is for: a dispatch would be
+        # refused, so the press says it waits instead of starting and failing.
+        status, out, err, sent = self.repair(
+            ages={**self.AGES, "pin-audit.yml": None},
+            not_carried={".github/workflows/pin-audit.yml"},
+        )
+        self.assertEqual(status, 0, err)
+        self.assertEqual(sent, [])
+        self.assertIn("waiting pin-audit.yml is not on main yet", out)
+        self.assertEqual(len(self.ran_urls), 1)
+
+    def test_the_lowered_bound_counts_an_audit_that_ran_on_the_ref(self):
+        # The drill would start it, and that start would stand in for its finding, so the
+        # refusal has to see the audit a run on the ref has shown is dispatchable.
+        ages = {name: 0.2 for name in check_audit_runs.audits()}
+        ages["pin-audit.yml"] = None
+        status, _, err, sent = self.repair(
+            ages=ages,
+            argv=("--max-age-hours", "0.5"),
+            not_carried={".github/workflows/pin-audit.yml"},
+            ran={"pin-audit.yml": True},
+        )
+        self.assertEqual(status, 1)
+        self.assertEqual(sent, [])
+        self.assertIn("FAIL: pin-audit.yml", err)
+
+    def test_the_lowered_bound_leaves_an_audit_that_never_ran_on_the_ref_alone(self):
+        ages = {name: 0.2 for name in check_audit_runs.audits()}
+        ages["pin-audit.yml"] = None
+        status, out, err, sent = self.repair(
+            ages=ages,
+            argv=("--max-age-hours", "0.5"),
+            not_carried={".github/workflows/pin-audit.yml"},
+        )
+        self.assertEqual(status, 0, err)
+        self.assertEqual(sent, [])
+        self.assertIn("waiting pin-audit.yml is not on main yet", out)
 
     def test_a_lowered_bound_refuses_while_an_audit_is_already_stale(self):
         # The drill starts audits the watchdog calls fresh, so its runs become the last
@@ -3983,6 +4056,7 @@ class Merges(unittest.TestCase):
             request=replies(healthy(**{
                 "key-drift-audit.yml": (counted(0), None),
                 "key-drift-audit.yml/runs?branch=main&head_sha": (runs(), None),
+                "key-drift-audit.yml/runs?branch=main&per_page=1": (runs(), None),
                 "/contents/.github/workflows/key-drift-audit.yml": (
                     None, "api.github.com answered HTTP 404"
                 ),
@@ -4039,6 +4113,57 @@ class Merges(unittest.TestCase):
         )
         self.assertNotIn("not on main yet", out)
 
+    def test_an_audit_that_ran_on_main_is_judged_even_with_no_file_there(self):
+        # GitHub dispatches a workflow on a ref it has run on, so a red run on `main` and no
+        # file there is a fault to report rather than a tree adding the audit. The one run
+        # lookup is what tells the two apart.
+        status, out, err = run_main(
+            request=replies(healthy(**{
+                "key-drift-audit.yml": (counted(0), None),
+                "key-drift-audit.yml/runs?branch=main&per_page=1": (runs(SKIPPED), None),
+                "/contents/.github/workflows/key-drift-audit.yml": (
+                    None, "api.github.com answered HTTP 404"
+                ),
+            }))
+        )
+        self.assertEqual(status, 1)
+        self.assertIn("key-drift-audit.yml has no successful run at all", err)
+        self.assertNotIn("not on main yet", out)
+
+    def test_a_success_history_that_cannot_be_read_leaves_a_missing_run_unknown(self):
+        # The 404 is only an excuse for an audit that has never succeeded, so a read that
+        # fails leaves whether this audit ran before unknown. An unreadable answer is never
+        # a red required check.
+        status, out, err = run_main(
+            request=replies(healthy(**{
+                "key-drift-audit.yml": (None, "api.github.com answered HTTP 500"),
+                "key-drift-audit.yml/runs?branch=main&head_sha": (runs(), None),
+                "/contents/.github/workflows/key-drift-audit.yml": (
+                    None, "api.github.com answered HTTP 404"
+                ),
+            }))
+        )
+        self.assertEqual(status, 0, err)
+        self.assertEqual(err, "")
+        self.assertIn("unknown key-drift-audit.yml has no run at", out)
+        self.assertIn(
+            "could not be read (api.github.com answered HTTP 500), so its coverage is "
+            "unknown",
+            out,
+        )
+
+    def test_a_success_history_that_cannot_be_read_still_fails_with_the_file_there(self):
+        # The file at the tip is the one other answer that says the audit belongs there, so
+        # a tip with no run for it stays the fault this reports.
+        status, _, err = run_main(
+            request=replies(healthy(**{
+                "key-drift-audit.yml": (None, "api.github.com answered HTTP 500"),
+                "key-drift-audit.yml/runs?branch=main&head_sha": (runs(), None),
+            }))
+        )
+        self.assertEqual(status, 1)
+        self.assertIn(f"FAIL: key-drift-audit.yml has no run at the tip of main", err)
+
     def test_the_contents_lookup_asks_the_commit_being_judged(self):
         # `main` can move between reading its tip and this lookup, so the question is put to
         # the commit this run judges: a 404 read at an earlier tip cannot excuse a later one.
@@ -4046,6 +4171,7 @@ class Merges(unittest.TestCase):
         answers = replies(healthy(**{
             "key-drift-audit.yml": (counted(0), None),
             "key-drift-audit.yml/runs?branch=main&head_sha": (runs(), None),
+            "key-drift-audit.yml/runs?branch=main&per_page=1": (runs(), None),
             "/contents/.github/workflows/key-drift-audit.yml": (
                 None, "api.github.com answered HTTP 404"
             ),

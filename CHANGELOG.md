@@ -122,7 +122,16 @@ entries have been removed. The first version in this repository is `1.0.0`.
   commit being judged, asked only for an audit with no success on `main`, and a 404 makes it
   `waiting` with the merge named as what starts it. The answer is kept per commit, because
   the tip can move while the run judges it, and an audit that has succeeded before is never
-  excused by it: its missing run at the tip is the fault this reports.
+  excused by it: its missing run at the tip is the fault this reports. The file lookup needs
+  that success history to decide whether the audit belongs at the tip, so a read that fails
+  leaves a confirmed missing run `unknown` rather than red, unless the file is at the tip:
+  an unreadable answer is never a failure of the required check.
+- `Tools/check-audit-runs.py --dispatch-stale` starts an audit whose file `main` does not
+  carry when it has run on the ref being repaired. GitHub dispatches a workflow on a branch
+  it has run on, whatever the default branch holds, so one run lookup on that ref decides it
+  before the press skips the audit; the watchdog reads the same answer, so a red run there
+  is reported instead of waiting, and the lowered-bound drill refuses a press that would
+  start it rather than quietly starting nothing.
 - `.github/FUNDING.yml` gives the funding button a real link, the Stripe payment page
   `https://buy.stripe.com/3cIcN70L1fjUcmG8jC5AQ04`, where the file held the placeholder
   `https://your-donation-link.com`. The other entries stay commented out.

@@ -822,7 +822,10 @@ adds: `main` has no run of it to age and none at the tip, so the pull request ad
 would fail a required check it cannot pass. One contents lookup asks whether GitHub holds
 the workflow file at the commit being judged, asked only for an audit with no success on
 `main`, and a 404 makes it `waiting`: the merge that lands it creates its first run, and the
-check judges it from then on. A failure is confirmed from a second read of `main`, so a
+check judges it from then on. A workflow that has run on `main` before is judged even with
+no file there, because GitHub dispatches it there whatever the default branch carries, and
+a success history that cannot be read leaves a confirmed missing run `unknown` rather than
+red. A failure is confirmed from a second read of `main`, so a
 tip that advances mid-check cannot fail it, and a tip whose own merge is younger than five
 minutes (`--grace-minutes`) is not judged at all: GitHub writes the audit runs just after the
 push, so a `Validate` that reads the new tip in that gap would be racing the runs it looks

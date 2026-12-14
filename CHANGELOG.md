@@ -68,6 +68,16 @@ entries have been removed. The first version in this repository is `1.0.0`.
   so one read of the doc re-pins all four.
 
 ### Changed
+- `main-health-audit.yml`'s dispatcher watch now runs after a failed audit as well, so a
+  red tip cannot hide a stopped timer: the read of the Actions API and the step that files
+  the stopped-timer issue carry `!cancelled()` instead of `success()`, and the
+  `simulate_dispatcher` drill stages its log after a failure too. A red tip and a stopped
+  timer are two faults, and the audit's own issue names only the first, so one run can now
+  file both. `Tools/check-workflows.py` holds both steps to a guard that survives a
+  failure, and `Tools/test_check_workflows.py` gates each of them on `success()` in turn
+  and asks for the failure. `Tools/check-dispatcher.py`'s docstring now names
+  `.github/workflows/main-health-audit.yml`, the workflow that runs it, rather than a
+  `dispatcher-watch.yml` this repository does not have.
 - Every audit's issue lookup now takes the author as well as the title: the pinned
   `ISSUE_LOOKUP` reads `--json number,title,author` and keeps the issue that
   `github-actions[bot]` filed, so an issue a participant files under an audit's title is

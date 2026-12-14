@@ -32,7 +32,7 @@ the reason `Tools/check-audit-runs.py` gives: an outage in the API that reports 
 dispatcher that stopped.
 
 The report is a line, not a failure. `stalled: ` is what the issue step in
-`.github/workflows/dispatcher-watch.yml` greps, so a finding reaches a reader as one
+`.github/workflows/main-health-audit.yml` greps, so a finding reaches a reader as one
 issue rather than as a red row in a list nobody watches, and `state: complete` or
 `state: incomplete` is what tells that step whether silence on this run is a clear: only a
 run that answered may close the issue a fault filed.

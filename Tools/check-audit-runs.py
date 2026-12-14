@@ -82,10 +82,9 @@ success and does not clear the line. One of those slots is forgiven because GitH
 scheduled occurrence outright and never retries it: on 2026-12-11 the shipped Friday cron
 produced no run at all, after firing the two Fridays before, and a bound of one slot plus a
 day called a working cron stopped on the eighth day. One missed week now passes and two in a
-row fail. What that gives up is the proof that the cron itself fires, since a successful
-push run is fresh too; the press below still reads the newest run the `schedule` created,
-whatever it concluded, and starts the workflow when that is past the bound, forgiving the
-same slot so it cannot start a scan this line calls fresh. The bound is read from the cron
+row fail. A successful push run is fresh too. The repair press uses the same success
+check and records the newest run the `schedule` created, whatever it concluded.
+The bound is read from the cron
 in `codeql.yml` rather than written beside it: the shipped `37 21 * * 5` is a week, so the
 bound is fifteen days, and an edit that made that cron daily would move the bound to three
 days with it. That is the difference between a watch that follows the schedule and one that
@@ -220,13 +219,10 @@ and `security-scan.yml` today) — on each of the two `Validate` legs, plus one 
 failure is being confirmed, one when that confirmation cannot read the success history it
 would excuse the audit with, one per audit the file lookup says `main` does not carry, and
 one for the repository's other scheduled runs while the nightly's `schedule` has never
-produced one. `--dispatch-stale` skips the counts, the
-nightly and the tip, and it reads a schedule's
-newest run to start the workflow behind it rather than to age or count it. Its own
-requests are two per audit — its last success, then the runs already on their way to the
-ref — one for each scheduled workflow it judges beside them (`codeql.yml` and every other
-one the tree schedules), and up to `STARTED_TRIES` more for each run it starts, reading for
-the run that dispatch created. A press whose
+produced one. `--dispatch-stale` skips the counts, the nightly and the tip. It reads
+each audit's last success, each remaining workflow's newest scheduled run, and CodeQL's
+last success. For each stale workflow it checks for a run already on its way to the ref;
+after each dispatch it reads the run listing up to `STARTED_TRIES` times. A press whose
 bound is below this script's own reads every audit's last success before it starts
 anything, and one that is already stale refuses the press there — those reads are the
 loop's own, kept and reused rather than asked twice.
@@ -284,17 +280,15 @@ no repair behind it: this mode started the five audits and nothing else, so a sc
 of those lines reported could only be cleared from the Actions tab. So the press judges
 those too — `codeql.yml`'s weekly scan and every other workflow the tree schedules, which is
 `other_scheduled()` rather than a list, so a cron that lands tomorrow is here without a name
-being added — each by the question its own line asks: the newest run its `schedule` created,
-whatever it concluded, against the bound its own line carries — two slots of its cron plus
-a day for `codeql.yml`, whose line forgives the Friday GitHub drops, and one slot plus a
-day for the rest. One the file starts by hand (a `workflow_dispatch` under its `on:`, read
-from the file) is dispatched on `--ref` like an audit, with the same lookup for a run
+being added — each by the question its own line asks. CodeQL's latest success on the
+selected ref has two cron slots plus a day. For the rest, their latest `schedule` run,
+whatever it concluded, has one slot plus a day. A workflow with a `workflow_dispatch`
+trigger is dispatched on `--ref` like an audit, with the same lookup for a run
 already on its way; one without that trigger fails the press and says so, because that red
 line really can only be cleared in the
 Actions tab. What none of these dispatches can do is make a cron fire: the run one starts is
-created by `workflow_dispatch` and the age that failed is read from `schedule` runs, so the
-press counts these as started rather than fresh and every line for one says the cron's
-question is still open. `ci.yml` stays out of the set: the press does not judge the tip of
+created by `workflow_dispatch`. The press counts these as started and keeps reporting
+whether the cron fires. `ci.yml` stays out of the set: the press does not judge the tip of
 `main`, and the nightly's line is that watch's own failure rather than a workflow this mode
 starts. A schedule that has never produced a run past the wait its own record computes is
 started the same way, with the same caveat; one with no record is not started at all,
@@ -412,7 +406,7 @@ SCHEDULE_SINCE = {
 # code against CodeQL's current queries and advisory data, and a red one opens no issue, so a
 # tree that has gone unscanned is reported nowhere else. The run aged is that workflow's
 # newest success on the judged ref, whatever event created it, so a dispatch clears the line
-# and the cron's own firing is left to the press. A removed `schedule` leaves this watch
+# and the cron's own firing is recorded separately. A removed `schedule` leaves this watch
 # nothing to age, which is why `Tools/check-workflows.py` holds it to a cron that fires at
 # least weekly.
 CODEQL_WORKFLOW = "codeql.yml"
@@ -1396,12 +1390,9 @@ def weekly_absence(name, now, bound, since, due):
 def weekly_verdict(name, run, now, bound, since=None, due=None):
     """(state, message) for the newest successful scan, whatever event created it.
 
-    Not the newest run the `schedule` created, which is what the press reads: a dispatch of
-    this workflow scans the same code against the same queries and advisory data as the run
-    a cron starts, so its success proves the tree was read and is a repair for this line. A
-    successful push run is fresh for the same reason, and that is the price of a dispatch
-    clearing it: a cron that stopped firing is no longer visible here. The press still reads
-    the newest `schedule` run, whatever it concluded, so that question is reported there.
+    A dispatch scans the same code against the same queries and advisory data as a cron
+    run, so its success repairs this line. A successful push counts for the same reason.
+    The newest `schedule` run is recorded separately, whatever it concluded.
 
     A workflow with no success at all is aged from the start recorded in `SCHEDULE_SINCE`,
     as the nightly's wait is: see `weekly_absence`.
@@ -2353,17 +2344,9 @@ def main(argv=None, request=None, send=None, now=None, pause=None):
             )
             say(f"dispatched {name} on {args.ref}: it {note}{started}")
 
-    # The schedules the audits' lines do not cover: `codeql.yml`'s weekly scan and every
-    # other workflow the tree schedules. A red line from one of them named only the Actions
-    # tab, because this mode started an audit and nothing else. Each is judged by the
-    # question its own line asks — the newest run its `schedule` created, whatever it
-    # concluded, against the bound that line carries — and one that is stale is started on
-    # the ref the press judges, when the file carries a `workflow_dispatch`, with the same
-    # lookup for a run already on its way as an audit. The weekly scan is forgiven the slot
-    # its own line forgives, so a press cannot start it while `Validate` calls it fresh, nor
-    # print a bound that watch no longer uses. None of these dispatches can make a cron
-    # fire: no request creates a `schedule` run, so these are counted as started rather
-    # than fresh and every line for one says the cron's question is open.
+    # Repair the weekly scan using the same success verdict as Validate. Its cron history
+    # is a separate record. Other workflows are judged by when their cron last fired.
+    # A dispatch can do the work but cannot create a `schedule` run.
     # `ci.yml` is not in the set: the press does not judge the tip of `main`, and the
     # nightly's line is that watch's own failure.
     if args.dispatch_stale:
@@ -2390,9 +2373,13 @@ def main(argv=None, request=None, send=None, now=None, pause=None):
                     "names it"
                 )
                 continue
+            is_scan = name == CODEQL_WORKFLOW
             body, trouble = (request or ask)(
                 schedule_runs_url(args.repo, name), token
             )
+            if is_scan:
+                say("record " + scan_record_note(name, body, trouble, moment_now))
+                body, trouble = success(name)
             if trouble is None and not isinstance(body, dict):
                 trouble = (
                     "api.github.com returned something this cannot read (not a JSON "
@@ -2405,12 +2392,19 @@ def main(argv=None, request=None, send=None, now=None, pause=None):
                     "need a run and this cannot tell"
                 )
                 continue
-            run = newest_run(body)
             since, due = schedule_start(name, scheduled.get(name) or [])
-            state, line = other_verdict(name, run, moment_now, bound, since, due)
-            if state == "fired":
-                say(f"ok {line}")
-                continue
+            if is_scan:
+                run = newest_success(body)
+                state, line = weekly_verdict(name, run, moment_now, bound, since, due)
+                if state == "fresh":
+                    say(f"ok {line}, inside the {bound:g}h bound its own cron allows")
+                    continue
+            else:
+                run = newest_run(body)
+                state, line = other_verdict(name, run, moment_now, bound, since, due)
+                if state == "fired":
+                    say(f"ok {line}")
+                    continue
             if state == "waiting":
                 sched_waiting += 1
                 say(f"waiting {line}")
@@ -2420,21 +2414,21 @@ def main(argv=None, request=None, send=None, now=None, pause=None):
                 say(f"unknown {line}")
                 continue
             if state == "unstarted":
-                # No recorded start, so nothing here says whether the cron is dropping runs
-                # or has not come round: starting it would be a guess, and the judged run
-                # is where the missing record fails.
+                # Without a recorded start there is no way to age the missing run.
                 sched_unknown += 1
                 say(f"unknown {line}; nothing was dispatched for it")
                 continue
-            # `missed` or `overdue`: the cron has stopped creating runs or never started,
-            # which is what this press can deliver once by starting the workflow itself.
+            # `missed` or `overdue`: start the workflow once to do the missing work.
             if state == "overdue":
                 red = due + timedelta(hours=bound)
+                missing = "successful run" if is_scan else "run its `schedule` created"
                 note = (
-                    "has no run its `schedule` created since its schedule reached `main` "
+                    f"has no {missing} since its schedule reached `main` "
                     f"at {since.strftime(STAMP)}: its first slot was {due.strftime(STAMP)} "
                     f"and the {bound:g}h bound from it ran out at {red.strftime(STAMP)}"
                 )
+            elif is_scan:
+                note = dispatch_note(run, moment_now, bound)
             else:
                 note = schedule_dispatch_note(run, moment_now, bound)
             if not dispatchable(name):

@@ -227,7 +227,7 @@ guarded by `if: success()` must close it
 again, or the issue outlives the fault it describes. Both steps find the issue by one
 title, kept in a job-level `AUDIT_ISSUE` each step must read: a copy in a step is a second
 place to edit, and one character apart leaves the closer looking for an issue nobody filed.
-The lookup takes the author as well — `github-actions[bot]`, the account both steps write as
+The lookup takes the author as well — `app/github-actions` in GitHub CLI issue results
 — because a participant can file an issue with the audit's title, and a title alone would
 hand that issue the report, or close it as the audit's own.
 Both steps must also set `GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}` in their own env, since
@@ -1488,19 +1488,19 @@ ERREXIT = re.compile(r"(?:^|\s)(?:-[A-Za-z]*e[A-Za-z]*|-o\s+errexit|--errexit)\b
 # that stripped comments and split commands read prose as code; here every line of a step
 # that names the command must be this line, so a comment cannot stand in for it and a second
 # lookup is never covered by the first one's arguments. The lookup also takes the author:
-# `github-actions[bot]` is the account both steps write as, and a participant can file an
+# GitHub CLI reports the bot as `app/github-actions`, and a participant can file an
 # issue with the audit's own title, so a title alone would hand that issue the report — or
 # close it as the audit's. The author is part of the pinned line, so a step that reads the
 # title alone does not carry the lookup the rule judged.
 ISSUE_LOOKUP = (
     "number=$(gh issue list --state open --limit 1000 --json number,title,author "
     '--jq ".[] | select(.title == \\"$AUDIT_ISSUE\\" and .author.login == '
-    '\\"github-actions[bot]\\") | .number" | head -1)'
+    '\\"app/github-actions\\") | .number" | head -1)'
 )
 # The account the audit's issue steps write as. A participant can file an issue with the
 # audit's own title, so a lookup that reads the title alone can write to that issue or close
 # it as the audit's. Every lookup that names an audit issue carries this test.
-ISSUE_AUTHOR = '.author.login == \\"github-actions[bot]\\"'
+ISSUE_AUTHOR = '.author.login == \\"app/github-actions\\"'
 # A pass closes the issue only when no newer run has written on it. An older run can finish
 # after a newer revision has already reported a failure, and closing there would take that
 # report away: every body and comment the audits write names the run that wrote it, and a
@@ -1937,11 +1937,11 @@ def check_tip_schedule(label, data):
 def check_codeql_schedule(label, data):
     """`codeql.yml` must keep a schedule whose cron fires at least weekly.
 
-    `Tools/check-audit-runs.py` ages the newest `schedule` run of this workflow against two
-    slots of its cron plus a day — fifteen days for the shipped Friday cron — whatever it
-    concluded: every push and pull request scans too, but the cron is the only run that
-    re-reads unchanged code against CodeQL's current queries and advisory data, and a red
-    scan opens no issue. That watch reads the cron, the bound and the start point from the
+    `Tools/check-audit-runs.py` ages the newest successful scan against two slots of its
+    cron plus a day — fifteen days for the shipped Friday cron. Every push and pull request
+    scans too, and the scheduled run re-reads unchanged code against CodeQL's current
+    queries and advisory data. A red scan opens no issue. The watch reads the cron, the
+    bound and the start point from the
     file, so a removed `schedule` fails its judged run as well — one `ci.yml` run after the
     edit, though, and no earlier. So the schedule is held here, on the pull request: a
     `codeql.yml` with no `schedule`, or whose cron is due less often than weekly, fails the
@@ -3998,7 +3998,7 @@ def check_scheduled_audit(label, data, audit, sources=None):
     since both steps find the issue by its title and by the account that filed it, that
     title lives once in the job-level `AUDIT_ISSUE`, which each step must read, so neither
     can carry its own copy a character away from the other's; the account is
-    `github-actions[bot]`, the one both steps write as, because a participant can file an
+    `app/github-actions` in GitHub CLI issue results, because a participant can file an
     issue with the audit's title and a lookup that read the title alone would write to it;
     and each must set `GH_TOKEN` to `${{ secrets.GITHUB_TOKEN }}`,
     because an unauthenticated `gh` refuses the write and the issue is never filed or never

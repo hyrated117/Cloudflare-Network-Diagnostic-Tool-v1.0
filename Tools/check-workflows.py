@@ -49,16 +49,17 @@ required checks on the tip on every merge to `main` and files an issue for one t
 concluded red, on the merge's push, which arrives whether or not a cron fires.
 
 Weekly scan: `codeql.yml` is the one schedule a check watches by name rather than reading
-from the tree. `Tools/check-audit-runs.py` ages the workflow's newest `schedule` run
-against two slots of its cron plus a day — fifteen days for the shipped Friday cron —
-whatever it concluded: the weekly scan is the only run that re-reads unchanged code against
-CodeQL's current queries, and a red one opens no issue. That watch reads the cron, the
-bound and the start point from the file, so a removed `schedule` no longer goes unsaid — but
-it says so on the next `ci.yml` run, and every other cron it judges is found in the tree, so
-the schedule is held here, where the edit lands: a `codeql.yml` with no `schedule`, or one
-due less often than weekly, fails the pull request. The watch forgives one missed slot, so
-its bound alone would let a fortnightly cron pass; this rule holds the scan to weekly
-anyway, because that is the interval this tree wants between scans of unchanged code.
+from the tree. `Tools/check-audit-runs.py` ages the workflow's newest success of any
+trigger against two slots of its cron plus a day — fifteen days for the shipped Friday
+cron: the weekly scan is the only run that re-reads unchanged code against CodeQL's current
+queries, a dispatch of it is a repair, and a red one opens no issue. That watch reads the
+cron, the bound and the start point from the file, so a removed `schedule` no longer goes
+unsaid — but it says so on the next `ci.yml` run, and every other cron it judges is found in
+the tree, so the schedule is held here, where the edit lands: a `codeql.yml` with no
+`schedule`, or one due less often than weekly, fails the pull request. The watch forgives
+one missed slot, so its bound alone would let a fortnightly cron pass; this rule holds the
+scan to weekly anyway, because that is the interval this tree wants between scans of
+unchanged code.
 
 Timeouts: a job without `timeout-minutes` inherits GitHub's six-hour default, so a hung
 download, trace or upload holds a runner until then. Every job that can set one must

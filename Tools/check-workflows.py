@@ -1497,6 +1497,9 @@ ISSUE_LOOKUP = (
     '--jq ".[] | select(.title == \\"$AUDIT_ISSUE\\" and .author.login == '
     '\\"app/github-actions\\") | .number" | head -1)'
 )
+# Release tags come from event data, so encode the title before passing it to jq.
+VERIFY_ISSUE_TITLE = """issue_title=$(jq -cn --arg title "$AUDIT_ISSUE" '$title')"""
+VERIFY_ISSUE_LOOKUP = ISSUE_LOOKUP.replace(r'\"$AUDIT_ISSUE\"', '$issue_title')
 # The author login `gh` reports for the audit's bot. A participant can file an issue with the
 # audit's own title, so a lookup that reads the title alone can write to that issue or close
 # it as the audit's. Every lookup that names an audit issue carries this test.
@@ -2760,6 +2763,16 @@ def check_release_dispatch(label, data):
     print(f"ok {label}: publishes the release, then dispatches {VERIFY_WORKFLOW}")
 
 
+def has_verify_issue_lookup(script):
+    """Both verification steps must encode the same tag-specific title before lookup."""
+    lines = [line.strip() for line in script.splitlines()]
+    lookups = [line for line in lines if "gh issue list" in line and not line.startswith("#")]
+    return lookups == [VERIFY_ISSUE_LOOKUP] and (
+        VERIFY_ISSUE_TITLE in lines
+        and lines.index(VERIFY_ISSUE_TITLE) < lines.index(VERIFY_ISSUE_LOOKUP)
+    )
+
+
 def check_verify_report(label, data):
     """`verify-release.yml` must report a failed verification in an issue.
 
@@ -2896,6 +2909,8 @@ def check_verify_report(label, data):
             "`github.event.release.tag_name` and `inputs.tag`, so one of the two ways a "
             "verification starts reports no tag"
         )
+    if env[AUDIT_TITLE] != f"Verify release: {tag} failed verification":
+        return fail(f"{label}: the shared issue title must include the release tag")
     if not AUDIT_TITLE_USE.search(script):
         return fail(
             f"{label}: the step that files the issue names its own copy of the title "
@@ -2932,10 +2947,10 @@ def check_verify_report(label, data):
             "so it cannot say where the digest diverged and the reader has to open the "
             "run log"
         )
-    if ISSUE_LOOKUP not in script:
+    if not has_verify_issue_lookup(script):
         return fail(
             f"{label}: the step that files the issue does not read the issue through the "
-            f"one lookup pinned as `ISSUE_LOOKUP` (--limit 1000), so a full issue list "
+            f"one lookup pinned as `VERIFY_ISSUE_LOOKUP` (--limit 1000), so a full issue list "
             "hides the report and a second issue is filed"
         )
     if not all(line in script for line in ISSUE_CAP_LINES):
@@ -2983,12 +2998,20 @@ def check_verify_report(label, data):
             "pipefail`, so a failed lookup reads as \"no issue open\" and the issue stays "
             "open while the step exits 0"
         )
-    if ISSUE_LOOKUP not in closed:
+    if not has_verify_issue_lookup(closed):
         return fail(
             f"{label}: the step that closes the issue does not read the issue through the "
-            "one lookup pinned as `ISSUE_LOOKUP` (--limit 1000), so a full issue list "
+            "one lookup pinned as `VERIFY_ISSUE_LOOKUP` (--limit 1000), so a full issue list "
             "leaves the report open"
         )
+
+    for line, problem in (
+        (ISSUE_LAST_RUN, NEWEST_RUN["unread"]),
+        (ISSUE_RUN_ID, NEWEST_RUN["uncompared"]),
+        (ISSUE_NEWER_REPORT, NEWEST_RUN["unguarded"]),
+    ):
+        if line not in closed:
+            return fail(f"{label}: the step that closes the issue {problem}")
 
     # The drill is what makes the two steps above reachable on GitHub at all, since the
     # other way is a real broken release on a published tag. It is held to the shape that
@@ -3795,24 +3818,25 @@ def require_issue_author(label, script, what):
         )
 
 
-def require_runs_after_failure(label, step, what):
+def require_runs_after_failure(label, step, what, restriction):
     """A step that carries a stopped timer must run when the audit step failed.
 
     A red tip is the state a stopped timer is found in: the audit's own cron is the run
     that still arrives, and it can fail on a required check while the timer is the thing
     that stopped. `success()` then skips the only reporter that stop has, so the fault
     stays in the Worker's logs; `!cancelled()` runs after that failure and still stops a
-    cancelled job.
+    cancelled job. Pin the whole expression so additional clauses cannot suppress the
+    step after failure or remove an event or drill restriction.
     """
-    condition = str(step.get("if") or "")
-    after_failure = "success()" not in condition and (
-        "!cancelled()" in condition or "always()" in condition
-    )
-    if not after_failure:
+    condition = str(step.get("if") or "").strip()
+    expression = condition
+    if expression.startswith("${{") and expression.endswith("}}"):
+        expression = expression[3:-2]
+    if " ".join(expression.split()) != f"!cancelled() && {restriction}":
         fail(
             f"{label}: {what} is gated on {condition.strip()!r}, so a run whose audit "
             "step failed files nothing and a stopped timer stays in the Worker's logs "
-            "behind a red tip; the guard is `!cancelled()`, not `success()`"
+            f"behind a red tip; keep `!cancelled() && {restriction}`"
         )
 
 
@@ -3878,13 +3902,15 @@ def check_dispatcher_issue(label, data, sources=None):
         ),
         None,
     )
+    non_dispatch = "github.event_name != 'workflow_dispatch'"
+    drill_input = f"inputs.{DISPATCHER_ISSUE_INPUT}"
     if reader is None:
         fail(
             f"{label}: no step runs Tools/check-dispatcher.py, so the issue step below "
             "reads a log nothing wrote and reports no timer at all"
         )
     else:
-        require_runs_after_failure(label, reader, "the read of the timer")
+        require_runs_after_failure(label, reader, "the read of the timer", non_dispatch)
     drill = next(
         (
             step
@@ -3902,8 +3928,12 @@ def check_dispatcher_issue(label, data, sources=None):
             "filing branch is only reached by a real stop"
         )
     else:
-        require_runs_after_failure(label, drill, "the drill that stages a stopped timer")
-    require_runs_after_failure(label, call, "the issue step")
+        require_runs_after_failure(
+            label, drill, "the drill that stages a stopped timer", drill_input
+        )
+    require_runs_after_failure(
+        label, call, "the issue step", f"({non_dispatch} || {drill_input})"
+    )
     # The invocation and the continuations it is broken across, so an argument named in a
     # comment is not read as one of the step's.
     block = ""

@@ -120,4 +120,4 @@ npx wrangler tail
 
 The log line
 `dispatched hyrated117/Cloudflare-Network-Diagnostic-Tool main-health-audit.yml on main at …`
-shows one run started. The Actions tab shows it with the `workflow_dispatch` event.
+is one run started. The Actions tab shows it with the `workflow_dispatch` event.

@@ -80,10 +80,11 @@ missing instead of passing silently. An unreadable date or an unanswerable reque
 repair mode does not read it at all, and the watched name is held equal to the workflow
 `Tools/check-workflows.py` names its required checks in, so the two cannot part.
 
-The weekly `codeql.yml` scan is pinned beside it, on a bound of its own: a scan inside a
-week and a day is fresh, one past it fails and names the schedule and the 192h bound, a
-*red* scan inside that bound still passes because the question is whether the cron fired,
-any `--max-age-hours` leaves the weekly bound where it is, and a `schedule` that has never
+The weekly `codeql.yml` scan is pinned beside it, on a bound of its own: a scan inside two
+of its slots plus a day is fresh, one past it fails and names the schedule and the 360h
+bound, one dropped Friday passes and two in a row fail, a *red* scan inside that bound
+still passes because the question is whether the cron fired, any `--max-age-hours` leaves
+the weekly bound where it is, and a `schedule` that has never
 produced a run is aged from its own start point: `waiting` until its first slot plus the
 bound, then a failure — the workflow's pushes and pull requests run it anyway, so nothing
 goes unjudged while the wait lasts.
@@ -753,13 +754,32 @@ class CronBounds(unittest.TestCase):
             check_audit_runs.schedule_bound(["37 21 1 * *"]), (None, "37 21 1 * *")
         )
 
+    def test_each_forgiven_slot_adds_its_own_period_to_the_bound(self):
+        # The weekly scan forgives one slot, so its bound is two weeks and a day: 2026-12-11
+        # produced no run, and the one-slot bound of 192h called a working cron stopped.
+        self.assertEqual(check_audit_runs.WEEKLY_MISSED_SLOTS, 1)
+        self.assertEqual(
+            check_audit_runs.schedule_bound(
+                ["37 21 * * 5"], missed=check_audit_runs.WEEKLY_MISSED_SLOTS
+            ),
+            (360.0, None),
+        )
+        self.assertEqual(
+            check_audit_runs.schedule_bound(["23 5 * * *"], missed=1), (72.0, None)
+        )
+
     def test_every_shipped_cron_gets_a_bound(self):
         scheduled = check_audit_runs.scheduled_workflows()
         for name, crons in scheduled.items():
             bound, unreadable = check_audit_runs.schedule_bound(crons)
             self.assertIsNotNone(bound, name)
             self.assertIsNone(unreadable, name)
-        self.assertEqual(check_audit_runs.schedule_bound(scheduled["codeql.yml"])[0], 192.0)
+        self.assertEqual(
+            check_audit_runs.schedule_bound(
+                scheduled["codeql.yml"], missed=check_audit_runs.WEEKLY_MISSED_SLOTS
+            )[0],
+            360.0,
+        )
         self.assertEqual(check_audit_runs.schedule_bound(scheduled["macos.yml"])[0], 48.0)
         self.assertEqual(
             check_audit_runs.schedule_bound(scheduled["security-scan.yml"])[0], 192.0
@@ -1423,19 +1443,19 @@ class Weekly(unittest.TestCase):
         self.assertIn("ok codeql.yml's weekly scan last fired 100.0h ago", out)
         self.assertIn("the weekly codeql.yml scan fired", out)
 
-    def test_a_scan_past_eight_days_fails_and_names_the_bound(self):
+    def test_a_scan_past_the_bound_fails_and_names_it(self):
         stale = {
             "total_count": 1,
             "workflow_runs": [
-                {"event": "schedule", "updated_at": ago(200), "conclusion": "success"}
+                {"event": "schedule", "updated_at": ago(400), "conclusion": "success"}
             ],
         }
         status, out, err = run_main(
             request=self.weekly(**{"codeql.yml/runs?event=schedule": (stale, None)})
         )
         self.assertEqual(status, 1)
-        self.assertIn("codeql.yml's weekly scan last fired 200.0h ago", err)
-        self.assertIn("192h bound", err)
+        self.assertIn("codeql.yml's weekly scan last fired 400.0h ago", err)
+        self.assertIn("360h bound", err)
         self.assertIn(
             "Dispatch `.github/workflows/dispatch-stale-audits.yml` once from the Actions "
             "tab",
@@ -1443,6 +1463,37 @@ class Weekly(unittest.TestCase):
         )
         self.assertIn("a dispatch run is not a `schedule` run", err)
         self.assertIn("the weekly codeql.yml scan has stopped firing", out)
+
+    def test_one_dropped_week_passes_and_two_in_a_row_fail(self):
+        # 2026-12-11's Friday produced no run at all, nine and a half days after the last
+        # one, and the one-slot bound called that week stopped: one missed slot is free now.
+        def weekly_at(hours):
+            return {
+                "total_count": 1,
+                "workflow_runs": [
+                    {
+                        "event": "schedule",
+                        "updated_at": ago(hours),
+                        "conclusion": "success",
+                    }
+                ],
+            }
+
+        status, out, err = run_main(
+            request=self.weekly(
+                **{"codeql.yml/runs?event=schedule": (weekly_at(226), None)}
+            )
+        )
+        self.assertEqual(status, 0)
+        self.assertEqual(err, "")
+        self.assertIn("the weekly codeql.yml scan fired", out)
+        status, _, err = run_main(
+            request=self.weekly(
+                **{"codeql.yml/runs?event=schedule": (weekly_at(361), None)}
+            )
+        )
+        self.assertEqual(status, 1)
+        self.assertIn("360h bound", err)
 
     def test_a_scan_exactly_at_the_bound_still_passes(self):
         status, _, err = run_main(
@@ -1454,7 +1505,7 @@ class Weekly(unittest.TestCase):
                             "workflow_runs": [
                                 {
                                     "event": "schedule",
-                                    "updated_at": ago(192),
+                                    "updated_at": ago(360),
                                     "conclusion": "success",
                                 }
                             ],
@@ -1701,8 +1752,9 @@ class OtherSchedules(unittest.TestCase):
         self.assertIn("watched by nothing", err)
 
     def test_a_daily_weekly_cron_moves_the_weekly_bound(self):
-        # The bound is the cron's own slot, so a daily weekly scan is two days, not eight:
-        # the watch cannot certify a cadence the file no longer has. The record is re-written
+        # The bound is the cron's own slots, so a daily weekly scan is three days, not
+        # fifteen: the watch cannot certify a cadence the file no longer has. The record is
+        # re-written
         # with the new cron beside its moment, so the bound is the only thing this moves.
         scheduled = dict(check_audit_runs.scheduled_workflows())
         scheduled["codeql.yml"] = ["23 5 * * *"]
@@ -1727,11 +1779,13 @@ class OtherSchedules(unittest.TestCase):
             )
         self.assertEqual(status, 1)
         self.assertIn("codeql.yml's weekly scan last fired 100.0h ago", err)
-        self.assertIn("48h bound", err)
+        self.assertIn("72h bound", err)
 
-    def test_the_weekly_scan_is_still_judged_against_a_week_of_its_own(self):
+    def test_the_weekly_scan_is_judged_against_its_own_slots(self):
         scheduled = check_audit_runs.scheduled_workflows()
-        bound, _ = check_audit_runs.schedule_bound(scheduled["codeql.yml"])
+        bound, _ = check_audit_runs.schedule_bound(
+            scheduled["codeql.yml"], missed=check_audit_runs.WEEKLY_MISSED_SLOTS
+        )
         status, _, _ = run_main(
             request=replies(
                 healthy(
@@ -1898,16 +1952,17 @@ class Starts(unittest.TestCase):
         self.assertEqual(err, "")
         self.assertIn("waiting codeql.yml: no run has ever been created", out)
         self.assertIn("its first slot is 2026-11-27T21:37:00Z", out)
-        self.assertIn("`waiting` ends at 2026-12-05T21:37:00Z", out)
+        # One missed Friday is forgiven, so the wait is two slots of the cron, not one.
+        self.assertIn("`waiting` ends at 2026-12-12T21:37:00Z", out)
 
     def test_the_weekly_scan_past_that_end_fails(self):
-        clock = datetime(2026, 12, 5, 22, 0, tzinfo=timezone.utc)
+        clock = datetime(2026, 12, 12, 22, 0, tzinfo=timezone.utc)
         answers = healthy_at(clock)
         answers["codeql.yml/runs?event=schedule"] = (self.EMPTY, None)
         status, out, err = run_main(now=clock, request=replies(answers))
         self.assertEqual(status, 1)
         self.assertIn("FAIL: codeql.yml: no run has ever been created", err)
-        self.assertIn("ran out at 2026-12-05T21:37:00Z", err)
+        self.assertIn("ran out at 2026-12-12T21:37:00Z", err)
         self.assertIn("the weekly codeql.yml scan has produced no run", out)
 
     def test_a_schedule_with_no_recorded_start_fails_rather_than_waiting(self):
@@ -3775,7 +3830,7 @@ class Dispatching(unittest.TestCase):
 
     def test_a_cron_the_press_cannot_age_starts_nothing_for_it(self):
         with mock.patch.object(
-            check_audit_runs, "schedule_bound", lambda crons: (None, "0 4 1 * *")
+            check_audit_runs, "schedule_bound", lambda crons, **_: (None, "0 4 1 * *")
         ):
             status, out, _, sent = self.repair(ages=self.fresh_audits())
         self.assertEqual(status, 0)

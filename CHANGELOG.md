@@ -236,6 +236,24 @@ entries have been removed. The first version in this repository is `1.0.0`.
   reads as far from the bound as one past it does.
 
 ### Fixed
+- `.github/workflows/verify-release.yml` now reports and closes a tag's issue in a
+  serialised `report` job keyed on the release tag, so the failure reporter and passing
+  closer cannot race into a duplicate alert. Each report carries a hidden marker with the
+  tag, the result and the time its verification finished, rather than ordering by run id:
+  a later re-run of an older release can clear a newer failure, and a failure whose
+  verification finished before the latest passing result is suppressed before it comments
+  or creates an issue. Both creation paths and the closer's reopen branch check only
+  bot-authored results, and the closer reopens only when the newest failure is newer than
+  the newest passing result. `.github/workflows/main-health-audit.yml` now reads the writer
+  id from the opening sentence of the issue body instead of every run URL, and reads no
+  comments for its writer guards, so quoted check-run links or a participant comment
+  cannot veto a newer report or closure. `Tools/check-workflows.py` holds each new guard to
+  branch containment, requires every main-health edit inside the newer-report guard, and
+  `Tools/test_check_workflows.py` covers the new markers, ordering and guards.
+- `docs/Workers-Builds.artifact.md`, `docs/Workers-Builds.md`, its outline and its state
+  are re-pinned to live revision 89: the record matches the doc's current blocks and
+  seals, the outline lists 356 blocks, and the one-command check names
+  `hyrated117/Cloudflare-Network-Diagnostic-Tool`.
 - `server/index.js` filtered DNS answers at dial time, so a name whose first answer was
   public and whose second was loopback could still start a TLS handshake at the refused
   address: a ClientHello carrying the URL's name left the process before the connected

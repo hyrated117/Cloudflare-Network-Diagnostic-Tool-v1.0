@@ -623,6 +623,8 @@ VERIFY_CHECKS = {
     "verify-windows": ("Tools/check-archive.py", "./Tools/check-installers.ps1"),
 }
 VERIFY_STATE_SOURCE = 'source <(printf "%s\\n" "$VERIFY_STATE")'
+VERIFY_ASSET_ID = "served_asset_id"
+VERIFY_TAG_CHECK = 'if [[ ! "$RELEASE_TAG" =~ ^v[0-9]+\\.[0-9]+\\.[0-9]+$ ]]; then'
 VERIFY_READ_FAILURE = 'issue_has_current_failure "$linux_pass" "$windows_pass"'
 VERIFY_FAILURE_PASS_GUARD = 'if ! failure_is_current; then'
 VERIFY_REPLACE_GUARD = 'if failure_is_current; then'
@@ -933,15 +935,15 @@ DRILL_TITLE = "AUDIT_DRILL_ISSUE"
 DRILL_PASS_CLAIM = "A run that passes closes this issue."
 # A pass proves only its own checkout: an older run can finish after a newer one has
 # already reported a failure, and a closer that closes there takes the newer report away.
-# Every step that closes an issue therefore reads the newest run the issue's body and
-# comments name, and closes only when that run is not newer than its own — main-health's
-# four closing steps as well as each audit's pass closer. `unread` is what goes wrong
-# without the read, `uncompared` without an id to compare against, and `unguarded` without
-# the comparison itself.
+# Every step that closes an issue therefore reads the newest run the issue names, and
+# closes only when that run is not newer than its own — each audit's closers and
+# main-health's four closing steps. `unread` is what goes wrong without the read,
+# `uncompared` without an id to compare against, and `unguarded` without the comparison
+# itself.
 NEWEST_RUN = {
     "unread": (
-        "does not read the newest run the issue's body and comments name, so it cannot "
-        "tell a fault it repaired from one a newer run reported"
+        "does not read the newest run the issue names, so it cannot tell a fault it "
+        "repaired from one a newer run reported"
     ),
     "uncompared": (
         "compares the newest report with no id of its own, so the guard reads an empty "
@@ -969,21 +971,21 @@ NEWEST_REPORT = {
         "delayed older run overwrites a newer run's report"
     ),
 }
-# Main-health writes every failure report in the opening sentence of the issue body, and
-# the detail below it can name other run URLs. Only the opening line determines who wrote
-# the body. Comments are not read: failure reports replace the body, so a participant's
-# comment cannot veto an update or a close.
-MAIN_HEALTH_WRITER = (
+# An audit whose failure reports replace the issue body names the writer in the opening
+# sentence, and the detail below it can name other run URLs. Only the opening line
+# determines who wrote the body. Comments are not read: failure reports replace the body,
+# so a participant's comment cannot veto an update or a close.
+BODY_WRITER = (
     'reported=$(printf \'%s\\n\' "$body" | head -1 | '
     "grep -oE 'on run https?://[^ ]*actions/runs/[0-9]+' | "
     "grep -o 'actions/runs/[0-9]*' | awk -F/ '{print $NF}' || true)"
 )
-MAIN_HEALTH_WRITER_KEPT = (
+BODY_WRITER_KEPT = (
     'reported=$(printf \'%s\\n\' "$issue_body" | head -1 | '
     "grep -oE 'on run https?://[^ ]*actions/runs/[0-9]+' | "
     "grep -o 'actions/runs/[0-9]*' | awk -F/ '{print $NF}' || true)"
 )
-MAIN_HEALTH_WRITER_FORMS = (MAIN_HEALTH_WRITER, MAIN_HEALTH_WRITER_KEPT)
+BODY_WRITER_FORMS = (BODY_WRITER, BODY_WRITER_KEPT)
 # The scheduled audits: each asks GitHub what it stores, nothing gates on any of them, so
 # each must keep its triggers, its timeout, its token, its command and — since a red
 # scheduled row is read by nobody — one issue that its failures open, refresh and close.
@@ -1058,6 +1060,7 @@ SCHEDULED_AUDITS = (
         # replace a newer run's body, which would let the closer read the older run as the
         # newest report and close over the newer failure.
         "newest_reporter": NEWEST_REPORT,
+        "writer_forms": BODY_WRITER_FORMS,
         "drill": {
             "input": "simulate_failure",
             "marker": "canned pin-audit drill",
@@ -1127,6 +1130,7 @@ SCHEDULED_AUDITS = (
         # The reporter and every other step that rewrites the open body keep the newest
         # report: an older run that finishes late must not replace a newer one.
         "newest_reporter": NEWEST_REPORT,
+        "writer_forms": BODY_WRITER_FORMS,
         "drill": {
             "input": "simulate_failure",
             "marker": "canned ruleset-audit drill",
@@ -1361,7 +1365,7 @@ SCHEDULED_AUDITS = (
         "newest": NEWEST_RUN,
         # Main-health reads the writer from the body's opening sentence only: its quoted
         # details can contain other run URLs, and comments must not veto an update.
-        "writer_forms": MAIN_HEALTH_WRITER_FORMS,
+        "writer_forms": BODY_WRITER_FORMS,
         # Every step that rewrites an open body keeps the newest report too: the health
         # reporter, the deadline escalation, the pull-request issue and the dispatcher.
         "newest_reporter": NEWEST_REPORT,
@@ -1473,6 +1477,7 @@ SCHEDULED_AUDITS = (
         # The reporter and every other step that rewrites the open body keep the newest
         # report: an older run that finishes late must not replace a newer one.
         "newest_reporter": NEWEST_REPORT,
+        "writer_forms": BODY_WRITER_FORMS,
         "drill": {
             "input": "simulate_failure",
             "marker": "canned verify-release-audit drill",
@@ -1611,25 +1616,20 @@ VERIFY_ISSUE_LOOKUP = ISSUE_LOOKUP.replace(r'\"$AUDIT_ISSUE\"', '$issue_title')
 # audit's own title, so a lookup that reads the title alone can write to that issue or close
 # it as the audit's. Every lookup that names an audit issue carries this test.
 ISSUE_AUTHOR = '.author.login == \\"app/github-actions\\"'
-# A pass closes the issue only when no newer run has written on it. An older run can finish
-# after a newer revision has already reported a failure, and closing there would take that
-# report away: every body and comment the audits write names the run that wrote it, and a
-# run id only grows, so the newest id the issue names says whether anything was written
-# since this run started. The read and the guard it feeds are pinned whole, because a
-# closer that dropped either would close a report it never read.
+# The key audit reports each later failure as a bot-authored comment, so its closer must
+# read the newest run the body and those comments name. The query keeps only bot comments,
+# so a participant cannot veto a close by quoting a higher run id. The read and the guard
+# it feeds are pinned whole, because a closer that dropped either would close a report it
+# never read.
 ISSUE_LAST_RUN = (
     "reported=$(printf '%s\\n%s\\n' \"$body\" \"$comments\" | grep -o "
     "'actions/runs/[0-9]*' | awk -F/ '{print $NF}' | sort -n | tail -1 || true)"
 )
-# The same read for a step that writes a body of its own: main-health's deadline,
-# pull-request and dispatcher steps compose the text they file in `$body`, so their read
-# keeps the issue's words in `issue_body` and `issue_comments` and leaves that body alone.
-# One read or the other, never neither: both name the newest run the same way.
-ISSUE_LAST_RUN_KEPT = (
-    "reported=$(printf '%s\\n%s\\n' \"$issue_body\" \"$issue_comments\" | grep -o "
-    "'actions/runs/[0-9]*' | awk -F/ '{print $NF}' | sort -n | tail -1 || true)"
+ISSUE_LAST_RUN_FORMS = (ISSUE_LAST_RUN,)
+BOT_COMMENT_FILTER = (
+    'select(.user.login == "github-actions[bot]" or '
+    '.user.login == "app/github-actions")'
 )
-ISSUE_LAST_RUN_FORMS = (ISSUE_LAST_RUN, ISSUE_LAST_RUN_KEPT)
 # The id that guard compares against, kept in a shell variable: compared as the expression
 # itself, the value is what shellcheck reads as an invalid number, and an unquoted expansion
 # there is the one place the step could compare the wrong thing.
@@ -2959,6 +2959,17 @@ def has_verify_issue_lookup(script):
     )
 
 
+DOWNLOAD_COMMAND = r"^[ \t]*(?:download=\$\(?)?gh release download\b"
+SERVED_ASSET_CALL = r"^[ \t]*served_asset_id[ \t]*$"
+RECORD_PASSES_CALL = r"^[ \t]*(?:if ! )?record_passes\b"
+
+
+def command_at(script, pattern):
+    """Line start of a shell command, ignoring the same text inside comments."""
+    found = re.search(pattern, script, re.MULTILINE)
+    return found.start() if found else -1
+
+
 def check_verify_report(label, data):
     """`verify-release.yml` must report a failed verification in an issue.
 
@@ -3222,11 +3233,11 @@ def check_verify_report(label, data):
                 f"{label}: the report does not name {asset}, so the issue cannot say what "
                 "the release serves — and a missing asset is itself the finding"
             )
-    if REPORT_HASH not in script:
+    if VERIFY_ASSET_ID not in script:
         return fail(
-            f"{label}: the report does not hash the served archive with `{REPORT_HASH}`, "
-            "so it cannot say where the digest diverged and the reader has to open the "
-            "run log"
+            f"{label}: the report does not read the served archive hash through "
+            f"`{VERIFY_ASSET_ID}`, so it cannot say where the digest diverged and the "
+            "reader has to open the run log"
         )
     if not has_verify_issue_lookup(script):
         return fail(
@@ -3284,10 +3295,14 @@ def check_verify_report(label, data):
     ):
         if line not in script:
             return fail(f"{label}: the step that files the issue {problem}")
-    if not 0 <= script.find("served_id=") < script.find("record_passes"):
+    if not (
+        0 <= command_at(script, DOWNLOAD_COMMAND)
+        < command_at(script, SERVED_ASSET_CALL)
+        < command_at(script, RECORD_PASSES_CALL)
+    ):
         return fail(
-            f"{label}: the step that files the issue must read the assets served now "
-            "before it records or compares passes"
+            f"{label}: the step that files the issue must download and read the assets "
+            "served now before it records or compares passes"
         )
     before_lookup = script[:script.find(VERIFY_ISSUE_LOOKUP)]
     suppressed = branch_body(before_lookup, VERIFY_FAILURE_PASS_GUARD) or ""
@@ -3388,9 +3403,23 @@ def check_verify_report(label, data):
         ("gh issue reopen", "never reopens it when a newer failure arrives"),
         (VERIFY_ISSUE_STATE, "does not reread the alert issue state"),
         (VERIFY_CLOSED, "does not check that the alert issue is closed"),
+        (VERIFY_ASSET_ID + "() {", "has no shared served-asset hash helper"),
+        (REPORT_HASH, "does not hash the served archive"),
     ):
         if line not in state_script:
             return fail(f"{label}: the shared release reporter state {problem}")
+    for what, text in (
+        ("the step that files the issue", script),
+        ("the step that closes the issue", closed),
+    ):
+        check_at = text.find(VERIFY_TAG_CHECK)
+        use_at = command_at(text, DOWNLOAD_COMMAND)
+        if check_at < 0 or (use_at >= 0 and check_at > use_at):
+            return fail(
+                f"{label}: {what} does not reject a tag that is not vMAJOR.MINOR.PATCH "
+                "before `gh` reads it, so a dispatch tag starting with `-` can be parsed "
+                "as an option"
+            )
     if VERIFY_RECONCILE not in closed or not (
         0 <= closed.find(VERIFY_STATE_SOURCE) < closed.find("record_passes")
         < closed.find(VERIFY_RECONCILE)
@@ -3400,12 +3429,13 @@ def check_verify_report(label, data):
             "even when no alert is open"
         )
     if not (
-        closed.find("gh release download") >= 0
-        and closed.find("sha256sum") >= 0
-        and 0 <= closed.find("served_id=") < closed.find("record_passes")
+        0 <= command_at(closed, DOWNLOAD_COMMAND)
+        < command_at(closed, SERVED_ASSET_CALL)
+        < command_at(closed, RECORD_PASSES_CALL)
     ):
         return fail(
-            f"{label}: the closer must read the assets served now before it records a pass"
+            f"{label}: the closer must download and read the assets served now before it "
+            "records a pass"
         )
     if (
         'result_marker pass linux "$VERIFY_ORDER" "$VERIFY_ASSETS"' not in closed
@@ -5938,10 +5968,11 @@ past 65,536 characters is refused with a 422 that files nothing.
 
     # A pass proves only its own checkout. An older run can finish after a newer one has
     # reported a failure, and a closer that closes there takes the newer report away. An
-    # audit whose entry declares `newest` reads the run every body and comment names, and
-    # closes only when its own run is the newest. Every step that closes an issue is held
-    # to it, not only the pass closer: main-health closes four issues, and a close in any
-    # of them can lose a report a newer run wrote.
+    # audit whose entry declares `newest` reads the newest run the issue names, and closes
+    # only when its own run is the newest: body-edit audits read the opening sentence, and
+    # the comment-form key audit reads bot-authored comments only. Every step that closes an
+    # issue is held to it, not only the pass closer: main-health closes four issues, and a
+    # close in any of them can lose a report a newer run wrote.
     newest = audit.get("newest")
     writer_forms = audit.get("writer_forms", ISSUE_LAST_RUN_FORMS)
     if newest:
@@ -5959,6 +5990,11 @@ past 65,536 characters is refused with a 422 that files nothing.
             ):
                 if not any(form in script for form in forms):
                     fail(f"{label}: {who} {lost}")
+            if ISSUE_LAST_RUN in writer_forms and BOT_COMMENT_FILTER not in script:
+                fail(
+                    f"{label}: {who} does not read only bot-authored comments, so a "
+                    "participant can veto a close by quoting a higher run id"
+                )
     # The reporter keeps the newest report too: a delayed older failure must not replace a
     # newer run's body, or the closer reads the older run as the newest report and could
     # close the issue over the newer failure. Two reporters that overlap must also take

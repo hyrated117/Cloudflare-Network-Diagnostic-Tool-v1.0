@@ -971,12 +971,12 @@ DRILL_TITLE = "AUDIT_DRILL_ISSUE"
 DRILL_PASS_CLAIM = "A run that passes closes this issue."
 # A pass proves only its own checkout: an older run can finish after a newer one has
 # already reported a failure, and a closer that closes there takes the newer report away.
-# Every step that closes an issue therefore reads the newest run the issue's body and the
-# comments `github-actions[bot]` wrote, and closes only when that run is not newer than its
-# own — main-health's four closing steps as well as each audit's pass closer. `unread` is
-# what goes wrong without the read, `unauthored` without limiting comments to the bot,
-# `uncompared` without an id to compare against, and `unguarded` without the comparison
-# itself.
+# Every step that closes an issue therefore reads the newest run the issue names and closes
+# only when that run is not newer than its own — main-health's four closing steps read the
+# writer from the body's opening sentence without comments, while each audit's pass closer
+# reads the body and the comments `github-actions[bot]` wrote, paged. `unread` is what goes
+# wrong without the read, `unauthored` without limiting comments to the bot, `uncompared`
+# without an id to compare against, and `unguarded` without the comparison itself.
 NEWEST_RUN = {
     "unread": (
         "does not read the newest run the issue names, so it cannot tell a fault it "
@@ -1410,6 +1410,15 @@ SCHEDULED_AUDITS = (
         # Main-health reads the writer from the body's opening sentence only: its quoted
         # details can contain other run URLs, and comments must not veto an update.
         "writer_forms": BODY_WRITER_FORMS,
+        # Every main-health closer reads the same opening sentence, not comments, so a
+        # quoted check-run URL or a participant comment cannot veto a close.
+        "closer_writer_forms": BODY_WRITER_FORMS,
+        # The auxiliary issue steps look up their own titles, not $AUDIT_ISSUE.
+        "close_titles": {
+            "File one issue for a non-required check past its deadline": "DEADLINE_ISSUE",
+            "File one issue for a head with no Actions run": "PR_RUNS_ISSUE",
+            "File or close the dispatcher issue": "DISPATCH_ISSUE",
+        },
         # Every step that rewrites an open body keeps the newest report too: the health
         # reporter, the deadline escalation, the pull-request issue and the dispatcher.
         "newest_reporter": NEWEST_REPORT,
@@ -1658,6 +1667,11 @@ ISSUE_LOOKUP = (
 # Release tags come from event data, so encode the title before passing it to jq.
 VERIFY_ISSUE_TITLE = """issue_title=$(jq -cn --arg title "$AUDIT_ISSUE" '$title')"""
 VERIFY_ISSUE_LOOKUP = ISSUE_LOOKUP.replace(r'\"$AUDIT_ISSUE\"', '$issue_title')
+
+
+def issue_lookup_for(title):
+    """The pinned lookup with `$title` in place of `$AUDIT_ISSUE`."""
+    return ISSUE_LOOKUP.replace(r'\"$AUDIT_ISSUE\"', r'\"$' + title + r'\"')
 # The author logins the audit's bot renders as in `gh issue list`. A participant can file
 # an issue with the audit's own title, so a lookup that reads the title alone can write to
 # that issue or close it as the audit's. Every lookup that names an audit issue carries
@@ -1755,82 +1769,126 @@ def carries(script, form):
     return re.search(r"(?<![A-Za-z0-9_])" + re.escape(form), script) is not None
 
 
-def newest_run_problems(script, newest, who):
+def newest_run_problems(script, newest, who, writer_forms=ISSUE_LAST_RUN_FORMS):
     """What a closer lacks from the newest-report guard, in pin order."""
-    reads = [
-        (paged, authored)
-        for read, paged, authored in NEWEST_RUN_READS
-        if carries(script, read)
-    ]
     problems = []
-    if reads:
-        paged_missing = any(
-            not any(carries(script, form) for form in paged) for paged, _ in reads
-        )
-        authored_missing = any(
-            not carries(script, authored) for _, authored in reads
-        )
+    if any(form in BODY_WRITER_FORMS for form in writer_forms):
+        # An opener that reads the writer from the opening sentence needs no comments
+        # read: quoted check-run links and participant comments cannot steer the guard.
+        if not any(carries(script, form) for form in writer_forms):
+            problems.append(f"{who} {newest['unread']}")
     else:
-        # With no read line, `unread` names the fault; still accept either variable's
-        # comments read so the comments pins do not repeat it.
-        problems.append(f"{who} {newest['unread']}")
-        paged_missing = not any(
-            carries(script, form)
-            for _, paged, _ in NEWEST_RUN_READS
-            for form in paged
-        )
-        authored_missing = not any(
-            carries(script, authored) for _, _, authored in NEWEST_RUN_READS
-        )
-    if paged_missing:
-        problems.append(f"{who} {newest['unpaged']}")
-    if authored_missing:
-        problems.append(f"{who} {newest['unauthored']}")
+        reads = [
+            (paged, authored)
+            for read, paged, authored in NEWEST_RUN_READS
+            if carries(script, read)
+        ]
+        if reads:
+            paged_missing = any(
+                not any(carries(script, form) for form in paged) for paged, _ in reads
+            )
+            authored_missing = any(
+                not carries(script, authored) for _, authored in reads
+            )
+        else:
+            # With no read line, `unread` names the fault; still accept either variable's
+            # comments read so the comments pins do not repeat it.
+            problems.append(f"{who} {newest['unread']}")
+            paged_missing = not any(
+                carries(script, form)
+                for _, paged, _ in NEWEST_RUN_READS
+                for form in paged
+            )
+            authored_missing = not any(
+                carries(script, authored) for _, _, authored in NEWEST_RUN_READS
+            )
+        if paged_missing:
+            problems.append(f"{who} {newest['unpaged']}")
+        if authored_missing:
+            problems.append(f"{who} {newest['unauthored']}")
     for forms, key in NEWEST_RUN_PINS:
         if not any(carries(script, form) for form in forms):
             problems.append(f"{who} {newest[key]}")
     return problems
 
 
-def close_path_problems(script):
+def close_path_problems(
+    script, lookups=(ISSUE_LOOKUP,), writer_forms=ISSUE_LAST_RUN_FORMS
+):
     """What each `gh issue close` path lacks before it closes an issue."""
-    lookups = [m.start() for m in re.finditer(re.escape(ISSUE_LOOKUP), script)]
-    if not lookups:
-        # The lookup pin already reports a closer with no lookup at all.
+    lookup_positions = sorted(
+        match.start()
+        for form in lookups
+        for match in re.finditer(re.escape(form), script)
+    )
+    if not lookup_positions:
+        # The lookup rule already reports a closer with no lookup at all.
         return []
     problems = []
     offset = 0
     for line in script.splitlines(keepends=True):
         if ISSUE_CLOSE_COMMAND in line and not line.lstrip().startswith("#"):
             at = offset + line.find(ISSUE_CLOSE_COMMAND)
-            earlier = [p for p in lookups if p < at]
+            earlier = [p for p in lookup_positions if p < at]
             if not earlier:
-                problems.append(
-                    "closes an issue before looking it up, so it can close an issue it never read"
-                )
-            else:
-                between = script[earlier[-1] : at]
-                read_runs = re.search(r'\bread_runs[ \t]+"\$number"', between)
-                body = re.search(
-                    r'\b(?:body|issue_body)=\$\(gh issue view "\$number" --json body',
-                    between,
-                )
-                comments = re.search(
-                    r'\b(?:comments|issue_comments)=\$\(gh api --paginate .*?'
-                    r'/issues/\$number/comments',
-                    between,
-                )
-                reported = ISSUE_LAST_RUN in between or ISSUE_LAST_RUN_KEPT in between
-                if not (read_runs or (body and comments and reported)):
+                if ISSUE_LIST_COMMAND not in script[:at]:
                     problems.append(
-                        "closes an issue without reading its report after the lookup, so a newer "
-                        "report can be missed"
+                        "closes an issue before looking it up, so it can close an issue it never read"
                     )
-                elif ISSUE_NEWER_REPORT not in between:
+            else:
+                guard_positions = [
+                    earlier[-1] + match.start()
+                    for match in re.finditer(
+                        re.escape(ISSUE_NEWER_REPORT), script[earlier[-1] : at]
+                    )
+                ]
+                if not guard_positions:
                     problems.append(
                         "closes an issue without comparing the newest report with this run before "
                         "closing, so a delayed older run can close over a newer report"
                     )
+                else:
+                    guard_at = None
+                    for candidate in guard_positions:
+                        span = branch_tail_at(script, candidate)
+                        if span is not None and span[0] <= at < span[1]:
+                            guard_at = candidate
+                            break
+                    if guard_at is None:
+                        problems.append(
+                            "closes an issue outside the branch that keeps a newer report, "
+                            "so a delayed older run can close over a newer report"
+                        )
+                    else:
+                        path_start = enclosing_branch_start(script, guard_at)
+                        path_between = script[path_start:guard_at]
+                        read_runs = re.search(
+                            r'\bread_runs[ \t]+"\$number"', path_between
+                        )
+                        body = re.search(
+                            r'\b(?:body|issue_body)=\$\(gh issue view "\$number" --json body',
+                            path_between,
+                        )
+                        if any(form in BODY_WRITER_FORMS for form in writer_forms):
+                            inline = body is not None and any(
+                                carries(path_between, form) for form in writer_forms
+                            )
+                        else:
+                            comments = re.search(
+                                r'\b(?:comments|issue_comments)=\$\(gh api --paginate .*?'
+                                r'/issues/\$number/comments',
+                                path_between,
+                            )
+                            reported = (
+                                ISSUE_LAST_RUN in path_between
+                                or ISSUE_LAST_RUN_KEPT in path_between
+                            )
+                            inline = body is not None and comments is not None and reported
+                        if not (read_runs or inline):
+                            problems.append(
+                                "closes an issue without reading its report after the lookup, so a newer "
+                                "report can be missed"
+                            )
         offset += len(line)
     return problems
 
@@ -1851,15 +1909,30 @@ ISSUE_CAP_LINES = (
     "fi",
 )
 # An open body that is replaced names the findings of the run that replaced it, and the
-# opening line carries that run's URL, which changes every run: a step that always edits
-# rewrites the same set every night and the edit history records nothing a reader can use.
-# The findings are the lines the body quotes, so the step reads them from the body it
-# composed and from the open issue's own body, and replaces the body only when the two
-# differ. The read of the open body is the one `gh issue view` this step makes.
-ISSUE_FINDINGS_LINE = "findings=$(sed -n 's/^    //p' "
+# opening line carries that run's URL. Every newer failure must replace the body, even
+# when the findings match, because the body names the run that wrote it and the closer
+# reads that run id: a comparison that skips the edit leaves an older run id in the body
+# and lets a delayed passing run close the issue over a newer failure.
 ISSUE_BODY_READ = "body=$(gh issue view \"$number\" --json body --jq '.body')"
 ISSUE_OPEN_BODY = "open=$(printf '%s\\n' \"$body\" | sed -n 's/^    //p')"
 ISSUE_BODY_DIFFERS = 'if [ "$open" != "$findings" ]; then'
+# Any comparison of the open body's bullets with this run's list that wraps the body
+# edit skips the refresh when the two match: `$open` against `$findings`, `$list` or
+# another shell variable. An equivalent comparison written another way can pass, but
+# every newer failure must still replace the body so the stored run id advances.
+ISSUE_REFRESH_COMPARISON = re.compile(
+    r'if \[ "\$open" != "\$[A-Za-z_][A-Za-z0-9_]*" \]; then'
+)
+
+
+def skips_body_update(script, edit_form):
+    """Whether a comparison of the open body's bullets wraps `edit_form`."""
+    for match in ISSUE_REFRESH_COMPARISON.finditer(script):
+        line_start = script.rfind("\n", 0, match.start()) + 1
+        body = branch_body(script[line_start:], match.group(0))
+        if body is not None and edit_form in body:
+            return True
+    return False
 
 
 def branch_bodies(script, marker):
@@ -2047,6 +2120,57 @@ def branch_tail(script, marker):
             depth += change
             if depth == 0:
                 return rest[tail_at:offset] if tail_at is not None else None
+        offset += len(line)
+    return None
+
+
+def enclosing_branch_start(script, marker_at):
+    """Offset just after the innermost branch opener whose body holds `marker_at`."""
+    line_start = script.rfind("\n", 0, marker_at) + 1
+    line_end = script.find("\n", line_start)
+    marker_line = script[line_start : line_end if line_end >= 0 else len(script)]
+    marker_indent = len(marker_line) - len(marker_line.lstrip(" \t"))
+    offset = 0
+    found = None
+    for line in script[:line_start].splitlines(keepends=True):
+        stripped = line.lstrip(" \t")
+        if stripped and not stripped.startswith("#"):
+            indent = len(line) - len(stripped)
+            if indent < marker_indent:
+                text = stripped.rstrip()
+                if re.match(r"^(?:if|elif)\b.*\bthen$", text) or re.match(
+                    r"^else$", text
+                ):
+                    found = offset + len(line)
+        offset += len(line)
+    return found if found is not None else 0
+
+
+def branch_tail_at(script, marker_at):
+    """Offsets `(start, end)` of the elif/else tail of the `if` at `marker_at`, or None."""
+    start = script.rfind("\n", 0, marker_at) + 1
+    rest = script[start:]
+    lines = rest.splitlines(keepends=True)
+    if not lines:
+        return None
+    first = lines[0]
+    indent = first[: len(first) - len(first.lstrip())]
+    depth = 0
+    tail_at = None
+    offset = 0
+    for line, masked, changes in zip(lines, masked_lines(lines, "bash"), branch_depth_changes(lines)):
+        if (
+            depth == 1
+            and tail_at is None
+            and branch_keyword(masked, indent) in ("else", "elif")
+        ):
+            tail_at = offset
+        for change in changes:
+            depth += change
+            if depth == 0:
+                if tail_at is None:
+                    return None
+                return start + tail_at, start + offset
         offset += len(line)
     return None
 
@@ -3525,8 +3649,11 @@ def check_verify_report(label, data):
                 if actions_expression(step.get("if")) in ("", "success()")
             ]
             stamped = all(
-                any(check in run for run in verified_runs)
-                and not any(check in str(step.get("run") or "") for step in steps[stamp:])
+                any(runs_script_path(run, check) for run in verified_runs)
+                and not any(
+                    runs_script_path(str(step.get("run") or ""), check)
+                    for step in steps[stamp:]
+                )
                 for check in checks
             )
         else:
@@ -5337,15 +5464,6 @@ def argument_value(script, argument):
     return ""
 
 
-TEE_TARGET = re.compile(
-    r"(?<![\w-])tee\s+(?:-a\s+)?([\"']?)([^\s\"'|;&]+)\1(?![^\s|;&<>()])"
-)
-REDIRECT_TARGET = re.compile(
-    r">>?\s*([\"']?)([^\s\"'|;&]+)\1(?![^\s|;&<>()])"
-)
-WRITE_TARGETS = (TEE_TARGET, REDIRECT_TARGET)
-
-
 def shell_line_without_comment(line, quoted=None):
     """Return `line` before a comment and the quote state at the end."""
     index = 0
@@ -5383,18 +5501,186 @@ def without_shell_comments(script):
     return "".join(lines)
 
 
+def shell_tokens(script):
+    """Tokenize shell-like text into `(kind, value)` words and operators.
+
+    Comments and quoted diagnostic text are not code, while a quoted filename still
+    joins into one word, so `tee "dispatcher-watch.log"` names the log while
+    `printf 'tee dispatcher-watch.log'` does not. Backslash newlines are removed.
+    """
+    tokens = []
+    word = []
+    started = False
+
+    def flush():
+        nonlocal word, started
+        if started:
+            tokens.append(("word", "".join(word)))
+            word = []
+            started = False
+
+    index = 0
+    length = len(script)
+    while index < length:
+        char = script[index]
+        if char == "\\" and index + 1 < length and script[index + 1] in "\r\n":
+            if script[index + 1] == "\r" and index + 2 < length and script[index + 2] == "\n":
+                index += 3
+            else:
+                index += 2
+            continue
+        if char in "\r\n":
+            flush()
+            if char == "\r" and index + 1 < length and script[index + 1] == "\n":
+                index += 1
+            tokens.append(("op", "\n"))
+            index += 1
+            continue
+        if char in " \t":
+            flush()
+            index += 1
+            continue
+        if char == "#" and not started:
+            while index < length and script[index] not in "\r\n":
+                index += 1
+            continue
+        if char in "'\"":
+            quote = char
+            started = True
+            index += 1
+            while index < length:
+                inner = script[index]
+                if inner == quote:
+                    index += 1
+                    break
+                if quote == '"' and inner == "\\" and index + 1 < length:
+                    following = script[index + 1]
+                    if following in "$`\"\\":
+                        word.append(following)
+                        index += 2
+                        continue
+                    if following in "\r\n":
+                        index += 3 if following == "\r" and index + 2 < length and script[index + 2] == "\n" else 2
+                        continue
+                word.append(inner)
+                index += 1
+            continue
+        if char == "\\":
+            started = True
+            if index + 1 < length:
+                word.append(script[index + 1])
+                index += 2
+            else:
+                index += 1
+            continue
+        if char in ";|&()<>`":
+            flush()
+            two = script[index : index + 2]
+            if two in ("&&", "||", ">>", "<<", ">&", "<&", ">|", "&>"):
+                tokens.append(("op", two))
+                index += 2
+            else:
+                tokens.append(("op", char))
+                index += 1
+            continue
+        started = True
+        word.append(char)
+        index += 1
+    flush()
+    return tokens
+
+
+def command_word_starts(tokens):
+    """Walk tokens and yield `(index, word)` whenever a word starts a command."""
+    command_start = True
+    for index, (kind, value) in enumerate(tokens):
+        if kind == "op":
+            if value in (";", "&&", "||", "|", "&", "(", ")", "{", "}", "\n", "`"):
+                command_start = True
+            continue
+        if not command_start:
+            continue
+        if value in (
+            "if", "elif", "while", "until", "then", "else", "do", "!", "command",
+            "exec", "env", "sudo", "nohup",
+        ):
+            continue
+        if re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", value):
+            continue
+        yield index, value
+        command_start = False
+
+
+def runs_script_path(script, path):
+    """Whether `script` executes `path` as a command or interpreter argument."""
+    tokens = shell_tokens(script)
+    interpreters = {"python", "python3", "sh", "bash", "dash", "pwsh", "powershell"}
+    for index, word in command_word_starts(tokens):
+        if word == path:
+            return True
+        if word.rsplit("/", 1)[-1].lower() in interpreters:
+            following = index + 1
+            while following < len(tokens) and tokens[following][0] == "word":
+                argument = tokens[following][1]
+                if argument.startswith("-"):
+                    following += 1
+                    continue
+                if argument == path:
+                    return True
+                break
+    return False
+
+
 def writes_path(script, path):
     """Whether a shell script writes to `path` through tee or a redirect.
 
     The whole shell argument is compared with `path`, so a suffixed name such as
     `dispatcher-watch.log.tmp` is not accepted as a write to `dispatcher-watch.log`.
-    Shell comments are ignored so a comment naming the path is not a write to it.
+    Comments and quoted diagnostics are ignored, while a quoted target is accepted.
     """
-    for line in without_shell_comments(script).splitlines():
-        for pattern in WRITE_TARGETS:
-            for match in pattern.finditer(line):
-                if match.group(2) == path:
+    tokens = shell_tokens(script)
+    command_start = True
+    index = 0
+    while index < len(tokens):
+        kind, value = tokens[index]
+        if kind == "op":
+            if value in (";", "&&", "||", "|", "&", "(", ")", "{", "}", "\n", "`"):
+                command_start = True
+            elif value in (">", ">>"):
+                if (
+                    index + 1 < len(tokens)
+                    and tokens[index + 1][0] == "word"
+                    and tokens[index + 1][1] == path
+                ):
                     return True
+            index += 1
+            continue
+        if command_start and value in (
+            "if", "elif", "while", "until", "then", "else", "do", "!", "command",
+            "exec", "env", "sudo", "nohup",
+        ):
+            index += 1
+            continue
+        if command_start and re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", value):
+            index += 1
+            continue
+        if command_start:
+            if value == "tee":
+                following = index + 1
+                while (
+                    following < len(tokens)
+                    and tokens[following][0] == "word"
+                    and tokens[following][1].startswith("-")
+                ):
+                    following += 1
+                if (
+                    following < len(tokens)
+                    and tokens[following][0] == "word"
+                    and tokens[following][1] == path
+                ):
+                    return True
+            command_start = False
+        index += 1
     return False
 
 
@@ -5779,19 +6065,6 @@ past 65,536 characters is refused with a 422 that files nothing.
         or f"issue {other}" in script
     ):
         return
-
-    # A replaced body names the run that wrote it, and the closer reads that run id to
-    # decide whether a newer failure arrived. A comparison that skips the edit when the
-    # findings match leaves the older run id in the body, so a delayed passing run can
-    # close the issue over a newer failure. The body must be replaced on every newer
-    # failure, even when the findings are the same.
-    skip_edit = branch_body(script, ISSUE_BODY_DIFFERS)
-    if skip_edit is not None and f"issue {refresh}" in skip_edit:
-        fail(
-            f"{label}: the failure report skips the body update when the findings match, "
-            "so the body keeps an older run id and a delayed passing run can close the "
-            "issue over a newer failure"
-        )
 
     # An issue that outlives its fault is worse than no issue: it reads as a current
     # failure every time someone looks at the list, so a passing run must close it.
@@ -6793,12 +7066,15 @@ past 65,536 characters is refused with a 422 that files nothing.
     # A pass proves only its own checkout. An older run can finish after a newer one has
     # reported a failure, and a closer that closes there takes the newer report away. An
     # audit whose entry declares `newest` reads the newest run the issue names, and closes
-    # only when its own run is the newest: body-edit audits read the opening sentence, and
-    # the comment-form key audit reads bot-authored comments only. Every step that closes an
-    # issue is held to it, not only the pass closer: main-health closes four issues, and a
-    # close in any of them can lose a report a newer run wrote.
+    # only when its own run is the newest: main-health's closers read the body's opening
+    # sentence without comments, while the other audits' closers read the body and paged
+    # bot-authored comments. Every step that closes an issue is held to it, not only the
+    # pass closer: main-health closes four issues, and a close in any of them can lose a
+    # report a newer run wrote.
     newest = audit.get("newest")
     writer_forms = audit.get("writer_forms", ISSUE_LAST_RUN_FORMS)
+    closer_writer_forms = audit.get("closer_writer_forms", ISSUE_LAST_RUN_FORMS)
+    close_titles = audit.get("close_titles", {})
     if newest:
         for entry in closers:
             script = entry["script"]
@@ -6807,11 +7083,14 @@ past 65,536 characters is refused with a 422 that files nothing.
                 if entry.get("name")
                 else "a step that closes an issue"
             )
-            missing = newest_run_problems(script, newest, who)
+            missing = newest_run_problems(script, newest, who, closer_writer_forms)
             for problem in missing:
                 fail(f"{label}: {problem}")
             if not missing and lookup_ok.get(id(entry), True):
-                for problem in close_path_problems(script):
+                lookup_title = close_titles.get(entry.get("name"), AUDIT_TITLE)
+                for problem in close_path_problems(
+                    script, (issue_lookup_for(lookup_title),), closer_writer_forms
+                ):
                     fail(f"{label}: {who} {problem}")
     # The reporter keeps the newest report too: a delayed older failure must not replace a
     # newer run's body, or the closer reads the older run as the newest report and could
@@ -6843,6 +7122,12 @@ past 65,536 characters is refused with a 422 that files nothing.
                 fail(
                     f"{label}: {who} runs `{edit_form}` outside the branch that keeps a "
                     "newer report, so a delayed older run overwrites the newer run's report"
+                )
+            if skips_body_update(reported_script, edit_form):
+                fail(
+                    f"{label}: {who} skips the body update when the findings match, "
+                    "so the body keeps an older run id and a delayed passing run can close the "
+                    "issue over a newer failure"
                 )
     # Every audit's issue steps must take turns: a pass closer can read the issue and
     # close it while a newer failure is reporting, and a reporter can read the open body

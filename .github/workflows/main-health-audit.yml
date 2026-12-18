@@ -441,7 +441,7 @@ jobs:
             # comments are not read, so neither can veto a newer report replacing this one.
             body=$(gh issue view "$number" --json body --jq '.body')
             reported=$(printf '%s\n' "$body" | head -1 | grep -oE 'on run https?://[^ ]*actions/runs/[0-9]+' | grep -o 'actions/runs/[0-9]*' | awk -F/ '{print $NF}' || true)
-            if [ -n "$reported" ] && [ "$reported" -gt "$run_id" ]; then
+            if [ -n "$reported" ] && { [ "${#reported}" -gt "${#run_id}" ] || { [ "${#reported}" -eq "${#run_id}" ] && [[ "$reported" > "$run_id" ]]; }; }; then
               printf 'run %s already wrote issue #%s, newer than this run %s, so the body stays\n' "$reported" "$number" "$run_id"
             else
               gh issue edit "$number" --body-file main-health-issue.md
@@ -477,7 +477,8 @@ jobs:
           run_id=${{ github.run_id }}
           read_runs() {
             body=$(gh issue view "$1" --json body --jq '.body')
-            reported=$(printf '%s\n' "$body" | head -1 | grep -oE 'on run https?://[^ ]*actions/runs/[0-9]+' | grep -o 'actions/runs/[0-9]*' | awk -F/ '{print $NF}' || true)
+            comments=$(gh api --paginate "repos/${{ github.repository }}/issues/$1/comments" --jq '.[] | select(.user.login == "github-actions[bot]") | .body')
+            reported=$(printf '%s\n%s\n' "$body" "$comments" | grep -o 'actions/runs/[0-9]*' | awk -F/ '{print $NF}' | sort -n | tail -1 || true)
           }
           # A staged deadline log judged nothing either, so this step closes nothing at all:
           # the real audit issue and the deadline issue both stay as they are, and the next
@@ -521,7 +522,7 @@ jobs:
               fi
             fi
             read_runs "$number"
-            if [ -n "$reported" ] && [ "$reported" -gt "$run_id" ]; then
+            if [ -n "$reported" ] && { [ "${#reported}" -gt "${#run_id}" ] || { [ "${#reported}" -eq "${#run_id}" ] && [[ "$reported" > "$run_id" ]]; }; }; then
               printf 'run %s reported on issue #%s after this pass started, so the issue stays open\n' "$reported" "$number"
             else
               gh issue close "$number" --comment "$comment"
@@ -536,7 +537,7 @@ jobs:
             number=$(gh issue list --state open --limit 1000 --json number,title,author --jq ".[] | select(.title == \"$AUDIT_ISSUE\" and (.author.login == \"app/github-actions\" or .author.login == \"github-actions[bot]\" or .author.login == \"github-actions\")) | .number" | head -1)
             if [ -n "$number" ]; then
               read_runs "$number"
-              if [ -n "$reported" ] && [ "$reported" -gt "$run_id" ]; then
+              if [ -n "$reported" ] && { [ "${#reported}" -gt "${#run_id}" ] || { [ "${#reported}" -eq "${#run_id}" ] && [[ "$reported" > "$run_id" ]]; }; }; then
                 printf 'run %s reported on the drill issue #%s after this pass started, so it stays open\n' "$reported" "$number"
               else
                 gh issue close "$number" --comment "A drill's issue is closed by the next passing run: the main health audit passed on run $run_url, and the drill that filed this asked for a failure rather than finding one."
@@ -580,7 +581,8 @@ jobs:
           run_id=${{ github.run_id }}
           read_runs() {
             issue_body=$(gh issue view "$1" --json body --jq '.body')
-            reported=$(printf '%s\n' "$issue_body" | head -1 | grep -oE 'on run https?://[^ ]*actions/runs/[0-9]+' | grep -o 'actions/runs/[0-9]*' | awk -F/ '{print $NF}' || true)
+            issue_comments=$(gh api --paginate "repos/${{ github.repository }}/issues/$1/comments" --jq '.[] | select(.user.login == "github-actions[bot]") | .body')
+            reported=$(printf '%s\n%s\n' "$issue_body" "$issue_comments" | grep -o 'actions/runs/[0-9]*' | awk -F/ '{print $NF}' | sort -n | tail -1 || true)
           }
           escalated=$(grep '^escalate: ' main-health.log || true)
           # A walk that stopped short has not dated a streak past the deadline it stopped
@@ -626,7 +628,8 @@ jobs:
               # replace rather than a read to fail: `set -o errexit` would end the step
               # there and leave the stale set in place.
               read_runs "$number"
-              if [ -n "$reported" ] && [ "$reported" -gt "$run_id" ]; then
+              reported=$(printf '%s\n' "$issue_body" | head -1 | grep -oE 'on run https?://[^ ]*actions/runs/[0-9]+' | grep -o 'actions/runs/[0-9]*' | awk -F/ '{print $NF}' || true)
+              if [ -n "$reported" ] && { [ "${#reported}" -gt "${#run_id}" ] || { [ "${#reported}" -eq "${#run_id}" ] && [[ "$reported" > "$run_id" ]]; }; }; then
                 printf 'run %s already wrote issue #%s, newer than this run %s, so the body stays\n' "$reported" "$number" "$run_id"
               else
                 open=$(printf '%s\n' "$issue_body" | grep '^- ' || true)
@@ -640,7 +643,7 @@ jobs:
               echo "::notice::the streak walk stopped short on this run, so no escalation line here is not a clear: the deadline issue stays open for a run that can date the streak"
             else
               read_runs "$number"
-              if [ -n "$reported" ] && [ "$reported" -gt "$run_id" ]; then
+              if [ -n "$reported" ] && { [ "${#reported}" -gt "${#run_id}" ] || { [ "${#reported}" -eq "${#run_id}" ] && [[ "$reported" > "$run_id" ]]; }; }; then
                 printf 'run %s reported on issue #%s after this pass started, so the issue stays open\n' "$reported" "$number"
               else
                 gh issue close "$number" --comment "The main health audit on run $run_url no longer finds a non-required check red past its deadline, so this issue closes. Another one that reaches the deadline files a new issue."
@@ -655,7 +658,7 @@ jobs:
             number=$(gh issue list --state open --limit 1000 --json number,title,author --jq ".[] | select(.title == \"$DEADLINE_ISSUE\" and (.author.login == \"app/github-actions\" or .author.login == \"github-actions[bot]\" or .author.login == \"github-actions\")) | .number" | head -1)
             if [ -n "$number" ]; then
               read_runs "$number"
-              if [ -n "$reported" ] && [ "$reported" -gt "$run_id" ]; then
+              if [ -n "$reported" ] && { [ "${#reported}" -gt "${#run_id}" ] || { [ "${#reported}" -eq "${#run_id}" ] && [[ "$reported" > "$run_id" ]]; }; }; then
                 printf 'run %s reported on the drill issue #%s after this pass started, so it stays open\n' "$reported" "$number"
               else
                 gh issue close "$number" --comment "A drill's issue is closed by the next successful run that is not a drill: the main health audit on run $run_url read the deadline step for real, and the drill that filed this asked for an escalation rather than finding one. No check was judged by that drill."
@@ -722,7 +725,8 @@ jobs:
           run_id=${{ github.run_id }}
           read_runs() {
             issue_body=$(gh issue view "$1" --json body --jq '.body')
-            reported=$(printf '%s\n' "$issue_body" | head -1 | grep -oE 'on run https?://[^ ]*actions/runs/[0-9]+' | grep -o 'actions/runs/[0-9]*' | awk -F/ '{print $NF}' || true)
+            issue_comments=$(gh api --paginate "repos/${{ github.repository }}/issues/$1/comments" --jq '.[] | select(.user.login == "github-actions[bot]") | .body')
+            reported=$(printf '%s\n%s\n' "$issue_body" "$issue_comments" | grep -o 'actions/runs/[0-9]*' | awk -F/ '{print $NF}' | sort -n | tail -1 || true)
           }
           stalled=$(grep '^stalled: ' pr-runs.log || true)
           state=$(sed -n 's/^state: \([a-z]*\).*/\1/p' pr-runs.log | head -1)
@@ -757,7 +761,7 @@ jobs:
               canned=$(printf 'The main health audit was drilled with simulate_pr_stall on run %s. No head of any pull request was read, so nothing here is known to be stalled: the line below is canned, and it is the one a real finding files.\n\n ' "$run_url")
               canned=${canned% }
             fi
-            body=$(printf '%sThe main health audit on run %s found an open pull request whose required checks cannot report: its head did not start both ci.yml and pin-review.yml, or GitHub holds one of those runs for approval on a fork. Every required check is a job in one of the two.\n\n%s\n\nThe lines came from %s, where the heads are read. An empty commit on the branch starts both workflows, since both trigger on pull_request; a dispatch of ci.yml on it starts that one only, because pin-review.yml has no workflow_dispatch; and a held run starts when a maintainer approves it on the Checks page of the pull request.' "$canned" "$run_url" "$list" "$run_url")
+            body=$(printf '%sThe main health audit on run %s found an open pull request whose required checks cannot report: its head did not start both ci.yml and pin-review.yml, or GitHub holds one of those runs for approval on a fork. Every required check is a job in one of the two.\n\n%s\n\nThe lines came from %s, where the heads are read. A branch with merge conflicts with main does not start pull_request workflows, so resolve its conflicts first (merge main into the branch or rebase it); once it merges cleanly, an empty commit starts both workflows, since both trigger on pull_request. A dispatch of ci.yml on it starts that one only, because pin-review.yml has no workflow_dispatch; and a held run starts when a maintainer approves it on the Checks page of the pull request.' "$canned" "$run_url" "$list" "$run_url")
             if [ -z "$number" ]; then
               gh issue create --title "$PR_RUNS_ISSUE" --body "$body"
             else
@@ -767,7 +771,8 @@ jobs:
               # replace rather than a read to fail: `set -o errexit` would end the step
               # there and leave the stale set in place.
               read_runs "$number"
-              if [ -n "$reported" ] && [ "$reported" -gt "$run_id" ]; then
+              reported=$(printf '%s\n' "$issue_body" | head -1 | grep -oE 'on run https?://[^ ]*actions/runs/[0-9]+' | grep -o 'actions/runs/[0-9]*' | awk -F/ '{print $NF}' || true)
+              if [ -n "$reported" ] && { [ "${#reported}" -gt "${#run_id}" ] || { [ "${#reported}" -eq "${#run_id}" ] && [[ "$reported" > "$run_id" ]]; }; }; then
                 printf 'run %s already wrote issue #%s, newer than this run %s, so the body stays\n' "$reported" "$number" "$run_id"
               else
                 open=$(printf '%s\n' "$issue_body" | grep '^- ' || true)
@@ -779,12 +784,12 @@ jobs:
           elif [ -n "$number" ]; then
             if [ "$state" = 'incomplete' ]; then
               echo "::notice::a read could not answer on this run, so no stalled head here is not a clear: the pull-request issue stays open for a run that can judge every head"
-            elif [ "$drilled" = 'true' ]; then
-              gh issue close "$number" --comment "The main health audit was drilled with simulate_pr_clear on run $run_url: the stalled line it staged was cleared, so the drill's issue closes. No head of any pull request was read by that drill."
             else
               read_runs "$number"
-              if [ -n "$reported" ] && [ "$reported" -gt "$run_id" ]; then
+              if [ -n "$reported" ] && { [ "${#reported}" -gt "${#run_id}" ] || { [ "${#reported}" -eq "${#run_id}" ] && [[ "$reported" > "$run_id" ]]; }; }; then
                 printf 'run %s reported on issue #%s after this pass started, so the issue stays open\n' "$reported" "$number"
+              elif [ "$drilled" = 'true' ]; then
+                gh issue close "$number" --comment "The main health audit was drilled with simulate_pr_clear on run $run_url: the stalled line it staged was cleared, so the drill's issue closes. No head of any pull request was read by that drill."
               else
                 gh issue close "$number" --comment "The main health audit on run $run_url found no open pull request that is missing a run of ci.yml or pin-review.yml or waiting on an approval, so this issue closes. Another one that appears files a new issue."
               fi
@@ -798,7 +803,7 @@ jobs:
             number=$(gh issue list --state open --limit 1000 --json number,title,author --jq ".[] | select(.title == \"$PR_RUNS_ISSUE\" and (.author.login == \"app/github-actions\" or .author.login == \"github-actions[bot]\" or .author.login == \"github-actions\")) | .number" | head -1)
             if [ -n "$number" ]; then
               read_runs "$number"
-              if [ -n "$reported" ] && [ "$reported" -gt "$run_id" ]; then
+              if [ -n "$reported" ] && { [ "${#reported}" -gt "${#run_id}" ] || { [ "${#reported}" -eq "${#run_id}" ] && [[ "$reported" > "$run_id" ]]; }; }; then
                 printf 'run %s reported on the drill issue #%s after this pass started, so it stays open\n' "$reported" "$number"
               else
                 gh issue close "$number" --comment "A drill's issue is closed by the next successful run that is not a drill: the main health audit on run $run_url read the pull requests for real, and the drill that filed this staged a finding rather than reading one. No head was read by that drill."
@@ -888,7 +893,8 @@ jobs:
           run_id=${{ github.run_id }}
           read_runs() {
             issue_body=$(gh issue view "$1" --json body --jq '.body')
-            reported=$(printf '%s\n' "$issue_body" | head -1 | grep -oE 'on run https?://[^ ]*actions/runs/[0-9]+' | grep -o 'actions/runs/[0-9]*' | awk -F/ '{print $NF}' || true)
+            issue_comments=$(gh api --paginate "repos/${{ github.repository }}/issues/$1/comments" --jq '.[] | select(.user.login == "github-actions[bot]") | .body')
+            reported=$(printf '%s\n%s\n' "$issue_body" "$issue_comments" | grep -o 'actions/runs/[0-9]*' | awk -F/ '{print $NF}' | sort -n | tail -1 || true)
           }
           # A checkout that failed leaves no tree, so it leaves no script, and the call
           # below would die with a shell error that names no fault. The audit's own issue
@@ -926,7 +932,8 @@ jobs:
                 # Keep a newer run's report: only this run or a newer one replaces the
                 # open body.
                 read_runs "$number"
-                if [ -n "$reported" ] && [ "$reported" -gt "$run_id" ]; then
+                reported=$(printf '%s\n' "$issue_body" | head -1 | grep -oE 'on run https?://[^ ]*actions/runs/[0-9]+' | grep -o 'actions/runs/[0-9]*' | awk -F/ '{print $NF}' || true)
+                if [ -n "$reported" ] && { [ "${#reported}" -gt "${#run_id}" ] || { [ "${#reported}" -eq "${#run_id}" ] && [[ "$reported" > "$run_id" ]]; }; }; then
                   printf 'run %s already wrote issue #%s, newer than this run %s, so the body stays\n' "$reported" "$number" "$run_id"
                 else
                   gh issue edit "$number" --body-file dispatcher-issue.md
@@ -938,7 +945,7 @@ jobs:
             close)
               if [ -n "$number" ]; then
                 read_runs "$number"
-                if [ -n "$reported" ] && [ "$reported" -gt "$run_id" ]; then
+                if [ -n "$reported" ] && { [ "${#reported}" -gt "${#run_id}" ] || { [ "${#reported}" -eq "${#run_id}" ] && [[ "$reported" > "$run_id" ]]; }; }; then
                   printf 'run %s reported on issue #%s after this pass started, so it stays open\n' "$reported" "$number"
                 else
                   gh issue close "$number" --comment "$(cat dispatcher-issue-comment.md)"
@@ -966,7 +973,7 @@ jobs:
             number=$(gh issue list --state open --limit 1000 --json number,title,author --jq ".[] | select(.title == \"$DISPATCH_ISSUE\" and (.author.login == \"app/github-actions\" or .author.login == \"github-actions[bot]\" or .author.login == \"github-actions\")) | .number" | head -1)
             if [ -n "$number" ]; then
               read_runs "$number"
-              if [ -n "$reported" ] && [ "$reported" -gt "$run_id" ]; then
+              if [ -n "$reported" ] && { [ "${#reported}" -gt "${#run_id}" ] || { [ "${#reported}" -eq "${#run_id}" ] && [[ "$reported" > "$run_id" ]]; }; }; then
                 printf 'run %s reported on the drill issue #%s after this pass started, so it stays open\n' "$reported" "$number"
               else
                 gh issue close "$number" --comment "$(cat dispatcher-issue-cleanup.md)"

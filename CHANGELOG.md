@@ -105,6 +105,19 @@ entries have been removed. The first version in this repository is `1.0.0`.
   now names
   `.github/workflows/main-health-audit.yml`, the workflow that runs it, rather than a
   `dispatcher-watch.yml` this repository does not have.
+- `verify-release.yml`'s closer now leaves its report issue open when a newer run wrote
+  on it, as every audit's closer does: it reads the newest run id the issue's body and
+  comments `github-actions[bot]` wrote, paging through the comments, and closes only when
+  that run is not newer than this verification. Only the bot's comments count, so a
+  participant cannot steer the close, and the guard compares digit strings by length then
+  order, so an out-of-range reference cannot make the shell numeric test fail open into
+  the close branch. An older verification of a tag can finish after a newer one reported
+  a failure, and the close took that report away. `Tools/check-workflows.py` holds that
+  closer to `ISSUE_LAST_RUN`, `ISSUE_COMMENTS`, `ISSUE_RUN_ID` and `ISSUE_NEWER_REPORT` in
+  `check_verify_report`, so a line dropped from it, a comments read that stops paging or
+  keeps other accounts, or a limited-integer comparison fails `Validate`, and
+  `Tools/test_check_workflows.py` gives its closer fixture the four lines and drops each
+  one in turn.
 - Both servers cap one request line at 1 MiB of UTF-8 bytes. Python's
   `for line in sys.stdin` and Node's growing buffer read until a newline arrived, so one
   client could make either process hold a line of any size. A longer line now gets one
@@ -265,6 +278,12 @@ entries have been removed. The first version in this repository is `1.0.0`.
   are re-pinned to live revision 89: the record matches the doc's current blocks and
   seals, the outline lists 356 blocks, and the one-command check names
   `hyrated117/Cloudflare-Network-Diagnostic-Tool`.
+- `Tools/check-pr-runs.py` now reads each stalled pull request's merge state and names
+  merge conflicts with `main` as the fault to fix first: GitHub does not start
+  `pull_request` workflows while a branch has conflicts, so the finding says to merge
+  `main` into the branch or rebase it instead of pushing an empty commit. The pull
+  request's issue body names the same repair. `Tools/test_check_pr_runs.py` pins the
+  conflict finding, its repair line and the fallback when the merge-state read fails.
 - `server/index.js` filtered DNS answers at dial time, so a name whose first answer was
   public and whose second was loopback could still start a TLS handshake at the refused
   address: a ClientHello carrying the URL's name left the process before the connected

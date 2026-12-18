@@ -279,10 +279,6 @@ DISPATCH_ISSUE='Audit issue'
           if [ "$COMMENT_ERROR" = yes ]; then return 1; fi
           issue=${3#*/issues/}
           issue=${issue%%/*}
-          case "$issue" in
-            5) if [ -n "$SUCCESSOR_COMMENTS" ]; then printf '%s\n' "$SUCCESSOR_COMMENTS"; fi ;;
-            2) if [ -f "issue-comments-2" ] && [ -n "$POST_COMMENTS" ]; then printf '%s\n' "$POST_COMMENTS"; fi ;;
-          esac
           if [ -f "issue-comments-$issue" ]; then cat "issue-comments-$issue"; fi ;;
         *) return 2 ;;
       esac ;;
@@ -312,7 +308,15 @@ DISPATCH_ISSUE='Audit issue'
       if [ -f fail-next-patch ]; then rm -f fail-next-patch; return 1; fi
       if [ -n "$body" ]; then printf '%s\n' "$body" > journal; fi
       if [ -n "$state" ]; then printf '%s\n' "$state" | tr '[:lower:]' '[:upper:]' > journal-state; fi ;;
-    'issue close') printf '%s\n' "$5" >> "issue-comments-$3"; if [ "$3" = 2 ]; then printf 'CLOSED\n' > alert-state; elif [ "$3" = 5 ]; then printf 'CLOSED\n' > successor-state; fi; printf 'closed #%s\n' "$3" ;;
+    'issue close')
+      printf '%s\n' "$5" >> "issue-comments-$3"
+      if [ "$3" = 2 ]; then
+        printf 'CLOSED\n' > alert-state
+        if [ -n "$POST_COMMENTS" ]; then printf '%s\n' "$POST_COMMENTS" >> "issue-comments-$3"; fi
+      elif [ "$3" = 5 ]; then
+        printf 'CLOSED\n' > successor-state
+      fi
+      printf 'closed #%s\n' "$3" ;;
     'issue reopen') if [ "$REOPEN_FAIL" = yes ]; then return 1; fi
       if [ "$3" = 2 ]; then printf 'OPEN\n' > alert-state; elif [ "$3" = 5 ]; then printf 'OPEN\n' > successor-state; fi; printf 'reopened #%s\n' "$3" ;;
     'issue comment')
@@ -321,7 +325,6 @@ DISPATCH_ISSUE='Audit issue'
       take=''
       for arg in "$@"; do
         if [ "$take" = yes ]; then
-          cp "$arg" comment-body
           cat "$arg" >> "issue-comments-$3"
           printf '\n' >> "issue-comments-$3"
           break
@@ -398,8 +401,7 @@ DISPATCH_ISSUE='Audit issue'
                    fail_journal_patch=False,
                    history_read_error=False, run_id="100",
                    view_fail=False, reopen_fail=False, issue_comment_fail=False,
-                   successor_issue="", successor_body="", successor_comments="",
-                   successor_state=""):
+                   successor_issue="", successor_body="", successor_state=""):
             if action is None:
                 action = "pass" if linux_result == windows_result == "success" else "failure"
             if action == "failure" and linux_result == windows_result == "success":
@@ -441,7 +443,6 @@ DISPATCH_ISSUE='Audit issue'
                 "ISSUE_COMMENT_FAIL": "yes" if issue_comment_fail else "",
                 "SUCCESSOR_ISSUE": successor_issue,
                 "SUCCESSOR_BODY": successor_body,
-                "SUCCESSOR_COMMENTS": successor_comments,
                 "SUCCESSOR_STATE": successor_state,
             }
             for key, value in values.items():
@@ -778,11 +779,9 @@ DISPATCH_ISSUE='Audit issue'
             )
             self.assertEqual(mixed_comment.returncode, 0, mixed_comment.stderr)
             self.assertIn("commented #2", mixed_comment.stdout)
-            comment_body = (pathlib.Path(directory) / "comment-body").read_text(encoding="utf-8")
-            self.assertIn(marker("failure", "windows", 450, 100, assets), comment_body)
-            self.assertIn(marker("pass", "linux", 200, 100, assets), comment_body)
             posted = (pathlib.Path(directory) / "issue-comments-2").read_text(encoding="utf-8")
             self.assertIn(marker("failure", "windows", 450, 100, assets), posted)
+            self.assertIn(marker("pass", "linux", 200, 100, assets), posted)
 
         with tempfile.TemporaryDirectory() as directory:
             body = (marker("failure", "linux", 180, 80) + "\n"
@@ -1117,12 +1116,14 @@ DISPATCH_ISSUE='Audit issue'
             (pathlib.Path(directory) / "journal-state").write_text("CLOSED\n", encoding="utf-8")
             (pathlib.Path(directory) / "alert-state").write_text("CLOSED\n", encoding="utf-8")
             pending_failure = marker("failure", "linux", 100, 80, assets)
+            (pathlib.Path(directory) / "issue-comments-5").write_text(
+                pending_failure + "\n", encoding="utf-8",
+            )
             result = report(
                 directory, "pass", linux="300", windows="400",
                 body=pending_failure, download_fail=True,
                 successor_issue="5", successor_state="OPEN",
                 successor_body=marker("failure", "windows", 250, 80, assets),
-                successor_comments=pending_failure,
             )
             self.assertEqual(result.returncode, 1, result.stderr)
             self.assertNotIn("reopened #2", result.stdout)
@@ -1167,7 +1168,7 @@ DISPATCH_ISSUE='Audit issue'
             )
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertIn("changed while reporting", result.stderr)
-            comment_body = (pathlib.Path(directory) / "comment-body").read_text(encoding="utf-8")
+            comment_body = (pathlib.Path(directory) / "issue-comments-2").read_text(encoding="utf-8")
             self.assertIn(marker("failure", "linux", 100, 100, assets), comment_body)
             self.assertIn(marker("failure", "windows", 400, 100, assets), comment_body)
 
@@ -3646,6 +3647,11 @@ class VerifyReportRule(unittest.TestCase):
             self.workflow(filing=script), "reopens a closed issue instead of"
         )
 
+    def test_a_one_line_conditional_before_the_no_open_alert_else_passes(self):
+        header = 'if [ -n "$number" ]; then'
+        script = self.filing().replace(header, header + "\n  if true; then :; fi", 1)
+        self.assertEqual(self.failures(self.workflow(filing=script)), [])
+
     def test_a_filing_step_that_creates_unconditionally_fails(self):
         script = self.filing() + '\ngh issue create --title "$AUDIT_ISSUE" --body x'
         self.assert_fails(
@@ -3691,6 +3697,19 @@ class VerifyReportRule(unittest.TestCase):
             self.workflow(filing=script),
             "does not recompute failure currency from the refreshed covering passes",
         )
+
+    def test_a_commented_refresh_in_either_creation_path_fails(self):
+        for indent in ("      ", "  "):
+            with self.subTest(indent=indent):
+                check_workflows.problems.clear()
+                call = "\n" + indent + "refresh_covering_passes\n"
+                script = self.filing().replace(
+                    call, "\n" + indent + "# refresh_covering_passes\n", 1
+                )
+                self.assert_fails(
+                    self.workflow(filing=script),
+                    "outside the branch that checks for a newer passing result",
+                )
 
     def test_a_commented_creation_reclassification_fails(self):
         script = self.filing().replace(
@@ -5710,6 +5729,23 @@ class PinAuditRule(ScheduledAuditRule, unittest.TestCase):
             "steps": [closer],
         }
         self.assert_fails(data, "no shared concurrency group")
+
+    def test_a_closer_in_another_job_with_a_case_variant_of_the_group_passes(self):
+        data = self.workflow(env=self.token())
+        job = data["jobs"]["audit"]
+        closer = job["steps"].pop()
+        data["jobs"]["closer"] = {
+            "runs-on": "ubuntu-latest",
+            "timeout-minutes": 15,
+            "concurrency": {
+                "group": "PIN-AUDIT-ISSUE",
+                "cancel-in-progress": False,
+                "queue": "max",
+            },
+            "env": dict(job["env"]),
+            "steps": [closer],
+        }
+        self.assertEqual(self.failures(data), [])
 
     def test_a_closer_in_another_job_with_another_group_fails(self):
         data = self.workflow(env=self.token())
@@ -10537,6 +10573,25 @@ class DispatcherIssueRule(unittest.TestCase):
         self.assertEqual(len(problems), 1, problems)
         self.assertIn("does not write 'dispatcher-watch.log'", problems[0])
 
+    def test_writes_in_inline_shell_comments_do_not_count(self):
+        for comment in ("tee dispatcher-watch.log", "> dispatcher-watch.log"):
+            with self.subTest(comment=comment):
+                self.assertFalse(
+                    check_workflows.writes_path(
+                        'printf "%s" "#" > timer.log # ' + comment, "dispatcher-watch.log"
+                    )
+                )
+
+    def test_quoted_hash_before_a_real_log_write_passes(self):
+        for write in ('| tee dispatcher-watch.log', "> 'dispatcher-watch.log'"):
+            with self.subTest(write=write):
+                self.assertTrue(
+                    check_workflows.writes_path(
+                        'printf "%s" "# still quoted" ' + write + " # comment",
+                        "dispatcher-watch.log",
+                    )
+                )
+
     def test_quoted_log_paths_pass(self):
         data = self.shipped()
         reader = next(
@@ -10775,6 +10830,27 @@ class DispatcherIssueRule(unittest.TestCase):
         problems = self.failures(self.without(self.shipped(), "--job-status"))
         self.assertEqual(len(problems), 1, problems)
         self.assertIn("never passes --job-status", problems[0])
+
+    def test_an_unquoted_job_status_passes(self):
+        data = self.shipped()
+        step = self.step(data)
+        step["run"] = step["run"].replace(
+            '--job-status "$JOB_STATUS"', "--job-status $JOB_STATUS"
+        )
+        self.assertEqual(self.failures(data), [])
+
+    def test_a_job_status_argument_with_a_suffix_fails(self):
+        for value in ('$JOB_STATUS_OTHER', '"$JOB_STATUS_OTHER"', '"$JOB_STATUS".tmp'):
+            with self.subTest(value=value):
+                check_workflows.problems.clear()
+                data = self.shipped()
+                step = self.step(data)
+                step["run"] = step["run"].replace(
+                    '--job-status "$JOB_STATUS"', f"--job-status {value}"
+                )
+                problems = self.failures(data)
+                self.assertEqual(len(problems), 1, problems)
+                self.assertIn("never passes --job-status", problems[0])
 
     def test_a_literal_job_status_fails(self):
         data = self.shipped()

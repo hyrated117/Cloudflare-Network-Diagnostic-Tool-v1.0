@@ -759,7 +759,7 @@ DISPATCHER_CHECKER_TITLE = f'WORKER_TITLE = "{DISPATCHER_RUN_TITLE}"'
 DISPATCHER_CHECKER_FILTER = 'run.get("display_title") == WORKER_TITLE'
 DISPATCHER_JOB_STATUS_ENV = "JOB_STATUS"
 DISPATCHER_JOB_STATUS_VALUE = "${{ job.status }}"
-DISPATCHER_JOB_STATUS = r'--job-status\s+"?\$JOB_STATUS"?'
+DISPATCHER_JOB_STATUS = r'--job-status\s+(?:"\$JOB_STATUS"|\$JOB_STATUS)(?=$|[\s|;&<>()])'
 # The pull-request review of a changed pin, and the only directory one can change in.
 REVIEW_WORKFLOW = "pin-review.yml"
 REVIEW_PATHS = ".github/workflows/**"
@@ -3215,17 +3215,11 @@ def creation_path_ok(path, creates):
     if not (
         0 <= path.find("read_passes")
         < path.find(VERIFY_RECHECK_REPORT)
-        < refresh_at
-        < reclassify_at
-        < path.find(VERIFY_REPLACE_GUARD)
-    ):
-        return False
-    if not (
-        0
-        <= path.find(VERIFY_RECHECK_REPORT)
         < path.find("linux_failure=$linux_failure_raw")
         < path.find("windows_failure=$windows_failure_raw")
         < refresh_at
+        < reclassify_at
+        < path.find(VERIFY_REPLACE_GUARD)
     ):
         return False
     return "rebuild_failure_marker" in replace_guard
@@ -5218,12 +5212,17 @@ def writes_path(script, path):
     return False
 
 
+def normalized_group(value):
+    """The effective concurrency group name for comparisons."""
+    return resolve_literal_group(value).strip().casefold()
+
+
 def job_group_conflict(label, role, job_group, top_group):
     """A message when a job group matches or overlaps the workflow group."""
     if not isinstance(job_group, str) or not isinstance(top_group, str):
         return None
-    effective_job = resolve_literal_group(job_group).strip().casefold()
-    effective_top = resolve_literal_group(top_group).strip().casefold()
+    effective_job = normalized_group(job_group)
+    effective_top = normalized_group(top_group)
     if "${{" not in effective_job and "${{" in effective_top:
         if group_keys_on_run_id(top_group):
             return None
@@ -6748,10 +6747,7 @@ past 65,536 characters is refused with a 422 that files nothing.
                 break
             if shared_group is None:
                 shared_group = group
-            elif (
-                resolve_literal_group(group).strip().casefold()
-                != resolve_literal_group(shared_group).strip().casefold()
-            ):
+            elif normalized_group(group) != normalized_group(shared_group):
                 fail(
                     f"{label}: {role} uses concurrency group {group!r}, not the failure "
                     f"reporter's {shared_group!r}, so the issue steps can overlap"
